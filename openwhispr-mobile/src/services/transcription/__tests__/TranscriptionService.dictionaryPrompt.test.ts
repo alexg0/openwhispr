@@ -47,9 +47,10 @@ jest.mock('../../../../modules/app-group-storage/src', () => ({
 const PERSONAL = ['Piha', 'Biscuit'];
 const WORKSPACE = Array.from({ length: 300 }, (_, i) => `ws${String(i).padStart(8, '0')}`);
 
+let mockPersonal = ['Piha', 'Biscuit'];
 jest.mock('@/store/useDictionaryStore', () => ({
   useDictionaryStore: {
-    getState: () => ({ isLoaded: true, entries: [{ word: 'Piha' }, { word: 'Biscuit' }] }),
+    getState: () => ({ isLoaded: true, entries: mockPersonal.map((word) => ({ word })) }),
   },
 }));
 jest.mock('@/store/useSnippetsStore', () => ({
@@ -92,6 +93,7 @@ let logSpy: jest.SpyInstance;
 beforeEach((): void => {
   jest.clearAllMocks();
   mockSharedWorkspace = WORKSPACE;
+  mockPersonal = PERSONAL;
   useConfigStore.setState({ config: null });
   // The service logs each upload; keep the test output quiet.
   logSpy = jest.spyOn(console, 'log').mockImplementation(() => undefined);
@@ -265,4 +267,17 @@ test('an on-device dictation take is marked as one', async (): Promise<void> => 
   await TranscriptionService.transcribe(recording('local'));
   const [, options] = mockLocalTranscribe.mock.calls[0] as unknown as [string, object];
   expect(options).toMatchObject({ dictation: true });
+});
+
+// The captain's choice on review: beside a written prompt, even personal words are trimmed to
+// what the decoder reads.
+test('the on-device prompt fits the decoder window beside a written prompt', async (): Promise<void> => {
+  mockPersonal = Array.from({ length: 100 }, (_, i) => `mine${i}`);
+  useConfigStore.setState({ config: { speechPrompt: 'x'.repeat(500) } as never });
+  await TranscriptionService.transcribe(recording('local'));
+  const [, options] = mockLocalTranscribe.mock.calls[0] as unknown as [string, { prompt: string }];
+  expect(options.prompt.startsWith(`${'x'.repeat(500)}\n`)).toBe(true);
+  expect(options.prompt.length).toBeLessThanOrEqual(DECODER_WINDOW);
+  expect(options.prompt).toContain('mine0, mine1');
+  expect(options.prompt).not.toContain('mine99');
 });

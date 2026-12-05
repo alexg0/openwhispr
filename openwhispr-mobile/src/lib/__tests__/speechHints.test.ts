@@ -146,19 +146,29 @@ describe.each(OTHERS)('$providerId $modelId', (other) => {
   });
 
   it('keeps a long dictionary within the model budget alongside the written prompt', () => {
-    // Personal words, which only the model's budget bounds.
+    // Personal words, which only the budget bounds.
     const long = Array.from({ length: 2000 }, (_, i) => `word${i}`);
     const { prompt } = providerSpeechHints({
       route: other,
       languages: ['ru', 'en'],
-      speechPrompt: 'x'.repeat(500),
+      speechPrompt: 'x'.repeat(200),
       tiers: [long],
     });
-    // Groq's documented limit is 896; the other routes stay within 900 or the 4o models' 8000.
-    const limit =
-      other.providerId === 'groq' ? 896 : other.modelId.startsWith('gpt-4o') ? 8000 : 900;
+    // The 4o models read it all; a Whisper decoder reads about 550 characters.
+    const limit = other.modelId.startsWith('gpt-4o') ? 8000 : 550;
     expect(prompt!.length).toBeLessThanOrEqual(limit);
-    expect(prompt!.startsWith('x'.repeat(500))).toBe(true);
+    expect(prompt!.startsWith('x'.repeat(200))).toBe(true);
     expect(prompt).toContain('word0, word1');
   });
+});
+
+// The captain's choice on review: protect the written prompt, trim lower-priority words.
+it('keeps a full-length written prompt whole within what a Whisper decoder reads', () => {
+  const { prompt } = providerSpeechHints({
+    route: OTHERS[2],
+    languages: ['ru'],
+    speechPrompt: 'x'.repeat(500),
+    tiers: [['Biscuit', 'y'.repeat(60), 'halyard']],
+  });
+  expect(prompt).toBe(`${'x'.repeat(500)}\nBiscuit`);
 });

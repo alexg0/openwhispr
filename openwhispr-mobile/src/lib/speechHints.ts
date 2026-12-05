@@ -4,6 +4,8 @@ import {
   MAX_GPT_TRANSCRIBE_KEYWORDS,
   MAX_SHARED_KEYTERMS,
   SPEECH_PROMPT_MAX_CHARS,
+  WHISPER_DECODER_PROMPT_CHARS,
+  WHISPER_PROMPT_CHARS,
   dictionaryPromptLimit,
   formatDictionaryPrompt,
   sharedDictionaryPromptChars,
@@ -113,11 +115,15 @@ export function providerSpeechHints(input: {
 
   // Everyone else takes one language code at most, so several are named in the prompt. The
   // written prompt comes first and the dictionary gets what is left of the model's budget.
+  // A Whisper decoder drops the head of what it can't read, so beside a written prompt the whole
+  // text, personal words included, fits what it reads.
+  const budget =
+    speechPrompt && limit <= WHISPER_PROMPT_CHARS ? WHISPER_DECODER_PROMPT_CHARS : limit;
   const single = languages.length === 1 ? hinted[0] : undefined;
-  const head = promptHead(speechPrompt, single ? [] : languages, limit);
+  const head = promptHead(speechPrompt, single ? [] : languages, budget);
   const used = head ? head.length + 1 : 0;
-  const dictionary = formatDictionaryPrompt(tiers, Math.max(0, limit - used), {
-    sharedChars: Math.max(0, sharedDictionaryPromptChars(limit) - used),
+  const dictionary = formatDictionaryPrompt(tiers, Math.max(0, budget - used), {
+    sharedChars: Math.max(0, sharedDictionaryPromptChars(budget) - used),
     sharedWords: MAX_SHARED_KEYTERMS,
   });
   const prompt = joinLines([head, dictionary]);

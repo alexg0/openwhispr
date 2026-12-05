@@ -26,6 +26,7 @@ import {
 import {
   MAX_SHARED_KEYTERMS,
   PROMPT_HEAD_TERMS,
+  WHISPER_DECODER_PROMPT_CHARS,
   WHISPER_PROMPT_CHARS,
   cloudDictationPrompt,
   formatDictionaryPrompt,
@@ -912,16 +913,19 @@ export class TranscriptionService {
     // the Whisper initial prompt, so on-device/private transcription recognizes them too. (Parakeet has
     // no prompt input; the facade drops it on that branch.)
     // Shared words fill at most the decoder window, within the same caps as
-    // OpenWhispr Cloud (as on desktop); personal words are never cut.
+    // OpenWhispr Cloud (as on desktop). Personal words are never cut, except beside a written
+    // prompt: the decoder drops the head of what it can't read, so then the whole text fits it.
     const promptTiers = buildDictationHintTiers(isDictationContext(requestContext));
     // The written prompt is for dictation; an upload keeps its dictionary-only prompt.
     const speechPrompt = isDictationContext(requestContext) ? getSpeechPrompt() : '';
     const used = speechPrompt ? speechPrompt.length + 1 : 0;
     const dictionary = formatDictionaryPrompt(
       promptTiers,
-      promptLimitKeepingPersonal(promptTiers, WHISPER_PROMPT_CHARS - used),
+      speechPrompt
+        ? WHISPER_DECODER_PROMPT_CHARS - used
+        : promptLimitKeepingPersonal(promptTiers, WHISPER_PROMPT_CHARS),
       {
-        sharedChars: Math.max(0, sharedDictionaryPromptChars(WHISPER_PROMPT_CHARS) - used),
+        sharedChars: sharedDictionaryPromptChars(WHISPER_PROMPT_CHARS) - used,
         sharedWords: MAX_SHARED_KEYTERMS,
         totalTerms: PROMPT_HEAD_TERMS,
       },
