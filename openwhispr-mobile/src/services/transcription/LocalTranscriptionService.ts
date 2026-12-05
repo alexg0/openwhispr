@@ -155,8 +155,8 @@ export class LocalTranscriptionService {
   }
 
   /** True when the engine the current selection routes to has its model installed. */
-  static async isReadyForLanguage(dictation = true): Promise<boolean> {
-    const { choice } = await this.resolveEngine(undefined, dictation);
+  static async isReadyForLanguage(): Promise<boolean> {
+    const { choice } = await this.resolveEngine();
     return choice.engine !== 'none';
   }
 

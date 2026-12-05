@@ -1302,8 +1302,8 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
     notesRepository.updateNoteMeta(noteId, { sourceFile: wavUri });
     try {
       const result = await processMeeting(
-        // The facade picks the engine + best downloaded model from the user's language
-        // selection, same routing as the dictation path.
+        // The facade picks the engine + best downloaded model from the single language
+        // preference, else the onboarding list. The dictation language set doesn't apply here.
         { noteId, wavUri, expectedSpeakerCount, language: getUploadAndMeetingLanguage() },
         {
           transcribe: (uri, opts) =>
@@ -1796,7 +1796,7 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
   isLocalAsrModelReady: async () => {
     const LocalTranscriptionService = loadLocalTranscriptionService();
     if (!LocalTranscriptionService.isAvailable()) return false;
-    return LocalTranscriptionService.isReadyForLanguage(false);
+    return LocalTranscriptionService.isReadyForLanguage();
   },
 
   // Shared, so a second caller can't start another download into the same model folder.
