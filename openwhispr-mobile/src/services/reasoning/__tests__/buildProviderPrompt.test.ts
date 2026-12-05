@@ -78,39 +78,42 @@ describe('on-device language instruction', () => {
   const prompt = (extra: Partial<Parameters<typeof buildProviderPrompt>[0]>): string =>
     buildProviderPrompt({ text: 'hallo', ...extra }).systemPrompt;
 
-  it('names the spoken language, over a language setting that disagrees', () => {
-    const instructions = prompt({ spokenLanguages: ['German'], language: 'fr' });
-    expect(instructions).toContain(
-      'The transcript is in German. You MUST respond in German and never translate.',
-    );
-    expect(instructions).not.toContain('entire output in French');
+  const unchanged = 'If you cannot clean it, output the transcript unchanged.';
+
+  // The setting says what is usually spoken; it is never a language to translate into.
+  it.each([
+    ['disagrees with', ['German'], 'fr'],
+    ['matches', ['German'], 'de'],
+    ['stands without', [], 'fr'],
+    ['stands beside mixed', ['English', 'Russian'], 'ru'],
+  ])('keeps the source language when the setting %s detection', (_, spokenLanguages, language) => {
+    const instructions = prompt({ spokenLanguages, language });
+    expect(instructions).toContain(unchanged);
+    expect(instructions).not.toMatch(/entire output|French|Russian only/);
+    expect(instructions).not.toContain(prompt({ language }).split('\n\n').at(-1));
   });
 
-  it('keeps the language setting when it agrees, since it also picks the script', () => {
-    const instructions = prompt({
-      spokenLanguages: ['Chinese (Simplified)'],
-      language: 'zh-TW',
-    });
-    expect(instructions).toContain('Traditional Chinese');
-    expect(instructions).not.toContain('The transcript is in');
-  });
-
-  it('names every language of mixed speech', () => {
-    expect(prompt({ spokenLanguages: ['English', 'Russian'] })).toContain(
-      'The transcript mixes English and Russian. You MUST keep every word in the language it was spoken in',
+  // Detection can miss a second language, so a detected one must not become the only output.
+  it.each([
+    [['German'], 'You MUST respond in German, exactly as spoken.'],
+    [['English', 'Russian'], 'The transcript mixes English and Russian.'],
+    [[], 'Reply in the same languages and scripts as the transcript.'],
+  ])('keeps every word in its own language when detection hears %j', (spokenLanguages, opening) => {
+    expect(prompt({ spokenLanguages })).toContain(
+      `LANGUAGE: ${opening} You MUST keep every word in the language it was spoken in and never translate. Words in any language MUST be copied unchanged.`,
     );
   });
 
-  it('asks for the same language when it could not be told', () => {
-    expect(prompt({ spokenLanguages: [] })).toContain(
-      'Reply in the same language and script as the transcript. Never translate it.',
+  it('writes Chinese speech in the set characters, and only Chinese speech', () => {
+    expect(prompt({ spokenLanguages: ['Chinese, Simplified'], language: 'zh-TW' })).toContain(
+      'You MUST respond in Chinese, Traditional, exactly as spoken.',
     );
+    expect(prompt({ spokenLanguages: ['German'], language: 'zh-TW' })).not.toContain('Chinese');
   });
 
   it('leaves a custom prompt and every other route as they were', () => {
-    expect(prompt({ spokenLanguages: ['German'], customPrompt: 'Translate to English.' })).toBe(
-      'Translate to English.',
-    );
+    const custom = { customPrompt: 'Translate to English.', language: 'fr' };
+    expect(prompt({ spokenLanguages: ['German'], ...custom })).toBe('Translate to English.');
     expect(prompt({})).not.toContain('LANGUAGE: ');
   });
 });

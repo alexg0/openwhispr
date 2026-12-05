@@ -211,5 +211,5 @@ it('tells the model the language the iPhone heard in the transcript', async () =
 
   expect(mockNative.detectLanguages).toHaveBeenCalledWith('ähm hallo');
   const { instructions } = mockNative.generateText.mock.calls[0][0] as { instructions: string };
-  expect(instructions).toContain('You MUST respond in German and never translate.');
+  expect(instructions).toContain('You MUST respond in German, exactly as spoken.');
 });

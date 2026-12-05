@@ -32,29 +32,23 @@ function languageInstruction(language: string | undefined): string | undefined {
 // Apple's model translates some speech (German, the second language of mixed speech) into English
 // despite the cleanup prompt, and general "never translate" wording doesn't stop it; naming the
 // language does. These lines are for it alone, so the shared cleanup prompt stays as the server's.
-function onDeviceLanguageInstruction(
-  spoken: string[],
-  preferred: string | undefined,
-): string | undefined {
-  if (spoken.length > 1) {
-    return `LANGUAGE: The transcript mixes ${spoken.join(' and ')}. You MUST keep every word in the language it was spoken in and never translate. If you cannot clean it, output the transcript unchanged.`;
+// Detection can miss a second language or an English term, so every line also keeps words in
+// unnamed languages (hedging with "possibly other languages" made the model translate). The language
+// setting is never an output language here, or it would translate speech in another one; it only
+// picks the characters for speech already heard as Chinese, which detection reads from the transcript.
+const KEEP_OR_UNCHANGED =
+  'You MUST keep every word in the language it was spoken in and never translate. Words in any language MUST be copied unchanged. If you cannot clean it, output the transcript unchanged.';
+
+function onDeviceLanguageInstruction(spoken: string[], preferred: string | undefined): string {
+  let [name] = spoken;
+  // Only naming the script moved the model; an added "write in Traditional characters" line didn't.
+  if (name?.startsWith('Chinese') && (preferred === 'zh-TW' || preferred === 'zh-CN')) {
+    name = `Chinese, ${preferred === 'zh-TW' ? 'Traditional' : 'Simplified'}`;
   }
-  const [name] = spoken;
-  const setting = preferred
-    ? languageRegistry.languages.find((candidate) => candidate.code === preferred)
-    : undefined;
-  if (name) {
-    // The language setting's instruction also picks a script (zh-TW), so it stands when it agrees
-    // with what was said, and never turns other speech into the set language.
-    // A name can carry a script or region: "Chinese, Simplified", "Chinese (Traditional)".
-    const base = (value: string): string => value.split(/[ ,(]/)[0];
-    if (setting && base(setting.label) === base(name)) return languageInstruction(preferred);
-    return `LANGUAGE: The transcript is in ${name}. You MUST respond in ${name} and never translate. If you cannot clean it, output the transcript unchanged.`;
-  }
-  return (
-    languageInstruction(preferred) ??
-    'LANGUAGE: Reply in the same language and script as the transcript. Never translate it. If you cannot clean text in that language, output the transcript unchanged.'
-  );
+  let line = 'Reply in the same languages and scripts as the transcript.';
+  if (spoken.length > 1) line = `The transcript mixes ${spoken.join(' and ')}.`;
+  else if (name) line = `You MUST respond in ${name}, exactly as spoken.`;
+  return `LANGUAGE: ${line} ${KEEP_OR_UNCHANGED}`;
 }
 
 export function buildProviderPrompt(request: ReasoningRequest): ProviderPrompt {
@@ -64,10 +58,11 @@ export function buildProviderPrompt(request: ReasoningRequest): ProviderPrompt {
   const template = customPrompt ?? DEFAULT_CLEANUP_PROMPT;
   const parts = [template.replace(/\{\{agentName\}\}/g, (): string => agentName)];
   // A custom prompt may itself ask for another language, so it is left as the user wrote it.
-  const language =
-    request.spokenLanguages && !customPrompt
-      ? onDeviceLanguageInstruction(request.spokenLanguages, request.language)
-      : languageInstruction(request.language);
+  let language: string | undefined;
+  if (!request.spokenLanguages) language = languageInstruction(request.language);
+  else if (!customPrompt) {
+    language = onDeviceLanguageInstruction(request.spokenLanguages, request.language);
+  }
   if (language) parts.push(language);
   const words = request.customDictionary?.map((word) => word.trim()).filter(Boolean) ?? [];
   if (words.length) parts.push(DICTIONARY_PREFIX + words.join(', '));
