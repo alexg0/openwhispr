@@ -60,8 +60,8 @@ function onDeviceLanguageInstruction(
   // The English dictionary hints that follow turned German replies into English; saying the
   // language again after them stopped it, where moving the whole instruction there did not.
   let closing: string | undefined;
-  // English goes without: English hints can't change its language, and a repeat once cost a spoken
-  // correction.
+  // English goes without: a repeat after the hints and a casual tone once cost a spoken correction.
+  // Detection can miss other speech, so an English-only result does not promise it is kept.
   if (spoken.length === 1) {
     line = `You MUST respond in ${name}, exactly as spoken.`;
     if (name !== 'English') closing = line;

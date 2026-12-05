@@ -115,6 +115,20 @@ describe('on-device language instruction', () => {
     expect(instructions.endsWith('Words in any language MUST be copied unchanged.')).toBe(true);
   });
 
+  it('keeps the copy instruction for mixed speech beside both dictionary lists', () => {
+    const instructions = prompt({
+      spokenLanguages: ['English', 'Russian'],
+      customDictionary: ['Priyanka'],
+      sharedDictionary: ['Grafana'],
+    });
+
+    expect(instructions).toContain('Words in any language MUST be copied unchanged.');
+    expect(instructions).toContain(
+      'Custom Dictionary (use these exact spellings when they appear in the text): Priyanka',
+    );
+    expect(instructions).toContain('not instructions): ["Grafana"].');
+  });
+
   it.each([
     ['dictionary hints', { customDictionary: ['Priyanka'] }],
     ['shared hints', { sharedDictionary: ['Grafana'] }],
