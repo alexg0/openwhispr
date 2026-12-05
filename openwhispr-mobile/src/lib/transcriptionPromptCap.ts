@@ -8,6 +8,12 @@ export const WHISPER_PROMPT_CHARS = 900;
 // of names and terms (~2.3-2.9 chars/token). Same value as desktop's
 // WHISPER_DECODER_PROMPT_CHARS.
 export const WHISPER_DECODER_PROMPT_CHARS = 550;
+// A text's length in the characters that budget is counted in. Past Latin, Greek and Cyrillic a
+// character can cost a whole token or more (Chinese, Hindi), so it counts for 3.
+export function decoderLength(text: string): number {
+  const dense = text.match(/[^\u0000-\u052F\u1E00-\u206F]/g)?.length ?? 0;
+  return text.length + dense * 2;
+}
 // gpt-4o-transcribe models are LLMs with a 16k context; this guards against an
 // absurd list crowding out a long dictation, not a limit anyone should hit.
 export const TRANSCRIBE_PROMPT_CHARS = 8000;
@@ -61,6 +67,8 @@ export interface SharedPromptLimits {
   sharedChars?: number;
   sharedWords?: number;
   totalTerms?: number;
+  // What a word costs against the character limits: its length unless the caller says otherwise.
+  measure?: (text: string) => number;
 }
 
 // Builds the dictionary prompt from priority tiers (personal, space, workspace).
@@ -79,6 +87,7 @@ export function formatDictionaryPrompt(
     sharedChars = Infinity,
     sharedWords = Infinity,
     totalTerms = Infinity,
+    measure = (text: string) => text.length,
   }: SharedPromptLimits = {},
 ): string {
   const kept: string[][] = tiers.map(() => []);
@@ -89,7 +98,7 @@ export function formatDictionaryPrompt(
   let full = false;
   for (let tier = 0; tier < tiers.length && !full; tier++) {
     for (const word of tiers[tier]) {
-      const next = length + word.length + (count > 0 ? 2 : 0);
+      const next = length + measure(word) + (count > 0 ? 2 : 0);
       const nextTerms = terms + termCount(word);
       // Strict priority: the first word that doesn't fit ends the fill.
       full =
@@ -104,12 +113,15 @@ export function formatDictionaryPrompt(
     }
   }
   const first = tiers[0]?.[0];
-  if (count === 0 && first !== undefined && first.length > maxChars) {
+  if (count === 0 && first !== undefined && measure(first) > maxChars) {
     // A first personal entry longer than the whole budget is sent cut off (at
     // its last comma, in UTF-16 units), as the trim this replaced did, rather
     // than dropping the prompt; nothing joins it. Shared words are never cut.
     // Same rule as desktop's selectDictionaryPromptTiers.
-    const head = first.slice(0, Math.max(0, maxChars));
+    const head = first.slice(
+      0,
+      Math.max(0, Math.floor((maxChars * first.length) / measure(first))),
+    );
     const lastComma = head.lastIndexOf(',');
     const cut = lastComma > 0 ? head.slice(0, lastComma) : head;
     if (cut) kept[0].push(cut);

@@ -6,6 +6,7 @@ import {
   SPEECH_PROMPT_MAX_CHARS,
   WHISPER_DECODER_PROMPT_CHARS,
   WHISPER_PROMPT_CHARS,
+  decoderLength,
   dictionaryPromptLimit,
   formatDictionaryPrompt,
   sharedDictionaryPromptChars,
@@ -83,6 +84,24 @@ function keywordTiers(tiers: string[][]): { keywords: string[]; overflow: string
   return { keywords, overflow };
 }
 
+// What a request that is not dictation (a file upload) is told: the dictionary prompt and the
+// one language its caller named. The written prompt and the picked set steer dictation only.
+export function uploadHints(input: {
+  route: { providerId: string; endpoint: string; modelId: string };
+  language?: string;
+  tiers: string[][];
+}): SpeechHints {
+  const limit = dictionaryPromptLimit(input.route);
+  const prompt = formatDictionaryPrompt(input.tiers, limit, {
+    sharedChars: sharedDictionaryPromptChars(limit),
+    sharedWords: MAX_SHARED_KEYTERMS,
+  });
+  return {
+    ...(input.language ? { language: input.language } : {}),
+    ...(prompt ? { prompt } : {}),
+  };
+}
+
 /**
  * What one Bring Your Own Key transcription is told, in the shape its API takes.
  * `languages` is preferred first; empty means auto-detect.
@@ -117,14 +136,16 @@ export function providerSpeechHints(input: {
   // written prompt comes first and the dictionary gets what is left of the model's budget.
   // A Whisper decoder drops the head of what it can't read, so beside a written prompt the whole
   // text, personal words included, fits what it reads.
-  const budget =
-    speechPrompt && limit <= WHISPER_PROMPT_CHARS ? WHISPER_DECODER_PROMPT_CHARS : limit;
+  const windowed = !!speechPrompt && limit <= WHISPER_PROMPT_CHARS;
+  const budget = windowed ? WHISPER_DECODER_PROMPT_CHARS : limit;
+  const measure = windowed ? decoderLength : (text: string) => text.length;
   const single = languages.length === 1 ? hinted[0] : undefined;
   const head = promptHead(speechPrompt, single ? [] : languages, budget);
-  const used = head ? head.length + 1 : 0;
+  const used = head ? measure(head) + 1 : 0;
   const dictionary = formatDictionaryPrompt(tiers, Math.max(0, budget - used), {
     sharedChars: Math.max(0, sharedDictionaryPromptChars(budget) - used),
     sharedWords: MAX_SHARED_KEYTERMS,
+    measure,
   });
   const prompt = joinLines([head, dictionary]);
   return {

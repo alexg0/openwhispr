@@ -15,7 +15,7 @@ import {
 import { LocalWhisperService } from './LocalWhisperService';
 import { LocalTranscriptionService } from './LocalTranscriptionService';
 import { useAuthStore } from '../../store/useAuthStore';
-import { getSpeechPrompt, providerSpeechHints } from '../../lib/speechHints';
+import { getSpeechPrompt, providerSpeechHints, uploadHints } from '../../lib/speechHints';
 import { getPreferredTranscriptionLanguages } from '../../lib/transcriptionLanguage';
 import { getClientVersionHeader } from '../../lib/apiClient';
 import {
@@ -29,6 +29,7 @@ import {
   WHISPER_DECODER_PROMPT_CHARS,
   WHISPER_PROMPT_CHARS,
   cloudDictationPrompt,
+  decoderLength,
   formatDictionaryPrompt,
   promptLimitKeepingPersonal,
   sharedDictionaryPromptChars,
@@ -918,7 +919,7 @@ export class TranscriptionService {
     const promptTiers = buildDictationHintTiers(isDictationContext(requestContext));
     // The written prompt is for dictation; an upload keeps its dictionary-only prompt.
     const speechPrompt = isDictationContext(requestContext) ? getSpeechPrompt() : '';
-    const used = speechPrompt ? speechPrompt.length + 1 : 0;
+    const used = speechPrompt ? decoderLength(speechPrompt) + 1 : 0;
     const dictionary = formatDictionaryPrompt(
       promptTiers,
       speechPrompt
@@ -928,6 +929,7 @@ export class TranscriptionService {
         sharedChars: sharedDictionaryPromptChars(WHISPER_PROMPT_CHARS) - used,
         sharedWords: MAX_SHARED_KEYTERMS,
         totalTerms: PROMPT_HEAD_TERMS,
+        measure: speechPrompt ? decoderLength : undefined,
       },
     );
     const prompt = [speechPrompt, dictionary].filter(Boolean).join('\n');
@@ -1078,16 +1080,17 @@ export class TranscriptionService {
             })
           : undefined;
         const dictation = isDictationContext(request.requestContext);
-        // The written prompt and the picked set steer dictation only; an upload has only the
-        // language its caller named.
-        const picked = dictation ? getPreferredTranscriptionLanguages() : [];
-        const hints = providerSpeechHints({
-          route,
-          // A language the caller named for this take stands alone.
-          languages: language && language !== 'auto' ? [language] : picked,
-          speechPrompt: dictation ? getSpeechPrompt() : '',
-          tiers: buildDictationHintTiers(dictation),
-        });
+        const tiers = buildDictationHintTiers(dictation);
+        const hints = dictation
+          ? providerSpeechHints({
+              route,
+              // A language the caller named for this take stands alone.
+              languages:
+                language && language !== 'auto' ? [language] : getPreferredTranscriptionLanguages(),
+              speechPrompt: getSpeechPrompt(),
+              tiers,
+            })
+          : uploadHints({ route, language, tiers });
         const result = await transcribeWithProvider({
           route,
           audioUri,

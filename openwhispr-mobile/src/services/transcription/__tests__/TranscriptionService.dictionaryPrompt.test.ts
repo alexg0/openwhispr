@@ -7,6 +7,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { BackgroundUploader } from '../../../../modules/background-uploader/src';
 import { transcribeWithProvider } from '@/services/providers/ProviderExecution';
 import { TranscriptionService } from '../TranscriptionService';
+import { resolveMobileProviderRoute } from '@/lib/inferenceRouting';
 import { useConfigStore } from '@/store/useConfigStore';
 import type { TranscriptionRequest } from '../../../types';
 
@@ -263,6 +264,33 @@ test('an uploaded file is sent no dictation steering, by BYOK or on the device',
   expect(options).toMatchObject({ prompt: PERSONAL.join(', '), dictation: false });
 });
 
+// The same goal: a fresh upload and its history retry keep the request they had, on both families.
+test.each([
+  ['Groq', mockProviderRoute],
+  [
+    'OpenAI gpt-transcribe',
+    {
+      ...mockProviderRoute,
+      providerId: 'openai',
+      modelId: 'gpt-transcribe',
+      endpoint: 'https://api.openai.com/v1',
+    },
+  ],
+])('a %s upload sends only a dictionary prompt and the named language', async (_, route) => {
+  mockSharedWorkspace = [];
+  pickEnglishAndRussian();
+  jest.mocked(resolveMobileProviderRoute).mockResolvedValueOnce(route);
+  await TranscriptionService.transcribe({
+    ...recording('byok'),
+    requestContext: 'file',
+    language: 'de',
+  });
+  const [input] = jest.mocked(transcribeWithProvider).mock.calls[0];
+  expect(input).toMatchObject({ prompt: PERSONAL.join(', '), language: 'de' });
+  expect(input).not.toHaveProperty('languages');
+  expect(input).not.toHaveProperty('keywords');
+});
+
 test('an on-device dictation take is marked as one', async (): Promise<void> => {
   await TranscriptionService.transcribe(recording('local'));
   const [, options] = mockLocalTranscribe.mock.calls[0] as unknown as [string, object];
@@ -280,4 +308,18 @@ test('the on-device prompt fits the decoder window beside a written prompt', asy
   expect(options.prompt.length).toBeLessThanOrEqual(DECODER_WINDOW);
   expect(options.prompt).toContain('mine0, mine1');
   expect(options.prompt).not.toContain('mine99');
+});
+
+// A Chinese character costs a token or more, so a dense written prompt leaves less room than its
+// length suggests.
+test('a dense written prompt leaves the dictionary only what the decoder can still read', async (): Promise<void> => {
+  mockPersonal = Array.from({ length: 100 }, (_, i) => `mine${i}`);
+  useConfigStore.setState({ config: { speechPrompt: '海'.repeat(150) } as never });
+  await TranscriptionService.transcribe(recording('local'));
+  const [, options] = mockLocalTranscribe.mock.calls[0] as unknown as [string, { prompt: string }];
+  const [written, words] = options.prompt.split('\n');
+  expect(written).toBe('海'.repeat(150));
+  // 150 characters at 3 each leave 99 of the 550.
+  expect(words.length).toBeLessThanOrEqual(99);
+  expect(words).toContain('mine0');
 });
