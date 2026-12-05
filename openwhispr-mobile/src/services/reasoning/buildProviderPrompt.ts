@@ -80,7 +80,13 @@ export function buildProviderPrompt(request: ReasoningRequest): ProviderPrompt {
   if (shared.length) parts.push(sharedDictionaryHint(shared));
   // A custom cleanup prompt is the user's own instruction, which the tone's
   // priority sentence would override; the server skips the tone the same way.
-  const tone = !customPrompt && request.tone ? TONE_INSTRUCTIONS[request.tone] : undefined;
+  // On Apple's model a tone translated German and mixed speech into English wherever it was placed
+  // and however it was worded, so there it applies only when English alone was heard.
+  const toneCanTranslate = request.spokenLanguages && request.spokenLanguages.join() !== 'English';
+  const tone =
+    !customPrompt && !toneCanTranslate && request.tone
+      ? TONE_INSTRUCTIONS[request.tone]
+      : undefined;
   if (tone) parts.push(`${tone} ${TONE_PRIORITY_INSTRUCTION}`);
   return {
     systemPrompt: parts.join('\n\n'),
