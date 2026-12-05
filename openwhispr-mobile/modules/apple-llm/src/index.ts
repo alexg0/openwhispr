@@ -18,6 +18,8 @@ interface NativeAppleLLM {
   cancelGeneration?(requestId: string): void;
   // Same reason: absent on binaries built before it shipped.
   getSupportedLanguages?(): Promise<string[]>;
+  // Same reason: absent on binaries built before it shipped.
+  detectLanguages?(text: string): Promise<string[]>;
   generateMeetingNotes(
     request: AppleLLMGenerateTextRequest,
   ): Promise<AppleLLMGenerateMeetingNotesResponse>;
@@ -71,6 +73,16 @@ export const AppleLLM = {
     try {
       const languages = await NativeModule.getSupportedLanguages();
       return [...new Set(languages.map((code) => code.toLowerCase()))];
+    } catch {
+      return [];
+    }
+  },
+
+  // English names of the languages the text is in. Empty means unknown.
+  async detectLanguages(text: string): Promise<string[]> {
+    if (!NativeModule?.detectLanguages) return [];
+    try {
+      return await NativeModule.detectLanguages(text);
     } catch {
       return [];
     }

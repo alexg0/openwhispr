@@ -29,13 +29,45 @@ function languageInstruction(language: string | undefined): string | undefined {
   return entry?.instruction ?? languageRegistry._genericTemplate.replace('{{code}}', language);
 }
 
+// Apple's model translates some speech (German, the second language of mixed speech) into English
+// despite the cleanup prompt, and general "never translate" wording doesn't stop it; naming the
+// language does. These lines are for it alone, so the shared cleanup prompt stays as the server's.
+function onDeviceLanguageInstruction(
+  spoken: string[],
+  preferred: string | undefined,
+): string | undefined {
+  if (spoken.length > 1) {
+    return `LANGUAGE: The transcript mixes ${spoken.join(' and ')}. You MUST keep every word in the language it was spoken in and never translate. If you cannot clean it, output the transcript unchanged.`;
+  }
+  const [name] = spoken;
+  const setting = preferred
+    ? languageRegistry.languages.find((candidate) => candidate.code === preferred)
+    : undefined;
+  if (name) {
+    // The language setting's instruction also picks a script (zh-TW), so it stands when it agrees
+    // with what was said, and never turns other speech into the set language.
+    // A name can carry a script or region: "Chinese, Simplified", "Chinese (Traditional)".
+    const base = (value: string): string => value.split(/[ ,(]/)[0];
+    if (setting && base(setting.label) === base(name)) return languageInstruction(preferred);
+    return `LANGUAGE: The transcript is in ${name}. You MUST respond in ${name} and never translate. If you cannot clean it, output the transcript unchanged.`;
+  }
+  return (
+    languageInstruction(preferred) ??
+    'LANGUAGE: Reply in the same language and script as the transcript. Never translate it. If you cannot clean text in that language, output the transcript unchanged.'
+  );
+}
+
 export function buildProviderPrompt(request: ReasoningRequest): ProviderPrompt {
   if (request.systemPrompt) return { systemPrompt: request.systemPrompt, text: request.text };
   const agentName = request.agentName?.trim() ?? '';
   const customPrompt = request.customPrompt?.trim() ? request.customPrompt : undefined;
   const template = customPrompt ?? DEFAULT_CLEANUP_PROMPT;
   const parts = [template.replace(/\{\{agentName\}\}/g, (): string => agentName)];
-  const language = languageInstruction(request.language);
+  // A custom prompt may itself ask for another language, so it is left as the user wrote it.
+  const language =
+    request.spokenLanguages && !customPrompt
+      ? onDeviceLanguageInstruction(request.spokenLanguages, request.language)
+      : languageInstruction(request.language);
   if (language) parts.push(language);
   const words = request.customDictionary?.map((word) => word.trim()).filter(Boolean) ?? [];
   if (words.length) parts.push(DICTIONARY_PREFIX + words.join(', '));

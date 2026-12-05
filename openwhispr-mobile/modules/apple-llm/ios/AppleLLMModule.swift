@@ -92,6 +92,10 @@ public class AppleLLMModule: Module {
       #endif
     }
 
+    AsyncFunction("detectLanguages") { (text: String, promise: Promise) in
+      promise.resolve(SpokenLanguage.names(in: text))
+    }
+
     AsyncFunction("countTokens") { (request: AppleLLMTokenCountRequest, promise: Promise) in
       #if canImport(FoundationModels)
       guard #available(iOS 26.4, *) else {

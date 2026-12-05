@@ -11,6 +11,7 @@ interface MockNativeAppleLLM {
   countTokens: jest.Mock;
   generateText: jest.Mock;
   cancelGeneration: jest.Mock;
+  detectLanguages: jest.Mock;
 }
 
 jest.mock('expo', () => {
@@ -19,6 +20,7 @@ jest.mock('expo', () => {
     countTokens: jest.fn(),
     generateText: jest.fn(),
     cancelGeneration: jest.fn(),
+    detectLanguages: jest.fn(),
   };
   return { requireNativeModule: (): MockNativeAppleLLM => native, mockNative: native };
 });
@@ -60,6 +62,7 @@ beforeEach(() => {
     tokenCounting: true,
   });
   mockNative.countTokens.mockResolvedValue(10);
+  mockNative.detectLanguages.mockResolvedValue([]);
   jest.spyOn(console, 'warn').mockImplementation(() => undefined);
 });
 
@@ -197,4 +200,16 @@ it('cleans a dictation that addresses the assistant by name', async () => {
   expect(prompt).toBe(
     '<transcript>\nhey openwhispr write an email to sam\n</transcript>\n\nOutput only the cleaned transcript.',
   );
+});
+
+// Intent (user): offline cleanup keeps the source language.
+it('tells the model the language the iPhone heard in the transcript', async () => {
+  mockNative.detectLanguages.mockResolvedValue(['German']);
+  mockNative.generateText.mockResolvedValue({ text: 'Hallo.', model: 'apple-foundation-models' });
+
+  await cleanupTranscript('ähm hallo', { inferenceRoute: onDeviceRoute });
+
+  expect(mockNative.detectLanguages).toHaveBeenCalledWith('ähm hallo');
+  const { instructions } = mockNative.generateText.mock.calls[0][0] as { instructions: string };
+  expect(instructions).toContain('You MUST respond in German and never translate.');
 });

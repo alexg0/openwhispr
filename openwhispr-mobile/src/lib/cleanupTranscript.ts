@@ -5,6 +5,7 @@ import { useConfigStore } from '@/store/useConfigStore';
 import { getActiveCustomCleanupPrompt } from '@/store/useCustomPromptsStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 import { requiresRealAccount } from './accountAccess';
+import { AppleLLM } from './appleLLM';
 import type {
   KeyboardTone,
   LocalReasoningReadiness,
@@ -218,6 +219,7 @@ export async function cleanupTranscript(
       return rawText;
     }
     timeoutMs = localCleanupTimeoutMs(localRun.tokens);
+    request.spokenLanguages = await AppleLLM.detectLanguages(rawText);
     // Built as ReasoningService builds the on-device cleanup prompt.
     dictionary = await fitDictionaryOnDevice(
       hintTiers,
