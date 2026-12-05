@@ -202,7 +202,9 @@ export async function cleanupTranscript(
     ...(routing ? { routing } : {}),
     language: lang,
     locale: lang,
-    tone: options.tone,
+    // Tones are a Cloud option, and one can translate on Apple's model. A recovered keyboard job
+    // brings its saved tone here whatever the route.
+    tone: inferenceRoute.mode === 'local' ? undefined : options.tone,
     agentName,
     customPrompt: getActiveCustomCleanupPrompt(),
   };

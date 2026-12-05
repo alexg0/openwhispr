@@ -115,26 +115,6 @@ describe('on-device language instruction', () => {
     expect(instructions.endsWith('Words in any language MUST be copied unchanged.')).toBe(true);
   });
 
-  // The prompt as it reaches Apple: dictionary hints and a tone follow the language instruction.
-  it.each([
-    [['German'], false],
-    [['English', 'Russian'], false],
-    [[], false],
-    [['English'], true],
-    [undefined, true],
-  ])('with dictionary hints and a tone, hearing %j, applies the tone: %s', (spoken, toned) => {
-    const instructions = prompt({
-      spokenLanguages: spoken,
-      customDictionary: ['Priyanka'],
-      sharedDictionary: ['Grafana'],
-      tone: 'formal',
-    });
-
-    expect(instructions).toContain('Priyanka');
-    expect(instructions).toContain('Grafana');
-    expect(instructions.includes('Apply this tone: formal')).toBe(toned);
-  });
-
   it.each([
     ['dictionary hints', { customDictionary: ['Priyanka'] }],
     ['shared hints', { sharedDictionary: ['Grafana'] }],
@@ -148,7 +128,6 @@ describe('on-device language instruction', () => {
     const instructions = prompt({
       spokenLanguages: ['English'],
       customDictionary: ['Priyanka'],
-      tone: 'casual',
     });
 
     expect(instructions.match(/You MUST respond in English/g)).toHaveLength(1);

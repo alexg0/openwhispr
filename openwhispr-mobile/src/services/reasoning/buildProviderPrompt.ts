@@ -60,13 +60,14 @@ function onDeviceLanguageInstruction(
   // The English dictionary hints that follow turned German replies into English; saying the
   // language again after them stopped it, where moving the whole instruction there did not.
   let closing: string | undefined;
-  // English goes without: after a casual tone the repeat made the model drop a spoken correction.
+  // English goes without: English hints can't change its language, and a repeat once cost a spoken
+  // correction.
   if (spoken.length === 1) {
     line = `You MUST respond in ${name}, exactly as spoken.`;
     if (name !== 'English') closing = line;
   }
-  // Stops the second language of mixed speech being translated, but only as the last sentence.
-  // Single-language speech goes without it: it did nothing for translated anglicisms there.
+  // As the instruction's last sentence it cut how often a second language was translated. It does
+  // not prevent that, and dictionary hints can still follow it.
   const copyAll = spoken.length > 1 ? ' Words in any language MUST be copied unchanged.' : '';
   return { instruction: `LANGUAGE: ${line} ${KEEP_OR_UNCHANGED}${copyAll}`, closing };
 }
@@ -95,13 +96,7 @@ export function buildProviderPrompt(request: ReasoningRequest): ProviderPrompt {
   if (shared.length) parts.push(sharedDictionaryHint(shared));
   // A custom cleanup prompt is the user's own instruction, which the tone's
   // priority sentence would override; the server skips the tone the same way.
-  // On Apple's model a tone translated German and mixed speech into English wherever it was placed
-  // and however it was worded, so there it applies only when English alone was heard.
-  const toneCanTranslate = request.spokenLanguages && request.spokenLanguages.join() !== 'English';
-  const tone =
-    !customPrompt && !toneCanTranslate && request.tone
-      ? TONE_INSTRUCTIONS[request.tone]
-      : undefined;
+  const tone = !customPrompt && request.tone ? TONE_INSTRUCTIONS[request.tone] : undefined;
   if (tone) parts.push(`${tone} ${TONE_PRIORITY_INSTRUCTION}`);
   if (closing && parts.length > beforeHints) parts.push(closing);
   return {

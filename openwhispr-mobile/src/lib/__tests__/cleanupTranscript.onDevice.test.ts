@@ -213,3 +213,22 @@ it('tells the model the language the iPhone heard in the transcript', async () =
   const { instructions } = mockNative.generateText.mock.calls[0][0] as { instructions: string };
   expect(instructions).toContain('You MUST respond in German, exactly as spoken.');
 });
+
+// Intent (project rule): On-Device cleanup never takes a tone, also for a recovered keyboard job,
+// which passes its saved tone straight in.
+it('keeps a saved tone out of the prompt Apple receives', async () => {
+  mockNative.detectLanguages.mockResolvedValue(['English']);
+  mockNative.generateText.mockResolvedValue('Hello there.');
+
+  await cleanupTranscript('um hello there', {
+    inferenceRoute: onDeviceRoute,
+    tone: 'formal',
+    includeSnippetTriggers: true,
+    context: 'keyboard',
+  });
+
+  expect(mockNative.generateText).toHaveBeenCalledTimes(1);
+  const sent = JSON.stringify(mockNative.generateText.mock.calls);
+  expect(sent).toContain('You MUST respond in English');
+  expect(sent).not.toContain('Apply this tone');
+});
