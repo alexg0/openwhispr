@@ -92,10 +92,10 @@ export function getMobileProvidersForScope(scope: InferenceScope): ProviderDefin
   if (scope === 'meeting') return [];
   if (!isTranscriptionScope(scope)) {
     return [
-      ...catalog.cloudProviders.map((provider) => ({
-        ...provider,
-        endpoint: TEXT_ENDPOINTS[provider.id],
-      })),
+      ...catalog.cloudProviders
+        // Anthropic is offered for Text Cleanup alone.
+        .filter((provider) => provider.id !== 'anthropic' || scope === 'cleanup')
+        .map((provider) => ({ ...provider, endpoint: TEXT_ENDPOINTS[provider.id] })),
       {
         id: 'openrouter',
         name: 'OpenRouter',

@@ -25,6 +25,27 @@ it('offers each scope only the providers it can call', () => {
   expect(MOBILE_PROVIDER_IDS).toEqual(['openai', 'groq', 'anthropic', 'openrouter', 'custom']);
 });
 
+it.each(['notes', 'noteChat', 'agent'] as const)(
+  'does not offer or run Anthropic for %s',
+  (scope) => {
+    expect(getMobileProvidersForScope(scope).map((provider) => provider.id)).not.toContain(
+      'anthropic',
+    );
+    expect(
+      resolveMobileInferenceRoute({
+        scope,
+        selection: {
+          mode: 'providers',
+          providerId: 'anthropic',
+          modelId: 'claude-haiku-5-5',
+          credentialRef: 'provider.anthropic',
+        },
+        policy: { status: 'unmanaged' },
+      }),
+    ).toEqual({ ok: false, code: 'PROVIDER_UNSUPPORTED' });
+  },
+);
+
 it('refuses providers outside the mobile allowlist', () => {
   expect(
     resolveMobileInferenceRoute({

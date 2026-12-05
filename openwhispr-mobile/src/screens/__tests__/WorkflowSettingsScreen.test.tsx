@@ -281,7 +281,6 @@ it('lists only the supported providers', async () => {
   await waitFor(() => expect(mockCredentialStatus).toHaveBeenCalled());
 });
 
-// The ask: "add anthripic and open router to the provider drop down."
 it('offers Anthropic and OpenRouter for cleanup and saves Anthropic with Claude Haiku 5.5', async () => {
   mockScope = 'cleanup';
   render(<WorkflowSettingsScreen />);

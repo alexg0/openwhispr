@@ -75,13 +75,11 @@ function makeDependencies(
   };
 }
 
-// The approved plan for Anthropic: the Messages API, not the OpenAI-compatible
-// endpoint, with Claude Haiku 5.5 as the default and thinking disabled.
 describe('ProviderExecution Anthropic adapter', () => {
   const anthropicRoute = (modelId = 'claude-haiku-5-5'): ProviderRoute =>
     route({ providerId: 'anthropic', modelId, endpoint: 'https://api.anthropic.com/v1' });
 
-  const reply = (content: unknown[], stopReason = 'end_turn'): Response =>
+  const reply = (content: unknown[], stopReason: string | null = 'end_turn'): Response =>
     jsonResponse({
       id: 'msg_fixture',
       type: 'message',
@@ -122,7 +120,7 @@ describe('ProviderExecution Anthropic adapter', () => {
     expect(requests[0]?.init.method).toBe('POST');
     expect(requests[0]?.init.headers).toEqual({
       'Content-Type': 'application/json',
-      'anthropic-version': '2026-10-21',
+      'anthropic-version': '2023-06-01',
       'x-api-key': 'fixture-key',
     });
     // No temperature, although one was asked for: the API rejects it.
@@ -153,6 +151,8 @@ describe('ProviderExecution Anthropic adapter', () => {
   });
 
   test.each([
+    ['pause_turn', 'PROVIDER_RESPONSE_INVALID'],
+    [null, 'PROVIDER_RESPONSE_INVALID'],
     ['max_tokens', 'PROVIDER_RESPONSE_TRUNCATED'],
     ['model_context_window_exceeded', 'PROVIDER_RESPONSE_TRUNCATED'],
     ['refusal', 'PROVIDER_REQUEST_REFUSED'],

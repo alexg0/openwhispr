@@ -395,7 +395,9 @@ function responseTextFromMessages(
       `${providerDisplayName(providerId)} declined this request.`,
     );
   }
-  if (!Array.isArray(message?.content)) return null;
+  // Only a finished turn is whole: a paused or unfinished one holds partial text.
+  if (message?.stop_reason !== 'end_turn' && message?.stop_reason !== 'stop_sequence') return null;
+  if (!Array.isArray(message.content)) return null;
   const text = message.content
     .map((block) => objectValue(block))
     .map((block) => (block?.type === 'text' && typeof block.text === 'string' ? block.text : ''))
@@ -418,12 +420,12 @@ async function requestMessages(
 ): Promise<string> {
   const { route } = input;
   const { thinkingOff } = catalogModelConfig(route.providerId, route.modelId);
-  // No temperature: this API version rejects sampling parameters.
+  // No temperature: the listed Claude models reject it.
   const response = await safeRequest(dependencies, route, buildApiUrl(endpoint, '/messages'), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'anthropic-version': '2026-10-21',
+      'anthropic-version': '2023-06-01',
       ...(apiKey ? { 'x-api-key': apiKey } : {}),
     },
     body: JSON.stringify({
