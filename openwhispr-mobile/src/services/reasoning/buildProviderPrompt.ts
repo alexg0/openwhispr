@@ -44,8 +44,6 @@ const KEEP_OR_UNCHANGED = [
   'When the speaker corrects themself, keep the correction.',
   'If cleaning would translate a word or change the meaning, or you cannot clean it, output the transcript unchanged.',
   'Technical terms and anglicisms are part of the speech: copy them letter for letter.',
-  // Without this one the second language of mixed speech was sometimes translated.
-  'Words in any language MUST be copied unchanged.',
 ].join(' ');
 
 function onDeviceLanguageInstruction(spoken: string[], preferred: string | undefined): string {
@@ -57,7 +55,10 @@ function onDeviceLanguageInstruction(spoken: string[], preferred: string | undef
   let line = 'Reply in the same languages and scripts as the transcript.';
   if (spoken.length > 1) line = `The transcript mixes ${spoken.join(' and ')}.`;
   else if (name) line = `You MUST respond in ${name}, exactly as spoken.`;
-  return `LANGUAGE: ${line} ${KEEP_OR_UNCHANGED}`;
+  // Stops the second language of mixed speech being translated, but only as the last sentence.
+  // Single-language speech goes without it: it did nothing for translated anglicisms there.
+  const copyAll = spoken.length > 1 ? ' Words in any language MUST be copied unchanged.' : '';
+  return `LANGUAGE: ${line} ${KEEP_OR_UNCHANGED}${copyAll}`;
 }
 
 export function buildProviderPrompt(request: ReasoningRequest): ProviderPrompt {

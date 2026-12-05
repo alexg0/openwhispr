@@ -106,12 +106,20 @@ describe('on-device language instruction', () => {
   });
 
   // A same-language reply can still be wrong: a translated term or a lost correction.
+  it('ends the instruction for mixed speech by asking for every language unchanged', () => {
+    const instructions = prompt({
+      text: 'Hello team они сказали',
+      spokenLanguages: ['English', 'Russian'],
+    });
+
+    expect(instructions.endsWith('Words in any language MUST be copied unchanged.')).toBe(true);
+  });
+
   it('asks for the transcript back rather than a translated word or changed meaning', () => {
     const instructions = prompt({ spokenLanguages: ['German'] });
     expect(instructions).toContain('never swap a word for another.');
     expect(instructions).toContain('When the speaker corrects themself, keep the correction.');
     expect(instructions).toContain(unchanged);
-    expect(instructions).toContain('Words in any language MUST be copied unchanged.');
   });
 
   it('writes Chinese speech in the set characters, and only Chinese speech', () => {
