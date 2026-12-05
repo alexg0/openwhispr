@@ -41,14 +41,6 @@ export function dictionaryPromptLimit(input: {
   return WHISPER_PROMPT_CHARS;
 }
 
-// Dictation gives gpt-transcribe its own budget; an upload keeps dictionaryPromptLimit's.
-export function dictationPromptLimit(route: Parameters<typeof dictionaryPromptLimit>[0]): number {
-  const limit = dictionaryPromptLimit(route);
-  return limit === WHISPER_PROMPT_CHARS && route.modelId.toLowerCase().startsWith('gpt-transcribe')
-    ? GPT_TRANSCRIBE_PROMPT_CHARS
-    : limit;
-}
-
 // Shared words fill a Whisper-style prompt only up to what the decoder reads:
 // past it they are never decoded, so a near-silent dictation could echo them
 // back. Budgets past the Whisper ones (the 4o transcribe models) are read

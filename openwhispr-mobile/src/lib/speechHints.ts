@@ -7,7 +7,6 @@ import {
   WHISPER_DECODER_PROMPT_CHARS,
   WHISPER_PROMPT_CHARS,
   decoderLength,
-  dictationPromptLimit,
   dictionaryPromptLimit,
   formatDictionaryPrompt,
   sharedDictionaryPromptChars,
@@ -115,13 +114,13 @@ export function providerSpeechHints(input: {
 }): SpeechHints {
   const { route, languages, speechPrompt, tiers } = input;
 
-  const limit = dictationPromptLimit(route);
   // A code the decoder doesn't know fails the request or misleads it; the prompt still names it.
   // What a Custom server's engine takes is unknown, so it gets the picked code as it is.
   const hinted = route.providerId === 'custom' ? languages : languages.filter(whisperTakesLanguage);
 
   // gpt-transcribe takes each hint in its own field, and `languages` replaces `language`.
   if (route.providerId === 'openai' && route.modelId.startsWith('gpt-transcribe')) {
+    const limit = GPT_TRANSCRIBE_PROMPT_CHARS;
     const head = promptHead(speechPrompt, languages, limit);
     const { keywords, overflow } = keywordTiers(tiers);
     const rest = formatDictionaryPrompt(overflow, Math.max(0, limit - head.length - 1));
@@ -133,6 +132,7 @@ export function providerSpeechHints(input: {
     };
   }
 
+  const limit = dictionaryPromptLimit(route);
   // Everyone else takes one language code at most, so several are named in the prompt. The
   // written prompt comes first and the dictionary gets what is left of the model's budget.
   // A Whisper decoder drops the head of what it can't read, so beside a written prompt the whole

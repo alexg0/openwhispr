@@ -212,3 +212,18 @@ it('never splits a character when it cuts a dense first word', () => {
   // 49 units are left and each of these characters costs 6.
   expect(prompt).toBe(`${written}\n${'𠀋'.repeat(8)}`);
 });
+
+// Only OpenAI's own route is known to read gpt-transcribe's long prompt: a Custom server under
+// that model name keeps the Whisper budget, so the dictionary cannot crowd out the written prompt.
+it('keeps a Custom server named gpt-transcribe to the Whisper budget', () => {
+  const { prompt, languages, keywords } = providerSpeechHints({
+    route: route('custom', 'gpt-transcribe', 'https://speech.example.com/v1'),
+    languages: ['ru'],
+    speechPrompt,
+    tiers: [Array.from({ length: 2000 }, (_, i) => `word${i}`)],
+  });
+  expect(prompt!.startsWith(`${speechPrompt}\nword0, word1`)).toBe(true);
+  expect(prompt!.length).toBeLessThanOrEqual(550);
+  expect(languages).toBeUndefined();
+  expect(keywords).toBeUndefined();
+});
