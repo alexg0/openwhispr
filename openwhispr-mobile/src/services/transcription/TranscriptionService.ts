@@ -914,7 +914,8 @@ export class TranscriptionService {
     // Shared words fill at most the decoder window, within the same caps as
     // OpenWhispr Cloud (as on desktop); personal words are never cut.
     const promptTiers = buildDictationHintTiers(isDictationContext(requestContext));
-    const speechPrompt = getSpeechPrompt();
+    // The written prompt is for dictation; an upload keeps its dictionary-only prompt.
+    const speechPrompt = isDictationContext(requestContext) ? getSpeechPrompt() : '';
     const used = speechPrompt ? speechPrompt.length + 1 : 0;
     const dictionary = formatDictionaryPrompt(
       promptTiers,
@@ -1076,7 +1077,7 @@ export class TranscriptionService {
           // A language the caller named for this take stands alone; otherwise the picked set.
           languages:
             language && language !== 'auto' ? [language] : getPreferredTranscriptionLanguages(),
-          speechPrompt: getSpeechPrompt(),
+          speechPrompt: isDictationContext(request.requestContext) ? getSpeechPrompt() : '',
           tiers: buildDictationHintTiers(isDictationContext(request.requestContext)),
         });
         const result = await transcribeWithProvider({

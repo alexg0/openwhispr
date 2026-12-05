@@ -67,3 +67,11 @@ it('prepares the multilingual model unless English is asked for', async () => {
   await expect(LocalWhisperService.getRecommendedModelForLanguage('auto')).resolves.toBe('base');
   await expect(LocalWhisperService.getRecommendedModelForLanguage('en')).resolves.toBe('base.en');
 });
+
+// The registry lists Maltese as outside Whisper's languages.
+it('leaves a language Whisper lacks to auto-detect, with no retake in it', async () => {
+  mockHeard.push('uk');
+  await LocalWhisperService.transcribe('file://a.wav', { language: 'mt' });
+  await LocalWhisperService.transcribe('file://a.wav', { pickedLanguages: ['mt', 'en'] });
+  expect(decodedLanguages()).toEqual(['auto', 'auto']);
+});

@@ -14,8 +14,11 @@ export const TRANSCRIBE_PROMPT_CHARS = 8000;
 
 // OpenAI states no number for gpt-transcribe's prompt, only that an over-long one rejects the
 // request. It reads far past Whisper's 224 tokens, so it gets the 4o transcribe budget; the same
-// budget bounds its keywords, which OpenAI doesn't limit either.
+// budget bounds its keywords' total length, which OpenAI doesn't limit either.
 export const GPT_TRANSCRIBE_PROMPT_CHARS = 8000;
+// OpenAI rejects a multipart form of more than about 1,000 parts; the same ceiling as desktop's
+// MAX_TRANSCRIPTION_KEYWORDS.
+export const MAX_GPT_TRANSCRIBE_KEYWORDS = 900;
 // The written speech prompt. It leaves room for dictionary words inside Whisper's budget.
 export const SPEECH_PROMPT_MAX_CHARS = 500;
 

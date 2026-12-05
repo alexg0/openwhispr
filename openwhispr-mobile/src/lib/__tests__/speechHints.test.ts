@@ -4,7 +4,7 @@
  * exactly one language is picked, else the languages named in the prompt.
  */
 import { providerSpeechHints } from '@/lib/speechHints';
-import { dictionaryPromptLimit } from '@/lib/transcriptionPromptCap';
+import { LANGUAGES } from '@/lib/languages';
 
 const route = (providerId: string, modelId: string, endpoint = 'https://api.openai.com/v1') => ({
   providerId,
@@ -49,9 +49,72 @@ describe('gpt-transcribe', () => {
     ).toEqual({});
   });
 
-  it('has its own prompt budget, not whisper-1’s 900 characters', () => {
-    expect(dictionaryPromptLimit(GPT_TRANSCRIBE)).toBeGreaterThan(900);
+  // OpenAI rejects a multipart form of more than about 1,000 parts (desktop #2224).
+  it('sends at most 900 keywords and puts the rest in the prompt after the written one', () => {
+    const words = Array.from({ length: 1100 }, (_, i) => `w${i}`);
+    const hints = providerSpeechHints({
+      route: GPT_TRANSCRIBE,
+      languages: ['ru', 'en'],
+      speechPrompt,
+      tiers: [words],
+    });
+    expect(hints.keywords).toEqual(words.slice(0, 900));
+    expect(hints.prompt).toBe(
+      `${speechPrompt}\nLanguages spoken: Russian (preferred), English.\n${words.slice(900).join(', ')}`,
+    );
   });
+
+  it('gives a long dictionary more than whisper-1’s 900 characters', () => {
+    const words = Array.from({ length: 2000 }, (_, i) => `word${i}`);
+    const { prompt } = providerSpeechHints({
+      route: GPT_TRANSCRIBE,
+      languages: [],
+      speechPrompt: '',
+      tiers: [words],
+    });
+    expect(prompt!.length).toBeGreaterThan(900);
+    expect(prompt!.length).toBeLessThanOrEqual(8000);
+  });
+});
+
+// Maltese is outside the languages the registry says Whisper takes.
+describe('a language no decoder takes as a hint', () => {
+  it('stays out of gpt-transcribe’s languages and is still named in the prompt', () => {
+    const hints = providerSpeechHints({
+      route: GPT_TRANSCRIBE,
+      languages: ['mt', 'en'],
+      speechPrompt: '',
+      tiers: [[]],
+    });
+    expect(hints).toEqual({
+      languages: ['en'],
+      prompt: 'Languages spoken: Maltese (preferred), English.',
+    });
+  });
+
+  it.each(OTHERS)('is named in the prompt, not forced, for $modelId', (other) => {
+    expect(
+      providerSpeechHints({ route: other, languages: ['mt'], speechPrompt: '', tiers: [[]] }),
+    ).toEqual({ prompt: 'Language spoken: Maltese.' });
+  });
+});
+
+// Groq refuses a prompt over 896 characters, however it is made up.
+it('lists every selectable language by code when their names would overrun Groq', () => {
+  const every = [...new Set(LANGUAGES.map(({ code }) => code.split('-')[0]))].filter(
+    (code) => code !== 'auto',
+  );
+  const written = 'x'.repeat(500);
+  const { prompt } = providerSpeechHints({
+    route: OTHERS[3],
+    languages: every,
+    speechPrompt: written,
+    tiers: [['Biscuit'.repeat(200)]],
+  });
+  expect(prompt!.length).toBeLessThanOrEqual(896);
+  expect(
+    prompt!.startsWith(`${written}\nLanguages spoken, preferred first: ${every.join(', ')}.`),
+  ).toBe(true);
 });
 
 describe.each(OTHERS)('$providerId $modelId', (other) => {
@@ -79,7 +142,10 @@ describe.each(OTHERS)('$providerId $modelId', (other) => {
       speechPrompt: 'x'.repeat(500),
       tiers: [long],
     });
-    expect(prompt!.length).toBeLessThanOrEqual(dictionaryPromptLimit(other));
+    // Groq's documented limit is 896; the other routes stay within 900 or the 4o models' 8000.
+    const limit =
+      other.providerId === 'groq' ? 896 : other.modelId.startsWith('gpt-4o') ? 8000 : 900;
+    expect(prompt!.length).toBeLessThanOrEqual(limit);
     expect(prompt!.startsWith('x'.repeat(500))).toBe(true);
     expect(prompt).toContain('word0, word1');
   });

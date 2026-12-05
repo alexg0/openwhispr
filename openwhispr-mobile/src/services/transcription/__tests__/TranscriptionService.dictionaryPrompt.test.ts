@@ -205,8 +205,7 @@ const SPEECH_PROMPT = 'Notes from a sailing trip.';
 const pickEnglishAndRussian = (): void =>
   useConfigStore.setState({
     config: {
-      languagesPicked: true,
-      languages: ['en', 'ru'],
+      dictationLanguages: ['ru', 'en'],
       preferredLanguage: 'ru',
       speechPrompt: SPEECH_PROMPT,
     } as never,
@@ -245,4 +244,16 @@ test('the Cloud request is not sent the written prompt', async (): Promise<void>
   pickEnglishAndRussian();
   await TranscriptionService.transcribe(recording('cloud'));
   expect(uploadedParameters().prompt).toBe(PERSONAL.join(', '));
+});
+
+// Goal: the written prompt is a dictation hint; an uploaded file keeps its dictionary-only prompt.
+test('an uploaded file is not sent the written prompt, by BYOK or on the device', async (): Promise<void> => {
+  mockSharedWorkspace = [];
+  pickEnglishAndRussian();
+  await TranscriptionService.transcribe({ ...recording('byok'), requestContext: 'file' });
+  await TranscriptionService.transcribe({ ...recording('local'), requestContext: 'file' });
+  const [input] = jest.mocked(transcribeWithProvider).mock.calls[0];
+  const [, options] = mockLocalTranscribe.mock.calls[0] as unknown as [string, { prompt: string }];
+  expect(input.prompt).not.toContain(SPEECH_PROMPT);
+  expect(options.prompt).toBe(PERSONAL.join(', '));
 });

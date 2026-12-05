@@ -1,6 +1,7 @@
 import { initWhisper, type WhisperContext } from 'whisper.rn';
 import * as FileSystem from 'expo-file-system/legacy';
 import { TranscriptionResponse } from '../../types';
+import { whisperTakesLanguage } from '../../lib/whisperLanguages';
 import { refreshKeyboardEngine } from './keyboardEngineRefresh';
 
 export interface LocalModelInfo {
@@ -11,6 +12,10 @@ export interface LocalModelInfo {
 }
 
 const WHISPER_AUTO_LANGUAGE = 'auto';
+
+// A language the registry says Whisper lacks is left to auto-detect.
+const whisperLanguage = (code: string): string =>
+  whisperTakesLanguage(code) ? code : WHISPER_AUTO_LANGUAGE;
 
 export class LocalWhisperService {
   private static whisperContext: WhisperContext | null = null;
@@ -189,12 +194,14 @@ export class LocalWhisperService {
           translate: false,
           ...(opts.prompt ? { prompt: opts.prompt } : {}),
         }).promise;
-      let result = await run(opts.language);
+      const spokenHint = whisperLanguage(opts.language);
+      let result = await run(spokenHint);
       const preferred = opts.pickedLanguages[0];
       // Auto-detect can hear a language nobody picked; the take is then redone in the preferred one.
       if (
-        opts.language === WHISPER_AUTO_LANGUAGE &&
+        spokenHint === WHISPER_AUTO_LANGUAGE &&
         preferred &&
+        whisperTakesLanguage(preferred) &&
         result.language &&
         !result.isAborted &&
         !opts.pickedLanguages.includes(result.language)

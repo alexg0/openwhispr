@@ -1,12 +1,14 @@
 import { LANGUAGES } from '@/lib/languages';
 import {
   GPT_TRANSCRIBE_PROMPT_CHARS,
+  MAX_GPT_TRANSCRIBE_KEYWORDS,
   MAX_SHARED_KEYTERMS,
   SPEECH_PROMPT_MAX_CHARS,
   dictionaryPromptLimit,
   formatDictionaryPrompt,
   sharedDictionaryPromptChars,
 } from '@/lib/transcriptionPromptCap';
+import { whisperTakesLanguage } from '@/lib/whisperLanguages';
 import { useConfigStore } from '@/store/useConfigStore';
 
 export interface SpeechHints {
@@ -35,27 +37,48 @@ function languageLine(languages: string[]): string {
     : `Language spoken: ${preferred}.`;
 }
 
+// The written prompt, then the languages. A long set is listed by code so that every choice
+// still fits the model's budget: a request over it is rejected whole.
+function promptHead(speechPrompt: string, languages: string[], limit: number): string {
+  if (!languages.length) return speechPrompt;
+  const named = joinLines([speechPrompt, languageLine(languages)]);
+  if (named.length <= limit) return named;
+  return joinLines([speechPrompt, `Languages spoken, preferred first: ${languages.join(', ')}.`]);
+}
+
 const joinLines = (lines: string[]): string => lines.filter(Boolean).join('\n');
 
 // OpenAI rejects the whole request for a keyword holding any of these.
 const REFUSED_IN_KEYWORD = /[<>\r\n]/;
 
-// Personal words first, then shared ones, within the budget.
-function keywords(tiers: string[][]): string[] {
-  const kept: string[] = [];
+// Personal words first, then shared ones. Those past the keyword count or character budget
+// come back as overflow, to ride in the prompt.
+function keywordTiers(tiers: string[][]): { keywords: string[]; overflow: string[][] } {
+  const keywords: string[] = [];
+  const overflow: string[][] = tiers.map(() => []);
   let length = 0;
   let shared = 0;
+  let full = false;
   tiers.forEach((tier, index) => {
     for (const word of tier) {
       if (REFUSED_IN_KEYWORD.test(word) || !word.trim()) continue;
-      if (index > 0 && shared >= MAX_SHARED_KEYTERMS) return;
-      if (length + word.length > GPT_TRANSCRIBE_PROMPT_CHARS) return;
-      length += word.length;
-      if (index > 0) shared += 1;
-      kept.push(word);
+      if (index > 0) {
+        if (shared >= MAX_SHARED_KEYTERMS) return;
+        shared += 1;
+      }
+      full =
+        full ||
+        keywords.length >= MAX_GPT_TRANSCRIBE_KEYWORDS ||
+        length + word.length > GPT_TRANSCRIBE_PROMPT_CHARS;
+      if (full) {
+        overflow[index].push(word);
+      } else {
+        length += word.length;
+        keywords.push(word);
+      }
     }
   });
-  return kept;
+  return { keywords, overflow };
 }
 
 /**
@@ -70,21 +93,27 @@ export function providerSpeechHints(input: {
 }): SpeechHints {
   const { route, languages, speechPrompt, tiers } = input;
 
+  const limit = dictionaryPromptLimit(route);
+  // A code the decoder doesn't know fails the request or misleads it; the prompt still names it.
+  const hinted = languages.filter(whisperTakesLanguage);
+
   // gpt-transcribe takes each hint in its own field, and `languages` replaces `language`.
   if (route.providerId === 'openai' && route.modelId.startsWith('gpt-transcribe')) {
-    const prompt = joinLines([speechPrompt, languages.length ? languageLine(languages) : '']);
-    const words = keywords(tiers);
+    const head = promptHead(speechPrompt, languages, limit);
+    const { keywords, overflow } = keywordTiers(tiers);
+    const rest = formatDictionaryPrompt(overflow, Math.max(0, limit - head.length - 1));
+    const prompt = joinLines([head, rest]);
     return {
       ...(prompt ? { prompt } : {}),
-      ...(languages.length ? { languages } : {}),
-      ...(words.length ? { keywords: words } : {}),
+      ...(hinted.length ? { languages: hinted } : {}),
+      ...(keywords.length ? { keywords } : {}),
     };
   }
 
   // Everyone else takes one language code at most, so several are named in the prompt. The
   // written prompt comes first and the dictionary gets what is left of the model's budget.
-  const head = joinLines([speechPrompt, languages.length > 1 ? languageLine(languages) : '']);
-  const limit = dictionaryPromptLimit(route);
+  const single = languages.length === 1 ? hinted[0] : undefined;
+  const head = promptHead(speechPrompt, single ? [] : languages, limit);
   const used = head ? head.length + 1 : 0;
   const dictionary = formatDictionaryPrompt(tiers, Math.max(0, limit - used), {
     sharedChars: Math.max(0, sharedDictionaryPromptChars(limit) - used),
@@ -92,7 +121,7 @@ export function providerSpeechHints(input: {
   });
   const prompt = joinLines([head, dictionary]);
   return {
-    ...(languages.length === 1 ? { language: languages[0] } : {}),
+    ...(single ? { language: single } : {}),
     ...(prompt ? { prompt } : {}),
   };
 }

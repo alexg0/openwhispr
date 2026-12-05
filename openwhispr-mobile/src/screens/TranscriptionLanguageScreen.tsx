@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { View, FlatList, TextInput, Pressable, type ListRenderItem } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { useHeaderHeight } from 'expo-router/react-navigation';
@@ -11,6 +11,7 @@ import { LANGUAGES, type Language } from '@/lib/languages';
 import { LOCAL_MODEL_TITLES, languageByCode, localModelLanguages } from '@/lib/localModelCatalog';
 import type { LocalModelKey } from '@/lib/localModelCatalog';
 import { getPickedTranscriptionLanguages } from '@/lib/transcriptionLanguage';
+import { whisperTakesLanguage } from '@/lib/whisperLanguages';
 
 const ROW_HEIGHT = 52;
 
@@ -29,6 +30,12 @@ function onDeviceModels(code: string): string {
   return titles.length ? `On this device: ${titles.join(', ')}` : 'No on-device model';
 }
 
+// Only whisper-1 points to a published language list (Whisper's). gpt-transcribe, the 4o
+// transcribe models, Groq and Custom servers publish none.
+function hostedModels(code: string): string {
+  return whisperTakesLanguage(code) ? 'Hosted: whisper-1, others unknown' : 'Hosted: unknown';
+}
+
 function RowSeparator() {
   return <View className="ml-14 h-px bg-separator" />;
 }
@@ -42,9 +49,10 @@ type LanguageRowProps = {
 type PickedLanguagesProps = {
   picked: string[];
   onPrefer: (code: string) => void;
+  onRemove: (code: string) => void;
 };
 
-function PickedLanguages({ picked, onPrefer }: PickedLanguagesProps) {
+function PickedLanguages({ picked, onPrefer, onRemove }: PickedLanguagesProps) {
   return (
     <View className="border-b border-separator pb-3 pt-4">
       <Text className="px-4 pb-1 text-[13px] uppercase text-secondaryLabel">Your Languages</Text>
@@ -56,6 +64,7 @@ function PickedLanguages({ picked, onPrefer }: PickedLanguagesProps) {
             <View className="min-w-0 flex-1">
               <Text className="text-[17px] text-label">{language.label}</Text>
               <Text className="text-[13px] text-secondaryLabel">{onDeviceModels(code)}</Text>
+              <Text className="text-[13px] text-secondaryLabel">{hostedModels(code)}</Text>
             </View>
             {index === 0 ? (
               <Text className="text-[13px] font-semibold text-secondaryLabel">Preferred</Text>
@@ -69,11 +78,25 @@ function PickedLanguages({ picked, onPrefer }: PickedLanguagesProps) {
                 <Text className="text-[15px] text-brand">Prefer</Text>
               </Pressable>
             )}
+            {/* A saved code the list below lacks (a bare 'en') can only be removed here. */}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Remove ${language.label}`}
+              onPress={() => onRemove(code)}
+              hitSlop={8}
+            >
+              <SystemIcon
+                name="xmark.circle.fill"
+                mdName="XCircle"
+                size={18}
+                color="tertiaryLabel"
+              />
+            </Pressable>
           </View>
         );
       })}
       <Text className="px-4 pt-1 text-[13px] text-secondaryLabel">
-        Only on-device models are listed.
+        Hosted support is named only where a published language list covers it.
       </Text>
     </View>
   );
@@ -118,15 +141,17 @@ export default function TranscriptionLanguageScreen() {
     );
   }, [query]);
 
+  const [failed, setFailed] = useState(false);
+  const latestSave = useRef(0);
   const save = useCallback(
-    (next: string[]) => {
+    async (next: string[]) => {
       safeHaptics('light');
       setPicked(next);
-      updateConfig({
-        languages: next,
-        preferredLanguage: next[0] ?? 'auto',
-        languagesPicked: true,
-      });
+      setFailed(false);
+      const attempt = ++latestSave.current;
+      await updateConfig({ dictationLanguages: next, preferredLanguage: next[0] ?? 'auto' });
+      // Each save carries the whole set, so only the newest one's result matters.
+      if (attempt === latestSave.current) setFailed(!!useConfigStore.getState().error);
     },
     [updateConfig],
   );
@@ -136,6 +161,11 @@ export default function TranscriptionLanguageScreen() {
       if (code === 'auto') return save([]);
       save(picked.includes(code) ? picked.filter((other) => other !== code) : [...picked, code]);
     },
+    [picked, save],
+  );
+
+  const remove = useCallback(
+    (code: string) => save(picked.filter((other) => other !== code)),
     [picked, save],
   );
 
@@ -187,6 +217,17 @@ export default function TranscriptionLanguageScreen() {
         </View>
       </View>
 
+      {failed ? (
+        <View className="flex-row items-center justify-between gap-3 border-b border-separator px-4 py-2">
+          <Text accessibilityRole="alert" className="min-w-0 flex-1 text-[13px] text-systemRed">
+            Not saved. Your languages are unchanged on this phone.
+          </Text>
+          <Pressable accessibilityRole="button" onPress={() => save(picked)} hitSlop={8}>
+            <Text className="text-[15px] text-brand">Retry</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
       <FlatList
         data={filtered}
         keyExtractor={(item) => item.code}
@@ -196,7 +237,7 @@ export default function TranscriptionLanguageScreen() {
         contentContainerStyle={[readableColumn, { paddingBottom: 40 }]}
         ListHeaderComponent={
           !query && picked.length > 0 ? (
-            <PickedLanguages picked={picked} onPrefer={prefer} />
+            <PickedLanguages picked={picked} onPrefer={prefer} onRemove={remove} />
           ) : undefined
         }
         ItemSeparatorComponent={RowSeparator}

@@ -14,13 +14,15 @@ export default function SpeechPromptScreen(): React.JSX.Element {
   const updateConfig = useConfigStore((state) => state.updateConfig);
   const keyboardHeight = useKeyboardHeight();
   const [draft, setDraft] = useState(saved);
+  const [failed, setFailed] = useState(false);
   const isDirty = draft.trim() !== saved;
 
-  const save = useCallback((): void => {
+  const save = useCallback(async (): Promise<void> => {
     Keyboard.dismiss();
-    const next = draft.trim();
-    updateConfig({ speechPrompt: next });
-    setDraft(next);
+    setFailed(false);
+    await updateConfig({ speechPrompt: draft.trim() });
+    // updateConfig reports a failed write on the store; the draft then stays unsaved.
+    if (useConfigStore.getState().error) return setFailed(true);
     safeHaptics('success');
   }, [draft, updateConfig]);
 
@@ -61,6 +63,14 @@ export default function SpeechPromptScreen(): React.JSX.Element {
             {`${draft.length} of ${SPEECH_PROMPT_MAX_CHARS} characters. Used with Bring Your Own Key and Whisper on this device. OpenWhispr Cloud and Parakeet don't use it.`}
           </Text>
         </View>
+
+        {failed ? (
+          <View className="mx-4 mb-2 px-4">
+            <Text accessibilityRole="alert" className="text-[13px] text-systemRed">
+              Couldn&apos;t save your prompt. Please try again.
+            </Text>
+          </View>
+        ) : null}
 
         <View className="mx-4">
           <Pressable
