@@ -6,6 +6,7 @@ import {
   SPEECH_PROMPT_MAX_CHARS,
   WHISPER_DECODER_PROMPT_CHARS,
   WHISPER_PROMPT_CHARS,
+  cutToLength,
   decoderLength,
   dictionaryPromptLimit,
   formatDictionaryPrompt,
@@ -40,13 +41,26 @@ function languageLine(languages: string[]): string {
     : `Language spoken: ${preferred}.`;
 }
 
-// The written prompt, then the languages. A long set is listed by code so that every choice
-// still fits the model's budget: a request over it is rejected whole.
-function promptHead(speechPrompt: string, languages: string[], limit: number): string {
-  if (!languages.length) return speechPrompt;
-  const named = joinLines([speechPrompt, languageLine(languages)]);
-  if (named.length <= limit) return named;
-  return joinLines([speechPrompt, `Languages spoken, preferred first: ${languages.join(', ')}.`]);
+// The written prompt, then the languages, within the model's budget: a provider rejects a request
+// over its cap, and a Whisper decoder drops the head of what it can't read. The written prompt
+// comes first; the languages are listed by code when names don't fit, preferred first, and as
+// many as still fit.
+function promptHead(
+  speechPrompt: string,
+  languages: string[],
+  limit: number,
+  measure: (text: string) => number = (text) => text.length,
+): string {
+  const written = cutToLength(speechPrompt, limit, measure).trimEnd();
+  if (!languages.length) return written;
+  const named = joinLines([written, languageLine(languages)]);
+  if (measure(named) <= limit) return named;
+  for (let count = languages.length; count > 0; count -= 1) {
+    const codes = languages.slice(0, count).join(', ');
+    const listed = joinLines([written, `Languages spoken, preferred first: ${codes}.`]);
+    if (measure(listed) <= limit) return listed;
+  }
+  return written;
 }
 
 const joinLines = (lines: string[]): string => lines.filter(Boolean).join('\n');
@@ -136,12 +150,12 @@ export function providerSpeechHints(input: {
   // Everyone else takes one language code at most, so several are named in the prompt. The
   // written prompt comes first and the dictionary gets what is left of the model's budget.
   // A Whisper decoder drops the head of what it can't read, so beside a written prompt the whole
-  // text, personal words included, fits what it reads.
+  // text, personal words included, is held to an estimate of what it reads.
   const windowed = !!speechPrompt && limit <= WHISPER_PROMPT_CHARS;
   const budget = windowed ? WHISPER_DECODER_PROMPT_CHARS : limit;
   const measure = windowed ? decoderLength : (text: string) => text.length;
   const single = languages.length === 1 ? hinted[0] : undefined;
-  const head = promptHead(speechPrompt, single ? [] : languages, budget);
+  const head = promptHead(speechPrompt, single ? [] : languages, budget, measure);
   const used = head ? measure(head) + 1 : 0;
   const dictionary = formatDictionaryPrompt(tiers, Math.max(0, budget - used), {
     sharedChars: Math.max(0, sharedDictionaryPromptChars(budget) - used),

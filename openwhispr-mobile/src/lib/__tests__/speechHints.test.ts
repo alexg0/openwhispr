@@ -111,22 +111,22 @@ describe('a language no decoder takes as a hint', () => {
   });
 });
 
+const everyLanguage = [...new Set(LANGUAGES.map(({ code }) => code.split('-')[0]))].filter(
+  (code) => code !== 'auto',
+);
+
 // Groq refuses a prompt over 896 characters, however it is made up.
 it('lists every selectable language by code when their names would overrun Groq', () => {
-  const every = [...new Set(LANGUAGES.map(({ code }) => code.split('-')[0]))].filter(
-    (code) => code !== 'auto',
-  );
-  const written = 'x'.repeat(500);
   const { prompt } = providerSpeechHints({
     route: OTHERS[3],
-    languages: every,
-    speechPrompt: written,
-    tiers: [['Biscuit'.repeat(200)]],
+    languages: everyLanguage,
+    speechPrompt: 'x'.repeat(100),
+    tiers: [[]],
   });
   expect(prompt!.length).toBeLessThanOrEqual(896);
-  expect(
-    prompt!.startsWith(`${written}\nLanguages spoken, preferred first: ${every.join(', ')}.`),
-  ).toBe(true);
+  expect(prompt).toBe(
+    `${'x'.repeat(100)}\nLanguages spoken, preferred first: ${everyLanguage.join(', ')}.`,
+  );
 });
 
 describe.each(OTHERS)('$providerId $modelId', (other) => {
@@ -173,31 +173,29 @@ it('keeps a full-length written prompt whole within what a Whisper decoder reads
   expect(prompt).toBe(`${'x'.repeat(500)}\nBiscuit`);
 });
 
-// A Chinese character costs about a token, so 220 of them already fill a Whisper window.
-it('adds no dictionary words that would push a dense written prompt out of the decoder', () => {
-  const written = '海'.repeat(220);
+// The captain's choice on review: the written prompt survives, even if fewer language hints fit.
+// A Chinese character is counted as 3 of the 550, so 183 are what a Whisper window is held to.
+it('cuts a dense written prompt at its end and adds nothing that would push its start out', () => {
   const { prompt } = providerSpeechHints({
     route: OTHERS[2],
-    languages: ['zh'],
-    speechPrompt: written,
+    languages: ['zh', 'en'],
+    speechPrompt: '海'.repeat(220),
     tiers: [['Biscuit']],
   });
-  expect(prompt).toBe(written);
+  expect(prompt).toBe('海'.repeat(183));
 });
 
-// The written prompt and every language alone overrun the window: no word joins them.
-it('adds no dictionary words when the written prompt and the languages fill the window', () => {
-  const every = [...new Set(LANGUAGES.map(({ code }) => code.split('-')[0]))].filter(
-    (code) => code !== 'auto',
-  );
+// 550 less the 500 written and the line break leaves 49: the preferred code and two more.
+it('lists only the languages that fit after a full written prompt, preferred first', () => {
   const written = 'x'.repeat(500);
   const { prompt } = providerSpeechHints({
     route: OTHERS[2],
-    languages: every,
+    languages: everyLanguage,
     speechPrompt: written,
-    tiers: [['Biscuit']],
+    tiers: [[], ['Biscuit']],
   });
-  expect(prompt).toBe(`${written}\nLanguages spoken, preferred first: ${every.join(', ')}.`);
+  const fitting = everyLanguage.slice(0, 3).join(', ');
+  expect(prompt).toBe(`${written}\nLanguages spoken, preferred first: ${fitting}.`);
 });
 
 // The same case on a hosted Whisper route, with the dense characters outside the BMP.

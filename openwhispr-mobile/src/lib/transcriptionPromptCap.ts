@@ -6,13 +6,25 @@ export const GROQ_PROMPT_CHARS = 890;
 export const WHISPER_PROMPT_CHARS = 900;
 // What that 223-token window is worth in characters for a comma-separated list
 // of names and terms (~2.3-2.9 chars/token). Same value as desktop's
-// WHISPER_DECODER_PROMPT_CHARS.
+// WHISPER_DECODER_PROMPT_CHARS. An estimate: only the model's tokenizer knows the real count.
 export const WHISPER_DECODER_PROMPT_CHARS = 550;
 // A text's length in the characters that budget is counted in. Past Latin, Greek and Cyrillic a
 // character can cost a whole token or more (Chinese, Hindi), so it counts for 3.
 export function decoderLength(text: string): number {
   const dense = text.match(/[^\u0000-\u052F\u1E00-\u206F]/g)?.length ?? 0;
   return text.length + dense * 2;
+}
+// The longest opening of `text` costing at most `max`. Priced character by character: a dense
+// opening costs more than the text's average. `for of` keeps a surrogate pair whole.
+export function cutToLength(text: string, max: number, measure: (part: string) => number): string {
+  let head = '';
+  let cost = 0;
+  for (const character of text) {
+    cost += measure(character);
+    if (cost > max) break;
+    head += character;
+  }
+  return head;
 }
 // gpt-4o-transcribe models are LLMs with a 16k context; this guards against an
 // absurd list crowding out a long dictation, not a limit anyone should hit.
@@ -25,7 +37,8 @@ export const GPT_TRANSCRIBE_PROMPT_CHARS = 8000;
 // OpenAI rejects a multipart form of more than about 1,000 parts; the same ceiling as desktop's
 // MAX_TRANSCRIPTION_KEYWORDS.
 export const MAX_GPT_TRANSCRIBE_KEYWORDS = 900;
-// The written speech prompt. It leaves room for dictionary words inside Whisper's budget.
+// The written speech prompt as typed and saved. A Whisper request can carry less of it:
+// its window is smaller for dense scripts.
 export const SPEECH_PROMPT_MAX_CHARS = 500;
 
 export function dictionaryPromptLimit(input: {
@@ -117,15 +130,7 @@ export function formatDictionaryPrompt(
     // its last comma, in UTF-16 units), as the trim this replaced did, rather
     // than dropping the prompt; nothing joins it. Shared words are never cut.
     // Same rule as desktop's selectDictionaryPromptTiers.
-    // Priced character by character: a dense opening costs more than the entry's average.
-    // `for of` keeps a surrogate pair whole.
-    let head = '';
-    let cost = 0;
-    for (const character of first) {
-      cost += measure(character);
-      if (cost > maxChars) break;
-      head += character;
-    }
+    const head = cutToLength(first, maxChars, measure);
     const lastComma = head.lastIndexOf(',');
     const cut = lastComma > 0 ? head.slice(0, lastComma) : head;
     if (cut) kept[0].push(cut);

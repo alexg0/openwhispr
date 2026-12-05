@@ -339,3 +339,12 @@ test('a long mixed-script first word is cut to what is left beside the written p
   // 49 units are left: 16 dense characters at 3 each.
   expect(options.prompt).toBe(`${'x'.repeat(500)}\n${'海'.repeat(16)}`);
 });
+
+// The captain's choice on review, on the device: a dense written prompt is cut at its end, so the
+// decoder still reads its start. 550 at 3 a character is 183.
+test('a dense written prompt too long for the decoder is cut at its end on the device', async (): Promise<void> => {
+  useConfigStore.setState({ config: { speechPrompt: '海'.repeat(220) } as never });
+  await TranscriptionService.transcribe(recording('local'));
+  const [, options] = mockLocalTranscribe.mock.calls[0] as unknown as [string, { prompt: string }];
+  expect(options.prompt).toBe('海'.repeat(183));
+});
