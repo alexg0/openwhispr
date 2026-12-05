@@ -275,8 +275,36 @@ it('lists only the supported providers', async () => {
   expect(screen.getByText('Groq')).toBeTruthy();
   expect(screen.getByText('Custom')).toBeTruthy();
   expect(screen.queryByText('Corti')).toBeNull();
+  // Anthropic takes no audio, so a speech workflow must not offer it.
+  expect(screen.queryByText('Anthropic')).toBeNull();
   expect(screen.queryByText('Tinfoil')).toBeNull();
   await waitFor(() => expect(mockCredentialStatus).toHaveBeenCalled());
+});
+
+// The ask: "add anthripic and open router to the provider drop down."
+it('offers Anthropic and OpenRouter for cleanup and saves Anthropic with Claude Haiku 5.5', async () => {
+  mockScope = 'cleanup';
+  render(<WorkflowSettingsScreen />);
+  enableProviders();
+  fireEvent.press(screen.getByText('Provider'));
+  expect(screen.getByText('OpenRouter')).toBeTruthy();
+  fireEvent.press(screen.getByText('Anthropic'));
+  fireEvent.changeText(screen.getByLabelText('API key'), 'test-anthropic-key');
+  fireEvent.press(screen.getByText('Save'));
+  await waitFor(() => expect(mockUpdateConfig).toHaveBeenCalled());
+  expect(mockSetCredential).toHaveBeenCalledWith('provider.anthropic', {
+    apiKey: 'test-anthropic-key',
+  });
+  expect(mockUpdateConfig.mock.calls[0][0]).toMatchObject({
+    inference: {
+      cleanup: {
+        mode: 'providers',
+        providerId: 'anthropic',
+        modelId: 'claude-haiku-5-5',
+        credentialRef: 'provider.anthropic',
+      },
+    },
+  });
 });
 
 it('saves text workflow selection independently from the dictation mode', async () => {

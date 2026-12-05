@@ -99,6 +99,26 @@
           "name": "GPT-OSS 20B"
         }
       ]
+    },
+    {
+      "id": "anthropic",
+      "name": "Anthropic",
+      "models": [
+        {
+          "id": "claude-haiku-5-5",
+          "name": "Claude Haiku 5.5",
+          "supportsTemperature": false,
+          "thinkingOff": { "type": "disabled" }
+        },
+        {
+          "id": "claude-sonnet-5-5",
+          "name": "Claude Sonnet 5.5",
+          "supportsTemperature": false,
+          "thinkingOff": { "type": "between_tools" }
+        },
+        { "id": "claude-opus-5-5", "name": "Claude Opus 5.5", "supportsTemperature": false },
+        { "id": "claude-fable-5-1", "name": "Claude Fable 5.1", "supportsTemperature": false }
+      ]
     }
   ],
   "transcriptionProviders": [

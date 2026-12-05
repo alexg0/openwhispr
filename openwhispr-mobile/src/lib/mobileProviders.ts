@@ -62,13 +62,19 @@ export type RouteResolution =
 
 export type MobileInferenceScope = Exclude<InferenceScope, 'meeting'>;
 
-// The iOS-first release ships the single OpenAI-compatible transport. Other
-// providers need their own adapters and device verification first.
-export const MOBILE_PROVIDER_IDS: readonly string[] = ['openai', 'groq', 'openrouter', 'custom'];
+// A provider needs a request adapter and device verification before it is listed here.
+export const MOBILE_PROVIDER_IDS: readonly string[] = [
+  'openai',
+  'groq',
+  'anthropic',
+  'openrouter',
+  'custom',
+];
 
 const TEXT_ENDPOINTS: Record<string, string> = {
   openai: 'https://api.openai.com/v1',
   groq: 'https://api.groq.com/openai/v1',
+  anthropic: 'https://api.anthropic.com/v1',
 };
 const CUSTOM_PROVIDER: ProviderDefinition = {
   id: 'custom',
