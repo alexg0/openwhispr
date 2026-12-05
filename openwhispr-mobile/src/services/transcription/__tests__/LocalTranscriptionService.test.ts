@@ -129,7 +129,7 @@ describe('LocalTranscriptionService', () => {
   it('hands Whisper the picked set, with no forced language, when several are picked', async () => {
     setLanguages(['ru', 'en']);
     mockParakeet.isModelDownloaded.mockResolvedValue(false);
-    await LocalTranscriptionService.transcribe('file://a.wav', {});
+    await LocalTranscriptionService.transcribe('file://a.wav', { dictation: true });
     expect(mockWhisper.transcribe).toHaveBeenCalledWith('file://a.wav', {
       modelName: 'base',
       language: undefined,
@@ -137,6 +137,14 @@ describe('LocalTranscriptionService', () => {
       wordTimestamps: undefined,
       prompt: undefined,
     });
+  });
+
+  // Goal: the retake is for dictation; a meeting (these options) and an upload decode as before.
+  it('forces no retake language on a take that is not dictation', async () => {
+    setLanguages(['ru', 'en']);
+    mockParakeet.isModelDownloaded.mockResolvedValue(false);
+    await LocalTranscriptionService.transcribe('file://a.wav', { wordTimestamps: true });
+    expect(mockWhisper.transcribe.mock.calls[0][1]).not.toHaveProperty('pickedLanguages');
   });
 
   it('forces the one picked language on Whisper', async () => {

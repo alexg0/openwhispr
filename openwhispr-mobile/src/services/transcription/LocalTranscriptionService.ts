@@ -23,6 +23,8 @@ export interface LocalTranscribeOptions {
   wordTimestamps?: boolean;
   /** Whisper initial prompt (dictionary/snippet hints). Parakeet has no prompt input — dropped there. */
   prompt?: string;
+  /** A dictation take: Whisper redoes one it hears in a language nobody picked. */
+  dictation?: boolean;
   /** The model picked for this workflow; unset or unusable means the automatic choice. */
   model?: LocalModelKey;
 }
@@ -119,7 +121,7 @@ export class LocalTranscriptionService {
       const response = await LocalWhisperService.transcribe(audioUri, {
         modelName,
         language,
-        ...(languages.length > 1 ? { pickedLanguages: languages } : {}),
+        ...(options.dictation && languages.length > 1 ? { pickedLanguages: languages } : {}),
         wordTimestamps: options.wordTimestamps,
         prompt: options.prompt,
       });

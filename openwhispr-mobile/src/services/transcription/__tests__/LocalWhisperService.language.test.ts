@@ -57,6 +57,19 @@ it('redoes a take heard in an unpicked language in the preferred one', async () 
   expect(response.text).toBe('decoded as ru');
 });
 
+// Goal: the written prompt is Whisper's initial prompt, on the retake too.
+it('gives the native decoder the initial prompt on both passes', async () => {
+  mockHeard.push('uk');
+  await LocalWhisperService.transcribe('file://a.wav', {
+    pickedLanguages: ['ru', 'en'],
+    prompt: 'Notes from a sailing trip.',
+  });
+  expect(mockTranscribe.mock.calls.map(([, options]) => options)).toEqual([
+    expect.objectContaining({ language: 'auto', prompt: 'Notes from a sailing trip.' }),
+    expect.objectContaining({ language: 'ru', prompt: 'Notes from a sailing trip.' }),
+  ]);
+});
+
 it('keeps English for the old positional call', async () => {
   await LocalWhisperService.transcribe('file://a.wav', 'base');
   expect(decodedLanguages()).toEqual(['en']);

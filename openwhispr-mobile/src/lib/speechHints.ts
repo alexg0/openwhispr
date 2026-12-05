@@ -95,7 +95,8 @@ export function providerSpeechHints(input: {
 
   const limit = dictionaryPromptLimit(route);
   // A code the decoder doesn't know fails the request or misleads it; the prompt still names it.
-  const hinted = languages.filter(whisperTakesLanguage);
+  // What a Custom server's engine takes is unknown, so it gets the picked code as it is.
+  const hinted = route.providerId === 'custom' ? languages : languages.filter(whisperTakesLanguage);
 
   // gpt-transcribe takes each hint in its own field, and `languages` replaces `language`.
   if (route.providerId === 'openai' && route.modelId.startsWith('gpt-transcribe')) {

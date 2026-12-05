@@ -246,14 +246,23 @@ test('the Cloud request is not sent the written prompt', async (): Promise<void>
   expect(uploadedParameters().prompt).toBe(PERSONAL.join(', '));
 });
 
-// Goal: the written prompt is a dictation hint; an uploaded file keeps its dictionary-only prompt.
-test('an uploaded file is not sent the written prompt, by BYOK or on the device', async (): Promise<void> => {
+// Goal: the written prompt and the picked set are dictation hints; an uploaded file keeps its
+// dictionary-only prompt and only the language its caller named.
+test('an uploaded file is sent no dictation steering, by BYOK or on the device', async (): Promise<void> => {
   mockSharedWorkspace = [];
   pickEnglishAndRussian();
   await TranscriptionService.transcribe({ ...recording('byok'), requestContext: 'file' });
   await TranscriptionService.transcribe({ ...recording('local'), requestContext: 'file' });
   const [input] = jest.mocked(transcribeWithProvider).mock.calls[0];
-  const [, options] = mockLocalTranscribe.mock.calls[0] as unknown as [string, { prompt: string }];
-  expect(input.prompt).not.toContain(SPEECH_PROMPT);
-  expect(options.prompt).toBe(PERSONAL.join(', '));
+  const [, options] = mockLocalTranscribe.mock.calls[0] as unknown as [string, object];
+  expect(input.prompt).toBe(PERSONAL.join(', '));
+  expect(input.language).toBeUndefined();
+  expect(input.languages).toBeUndefined();
+  expect(options).toMatchObject({ prompt: PERSONAL.join(', '), dictation: false });
+});
+
+test('an on-device dictation take is marked as one', async (): Promise<void> => {
+  await TranscriptionService.transcribe(recording('local'));
+  const [, options] = mockLocalTranscribe.mock.calls[0] as unknown as [string, object];
+  expect(options).toMatchObject({ dictation: true });
 });

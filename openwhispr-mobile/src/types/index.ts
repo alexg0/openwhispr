@@ -36,8 +36,8 @@ export interface UserConfig {
   autoLearnCorrections?: boolean;
   preferredLanguage?: string;
   languages?: string[];
-  // Set once the language screen has saved: `languages` is then the whole picked set and
-  // `preferredLanguage` one of them. Until then `preferredLanguage` alone is the single pick.
+  // The dictation languages the language screen saved, preferred first; once set it overrides
+  // `preferredLanguage` and `languages` for transcription. `languages` stays the onboarding answer.
   dictationLanguages?: string[];
   // The user's own words to the speech model, sent where its API takes a prompt.
   speechPrompt?: string;

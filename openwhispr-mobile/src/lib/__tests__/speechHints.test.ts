@@ -92,10 +92,22 @@ describe('a language no decoder takes as a hint', () => {
     });
   });
 
-  it.each(OTHERS)('is named in the prompt, not forced, for $modelId', (other) => {
+  // OpenAI and Groq serve Whisper's language set.
+  it.each(OTHERS.filter((other) => other.providerId !== 'custom'))(
+    'is named in the prompt, not forced, for $modelId',
+    (other) => {
+      expect(
+        providerSpeechHints({ route: other, languages: ['mt'], speechPrompt: '', tiers: [[]] }),
+      ).toEqual({ prompt: 'Language spoken: Maltese.' });
+    },
+  );
+
+  // A Custom server got the picked code verbatim before this change; its engine is unknown.
+  it('is still sent in the language field to a Custom server', () => {
+    const custom = OTHERS.find((other) => other.providerId === 'custom')!;
     expect(
-      providerSpeechHints({ route: other, languages: ['mt'], speechPrompt: '', tiers: [[]] }),
-    ).toEqual({ prompt: 'Language spoken: Maltese.' });
+      providerSpeechHints({ route: custom, languages: ['mt'], speechPrompt: '', tiers: [[]] }),
+    ).toEqual({ language: 'mt' });
   });
 });
 

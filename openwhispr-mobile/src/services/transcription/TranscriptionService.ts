@@ -932,6 +932,7 @@ export class TranscriptionService {
     const response = await LocalTranscriptionService.transcribe(audioUri, {
       language,
       prompt: prompt || undefined,
+      dictation: isDictationContext(requestContext),
       model: getPickedLocalModel(requestContext === 'file' ? 'upload' : 'dictation'),
     });
     if (__DEV__) {
@@ -1072,13 +1073,16 @@ export class TranscriptionService {
               },
             })
           : undefined;
+        const dictation = isDictationContext(request.requestContext);
+        // The written prompt and the picked set steer dictation only; an upload has only the
+        // language its caller named.
+        const picked = dictation ? getPreferredTranscriptionLanguages() : [];
         const hints = providerSpeechHints({
           route,
-          // A language the caller named for this take stands alone; otherwise the picked set.
-          languages:
-            language && language !== 'auto' ? [language] : getPreferredTranscriptionLanguages(),
-          speechPrompt: isDictationContext(request.requestContext) ? getSpeechPrompt() : '',
-          tiers: buildDictationHintTiers(isDictationContext(request.requestContext)),
+          // A language the caller named for this take stands alone.
+          languages: language && language !== 'auto' ? [language] : picked,
+          speechPrompt: dictation ? getSpeechPrompt() : '',
+          tiers: buildDictationHintTiers(dictation),
         });
         const result = await transcribeWithProvider({
           route,
