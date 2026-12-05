@@ -78,7 +78,7 @@ export const AppleLLM = {
     }
   },
 
-  // English names of the languages the text is in. Empty means unknown.
+  // English names of languages heard in the text, possibly not all of them. Empty means unknown.
   async detectLanguages(text: string): Promise<string[]> {
     if (!NativeModule?.detectLanguages) return [];
     try {

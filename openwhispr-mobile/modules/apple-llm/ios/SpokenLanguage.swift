@@ -10,8 +10,8 @@ enum SpokenLanguage {
   private static let minimumWordsPerScript = 2
 
   // Scripts written with spaces between words. The recognizer reports only the dominant language of
-  // mixed speech (at full confidence), so each of these is looked at on its own. CJK speech
-  // routinely carries Latin terms and is left whole.
+  // mixed speech (at full confidence), so when two of these qualify each is looked at on its own,
+  // and words in any other script, such as CJK, are then left out. Otherwise the text is judged whole.
   private static let scripts: [ClosedRange<UInt32>] = [
     0x0041...0x024F,  // Latin
     0x0370...0x03FF,  // Greek
@@ -20,7 +20,8 @@ enum SpokenLanguage {
     0x0600...0x06FF,  // Arabic
   ]
 
-  // Empty when unsure of any part.
+  // Empty when unsure of any part. A list can be partial: it misses switches within one script and,
+  // as above, other scripts.
   static func names(in text: String) -> [String] {
     var wordsByScript: [Int: [Substring]] = [:]
     var order: [Int] = []

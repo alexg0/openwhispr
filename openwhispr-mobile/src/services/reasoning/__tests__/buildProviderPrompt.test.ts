@@ -89,8 +89,8 @@ describe('on-device language instruction', () => {
   ])('keeps the source language when the setting %s detection', (_, spokenLanguages, language) => {
     const instructions = prompt({ spokenLanguages, language });
     expect(instructions).toContain(unchanged);
-    expect(instructions).not.toMatch(/entire output|French|Russian only/);
-    expect(instructions).not.toContain(prompt({ language }).split('\n\n').at(-1));
+    // The heading of the language registry's block, which orders output in the set language.
+    expect(instructions).not.toContain('LANGUAGE CONTEXT');
   });
 
   // Detection can miss a second language, so a detected one must not become the only output.
