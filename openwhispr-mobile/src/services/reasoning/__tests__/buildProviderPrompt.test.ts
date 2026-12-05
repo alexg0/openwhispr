@@ -111,6 +111,7 @@ describe('on-device language instruction', () => {
     expect(instructions).toContain('never swap a word for another.');
     expect(instructions).toContain('When the speaker corrects themself, keep the correction.');
     expect(instructions).toContain(unchanged);
+    expect(instructions).toContain('Words in any language MUST be copied unchanged.');
   });
 
   it('writes Chinese speech in the set characters, and only Chinese speech', () => {

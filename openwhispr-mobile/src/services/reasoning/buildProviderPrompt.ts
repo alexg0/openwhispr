@@ -44,6 +44,8 @@ const KEEP_OR_UNCHANGED = [
   'When the speaker corrects themself, keep the correction.',
   'If cleaning would translate a word or change the meaning, or you cannot clean it, output the transcript unchanged.',
   'Technical terms and anglicisms are part of the speech: copy them letter for letter.',
+  // Without this one the second language of mixed speech was sometimes translated.
+  'Words in any language MUST be copied unchanged.',
 ].join(' ');
 
 function onDeviceLanguageInstruction(spoken: string[], preferred: string | undefined): string {
