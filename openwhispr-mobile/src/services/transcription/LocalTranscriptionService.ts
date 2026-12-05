@@ -1,7 +1,10 @@
 import type { ParakeetVersion } from '../../../modules/parakeet-asr/src';
 import type { TranscriptionResponse } from '../../types';
 import type { LocalModelKey } from '../../lib/localModelCatalog';
-import { getPreferredTranscriptionLanguages } from '../../lib/transcriptionLanguage';
+import {
+  getPreferredTranscriptionLanguages,
+  getUploadAndMeetingLanguages,
+} from '../../lib/transcriptionLanguage';
 import { LocalParakeetService } from './LocalParakeetService';
 import { LocalWhisperService } from './LocalWhisperService';
 import {
@@ -87,11 +90,16 @@ export class LocalTranscriptionService {
     };
   }
 
-  private static async resolveEngine(model?: LocalModelKey): Promise<{
+  private static async resolveEngine(
+    model?: LocalModelKey,
+    dictation = true,
+  ): Promise<{
     languages: string[];
     choice: LocalEngineChoice;
   }> {
-    const languages = getPreferredTranscriptionLanguages();
+    const languages = dictation
+      ? getPreferredTranscriptionLanguages()
+      : getUploadAndMeetingLanguages();
     const availability = await this.getAvailability();
     return { languages, choice: selectLocalEngine(languages, availability, model) };
   }
@@ -100,7 +108,7 @@ export class LocalTranscriptionService {
     audioUri: string,
     options: LocalTranscribeOptions = {},
   ): Promise<TranscriptionResponse> {
-    const { languages, choice } = await this.resolveEngine(options.model);
+    const { languages, choice } = await this.resolveEngine(options.model, !!options.dictation);
 
     if (choice.engine === 'parakeet') {
       // Don't keep both runtimes' weights resident (~600 MB + ~500 MB) — release the idle one.
@@ -147,8 +155,8 @@ export class LocalTranscriptionService {
   }
 
   /** True when the engine the current selection routes to has its model installed. */
-  static async isReadyForLanguage(): Promise<boolean> {
-    const { choice } = await this.resolveEngine();
+  static async isReadyForLanguage(dictation = true): Promise<boolean> {
+    const { choice } = await this.resolveEngine(undefined, dictation);
     return choice.engine !== 'none';
   }
 

@@ -60,8 +60,14 @@ jest.mock('@/lib/transcribeAndCleanup', () => ({
   transcribeAndCleanup: mockTranscribeAndCleanup,
 }));
 
-jest.mock('@/lib/transcriptionLanguage', () => ({
-  getPreferredTranscriptionLanguage: () => 'en',
+const mockConfigState = {
+  config: { preferredLanguage: 'en' } as {
+    preferredLanguage: string;
+    dictationLanguages?: string[];
+  },
+};
+jest.mock('@/store/useConfigStore', () => ({
+  useConfigStore: { getState: () => mockConfigState, subscribe: () => () => {} },
 }));
 
 jest.mock('@/lib/transcriptAudio', () => ({
@@ -386,6 +392,19 @@ describe('useTranscriptStore retry support', () => {
         errorMessage: 'Audio file not found',
         retryCount: 1,
       }),
+    );
+  });
+
+  // Approved scope: a second dictation language leaves uploads and meetings as they were.
+  it('retries an upload with the preferred language after a second one is picked', async () => {
+    mockConfigState.config = { dictationLanguages: ['ru', 'en'], preferredLanguage: 'ru' };
+    useTranscriptStore.setState({ transcripts: [failedTranscript({ requestContext: 'file' })] });
+
+    await useTranscriptStore.getState().retryTranscript('t1');
+    mockConfigState.config = { preferredLanguage: 'en' };
+
+    expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
+      expect.objectContaining({ requestContext: 'file', language: 'ru' }),
     );
   });
 

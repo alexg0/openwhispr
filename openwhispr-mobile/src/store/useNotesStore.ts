@@ -38,7 +38,7 @@ import {
   pickPrivateMeetingsFolder,
   type PrivateWorkspace,
 } from '@/lib/privateWorkspaces';
-import { getPreferredTranscriptionLanguage } from '@/lib/transcriptionLanguage';
+import { getUploadAndMeetingLanguage } from '@/lib/transcriptionLanguage';
 import type { TranscriptionStatus } from '@/types';
 import type { RealtimeUtterance } from '@/services/transcription/realtimeEvents';
 import type { CloudMeetingResult } from '@/hooks/useCloudMeeting';
@@ -577,7 +577,7 @@ const backfillCloudMeeting = async (
     const { segments, failed, failedWindows, stopped } = await backfillDroppedAudio(
       recordingUri,
       droppedWindows,
-      createCloudPostPassDeps(getPreferredTranscriptionLanguage()),
+      createCloudPostPassDeps(getUploadAndMeetingLanguage()),
       { shouldStop },
     );
     const pieces = splitWindows(droppedWindows, BACKFILL_CHUNK_MS, BACKFILL_MIN_MS).length;
@@ -1304,7 +1304,7 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
       const result = await processMeeting(
         // The facade picks the engine + best downloaded model from the user's language
         // selection, same routing as the dictation path.
-        { noteId, wavUri, expectedSpeakerCount, language: getPreferredTranscriptionLanguage() },
+        { noteId, wavUri, expectedSpeakerCount, language: getUploadAndMeetingLanguage() },
         {
           transcribe: (uri, opts) =>
             LocalTranscriptionService.transcribe(uri, {
@@ -1580,10 +1580,7 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
       let segments: CloudMeetingSegment[];
       try {
         if (!fence.isCurrent()) throw new Error('The account changed before the upload.');
-        segments = await transcribeRecordingToSegments(
-          recordingUri,
-          getPreferredTranscriptionLanguage(),
-        );
+        segments = await transcribeRecordingToSegments(recordingUri, getUploadAndMeetingLanguage());
       } catch (error) {
         Sentry.captureMessage('meeting-post-pass-whole-file-failed', {
           level: 'warning',
@@ -1799,7 +1796,7 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
   isLocalAsrModelReady: async () => {
     const LocalTranscriptionService = loadLocalTranscriptionService();
     if (!LocalTranscriptionService.isAvailable()) return false;
-    return LocalTranscriptionService.isReadyForLanguage();
+    return LocalTranscriptionService.isReadyForLanguage(false);
   },
 
   // Shared, so a second caller can't start another download into the same model folder.

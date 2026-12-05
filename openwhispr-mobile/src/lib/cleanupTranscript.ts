@@ -147,11 +147,10 @@ export async function cleanupTranscript(
   if (!rawText.trim()) return rawText;
 
   const preferred = cfg?.preferredLanguage;
-  // With several languages picked the transcript may be in any of them, so cleanup isn't told one.
-  const lang =
-    preferred && preferred !== 'auto' && getPreferredTranscriptionLanguages().length <= 1
-      ? preferred
-      : undefined;
+  // A dictation with several languages picked may be in any of them, so cleanup isn't told one.
+  const severalSpoken =
+    isDictationCleanupContext(options.context) && getPreferredTranscriptionLanguages().length > 1;
+  const lang = preferred && preferred !== 'auto' && !severalSpoken ? preferred : undefined;
   const hintTiers = buildDictationHintTiers(options.includeSnippetTriggers ?? false);
   let dictionary = splitLlmDictionary(hintTiers);
 

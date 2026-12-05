@@ -22,11 +22,15 @@ jest.mock('../LocalParakeetService', () => ({
 jest.mock('../../../lib/transcriptionLanguage', () => ({
   getPreferredTranscriptionLanguages: jest.fn(() => []),
   getPreferredTranscriptionLanguage: jest.fn(() => undefined),
+  getUploadAndMeetingLanguages: jest.fn(() => []),
 }));
 
 import { LocalWhisperService } from '../LocalWhisperService';
 import { LocalParakeetService } from '../LocalParakeetService';
-import { getPreferredTranscriptionLanguages } from '../../../lib/transcriptionLanguage';
+import {
+  getPreferredTranscriptionLanguages,
+  getUploadAndMeetingLanguages,
+} from '../../../lib/transcriptionLanguage';
 import { LocalTranscriptionService } from '../LocalTranscriptionService';
 
 const mockWhisper = LocalWhisperService as jest.Mocked<typeof LocalWhisperService>;
@@ -37,6 +41,7 @@ const mockGetLanguages = getPreferredTranscriptionLanguages as jest.MockedFuncti
 
 const setLanguages = (languages: string[]): void => {
   mockGetLanguages.mockReturnValue(languages);
+  jest.mocked(getUploadAndMeetingLanguages).mockReturnValue(languages);
 };
 
 describe('LocalTranscriptionService', () => {
@@ -237,4 +242,17 @@ describe('LocalTranscriptionService', () => {
     expect(mockWhisper.cancelTranscription).toHaveBeenCalled();
     expect(mockParakeet.cancelTranscription).toHaveBeenCalled();
   });
+});
+
+// Approved scope: a second dictation language leaves uploads and meetings as they were.
+it('decodes an upload or meeting by its own language, not the dictation set', async () => {
+  jest.mocked(getPreferredTranscriptionLanguages).mockReturnValue(['ru', 'en']);
+  jest.mocked(getUploadAndMeetingLanguages).mockReturnValue(['ru']);
+
+  await LocalTranscriptionService.transcribe('file://a.wav');
+
+  expect(LocalParakeetService.transcribe).toHaveBeenCalledWith(
+    'file://a.wav',
+    expect.objectContaining({ language: 'ru' }),
+  );
 });

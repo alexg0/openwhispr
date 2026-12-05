@@ -7,7 +7,10 @@ import {
 } from '@/lib/keyboardInferenceRoute';
 import { AudioTools } from '../../modules/audio-tools/src';
 import { transcribeAndCleanup } from '@/lib/transcribeAndCleanup';
-import { getPreferredTranscriptionLanguage } from '@/lib/transcriptionLanguage';
+import {
+  getPreferredTranscriptionLanguage,
+  getUploadAndMeetingLanguage,
+} from '@/lib/transcriptionLanguage';
 import { toFriendlyTranscriptionErrorMessage } from '@/lib/transcriptionErrors';
 import {
   deleteManagedTranscriptAudio,
@@ -464,7 +467,10 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             (provider === 'byok' && !textRoutes.cleanupRoute
               ? 'The original cleanup route is unavailable. Your raw transcript is saved.'
               : undefined),
-          language: getPreferredTranscriptionLanguage(),
+          language:
+            current.requestContext === 'file'
+              ? getUploadAndMeetingLanguage()
+              : getPreferredTranscriptionLanguage(),
           fileName,
           mimeType,
           jobId: retryJobId,

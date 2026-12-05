@@ -33,8 +33,10 @@ jest.mock('../../lib/inferenceRouting', () => ({
 jest.mock('../../lib/transcribeAndCleanup', () => ({
   transcribeAndCleanup: (...args: unknown[]): unknown => mockTranscribeAndCleanup(...args),
 }));
-jest.mock('../../lib/transcriptionLanguage', () => ({
-  getPreferredTranscriptionLanguage: () => 'en',
+jest.mock('../../store/useConfigStore', () => ({
+  useConfigStore: {
+    getState: () => ({ config: { dictationLanguages: ['ru', 'en'], preferredLanguage: 'ru' } }),
+  },
 }));
 jest.mock('../../lib/permissions', () => ({ isNoSpeechError: () => false }));
 jest.mock('../../lib/transcriptAudio', () => ({
@@ -109,6 +111,16 @@ describe('provider uploads that the provider would reject', () => {
     );
     expect(mockRetainTranscriptAudio).not.toHaveBeenCalled();
     expect(mockAddFailedTranscript).not.toHaveBeenCalled();
+  });
+
+  // Approved scope: a second dictation language leaves uploads and meetings as they were.
+  it('hints the preferred language with a second dictation language picked', async () => {
+    pick({ name: 'voice.m4a' });
+    await upload();
+    expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
+      expect.objectContaining({ requestContext: 'file', language: 'ru' }),
+      expect.anything(),
+    );
   });
 
   it('sends a supported file within the limit to the provider', async () => {
