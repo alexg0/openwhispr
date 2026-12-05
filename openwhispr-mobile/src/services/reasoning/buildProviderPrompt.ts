@@ -36,8 +36,15 @@ function languageInstruction(language: string | undefined): string | undefined {
 // unnamed languages (hedging with "possibly other languages" made the model translate). The language
 // setting is never an output language here, or it would translate speech in another one; it only
 // picks the characters for speech already heard as Chinese, which detection reads from the transcript.
-const KEEP_OR_UNCHANGED =
-  'You MUST keep every word in the language it was spoken in and never translate. Words in any language MUST be copied unchanged. If you cannot clean it, output the transcript unchanged.';
+// A bare "copy every word" fought the cleanup prompt (a spoken correction was undone), so the edits
+// allowed are named. The last sentence is what keeps English terms inside other speech more often.
+const KEEP_OR_UNCHANGED = [
+  'You MUST keep every word in the language it was spoken in and never translate, including English words inside other speech.',
+  'Clean up only by removing fillers and repeats and fixing punctuation; never swap a word for another.',
+  'When the speaker corrects themself, keep the correction.',
+  'If cleaning would translate a word or change the meaning, or you cannot clean it, output the transcript unchanged.',
+  'Technical terms and anglicisms are part of the speech: copy them letter for letter.',
+].join(' ');
 
 function onDeviceLanguageInstruction(spoken: string[], preferred: string | undefined): string {
   let [name] = spoken;

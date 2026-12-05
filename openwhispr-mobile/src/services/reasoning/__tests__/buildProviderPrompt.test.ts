@@ -78,7 +78,8 @@ describe('on-device language instruction', () => {
   const prompt = (extra: Partial<Parameters<typeof buildProviderPrompt>[0]>): string =>
     buildProviderPrompt({ text: 'hallo', ...extra }).systemPrompt;
 
-  const unchanged = 'If you cannot clean it, output the transcript unchanged.';
+  const unchanged =
+    'If cleaning would translate a word or change the meaning, or you cannot clean it, output the transcript unchanged.';
 
   // The setting says what is usually spoken; it is never a language to translate into.
   it.each([
@@ -100,8 +101,16 @@ describe('on-device language instruction', () => {
     [[], 'Reply in the same languages and scripts as the transcript.'],
   ])('keeps every word in its own language when detection hears %j', (spokenLanguages, opening) => {
     expect(prompt({ spokenLanguages })).toContain(
-      `LANGUAGE: ${opening} You MUST keep every word in the language it was spoken in and never translate. Words in any language MUST be copied unchanged.`,
+      `LANGUAGE: ${opening} You MUST keep every word in the language it was spoken in and never translate, including English words inside other speech.`,
     );
+  });
+
+  // A same-language reply can still be wrong: a translated term or a lost correction.
+  it('asks for the transcript back rather than a translated word or changed meaning', () => {
+    const instructions = prompt({ spokenLanguages: ['German'] });
+    expect(instructions).toContain('never swap a word for another.');
+    expect(instructions).toContain('When the speaker corrects themself, keep the correction.');
+    expect(instructions).toContain(unchanged);
   });
 
   it('writes Chinese speech in the set characters, and only Chinese speech', () => {
