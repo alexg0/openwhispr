@@ -199,3 +199,16 @@ it('adds no dictionary words when the written prompt and the languages fill the 
   });
   expect(prompt).toBe(`${written}\nLanguages spoken, preferred first: ${every.join(', ')}.`);
 });
+
+// The same case on a hosted Whisper route, with the dense characters outside the BMP.
+it('never splits a character when it cuts a dense first word', () => {
+  const written = 'x'.repeat(500);
+  const { prompt } = providerSpeechHints({
+    route: OTHERS[2],
+    languages: ['ru'],
+    speechPrompt: written,
+    tiers: [['𠀋'.repeat(40) + 'a'.repeat(600)]],
+  });
+  // 49 units are left and each of these characters costs 6.
+  expect(prompt).toBe(`${written}\n${'𠀋'.repeat(8)}`);
+});

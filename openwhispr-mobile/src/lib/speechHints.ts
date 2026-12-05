@@ -7,6 +7,7 @@ import {
   WHISPER_DECODER_PROMPT_CHARS,
   WHISPER_PROMPT_CHARS,
   decoderLength,
+  dictationPromptLimit,
   dictionaryPromptLimit,
   formatDictionaryPrompt,
   sharedDictionaryPromptChars,
@@ -114,7 +115,7 @@ export function providerSpeechHints(input: {
 }): SpeechHints {
   const { route, languages, speechPrompt, tiers } = input;
 
-  const limit = dictionaryPromptLimit(route);
+  const limit = dictationPromptLimit(route);
   // A code the decoder doesn't know fails the request or misleads it; the prompt still names it.
   // What a Custom server's engine takes is unknown, so it gets the picked code as it is.
   const hinted = route.providerId === 'custom' ? languages : languages.filter(whisperTakesLanguage);

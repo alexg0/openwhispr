@@ -37,9 +37,16 @@ export function dictionaryPromptLimit(input: {
     return GROQ_PROMPT_CHARS;
   }
   const model = input.modelId.toLowerCase();
-  if (model.startsWith('gpt-transcribe')) return GPT_TRANSCRIBE_PROMPT_CHARS;
   if (model.startsWith('gpt-4o')) return TRANSCRIBE_PROMPT_CHARS;
   return WHISPER_PROMPT_CHARS;
+}
+
+// Dictation gives gpt-transcribe its own budget; an upload keeps dictionaryPromptLimit's.
+export function dictationPromptLimit(route: Parameters<typeof dictionaryPromptLimit>[0]): number {
+  const limit = dictionaryPromptLimit(route);
+  return limit === WHISPER_PROMPT_CHARS && route.modelId.toLowerCase().startsWith('gpt-transcribe')
+    ? GPT_TRANSCRIBE_PROMPT_CHARS
+    : limit;
 }
 
 // Shared words fill a Whisper-style prompt only up to what the decoder reads:
@@ -118,10 +125,15 @@ export function formatDictionaryPrompt(
     // its last comma, in UTF-16 units), as the trim this replaced did, rather
     // than dropping the prompt; nothing joins it. Shared words are never cut.
     // Same rule as desktop's selectDictionaryPromptTiers.
-    const head = first.slice(
-      0,
-      Math.max(0, Math.floor((maxChars * first.length) / measure(first))),
-    );
+    // Priced character by character: a dense opening costs more than the entry's average.
+    // `for of` keeps a surrogate pair whole.
+    let head = '';
+    let cost = 0;
+    for (const character of first) {
+      cost += measure(character);
+      if (cost > maxChars) break;
+      head += character;
+    }
     const lastComma = head.lastIndexOf(',');
     const cut = lastComma > 0 ? head.slice(0, lastComma) : head;
     if (cut) kept[0].push(cut);

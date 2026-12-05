@@ -278,6 +278,8 @@ test.each([
   ],
 ])('a %s upload sends only a dictionary prompt and the named language', async (_, route) => {
   mockSharedWorkspace = [];
+  // Far past the 900 characters an upload keeps, on gpt-transcribe too.
+  mockPersonal = Array.from({ length: 300 }, (_, i) => `mine${i}`);
   pickEnglishAndRussian();
   jest.mocked(resolveMobileProviderRoute).mockResolvedValueOnce(route);
   await TranscriptionService.transcribe({
@@ -286,7 +288,9 @@ test.each([
     language: 'de',
   });
   const [input] = jest.mocked(transcribeWithProvider).mock.calls[0];
-  expect(input).toMatchObject({ prompt: PERSONAL.join(', '), language: 'de' });
+  expect(input.language).toBe('de');
+  expect(input.prompt).toMatch(/^mine0, mine1, /);
+  expect(input.prompt!.length).toBeLessThanOrEqual(900);
   expect(input).not.toHaveProperty('languages');
   expect(input).not.toHaveProperty('keywords');
 });
@@ -322,4 +326,16 @@ test('a dense written prompt leaves the dictionary only what the decoder can sti
   // 150 characters at 3 each leave 99 of the 550.
   expect(words.length).toBeLessThanOrEqual(99);
   expect(words).toContain('mine0');
+});
+
+// The captain's choice on review, for a first entry that opens dense and ends in Latin: it is cut
+// by what its kept characters cost.
+test('a long mixed-script first word is cut to what is left beside the written prompt', async (): Promise<void> => {
+  mockSharedWorkspace = [];
+  mockPersonal = ['海'.repeat(40) + 'a'.repeat(600)];
+  useConfigStore.setState({ config: { speechPrompt: 'x'.repeat(500) } as never });
+  await TranscriptionService.transcribe(recording('local'));
+  const [, options] = mockLocalTranscribe.mock.calls[0] as unknown as [string, { prompt: string }];
+  // 49 units are left: 16 dense characters at 3 each.
+  expect(options.prompt).toBe(`${'x'.repeat(500)}\n${'海'.repeat(16)}`);
 });
