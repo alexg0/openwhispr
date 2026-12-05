@@ -46,7 +46,10 @@ const KEEP_OR_UNCHANGED = [
   'Technical terms and anglicisms are part of the speech: copy them letter for letter.',
 ].join(' ');
 
-function onDeviceLanguageInstruction(spoken: string[], preferred: string | undefined): string {
+function onDeviceLanguageInstruction(
+  spoken: string[],
+  preferred: string | undefined,
+): { instruction: string; closing: string | undefined } {
   let [name] = spoken;
   // Only naming the script moved the model; an added "write in Traditional characters" line didn't.
   if (name?.startsWith('Chinese') && (preferred === 'zh-TW' || preferred === 'zh-CN')) {
@@ -54,11 +57,18 @@ function onDeviceLanguageInstruction(spoken: string[], preferred: string | undef
   }
   let line = 'Reply in the same languages and scripts as the transcript.';
   if (spoken.length > 1) line = `The transcript mixes ${spoken.join(' and ')}.`;
-  else if (name) line = `You MUST respond in ${name}, exactly as spoken.`;
+  // The English dictionary hints that follow turned German replies into English; saying the
+  // language again after them stopped it, where moving the whole instruction there did not.
+  let closing: string | undefined;
+  // English goes without: after a casual tone the repeat made the model drop a spoken correction.
+  if (spoken.length === 1) {
+    line = `You MUST respond in ${name}, exactly as spoken.`;
+    if (name !== 'English') closing = line;
+  }
   // Stops the second language of mixed speech being translated, but only as the last sentence.
   // Single-language speech goes without it: it did nothing for translated anglicisms there.
   const copyAll = spoken.length > 1 ? ' Words in any language MUST be copied unchanged.' : '';
-  return `LANGUAGE: ${line} ${KEEP_OR_UNCHANGED}${copyAll}`;
+  return { instruction: `LANGUAGE: ${line} ${KEEP_OR_UNCHANGED}${copyAll}`, closing };
 }
 
 export function buildProviderPrompt(request: ReasoningRequest): ProviderPrompt {
@@ -69,11 +79,16 @@ export function buildProviderPrompt(request: ReasoningRequest): ProviderPrompt {
   const parts = [template.replace(/\{\{agentName\}\}/g, (): string => agentName)];
   // A custom prompt may itself ask for another language, so it is left as the user wrote it.
   let language: string | undefined;
+  let closing: string | undefined;
   if (!request.spokenLanguages) language = languageInstruction(request.language);
   else if (!customPrompt) {
-    language = onDeviceLanguageInstruction(request.spokenLanguages, request.language);
+    ({ instruction: language, closing } = onDeviceLanguageInstruction(
+      request.spokenLanguages,
+      request.language,
+    ));
   }
   if (language) parts.push(language);
+  const beforeHints = parts.length;
   const words = request.customDictionary?.map((word) => word.trim()).filter(Boolean) ?? [];
   if (words.length) parts.push(DICTIONARY_PREFIX + words.join(', '));
   const shared = request.sharedDictionary?.map((word) => word.trim()).filter(Boolean) ?? [];
@@ -88,6 +103,7 @@ export function buildProviderPrompt(request: ReasoningRequest): ProviderPrompt {
       ? TONE_INSTRUCTIONS[request.tone]
       : undefined;
   if (tone) parts.push(`${tone} ${TONE_PRIORITY_INSTRUCTION}`);
+  if (closing && parts.length > beforeHints) parts.push(closing);
   return {
     systemPrompt: parts.join('\n\n'),
     text: `<transcript>\n${request.text}\n</transcript>\n\nOutput only the cleaned transcript.`,

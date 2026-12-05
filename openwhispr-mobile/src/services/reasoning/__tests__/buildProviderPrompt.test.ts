@@ -135,6 +135,25 @@ describe('on-device language instruction', () => {
     expect(instructions.includes('Apply this tone: formal')).toBe(toned);
   });
 
+  it.each([
+    ['dictionary hints', { customDictionary: ['Priyanka'] }],
+    ['shared hints', { sharedDictionary: ['Grafana'] }],
+  ])('names the spoken language again after %s', (_, hints) => {
+    const instructions = prompt({ spokenLanguages: ['German'], ...hints });
+
+    expect(instructions.endsWith('\n\nYou MUST respond in German, exactly as spoken.')).toBe(true);
+  });
+
+  it('does not repeat the language for English, where it undid a spoken correction', () => {
+    const instructions = prompt({
+      spokenLanguages: ['English'],
+      customDictionary: ['Priyanka'],
+      tone: 'casual',
+    });
+
+    expect(instructions.match(/You MUST respond in English/g)).toHaveLength(1);
+  });
+
   it('asks for the transcript back rather than a translated word or changed meaning', () => {
     const instructions = prompt({ spokenLanguages: ['German'] });
     expect(instructions).toContain('never swap a word for another.');
