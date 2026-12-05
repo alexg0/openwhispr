@@ -301,7 +301,7 @@ test('an on-device dictation take is marked as one', async (): Promise<void> => 
   expect(options).toMatchObject({ dictation: true });
 });
 
-// The captain's choice on review: beside a written prompt, even personal words are trimmed to
+// Intent: beside a written prompt, even personal words are trimmed to
 // what the decoder reads.
 test('the on-device prompt fits the decoder window beside a written prompt', async (): Promise<void> => {
   mockPersonal = Array.from({ length: 100 }, (_, i) => `mine${i}`);
@@ -328,8 +328,7 @@ test('a dense written prompt leaves the dictionary only what the decoder can sti
   expect(words).toContain('mine0');
 });
 
-// The captain's choice on review, for a first entry that opens dense and ends in Latin: it is cut
-// by what its kept characters cost.
+// A first entry that opens dense and ends in Latin is cut by what its kept characters cost.
 test('a long mixed-script first word is cut to what is left beside the written prompt', async (): Promise<void> => {
   mockSharedWorkspace = [];
   mockPersonal = ['海'.repeat(40) + 'a'.repeat(600)];
@@ -340,11 +339,13 @@ test('a long mixed-script first word is cut to what is left beside the written p
   expect(options.prompt).toBe(`${'x'.repeat(500)}\n${'海'.repeat(16)}`);
 });
 
-// The captain's choice on review, on the device: a dense written prompt is cut at its end, so the
-// decoder still reads its start. 550 at 3 a character is 183.
+// Intent: the written prompt comes first. On the device too, the app's estimate (3 of its 550 for
+// each Chinese character) cuts a dense one at its end, keeping the first 183.
 test('a dense written prompt too long for the decoder is cut at its end on the device', async (): Promise<void> => {
-  useConfigStore.setState({ config: { speechPrompt: '海'.repeat(220) } as never });
+  useConfigStore.setState({
+    config: { speechPrompt: '海'.repeat(110) + '山'.repeat(110) } as never,
+  });
   await TranscriptionService.transcribe(recording('local'));
   const [, options] = mockLocalTranscribe.mock.calls[0] as unknown as [string, { prompt: string }];
-  expect(options.prompt).toBe('海'.repeat(183));
+  expect(options.prompt).toBe('海'.repeat(110) + '山'.repeat(73));
 });

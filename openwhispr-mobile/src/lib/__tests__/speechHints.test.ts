@@ -162,7 +162,7 @@ describe.each(OTHERS)('$providerId $modelId', (other) => {
   });
 });
 
-// The captain's choice on review: protect the written prompt, trim lower-priority words.
+// Intent: protect the written prompt and trim lower-priority words.
 it('keeps a full-length written prompt whole within what a Whisper decoder reads', () => {
   const { prompt } = providerSpeechHints({
     route: OTHERS[2],
@@ -173,16 +173,16 @@ it('keeps a full-length written prompt whole within what a Whisper decoder reads
   expect(prompt).toBe(`${'x'.repeat(500)}\nBiscuit`);
 });
 
-// The captain's choice on review: the written prompt survives, even if fewer language hints fit.
-// A Chinese character is counted as 3 of the 550, so 183 are what a Whisper window is held to.
+// Intent: the written prompt comes first, even if fewer language hints fit. The app's estimate
+// counts a Chinese character as 3 of its 550, so it keeps the first 183.
 it('cuts a dense written prompt at its end and adds nothing that would push its start out', () => {
   const { prompt } = providerSpeechHints({
     route: OTHERS[2],
     languages: ['zh', 'en'],
-    speechPrompt: '海'.repeat(220),
+    speechPrompt: '海'.repeat(110) + '山'.repeat(110),
     tiers: [['Biscuit']],
   });
-  expect(prompt).toBe('海'.repeat(183));
+  expect(prompt).toBe('海'.repeat(110) + '山'.repeat(73));
 });
 
 // 550 less the 500 written and the line break leaves 49: the preferred code and two more.

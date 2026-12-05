@@ -60,7 +60,7 @@ export default function SpeechPromptScreen(): React.JSX.Element {
 
         <View className="mx-4 -mt-5 mb-6 gap-1 px-4">
           <Text className="text-[13px] text-secondaryLabel">
-            {`${draft.length} of ${SPEECH_PROMPT_MAX_CHARS} characters. Used with Bring Your Own Key and Whisper on this device. OpenWhispr Cloud and Parakeet don't use it. Whisper, Groq and Custom models read only a short prompt: a long one is cut at the end, and some language and dictionary hints may be left out.`}
+            {`${draft.length} of ${SPEECH_PROMPT_MAX_CHARS} characters. Used with Bring Your Own Key and Whisper on this device. OpenWhispr Cloud and Parakeet don't use it. For Whisper, Groq and some Custom models, the app may cut the end of a long prompt and leave out some language and dictionary hints.`}
           </Text>
         </View>
 
