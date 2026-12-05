@@ -173,6 +173,54 @@ it('keeps a full-length written prompt whole within what a Whisper decoder reads
   expect(prompt).toBe(`${'x'.repeat(500)}\nBiscuit`);
 });
 
+// Intent: the languages are named in the prompt, so a long dictionary must not push their line out of
+// what a Whisper decoder reads.
+it('keeps the languages line ahead of a long dictionary within the decoder budget', () => {
+  const words = Array.from({ length: 200 }, (_, i) => `word${i}`);
+  const { prompt } = providerSpeechHints({
+    route: OTHERS[2],
+    languages: ['ru', 'en'],
+    speechPrompt: '',
+    tiers: [words],
+  });
+  expect(prompt!.startsWith('Languages spoken: Russian (preferred), English.\nword0, word1')).toBe(
+    true,
+  );
+  expect(prompt!.length).toBeLessThanOrEqual(550);
+});
+
+// 100 Chinese characters and every code overflowed the real tokenizer (253 of 223) while commas
+// counted as one: 100 dense characters leave 249 of the 550, and each listed code costs 6.
+it('prices a code list by its commas beside a dense written prompt', () => {
+  const written = '海'.repeat(100);
+  const { prompt } = providerSpeechHints({
+    route: OTHERS[2],
+    languages: everyLanguage,
+    speechPrompt: written,
+    tiers: [[]],
+  });
+  const codes = prompt!.slice(prompt!.indexOf('first: ') + 7, -1).split(', ');
+  expect(codes.length).toBeGreaterThan(30);
+  expect(codes.length).toBeLessThanOrEqual(36);
+});
+
+// Intent: the dictionary must not push the written prompt out of what a Whisper decoder reads, and
+// the real tokenizer showed numbers and separators costing more than letters. 500 written and the
+// line break leave 49: a digit counts 3, and so does the comma between two words.
+it.each([
+  ['digits', '2024', 3],
+  ['separators', 'ab', 8],
+])('prices %s beside a full written prompt', (_, word, kept) => {
+  const written = 'x'.repeat(500);
+  const { prompt } = providerSpeechHints({
+    route: OTHERS[2],
+    languages: ['ru'],
+    speechPrompt: written,
+    tiers: [Array.from({ length: 20 }, () => word)],
+  });
+  expect(prompt).toBe(`${written}\n${Array.from({ length: kept }, () => word).join(', ')}`);
+});
+
 // Intent: the written prompt comes first, even if fewer language hints fit. The app's estimate
 // counts a Chinese character as 3 of its 550, so it keeps the first 183.
 it('cuts a dense written prompt at its end and adds nothing that would push its start out', () => {
@@ -185,7 +233,7 @@ it('cuts a dense written prompt at its end and adds nothing that would push its 
   expect(prompt).toBe('海'.repeat(110) + '山'.repeat(73));
 });
 
-// 550 less the 500 written and the line break leaves 49: the preferred code and two more.
+// 550 less the 500 written and the line break leaves 49, a comma counting 3: two codes.
 it('lists only the languages that fit after a full written prompt, preferred first', () => {
   const written = 'x'.repeat(500);
   const { prompt } = providerSpeechHints({
@@ -194,7 +242,7 @@ it('lists only the languages that fit after a full written prompt, preferred fir
     speechPrompt: written,
     tiers: [[], ['Biscuit']],
   });
-  const fitting = everyLanguage.slice(0, 3).join(', ');
+  const fitting = everyLanguage.slice(0, 2).join(', ');
   expect(prompt).toBe(`${written}\nLanguages spoken, preferred first: ${fitting}.`);
 });
 

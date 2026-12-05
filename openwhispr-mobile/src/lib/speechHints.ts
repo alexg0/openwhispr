@@ -149,9 +149,9 @@ export function providerSpeechHints(input: {
   const limit = dictionaryPromptLimit(route);
   // Everyone else takes one language code at most, so several are named in the prompt. The
   // written prompt comes first and the dictionary gets what is left of the model's budget.
-  // A Whisper decoder drops the head of what it can't read, so beside a written prompt the whole
-  // text, personal words included, is held to an estimate of what it reads.
-  const windowed = !!speechPrompt && limit <= WHISPER_PROMPT_CHARS;
+  // A Whisper decoder drops the head of what it can't read, so beside a written prompt or a list of
+  // languages the whole text, personal words included, is held to an estimate of what it reads.
+  const windowed = (!!speechPrompt || languages.length > 1) && limit <= WHISPER_PROMPT_CHARS;
   const budget = windowed ? WHISPER_DECODER_PROMPT_CHARS : limit;
   const measure = windowed ? decoderLength : (text: string) => text.length;
   const single = languages.length === 1 ? hinted[0] : undefined;

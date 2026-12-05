@@ -9,9 +9,10 @@ export const WHISPER_PROMPT_CHARS = 900;
 // WHISPER_DECODER_PROMPT_CHARS. An estimate: only the model's tokenizer knows the real count.
 export const WHISPER_DECODER_PROMPT_CHARS = 550;
 // A text's length in the characters that budget is counted in. Past Latin, Greek and Cyrillic a
-// character can cost a whole token or more (Chinese, Hindi), so it counts for 3.
+// character can cost a whole token or more (Chinese, Hindi), so it counts for 3. So do digits, and
+// commas: short entries, such as language codes, cost about two tokens for every four characters.
 export function decoderLength(text: string): number {
-  const dense = text.match(/[^\u0000-\u052F\u1E00-\u206F]/g)?.length ?? 0;
+  const dense = text.match(/[^\u0000-\u002B\u002D-\u002F\u003A-\u052F\u1E00-\u206F]/g)?.length ?? 0;
   return text.length + dense * 2;
 }
 // The longest opening of `text` costing at most `max`. Priced character by character: a dense
@@ -110,7 +111,7 @@ export function formatDictionaryPrompt(
   let full = false;
   for (let tier = 0; tier < tiers.length && !full; tier++) {
     for (const word of tiers[tier]) {
-      const next = length + measure(word) + (count > 0 ? 2 : 0);
+      const next = length + measure(word) + (count > 0 ? measure(', ') : 0);
       const nextTerms = terms + termCount(word);
       // Strict priority: the first word that doesn't fit ends the fill.
       full =
