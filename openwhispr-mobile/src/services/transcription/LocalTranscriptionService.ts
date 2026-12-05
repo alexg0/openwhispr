@@ -18,7 +18,7 @@ export interface LocalEngineDescriptor {
 }
 
 export interface LocalTranscribeOptions {
-  /** Single-language hint for the Whisper branch (today's behavior, passed through verbatim). */
+  /** Language of this take for the Whisper branch; without one it follows the picked languages. */
   language?: string;
   wordTimestamps?: boolean;
   /** Whisper initial prompt (dictionary/snippet hints). Parakeet has no prompt input — dropped there. */
@@ -114,10 +114,12 @@ export class LocalTranscriptionService {
 
     if (choice.engine === 'whisper') {
       await LocalParakeetService.cleanup();
-      const modelName = await LocalWhisperService.getRecommendedModelForLanguage(options.language);
+      const language = options.language ?? (languages.length === 1 ? languages[0] : undefined);
+      const modelName = await LocalWhisperService.getRecommendedModelForLanguage(language);
       const response = await LocalWhisperService.transcribe(audioUri, {
         modelName,
-        language: options.language,
+        language,
+        ...(languages.length > 1 ? { pickedLanguages: languages } : {}),
         wordTimestamps: options.wordTimestamps,
         prompt: options.prompt,
       });

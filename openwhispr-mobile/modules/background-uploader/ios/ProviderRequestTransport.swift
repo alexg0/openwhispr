@@ -84,6 +84,57 @@ final class ProviderRequestTransport: NSObject, URLSessionTaskDelegate {
     self.resourceTimeout = resourceTimeout
   }
 
+  /// Writes a multipart/form-data body to a temporary file the caller removes. Each list field
+  /// becomes one `name[]` part per value, the array form OpenAI's transcription endpoint reads.
+  static func multipartBodyFile(
+    boundary: String,
+    parameters: [String: String],
+    listParameters: [String: [String]] = [:],
+    fileFieldName: String,
+    fileName: String,
+    fileMimeType: String,
+    fileUrl: URL
+  ) throws -> URL {
+    let tmpUrl = FileManager.default.temporaryDirectory
+      .appendingPathComponent("bg-upload-\(UUID().uuidString).tmp")
+    FileManager.default.createFile(atPath: tmpUrl.path, contents: nil)
+    var completed = false
+    defer { if !completed { try? FileManager.default.removeItem(at: tmpUrl) } }
+
+    let handle = try FileHandle(forWritingTo: tmpUrl)
+    defer { try? handle.close() }
+
+    let crlf = "\r\n"
+    let fields = parameters.map { ($0.key, $0.value) }
+      + listParameters.flatMap { name, values in values.map { ("\(name)[]", $0) } }
+    for (name, value) in fields {
+      var part = "--\(boundary)\(crlf)"
+      part += "Content-Disposition: form-data; name=\"\(name)\"\(crlf)\(crlf)"
+      part += "\(value)\(crlf)"
+      handle.write(Data(part.utf8))
+    }
+
+    var fileHeader = "--\(boundary)\(crlf)"
+    fileHeader += "Content-Disposition: form-data; name=\"\(fileFieldName)\"; filename=\"\(fileName)\"\(crlf)"
+    fileHeader += "Content-Type: \(fileMimeType)\(crlf)\(crlf)"
+    handle.write(Data(fileHeader.utf8))
+
+    let inputHandle = try FileHandle(forReadingFrom: fileUrl)
+    defer { try? inputHandle.close() }
+    while autoreleasepool(invoking: {
+      let chunk = inputHandle.readData(ofLength: 64 * 1024)
+      if chunk.isEmpty { return false }
+      handle.write(chunk)
+      return true
+    }) {}
+
+    let trailer = "\(crlf)--\(boundary)--\(crlf)"
+    handle.write(Data(trailer.utf8))
+
+    completed = true
+    return tmpUrl
+  }
+
   static func fileURL(from uri: String) -> URL? {
     if uri.hasPrefix("file://") { return URL(string: uri) }
     return uri.hasPrefix("/") ? URL(fileURLWithPath: uri) : nil

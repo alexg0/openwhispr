@@ -7,6 +7,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { BackgroundUploader } from '../../../../modules/background-uploader/src';
 import { transcribeWithProvider } from '@/services/providers/ProviderExecution';
 import { TranscriptionService } from '../TranscriptionService';
+import { useConfigStore } from '@/store/useConfigStore';
 import type { TranscriptionRequest } from '../../../types';
 
 jest.mock('expo-constants', () => ({
@@ -91,6 +92,7 @@ let logSpy: jest.SpyInstance;
 beforeEach((): void => {
   jest.clearAllMocks();
   mockSharedWorkspace = WORKSPACE;
+  useConfigStore.setState({ config: null });
   // The service logs each upload; keep the test output quiet.
   logSpy = jest.spyOn(console, 'log').mockImplementation(() => undefined);
   jest.mocked(FileSystem.getInfoAsync).mockResolvedValue({
@@ -195,4 +197,52 @@ test('a personal-only fused request is what it always was', async (): Promise<vo
   const parameters = uploadedParameters();
   expect(parameters.customDictionary).toBe(JSON.stringify(PERSONAL));
   expect(parameters).not.toHaveProperty('sharedDictionary');
+});
+
+// Goal: let the user write a speech prompt, pick several languages with a preferred one, and send
+// each speech model what its API allows.
+const SPEECH_PROMPT = 'Notes from a sailing trip.';
+const pickEnglishAndRussian = (): void =>
+  useConfigStore.setState({
+    config: {
+      languagesPicked: true,
+      languages: ['en', 'ru'],
+      preferredLanguage: 'ru',
+      speechPrompt: SPEECH_PROMPT,
+    } as never,
+  });
+
+test('a BYOK take sends the written prompt, the picked languages and then the dictionary', async (): Promise<void> => {
+  mockSharedWorkspace = [];
+  pickEnglishAndRussian();
+  await TranscriptionService.transcribe(recording('byok'));
+  const [input] = jest.mocked(transcribeWithProvider).mock.calls[0];
+  expect(input.prompt).toBe(
+    `${SPEECH_PROMPT}\nLanguages spoken: Russian (preferred), English.\nPiha, Biscuit`,
+  );
+  expect(input.language).toBeUndefined();
+});
+
+test('a language named for one take stands alone over the picked set', async (): Promise<void> => {
+  mockSharedWorkspace = [];
+  pickEnglishAndRussian();
+  await TranscriptionService.transcribe({ ...recording('byok'), language: 'de' });
+  const [input] = jest.mocked(transcribeWithProvider).mock.calls[0];
+  expect(input.language).toBe('de');
+  expect(input.prompt).toBe(`${SPEECH_PROMPT}\nPiha, Biscuit`);
+});
+
+test('the on-device initial prompt is the written prompt, then the dictionary', async (): Promise<void> => {
+  mockSharedWorkspace = [];
+  pickEnglishAndRussian();
+  await TranscriptionService.transcribe(recording('local'));
+  const [, options] = mockLocalTranscribe.mock.calls[0] as unknown as [string, { prompt: string }];
+  expect(options.prompt).toBe(`${SPEECH_PROMPT}\nPiha, Biscuit`);
+});
+
+test('the Cloud request is not sent the written prompt', async (): Promise<void> => {
+  mockSharedWorkspace = [];
+  pickEnglishAndRussian();
+  await TranscriptionService.transcribe(recording('cloud'));
+  expect(uploadedParameters().prompt).toBe(PERSONAL.join(', '));
 });

@@ -2,15 +2,32 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { View, FlatList, TextInput, Pressable, type ListRenderItem } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { useHeaderHeight } from 'expo-router/react-navigation';
-import { router } from 'expo-router';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { readableColumn } from '@/components/ui/readableColumn';
 import { useConfigStore } from '@/store/useConfigStore';
 import { AppFont } from '@/lib/fonts';
 import { safeHaptics } from '@/lib/utils';
-import { LANGUAGES, DEFAULT_LANGUAGE, type Language } from '@/lib/languages';
+import { LANGUAGES, type Language } from '@/lib/languages';
+import { LOCAL_MODEL_TITLES, languageByCode, localModelLanguages } from '@/lib/localModelCatalog';
+import type { LocalModelKey } from '@/lib/localModelCatalog';
+import { getPickedTranscriptionLanguages } from '@/lib/transcriptionLanguage';
 
 const ROW_HEIGHT = 52;
+
+const MODEL_BASE_CODES = (Object.keys(LOCAL_MODEL_TITLES) as LocalModelKey[]).map((model) => ({
+  title: LOCAL_MODEL_TITLES[model],
+  codes: new Set(localModelLanguages(model).map(({ code }) => code.split('-')[0])),
+}));
+
+function describeLanguage(code: string): Language {
+  return LANGUAGES.find((language) => language.code === code) ?? languageByCode(code);
+}
+
+function onDeviceModels(code: string): string {
+  const base = code.split('-')[0];
+  const titles = MODEL_BASE_CODES.filter(({ codes }) => codes.has(base)).map(({ title }) => title);
+  return titles.length ? `On this device: ${titles.join(', ')}` : 'No on-device model';
+}
 
 function RowSeparator() {
   return <View className="ml-14 h-px bg-separator" />;
@@ -22,9 +39,51 @@ type LanguageRowProps = {
   onPress: (code: string) => void;
 };
 
+type PickedLanguagesProps = {
+  picked: string[];
+  onPrefer: (code: string) => void;
+};
+
+function PickedLanguages({ picked, onPrefer }: PickedLanguagesProps) {
+  return (
+    <View className="border-b border-separator pb-3 pt-4">
+      <Text className="px-4 pb-1 text-[13px] uppercase text-secondaryLabel">Your Languages</Text>
+      {picked.map((code, index) => {
+        const language = describeLanguage(code);
+        return (
+          <View key={code} className="flex-row items-center gap-3 px-4 py-2">
+            <Text className="text-[22px]">{language.flag}</Text>
+            <View className="min-w-0 flex-1">
+              <Text className="text-[17px] text-label">{language.label}</Text>
+              <Text className="text-[13px] text-secondaryLabel">{onDeviceModels(code)}</Text>
+            </View>
+            {index === 0 ? (
+              <Text className="text-[13px] font-semibold text-secondaryLabel">Preferred</Text>
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Prefer ${language.label}`}
+                onPress={() => onPrefer(code)}
+                hitSlop={8}
+              >
+                <Text className="text-[15px] text-brand">Prefer</Text>
+              </Pressable>
+            )}
+          </View>
+        );
+      })}
+      <Text className="px-4 pt-1 text-[13px] text-secondaryLabel">
+        Only on-device models are listed.
+      </Text>
+    </View>
+  );
+}
+
 function LanguageRow({ language, isSelected, onPress }: LanguageRowProps) {
   return (
     <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected: isSelected }}
       onPress={() => onPress(language.code)}
       className={isSelected ? 'bg-brand/10 active:bg-brand/20' : 'active:bg-tertiarySystemFill'}
       style={{ height: ROW_HEIGHT }}
@@ -43,9 +102,11 @@ function LanguageRow({ language, isSelected, onPress }: LanguageRowProps) {
 }
 
 export default function TranscriptionLanguageScreen() {
-  const config = useConfigStore((s) => s.config);
   const updateConfig = useConfigStore((s) => s.updateConfig);
-  const selected = config?.preferredLanguage ?? DEFAULT_LANGUAGE;
+  // Held here, not re-read per tap: the store updates after an await, so quick taps would drop picks.
+  const [picked, setPicked] = useState(() =>
+    getPickedTranscriptionLanguages(useConfigStore.getState().config),
+  );
   const [query, setQuery] = useState('');
   const headerHeight = useHeaderHeight();
 
@@ -57,24 +118,41 @@ export default function TranscriptionLanguageScreen() {
     );
   }, [query]);
 
-  const handleSelect = useCallback(
-    (code: string) => {
+  const save = useCallback(
+    (next: string[]) => {
       safeHaptics('light');
-      if (code !== selected) updateConfig({ preferredLanguage: code });
-      if (router.canGoBack()) {
-        router.back();
-      } else {
-        router.replace('/(account)');
-      }
+      setPicked(next);
+      updateConfig({
+        languages: next,
+        preferredLanguage: next[0] ?? 'auto',
+        languagesPicked: true,
+      });
     },
-    [selected, updateConfig],
+    [updateConfig],
+  );
+
+  const toggle = useCallback(
+    (code: string) => {
+      if (code === 'auto') return save([]);
+      save(picked.includes(code) ? picked.filter((other) => other !== code) : [...picked, code]);
+    },
+    [picked, save],
+  );
+
+  const prefer = useCallback(
+    (code: string) => save([code, ...picked.filter((other) => other !== code)]),
+    [picked, save],
   );
 
   const renderItem = useCallback<ListRenderItem<Language>>(
     ({ item }) => (
-      <LanguageRow language={item} isSelected={item.code === selected} onPress={handleSelect} />
+      <LanguageRow
+        language={item}
+        isSelected={item.code === 'auto' ? picked.length === 0 : picked.includes(item.code)}
+        onPress={toggle}
+      />
     ),
-    [selected, handleSelect],
+    [picked, toggle],
   );
 
   return (
@@ -116,11 +194,11 @@ export default function TranscriptionLanguageScreen() {
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
         contentContainerStyle={[readableColumn, { paddingBottom: 40 }]}
-        getItemLayout={(_, index) => ({
-          length: ROW_HEIGHT,
-          offset: ROW_HEIGHT * index,
-          index,
-        })}
+        ListHeaderComponent={
+          !query && picked.length > 0 ? (
+            <PickedLanguages picked={picked} onPrefer={prefer} />
+          ) : undefined
+        }
         ItemSeparatorComponent={RowSeparator}
         renderItem={renderItem}
         ListEmptyComponent={

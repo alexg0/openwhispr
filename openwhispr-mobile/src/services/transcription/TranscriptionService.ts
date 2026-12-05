@@ -15,6 +15,8 @@ import {
 import { LocalWhisperService } from './LocalWhisperService';
 import { LocalTranscriptionService } from './LocalTranscriptionService';
 import { useAuthStore } from '../../store/useAuthStore';
+import { getSpeechPrompt, providerSpeechHints } from '../../lib/speechHints';
+import { getPreferredTranscriptionLanguages } from '../../lib/transcriptionLanguage';
 import { getClientVersionHeader } from '../../lib/apiClient';
 import {
   buildDictationHintTiers,
@@ -26,7 +28,6 @@ import {
   PROMPT_HEAD_TERMS,
   WHISPER_PROMPT_CHARS,
   cloudDictationPrompt,
-  dictionaryPromptLimit,
   formatDictionaryPrompt,
   promptLimitKeepingPersonal,
   sharedDictionaryPromptChars,
@@ -907,21 +908,24 @@ export class TranscriptionService {
     }
 
     const startedAt = Date.now();
-    // Dictionary words + (dictation-only) snippet triggers as the Whisper initial
-    // prompt, so on-device/private transcription recognizes them too. (Parakeet has
+    // The written speech prompt, then dictionary words and (dictation-only) snippet triggers, as
+    // the Whisper initial prompt, so on-device/private transcription recognizes them too. (Parakeet has
     // no prompt input; the facade drops it on that branch.)
     // Shared words fill at most the decoder window, within the same caps as
     // OpenWhispr Cloud (as on desktop); personal words are never cut.
     const promptTiers = buildDictationHintTiers(isDictationContext(requestContext));
-    const prompt = formatDictionaryPrompt(
+    const speechPrompt = getSpeechPrompt();
+    const used = speechPrompt ? speechPrompt.length + 1 : 0;
+    const dictionary = formatDictionaryPrompt(
       promptTiers,
-      promptLimitKeepingPersonal(promptTiers, WHISPER_PROMPT_CHARS),
+      promptLimitKeepingPersonal(promptTiers, WHISPER_PROMPT_CHARS - used),
       {
-        sharedChars: sharedDictionaryPromptChars(WHISPER_PROMPT_CHARS),
+        sharedChars: Math.max(0, sharedDictionaryPromptChars(WHISPER_PROMPT_CHARS) - used),
         sharedWords: MAX_SHARED_KEYTERMS,
         totalTerms: PROMPT_HEAD_TERMS,
       },
     );
+    const prompt = [speechPrompt, dictionary].filter(Boolean).join('\n');
     const { getPickedLocalModel } =
       require('@/lib/inferenceRouting') as typeof import('@/lib/inferenceRouting');
     const response = await LocalTranscriptionService.transcribe(audioUri, {
@@ -1067,22 +1071,20 @@ export class TranscriptionService {
               },
             })
           : undefined;
-        const promptLimit = dictionaryPromptLimit(route);
-        const prompt = formatDictionaryPrompt(
-          buildDictationHintTiers(isDictationContext(request.requestContext)),
-          promptLimit,
-          {
-            sharedChars: sharedDictionaryPromptChars(promptLimit),
-            sharedWords: MAX_SHARED_KEYTERMS,
-          },
-        );
+        const hints = providerSpeechHints({
+          route,
+          // A language the caller named for this take stands alone; otherwise the picked set.
+          languages:
+            language && language !== 'auto' ? [language] : getPreferredTranscriptionLanguages(),
+          speechPrompt: getSpeechPrompt(),
+          tiers: buildDictationHintTiers(isDictationContext(request.requestContext)),
+        });
         const result = await transcribeWithProvider({
           route,
           audioUri,
           fileName: request.fileName,
           mimeType: request.mimeType,
-          language,
-          prompt: prompt || undefined,
+          ...hints,
           routeSnapshot,
         }).catch((error: unknown) => {
           // Silence leaves nothing to recover, and every caller discards the audio.

@@ -1,5 +1,5 @@
 const mockConfigState: {
-  config: { preferredLanguage?: string; languages?: string[] } | null;
+  config: { preferredLanguage?: string; languages?: string[]; languagesPicked?: boolean } | null;
 } = { config: null };
 
 jest.mock('@/store/useConfigStore', () => ({
@@ -35,6 +35,21 @@ describe('getPreferredTranscriptionLanguages', () => {
   it('falls back to the onboarding list, stripping regions and deduping', () => {
     mockConfigState.config = { languages: ['en-US', 'en-GB', 'he'] };
     expect(getPreferredTranscriptionLanguages()).toEqual(['en', 'he']);
+  });
+
+  // Goal: any set of dictation languages with a preferred one.
+  it('takes the whole picked set, preferred first', () => {
+    mockConfigState.config = {
+      languagesPicked: true,
+      languages: ['en-US', 'ru', 'en-GB'],
+      preferredLanguage: 'ru',
+    };
+    expect(getPreferredTranscriptionLanguages()).toEqual(['ru', 'en']);
+  });
+
+  it('is auto-detect once the language screen saves an empty set', () => {
+    mockConfigState.config = { languagesPicked: true, languages: [], preferredLanguage: 'auto' };
+    expect(getPreferredTranscriptionLanguages()).toEqual([]);
   });
 
   it('strips the region from a Settings pick', () => {

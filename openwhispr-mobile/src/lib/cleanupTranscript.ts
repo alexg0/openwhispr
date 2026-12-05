@@ -1,3 +1,4 @@
+import { getPreferredTranscriptionLanguages } from '@/lib/transcriptionLanguage';
 import { resolveMobileInferenceRoute } from '@/lib/mobileProviders';
 import { ReasoningService } from '@/services/reasoning/ReasoningService';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -146,7 +147,11 @@ export async function cleanupTranscript(
   if (!rawText.trim()) return rawText;
 
   const preferred = cfg?.preferredLanguage;
-  const lang = preferred && preferred !== 'auto' ? preferred : undefined;
+  // With several languages picked the transcript may be in any of them, so cleanup isn't told one.
+  const lang =
+    preferred && preferred !== 'auto' && getPreferredTranscriptionLanguages().length <= 1
+      ? preferred
+      : undefined;
   const hintTiers = buildDictationHintTiers(options.includeSnippetTriggers ?? false);
   let dictionary = splitLlmDictionary(hintTiers);
 

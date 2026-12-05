@@ -1,26 +1,27 @@
 import { useConfigStore } from '@/store/useConfigStore';
+import type { UserConfig } from '@/types';
 
 /**
- * The user's full selected-language list as base ISO-639-1 codes (regional variants like
- * `en-GB`/`zh-CN` stripped), deduped. Empty array = auto-detect.
+ * The picked language codes as saved (regional variants kept), preferred first. Empty = auto-detect.
  *
- * Two config fields feed this, written by different screens: the Settings language screen
- * writes the single `preferredLanguage`, onboarding's multi-select writes `languages`. The
- * explicit Settings pick wins when present — and an explicit 'auto' there means auto-detect,
- * not "fall back to the onboarding list".
+ * The language screen writes the whole set to `languages` with `languagesPicked`. Before it has,
+ * onboarding's multi-select wrote `languages` and the single Settings pick `preferredLanguage`;
+ * that single pick wins, and an 'auto' there means auto-detect, not the onboarding list.
  */
-export function getPreferredTranscriptionLanguages(): string[] {
-  const config = useConfigStore.getState().config;
-
+export function getPickedTranscriptionLanguages(config: UserConfig | null): string[] {
   const preferred = config?.preferredLanguage;
-  if (preferred) {
-    if (preferred === 'auto') return [];
-    return [preferred.split('-')[0]];
+  const languages = config?.languages ?? [];
+  if (!config?.languagesPicked && preferred) return preferred === 'auto' ? [] : [preferred];
+  if (preferred && languages.includes(preferred)) {
+    return [preferred, ...languages.filter((code) => code !== preferred)];
   }
+  return languages;
+}
 
-  const languages = config?.languages;
-  if (!languages || languages.length === 0) return [];
-  return [...new Set(languages.map((code) => code.split('-')[0]))];
+/** The picked set as base ISO-639-1 codes, deduped, preferred first. */
+export function getPreferredTranscriptionLanguages(): string[] {
+  const picked = getPickedTranscriptionLanguages(useConfigStore.getState().config);
+  return [...new Set(picked.map((code) => code.split('-')[0]))];
 }
 
 /**

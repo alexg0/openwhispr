@@ -125,6 +125,27 @@ describe('LocalTranscriptionService', () => {
     expect(response.endpoint).toBe('whisper-base');
   });
 
+  // Goal: Whisper on the phone auto-detects for several languages, and knows which were picked.
+  it('hands Whisper the picked set, with no forced language, when several are picked', async () => {
+    setLanguages(['ru', 'en']);
+    mockParakeet.isModelDownloaded.mockResolvedValue(false);
+    await LocalTranscriptionService.transcribe('file://a.wav', {});
+    expect(mockWhisper.transcribe).toHaveBeenCalledWith('file://a.wav', {
+      modelName: 'base',
+      language: undefined,
+      pickedLanguages: ['ru', 'en'],
+      wordTimestamps: undefined,
+      prompt: undefined,
+    });
+  });
+
+  it('forces the one picked language on Whisper', async () => {
+    setLanguages(['ru']);
+    mockParakeet.isModelDownloaded.mockResolvedValue(false);
+    await LocalTranscriptionService.transcribe('file://a.wav', {});
+    expect(mockWhisper.transcribe.mock.calls[0][1]).toMatchObject({ language: 'ru' });
+  });
+
   it('falls back to Whisper when the preferred Parakeet model is missing', async () => {
     setLanguages(['en']);
     mockParakeet.isModelDownloaded.mockResolvedValue(false);

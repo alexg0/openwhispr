@@ -10,6 +10,8 @@ export interface LocalModelInfo {
   path?: string;
 }
 
+const WHISPER_AUTO_LANGUAGE = 'auto';
+
 export class LocalWhisperService {
   private static whisperContext: WhisperContext | null = null;
   private static currentModel: string | null = null;
@@ -75,9 +77,9 @@ export class LocalWhisperService {
     await this.initializeModel(modelPath);
   }
 
-  private static preferredModelsForLanguage(language = 'en'): string[] {
-    const normalized = language.trim().toLowerCase();
-    if (!normalized || normalized === 'auto') {
+  private static preferredModelsForLanguage(language?: string): string[] {
+    const normalized = (language ?? '').trim().toLowerCase();
+    if (!normalized || normalized === WHISPER_AUTO_LANGUAGE) {
       return ['base', 'tiny'];
     }
     if (normalized.startsWith('en')) {
@@ -86,7 +88,7 @@ export class LocalWhisperService {
     return ['base', 'tiny'];
   }
 
-  static async getRecommendedModelForLanguage(language = 'en'): Promise<string> {
+  static async getRecommendedModelForLanguage(language?: string): Promise<string> {
     const preferredModels = this.preferredModelsForLanguage(language);
     const availableModels = await this.getAvailableModels();
     return (
@@ -96,7 +98,7 @@ export class LocalWhisperService {
     );
   }
 
-  static async prepareForLanguage(language = 'en'): Promise<void> {
+  static async prepareForLanguage(language?: string): Promise<void> {
     const modelName = await this.getRecommendedModelForLanguage(language);
     const models = await this.getAvailableModels();
     const model = models.find((candidate) => candidate.name === modelName);
@@ -110,7 +112,14 @@ export class LocalWhisperService {
   static async transcribe(
     audioUri: string,
     options:
-      | { modelName?: string; language?: string; wordTimestamps?: boolean; prompt?: string }
+      | {
+          modelName?: string;
+          language?: string;
+          /** The picked languages, preferred first; checked against what auto-detect hears. */
+          pickedLanguages?: string[];
+          wordTimestamps?: boolean;
+          prompt?: string;
+        }
       | string = {},
     language: string = 'en',
   ): Promise<TranscriptionResponse> {
@@ -122,10 +131,13 @@ export class LocalWhisperService {
             language,
             wordTimestamps: false,
             prompt: undefined as string | undefined,
+            pickedLanguages: [] as string[],
           }
         : {
             modelName: options.modelName ?? 'base',
-            language: options.language ?? language,
+            // No hint is auto-detect, not English: only the positional form defaults to 'en'.
+            language: options.language ?? WHISPER_AUTO_LANGUAGE,
+            pickedLanguages: options.pickedLanguages ?? [],
             wordTimestamps: options.wordTimestamps ?? false,
             prompt: options.prompt,
           };
@@ -167,15 +179,28 @@ export class LocalWhisperService {
 
       const startTime = Date.now();
 
-      const { promise } = this.whisperContext.transcribe(audioUri, {
-        language: opts.language,
-        maxThreads: this.maxThreads,
-        maxLen: opts.wordTimestamps ? 1 : 0,
-        tokenTimestamps: opts.wordTimestamps,
-        translate: false,
-        ...(opts.prompt ? { prompt: opts.prompt } : {}),
-      });
-      const result = await promise;
+      const context = this.whisperContext;
+      const run = (spoken: string) =>
+        context.transcribe(audioUri, {
+          language: spoken,
+          maxThreads: this.maxThreads,
+          maxLen: opts.wordTimestamps ? 1 : 0,
+          tokenTimestamps: opts.wordTimestamps,
+          translate: false,
+          ...(opts.prompt ? { prompt: opts.prompt } : {}),
+        }).promise;
+      let result = await run(opts.language);
+      const preferred = opts.pickedLanguages[0];
+      // Auto-detect can hear a language nobody picked; the take is then redone in the preferred one.
+      if (
+        opts.language === WHISPER_AUTO_LANGUAGE &&
+        preferred &&
+        result.language &&
+        !result.isAborted &&
+        !opts.pickedLanguages.includes(result.language)
+      ) {
+        result = await run(preferred);
+      }
 
       const duration = (Date.now() - startTime) / 1000;
 

@@ -36,6 +36,11 @@ export interface UserConfig {
   autoLearnCorrections?: boolean;
   preferredLanguage?: string;
   languages?: string[];
+  // Set once the language screen has saved: `languages` is then the whole picked set and
+  // `preferredLanguage` one of them. Until then `preferredLanguage` alone is the single pick.
+  languagesPicked?: boolean;
+  // The user's own words to the speech model, sent where its API takes a prompt.
+  speechPrompt?: string;
   cloudBackupEnabled?: boolean;
   usageAnalyticsEnabled?: boolean;
   // Its own key, so dismissing the old notes-list voice card doesn't also hide this.

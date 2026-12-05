@@ -39,6 +39,8 @@ export interface KeyboardDirectConfig {
   language: string | null;
   cleanup: { enabled: boolean; language: string | null; toneApplies: boolean };
   dictionary: { personal: string[]; shared: string[]; prompt: string };
+  /** The user's written speech prompt. OpenWhispr Cloud isn't sent it: only `dictionary.prompt`. */
+  speechPrompt: string;
   snippets: { trigger: string; replacement: string }[];
   /** `prompt` carries `{{targetLanguage}}`; the keyboard fills in the label of its target. */
   translation: { enabled: boolean; prompt: string };
@@ -69,6 +71,7 @@ export interface KeyboardDirectInputs {
   language: string | null;
   toneApplies: boolean;
   dictionary: { personal: string[]; shared: string[]; prompt: string };
+  speechPrompt: string;
   snippets: { trigger: string; replacement: string }[];
   /** The on-device engine a Local Mode dictation resolves to; null until it has been read. */
   localEngine: LocalEngineChoice | null;
@@ -165,6 +168,7 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
       toneApplies: local ? false : inputs.toneApplies,
     },
     dictionary: enabled ? inputs.dictionary : { personal: [], shared: [], prompt: '' },
+    speechPrompt: enabled ? inputs.speechPrompt : '',
     snippets: enabled ? inputs.snippets : [],
     translation: { enabled: translates, prompt: translates ? DEFAULT_TRANSLATE_PROMPT : '' },
     assistant: assists

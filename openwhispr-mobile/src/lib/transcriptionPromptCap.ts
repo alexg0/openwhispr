@@ -12,6 +12,13 @@ export const WHISPER_DECODER_PROMPT_CHARS = 550;
 // absurd list crowding out a long dictation, not a limit anyone should hit.
 export const TRANSCRIBE_PROMPT_CHARS = 8000;
 
+// OpenAI states no number for gpt-transcribe's prompt, only that an over-long one rejects the
+// request. It reads far past Whisper's 224 tokens, so it gets the 4o transcribe budget; the same
+// budget bounds its keywords, which OpenAI doesn't limit either.
+export const GPT_TRANSCRIBE_PROMPT_CHARS = 8000;
+// The written speech prompt. It leaves room for dictionary words inside Whisper's budget.
+export const SPEECH_PROMPT_MAX_CHARS = 500;
+
 export function dictionaryPromptLimit(input: {
   providerId: string;
   endpoint: string;
@@ -20,7 +27,9 @@ export function dictionaryPromptLimit(input: {
   if (input.providerId === 'groq' || new URL(input.endpoint).hostname === 'api.groq.com') {
     return GROQ_PROMPT_CHARS;
   }
-  if (input.modelId.toLowerCase().startsWith('gpt-4o')) return TRANSCRIBE_PROMPT_CHARS;
+  const model = input.modelId.toLowerCase();
+  if (model.startsWith('gpt-transcribe')) return GPT_TRANSCRIBE_PROMPT_CHARS;
+  if (model.startsWith('gpt-4o')) return TRANSCRIBE_PROMPT_CHARS;
   return WHISPER_PROMPT_CHARS;
 }
 
