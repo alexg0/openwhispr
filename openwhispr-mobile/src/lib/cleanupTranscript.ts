@@ -16,7 +16,10 @@ import { getDictationAgentName } from './dictationAgent';
 import { buildDictationHintTiers } from './dictationHints';
 import { splitLlmDictionary, type LlmDictionary } from './snippets';
 import { fitDictionaryOnDevice } from './onDeviceDictionary';
-import { buildProviderPrompt } from '@/services/reasoning/buildProviderPrompt';
+import {
+  buildProviderPrompt,
+  corroboratedChineseScript,
+} from '@/services/reasoning/buildProviderPrompt';
 import {
   LOCAL_CLEANUP_MAX_TRANSCRIPT_TOKENS,
   countLocalReasoningTokens,
@@ -234,11 +237,7 @@ export async function cleanupTranscript(
     );
   }
   const finalRequest = withDictionary(dictionary);
-  // The same condition under which the prompt names Traditional or Simplified Chinese.
-  const chineseScriptChoice =
-    finalRequest.spokenLanguages?.length === 1 &&
-    finalRequest.spokenLanguages[0].startsWith('Chinese') &&
-    (lang === 'zh-TW' || lang === 'zh-CN');
+  const chineseScript = corroboratedChineseScript(finalRequest.spokenLanguages, lang);
 
   try {
     const startedAt = Date.now();
@@ -286,7 +285,7 @@ export async function cleanupTranscript(
     if (
       inferenceRoute.mode === 'local' &&
       !finalRequest.customPrompt &&
-      !keepsSpokenWords(rawText, result.text, { chineseScriptChoice })
+      !keepsSpokenWords(rawText, result.text, { chineseScript })
     ) {
       options.onSkipped?.('Cleanup changed your wording. Your raw transcript is saved.');
       return rawText;

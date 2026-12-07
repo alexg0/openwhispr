@@ -46,15 +46,24 @@ const KEEP_OR_UNCHANGED = [
   'Technical terms and anglicisms are part of the speech: copy them letter for letter.',
 ].join(' ');
 
+// The saved Chinese character choice, when detection heard only Chinese: the one place the prompt
+// names a script, and the target the reply check accepts conversions toward.
+export function corroboratedChineseScript(
+  spoken: string[] | undefined,
+  preferred: string | undefined,
+): 'zh-CN' | 'zh-TW' | undefined {
+  if (spoken?.length !== 1 || !spoken[0].startsWith('Chinese')) return undefined;
+  return preferred === 'zh-TW' || preferred === 'zh-CN' ? preferred : undefined;
+}
+
 function onDeviceLanguageInstruction(
   spoken: string[],
   preferred: string | undefined,
 ): { instruction: string; closing: string | undefined } {
   let [name] = spoken;
   // Only naming the script moved the model; an added "write in Traditional characters" line didn't.
-  if (name?.startsWith('Chinese') && (preferred === 'zh-TW' || preferred === 'zh-CN')) {
-    name = `Chinese, ${preferred === 'zh-TW' ? 'Traditional' : 'Simplified'}`;
-  }
+  const script = corroboratedChineseScript(spoken, preferred);
+  if (script) name = `Chinese, ${script === 'zh-TW' ? 'Traditional' : 'Simplified'}`;
   let line = 'Reply in the same languages and scripts as the transcript.';
   if (spoken.length > 1) line = `The transcript mixes ${spoken.join(' and ')}.`;
   // The English dictionary hints that follow turned German replies into English; saying the

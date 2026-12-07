@@ -36,13 +36,18 @@ jest.mock('@/store/useDictionaryStore', () => ({
   useDictionaryStore: { getState: () => ({ isLoaded: true, entries: [] }) },
 }));
 let mockCustomPrompt: string | undefined;
+let mockPreferredLanguage = 'zh-TW';
 jest.mock('@/store/useCustomPromptsStore', () => ({
   getActiveCustomCleanupPrompt: () => mockCustomPrompt,
 }));
 jest.mock('@/store/useConfigStore', () => ({
   useConfigStore: {
     getState: () => ({
-      config: { cleanupEnabled: true, defaultMode: 'private', preferredLanguage: 'zh-TW' },
+      config: {
+        cleanupEnabled: true,
+        defaultMode: 'private',
+        preferredLanguage: mockPreferredLanguage,
+      },
     }),
   },
 }));
@@ -59,6 +64,7 @@ const onDeviceRoute = { mode: 'local', scope: 'cleanup' } as const;
 beforeEach(() => {
   jest.clearAllMocks();
   mockCustomPrompt = undefined;
+  mockPreferredLanguage = 'zh-TW';
   jest.useFakeTimers();
   mockNative.getAvailability.mockResolvedValue({
     status: 'available',
@@ -161,24 +167,39 @@ it('returns the cleaned reply when stock cleanup only removed a filler', async (
   expect({ text, skipped }).toEqual({ text: 'Alice pays Bob 100.', skipped: [] });
 });
 
-it('takes a Traditional reply to Simplified Chinese speech when the prompt named the saved script', async () => {
-  mockNative.detectLanguages.mockResolvedValue(['Chinese']);
-  const { text, skipped } = await run('会议明天开始', '會議明天開始。');
-  expect({ text, skipped }).toEqual({ text: '會議明天開始。', skipped: [] });
-});
+it.each([
+  ['zh-TW', '会议明天开始', '會議明天開始。'],
+  ['zh-CN', '會議明天開始', '会议明天开始。'],
+])(
+  'takes a reply converted toward the saved %s script when the prompt named it',
+  async (preferred, raw, reply) => {
+    mockPreferredLanguage = preferred;
+    mockNative.detectLanguages.mockResolvedValue(['Chinese']);
+    const { text, skipped, instructions } = await run(raw, reply);
+    expect({ text, skipped }).toEqual({ text: reply, skipped: [] });
+    expect(instructions).toContain(
+      preferred === 'zh-TW' ? 'Chinese, Traditional' : 'Chinese, Simplified',
+    );
+  },
+);
 
-it('keeps the Chinese transcript when the reply changes its words, and when Chinese was not detected', async () => {
-  mockNative.detectLanguages.mockResolvedValue(['Chinese']);
-  expect(await run('会议明天开始', '假期今天取消。')).toMatchObject({
-    text: '会议明天开始',
-    skipped: [WORDING],
-  });
-  mockNative.detectLanguages.mockResolvedValue([]);
-  expect(await run('会议明天开始', '會議明天開始。')).toMatchObject({
-    text: '会议明天开始',
-    skipped: [WORDING],
-  });
-});
+it.each([
+  ['zh-TW', 'Chinese', '会议明天开始', '假期今天取消。'],
+  ['zh-TW', 'Chinese', '會議明天開始', '会议明天开始。'],
+  ['zh-CN', 'Chinese', '会议明天开始', '會議明天開始。'],
+  ['zh-TW', 'Chinese', '开始理发', '開始理發。'],
+  ['zh-CN', 'Chinese', '開始理髮', '开始理发。'],
+  ['zh-TW', 'Chinese', '皇后来了', '皇後來了。'],
+  ['zh-TW', undefined, '会议明天开始', '會議明天開始。'],
+])(
+  'keeps the Chinese transcript when %s speech detected as %s is returned as %s',
+  async (preferred, detected, raw, reply) => {
+    mockPreferredLanguage = preferred;
+    mockNative.detectLanguages.mockResolvedValue(detected ? [detected] : []);
+    const { text, skipped } = await run(raw, reply);
+    expect({ text, skipped }).toEqual({ text: raw, skipped: [WORDING] });
+  },
+);
 
 it('sends the saved language instruction with a custom prompt and takes its rewrite', async () => {
   mockCustomPrompt = 'Rewrite as a formal email.';

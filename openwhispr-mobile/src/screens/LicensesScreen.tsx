@@ -2,6 +2,7 @@ import React from 'react';
 import { ScrollView, View, Pressable, Linking } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { readableColumn } from '@/components/ui/readableColumn';
+import { OPENCC_LICENSE_TEXT } from './openccLicense';
 
 interface LicenseEntry {
   name: string;
@@ -9,6 +10,8 @@ interface LicenseEntry {
   copyright: string;
   note?: string;
   url: string;
+  // Full license text, shown below the entry when the license requires it to travel with the data.
+  text?: string;
 }
 
 // Static so the screen renders offline — CC-BY attribution must not depend on a network call.
@@ -55,6 +58,14 @@ const ENTRIES: LicenseEntry[] = [
     note: 'On-device Whisper speech recognition.',
     url: 'https://github.com/ggerganov/whisper.cpp',
   },
+  {
+    name: 'OpenCC character tables (via opencc-js 1.4.2)',
+    license: 'Apache-2.0',
+    copyright: '© Carbo Kuo and OpenCC contributors',
+    note: 'Traditional and Simplified Chinese character pairs, filtered to unambiguous one-for-one conversions, used to check on-device cleanup.',
+    url: 'https://github.com/BYVoid/OpenCC',
+    text: OPENCC_LICENSE_TEXT,
+  },
 ];
 
 export default function LicensesScreen() {
@@ -93,6 +104,11 @@ export default function LicensesScreen() {
             <Text className="text-xs text-secondaryLabel">{entry.copyright}</Text>
             {entry.note ? (
               <Text className="mt-1 text-xs text-tertiaryLabel">{entry.note}</Text>
+            ) : null}
+            {entry.text ? (
+              <Text selectable className="mt-2 text-[10px] text-tertiaryLabel">
+                {entry.text}
+              </Text>
             ) : null}
           </Pressable>
         ))}

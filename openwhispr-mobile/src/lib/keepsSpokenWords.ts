@@ -179,7 +179,8 @@ function inCode(src: Source, from: number, to: number): boolean {
   const end = start + 2 * n;
   if (!equals(words.slice(start, end), [...run, ...run])) return true;
   if (start > 0 && sameSentence(src, start - 1, start)) return true;
-  if (src.text.slice(0, src.spans[start][0]).trimEnd().endsWith(':')) return true;
+  // A colon labels what follows even through an opening quote or bracket.
+  if (/:[\s"'“”‘’«»「『([]*$/u.test(src.text.slice(0, src.spans[start][0]))) return true;
   const next = words[end];
   return next === undefined || !FIRST_PERSON.has(next) || !sameSentence(src, end - 1, end);
 }
@@ -207,13 +208,13 @@ function isSafeRemoval(src: Source, from: number, to: number, kept: boolean): bo
 // translates, rewords, reorders, drops a passage or changes a number keeps the transcript instead.
 // That also sends back valid rewrites ("gonna" to "going to", "twenty" to "20") and removals this
 // can't recognize as fillers; the transcript is kept whenever it is uncertain. Only with
-// `chineseScriptChoice`, set when the prompt named Chinese and the saved Simplified or Traditional
-// choice, is a Han character also accepted as its listed Simplified or Traditional variant, one
-// character for one.
+// `chineseScript`, the saved Simplified or Traditional choice the prompt named, is a Han character
+// also accepted when the reply holds its unambiguous variant in that script, one character for one;
+// a conversion away from the choice, or of a character with several readings, is not.
 export function keepsSpokenWords(
   original: string,
   cleaned: string,
-  { chineseScriptChoice = false }: { chineseScriptChoice?: boolean } = {},
+  { chineseScript }: { chineseScript?: 'zh-CN' | 'zh-TW' } = {},
 ): boolean {
   const src = tokens(original);
   const spoken = src.words;
@@ -224,7 +225,8 @@ export function keepsSpokenWords(
     end === runStart || isSafeRemoval(src, runStart, end, kept);
   const same = (a: string, b: string): boolean =>
     a === b ||
-    (chineseScriptChoice && (SCRIPT_VARIANTS.get(a) === b || SCRIPT_VARIANTS.get(b) === a));
+    (chineseScript === 'zh-TW' && SCRIPT_VARIANTS.get(b) === a) ||
+    (chineseScript === 'zh-CN' && SCRIPT_VARIANTS.get(a) === b);
   for (const word of reply) {
     while (next < spoken.length && !same(spoken[next], word)) next++;
     if (next === spoken.length || !removed(next, true)) return false;
