@@ -6,7 +6,7 @@ const CURRENCY = '\\p{Sc}';
 const DIGITS = '\\p{N}+(?:[.,٫٬]\\p{N}+)*(?:[eE][+\\-−]?\\p{N}+)?';
 const NUMBER = `(?:${CURRENCY}\\s?)?[+\\-−]?(?:${CURRENCY}\\s?)?${DIGITS}(?:\\s?[/:–—\\-−]\\s?${DIGITS})*(?:\\s?[%‰٪％﹪°]|\\s?\\p{Sc}(?!\\s?\\p{N}))?`;
 const TOKEN = new RegExp(
-  `(?:(?<![\\p{L}\\p{N}])|(?<=\\p{L})(?=\\p{Sc}))${NUMBER}|[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{M}])+|\\p{N}+`,
+  `(?:(?<![\\p{L}\\p{N}])|(?<=\\p{L})(?=[+\\-−]?\\p{Sc}))${NUMBER}|[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{M}])+|\\p{N}+`,
   'gu',
 );
 const SCRIPTS = [
@@ -150,6 +150,15 @@ function isCorrection(src: Source, from: number, to: number, kept: boolean): boo
   return sameSentence(src, from, to) && sameKind(run[0], src.words[to]);
 }
 
+// A repeated single letter beside another letter or a number may be a spoken code ("Enter A A B"),
+// not a stutter of the article "a" or the pronoun "I".
+function inCode(words: string[], from: number, to: number): boolean {
+  const run = words.slice(from, to);
+  if (!run.some((w) => /^\p{L}$/u.test(w))) return false;
+  const near = words.slice(Math.max(0, from - run.length - 1), to + run.length + 1);
+  return near.some((w) => !run.includes(w) && (/^\p{L}$/u.test(w) || isNumber(w)));
+}
+
 // A removed run is safe when it is only fillers, repeats the words next to it within one
 // sentence, or is a spoken correction.
 function isSafeRemoval(src: Source, from: number, to: number, kept: boolean): boolean {
@@ -159,6 +168,7 @@ function isSafeRemoval(src: Source, from: number, to: number, kept: boolean): bo
   const after = src.words.slice(to);
   const n = run.length;
   if (!run.every((token) => STUTTER_WORDS.has(token))) return isCorrection(src, from, to, kept);
+  if (inCode(src.words, from, to)) return isCorrection(src, from, to, kept);
   if (equals(run, before.slice(-n)) && sameSentence(src, from - n, to - 1)) return true;
   if (equals(run, after.slice(0, n)) && sameSentence(src, from, to + n - 1)) return true;
   const stutter = (token: string): boolean => token === before.at(-1) || token === after[0];
