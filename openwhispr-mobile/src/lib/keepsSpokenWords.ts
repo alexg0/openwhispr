@@ -150,16 +150,22 @@ function isCorrection(src: Source, from: number, to: number, kept: boolean): boo
   return sameSentence(src, from, to) && sameKind(run[0], src.words[to]);
 }
 
-// A repeated single letter may be a spoken code ("Code A A", "Enter A A B"), not a stutter of the
-// article "a". Only the pronoun "I" is taken for a stutter, and only when the words right beside
-// the pair are not letters or numbers of their own.
-function inCode(words: string[], from: number, to: number): boolean {
+// A repeated single letter may be a spoken code ("Code A A", "Code I I"), not a stutter of the
+// article "a". Only the pronoun "I" is taken for a stutter, and only when it is followed by a
+// word of the same sentence that is not a letter or number, and not preceded by one.
+function inCode(src: Source, from: number, to: number): boolean {
+  const { words } = src;
   const run = words.slice(from, to);
+  const n = run.length;
   const letter = (w: string): boolean => /^\p{L}$/u.test(w);
   if (!run.some(letter)) return false;
   if (run.some((w) => letter(w) && w !== 'i')) return true;
-  const near = words.slice(Math.max(0, from - run.length - 1), to + run.length + 1);
-  return near.some((w) => !run.includes(w) && (letter(w) || isNumber(w)));
+  const start = equals(run, words.slice(from - n, from)) ? from - n : from;
+  const end = start + 2 * n;
+  if (!equals(words.slice(start, end), [...run, ...run])) return true;
+  const codeLike = (w: string): boolean => letter(w) || isNumber(w);
+  if (end >= words.length || codeLike(words[end]) || !sameSentence(src, end - 1, end)) return true;
+  return start > 0 && codeLike(words[start - 1]) && sameSentence(src, start - 1, start);
 }
 
 // A removed run is safe when it is only fillers, repeats the words next to it within one
@@ -171,7 +177,7 @@ function isSafeRemoval(src: Source, from: number, to: number, kept: boolean): bo
   const after = src.words.slice(to);
   const n = run.length;
   if (!run.every((token) => STUTTER_WORDS.has(token))) return isCorrection(src, from, to, kept);
-  if (inCode(src.words, from, to)) return isCorrection(src, from, to, kept);
+  if (inCode(src, from, to)) return isCorrection(src, from, to, kept);
   if (equals(run, before.slice(-n)) && sameSentence(src, from - n, to - 1)) return true;
   if (equals(run, after.slice(0, n)) && sameSentence(src, from, to + n - 1)) return true;
   const stutter = (token: string): boolean => token === before.at(-1) || token === after[0];
