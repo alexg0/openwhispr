@@ -105,7 +105,7 @@ it.each([
   ['Passphrase: «the the cat»', 'Passphrase: «the cat»'],
   ['Passphrase: "Open Sesame"', 'Passphrase: "open sesame"'],
   ['Delimiter: "|". Example: "|".', 'Delimiter: ";". Example: "|".'],
-  ['Delimiter: "|". Uh, check the example: "|".', 'Delimiter. Check the example: "|".'],
+  ['Delimiter: "|". Uh, check the example — "|".', 'Delimiter. Check the example: "|".'],
   [
     'The passphrase is: "Open Sesame". Hint — "Open Sesame".',
     'The passphrase is "open sesame". Hint: "Open Sesame".',
