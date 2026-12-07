@@ -186,7 +186,8 @@ function inCode(src: Source, from: number, to: number): boolean {
 }
 
 // A quoted span right after a colon ("Passphrase: `uh hello`") is dictated literally: nothing in it
-// may be removed or recased, so the reply must carry its text exactly. An apostrophe between letters
+// may be removed or recased, so the reply must carry the same labeled literals, in order and character for character (a copy of the
+// text elsewhere in the reply does not count). An apostrophe between letters
 // ("don’t") does not close a single curly quote.
 const LITERAL_AFTER_COLON =
   /:\s*(?:`([^`]*)`|"([^"]*)"|“([^”]*)”|‘((?:[^’]|(?<=\p{L})’(?=\p{L}))*)’|«([^»]*)»|「([^」]*)」|『([^』]*)』)/gu;
@@ -236,8 +237,11 @@ export function keepsSpokenWords(
   { chineseScript }: { chineseScript?: 'zh-CN' | 'zh-TW' } = {},
 ): boolean {
   const src = tokens(original);
-  const exact = cleaned.normalize('NFC');
-  if (literals(src.text).some((l) => l.content && !exact.includes(l.content))) return false;
+  const kept = literals(cleaned.normalize('NFC')).map((l) => l.content);
+  const spokenLiterals = literals(src.text).map((l) => l.content);
+  if (kept.length !== spokenLiterals.length || spokenLiterals.some((c, i) => c !== kept[i])) {
+    return false;
+  }
   const spoken = src.words;
   const reply = tokens(cleaned).words;
   let next = 0;

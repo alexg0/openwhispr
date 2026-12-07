@@ -103,6 +103,10 @@ it.each([
   ['Passphrase: "hello uh world"', 'Passphrase: "hello world"'],
   ['Passphrase: «the the cat»', 'Passphrase: «the cat»'],
   ['Passphrase: "Open Sesame"', 'Passphrase: "open sesame"'],
+  [
+    'Passphrase: "Open Sesame" and hint: "Open Sesame Street"',
+    'Passphrase: "open sesame", and hint: "Open Sesame Street".',
+  ],
   ['Passphrase: ‘don’t uh stop’', 'Passphrase: ‘don’t stop’'],
   ['Passphrase: ‘don’t uh stop’, uh fine', 'Passphrase: ‘don’t stop’, fine.'],
 ])('keeps the transcript when the reply changed or dropped content: %s', (original, cleaned) => {
