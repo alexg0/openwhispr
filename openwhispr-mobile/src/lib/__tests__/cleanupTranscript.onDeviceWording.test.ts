@@ -4,7 +4,7 @@
  * run must hand back the raw transcript after one attempt, since a retry would
  * meet the same refusal or time out again.
  */
-import { CLEANUP_TIMEOUT_MS, cleanupTranscript } from '@/lib/cleanupTranscript';
+import { cleanupTranscript } from '@/lib/cleanupTranscript';
 
 interface MockNativeAppleLLM {
   getAvailability: jest.Mock;
