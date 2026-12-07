@@ -234,6 +234,11 @@ export async function cleanupTranscript(
     );
   }
   const finalRequest = withDictionary(dictionary);
+  // The same condition under which the prompt names Traditional or Simplified Chinese.
+  const chineseScriptChoice =
+    finalRequest.spokenLanguages?.length === 1 &&
+    finalRequest.spokenLanguages[0].startsWith('Chinese') &&
+    (lang === 'zh-TW' || lang === 'zh-CN');
 
   try {
     const startedAt = Date.now();
@@ -281,7 +286,7 @@ export async function cleanupTranscript(
     if (
       inferenceRoute.mode === 'local' &&
       !finalRequest.customPrompt &&
-      !keepsSpokenWords(rawText, result.text)
+      !keepsSpokenWords(rawText, result.text, { chineseScriptChoice })
     ) {
       options.onSkipped?.('Cleanup changed your wording. Your raw transcript is saved.');
       return rawText;

@@ -90,6 +90,31 @@ it.each([
   ["I'll send it mañana por la tarde", "I'll send it."],
   ['会议明天开始', '假期今天取消。'],
   ['会议明天开始', '會議明天開始。'],
+  ['Use code: I I for entry', 'Use code: I for entry'],
+  ['Use code: I I think so', 'Use code: I think so'],
+  ['I I is the code', 'I is the code'],
 ])('keeps the transcript when the reply changed or dropped content: %s', (original, cleaned) => {
   expect(keepsSpokenWords(original, cleaned)).toBe(false);
 });
+
+// With the saved Chinese character choice named in the prompt, a reply may convert characters one
+// for one, but only to listed variants.
+it.each([
+  ['会议明天开始', '會議明天開始。'],
+  ['會議明天開始', '会议明天开始。'],
+  ['嗯,会议明天开始', '會議明天開始。'],
+])('accepts a verified Chinese script conversion: %s', (original, cleaned) => {
+  expect(keepsSpokenWords(original, cleaned, { chineseScriptChoice: true })).toBe(true);
+});
+
+it.each([
+  ['会议明天开始', '假期今天取消。'],
+  ['会议明天开始', '會議明天開始。', false],
+  ['會議明天開始', '會議明天開', true],
+  ['發展很快', '髮展很快', true],
+])(
+  'keeps the transcript for a Chinese reply that is not a verified conversion: %s',
+  (original, cleaned, choice = true) => {
+    expect(keepsSpokenWords(original, cleaned, { chineseScriptChoice: choice })).toBe(false);
+  },
+);

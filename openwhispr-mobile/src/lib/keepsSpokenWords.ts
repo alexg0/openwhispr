@@ -1,3 +1,5 @@
+import { SCRIPT_VARIANT_PAIRS } from './chineseScriptVariants';
+
 const CJK = '\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}ー';
 // A number is one token with its sign, currency symbol, separators, exponent, range or fraction
 // mark and percent or degree mark, so "-1.5", "20%", "1e-3", "1/2" and "€ 5" can't become "1",
@@ -28,6 +30,11 @@ const SCRIPTS = [
 // language ("er" is German for "he", "ah" and "eh" can be words) are left out, so removing one is
 // never taken for removing a filler.
 const SPACED_FILLERS = /^(?:uh+|uhm+|erm+|hm+|mm+|äh+m?|ähm|euh+|э+|эм+)$/u;
+// Traditional character to its Simplified one.
+const SCRIPT_VARIANTS = new Map<string, string>();
+for (let i = 0; i < SCRIPT_VARIANT_PAIRS.length; i += 2) {
+  SCRIPT_VARIANTS.set(SCRIPT_VARIANT_PAIRS[i], SCRIPT_VARIANT_PAIRS[i + 1]);
+}
 const CJK_FILLERS = ['えーと', 'えっと', 'あのー', 'そのー', 'うーん', 'えー', 'あー', '嗯', '呃'];
 // Only an explicit retraction cue after the replaced words makes a removal a correction. A bare
 // "no" or "actually" is ordinary speech ("absolutely no thanks").
@@ -152,7 +159,15 @@ function isCorrection(src: Source, from: number, to: number, kept: boolean): boo
 
 // A repeated single letter may be a spoken code ("Code A A", "Use code I I for entry"), not a
 // stutter of the article "a". Only the pronoun "I" is taken for a stutter, and only where the pair
-// starts a sentence and a word of that sentence that is not a letter or number follows it.
+// starts a sentence (not after a colon, which labels a code) and a clear first-person word follows
+// in the same sentence ("I I think"). "I I is" or "I I for" may be a code.
+const FIRST_PERSON = new Set(
+  (
+    'think thought believe guess suppose hope wish feel know knew see saw mean meant want need like ' +
+    'love hate am was have had will would can could do did should must may might got get ' +
+    'll ve don didn'
+  ).split(' '),
+);
 function inCode(src: Source, from: number, to: number): boolean {
   const { words } = src;
   const run = words.slice(from, to);
@@ -164,8 +179,9 @@ function inCode(src: Source, from: number, to: number): boolean {
   const end = start + 2 * n;
   if (!equals(words.slice(start, end), [...run, ...run])) return true;
   if (start > 0 && sameSentence(src, start - 1, start)) return true;
+  if (src.text.slice(0, src.spans[start][0]).trimEnd().endsWith(':')) return true;
   const next = words[end];
-  return next === undefined || letter(next) || isNumber(next) || !sameSentence(src, end - 1, end);
+  return next === undefined || !FIRST_PERSON.has(next) || !sameSentence(src, end - 1, end);
 }
 
 // A removed run is safe when it is only fillers, repeats the words next to it within one
@@ -189,10 +205,16 @@ function isSafeRemoval(src: Source, from: number, to: number, kept: boolean): bo
 // punctuation and case. The reply must therefore be the transcript's tokens in their order, with
 // only such runs left out, and must still hold every script the transcript had. A reply that
 // translates, rewords, reorders, drops a passage or changes a number keeps the transcript instead.
-// That also sends back valid rewrites ("gonna" to "going to", "twenty" to "20", Simplified to
-// Traditional characters, which can't be verified without a conversion table) and removals this
-// can't recognize as fillers; the transcript is kept whenever it is uncertain.
-export function keepsSpokenWords(original: string, cleaned: string): boolean {
+// That also sends back valid rewrites ("gonna" to "going to", "twenty" to "20") and removals this
+// can't recognize as fillers; the transcript is kept whenever it is uncertain. Only with
+// `chineseScriptChoice`, set when the prompt named Chinese and the saved Simplified or Traditional
+// choice, is a Han character also accepted as its listed Simplified or Traditional variant, one
+// character for one.
+export function keepsSpokenWords(
+  original: string,
+  cleaned: string,
+  { chineseScriptChoice = false }: { chineseScriptChoice?: boolean } = {},
+): boolean {
   const src = tokens(original);
   const spoken = src.words;
   const reply = tokens(cleaned).words;
@@ -200,8 +222,11 @@ export function keepsSpokenWords(original: string, cleaned: string): boolean {
   let runStart = 0;
   const removed = (end: number, kept: boolean): boolean =>
     end === runStart || isSafeRemoval(src, runStart, end, kept);
+  const same = (a: string, b: string): boolean =>
+    a === b ||
+    (chineseScriptChoice && (SCRIPT_VARIANTS.get(a) === b || SCRIPT_VARIANTS.get(b) === a));
   for (const word of reply) {
-    while (next < spoken.length && spoken[next] !== word) next++;
+    while (next < spoken.length && !same(spoken[next], word)) next++;
     if (next === spoken.length || !removed(next, true)) return false;
     next++;
     runStart = next;

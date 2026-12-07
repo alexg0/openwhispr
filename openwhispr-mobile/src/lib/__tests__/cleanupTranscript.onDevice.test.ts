@@ -161,6 +161,25 @@ it('returns the cleaned reply when stock cleanup only removed a filler', async (
   expect({ text, skipped }).toEqual({ text: 'Alice pays Bob 100.', skipped: [] });
 });
 
+it('takes a Traditional reply to Simplified Chinese speech when the prompt named the saved script', async () => {
+  mockNative.detectLanguages.mockResolvedValue(['Chinese']);
+  const { text, skipped } = await run('会议明天开始', '會議明天開始。');
+  expect({ text, skipped }).toEqual({ text: '會議明天開始。', skipped: [] });
+});
+
+it('keeps the Chinese transcript when the reply changes its words, and when Chinese was not detected', async () => {
+  mockNative.detectLanguages.mockResolvedValue(['Chinese']);
+  expect(await run('会议明天开始', '假期今天取消。')).toMatchObject({
+    text: '会议明天开始',
+    skipped: [WORDING],
+  });
+  mockNative.detectLanguages.mockResolvedValue([]);
+  expect(await run('会议明天开始', '會議明天開始。')).toMatchObject({
+    text: '会议明天开始',
+    skipped: [WORDING],
+  });
+});
+
 it('sends the saved language instruction with a custom prompt and takes its rewrite', async () => {
   mockCustomPrompt = 'Rewrite as a formal email.';
   mockNative.detectLanguages.mockResolvedValue(['Chinese']);
