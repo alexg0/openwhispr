@@ -27,7 +27,7 @@ jest.mock('@/services/transcription/TranscriptionService', () => ({
 jest.mock('@/services/reasoning/ReasoningService', () => ({
   ReasoningService: {
     processText: jest.fn(async (req: { text: string }) => ({
-      text: `cleaned:${req.text}`,
+      text: req.text.replace(/^um /, ''),
       model: 'm',
     })),
   },
@@ -100,7 +100,7 @@ it('cleans an On-Device transcript on this phone when cleanup is set to On-Devic
   const req = mockReason.mock.calls[0][0] as Record<string, unknown>;
   expect(req.inferenceRoute).toEqual({ mode: 'local', scope: 'cleanup' });
   expect(req.routing).toEqual({ isPrivateNote: true });
-  expect(result.text).toBe('cleaned:um hello there');
+  expect(result.text).toBe('hello there');
   expect(result.originalText).toBe('um hello there');
   expect(result.cleanupApplied).toBe(true);
 });
@@ -124,7 +124,7 @@ it('cleans an On-Device upload on this phone outside On-Device mode too', async 
     mode: 'local',
     scope: 'cleanup',
   });
-  expect(result.text).toBe('cleaned:um hello there');
+  expect(result.text).toBe('hello there');
 });
 
 const OPENAI_CLEANUP = {
@@ -158,7 +158,7 @@ it('sends an On-Device upload outside Local Mode to the provider saved for clean
   });
   expect(req.routing).toEqual({ sendToChosenProvider: true });
   expect(mockReadiness).not.toHaveBeenCalled();
-  expect(result.text).toBe('cleaned:um hello there');
+  expect(result.text).toBe('hello there');
   expect(result.cleanupApplied).toBe(true);
 });
 
@@ -180,7 +180,7 @@ it.each([
   expect((mockReason.mock.calls[0][0] as Record<string, unknown>).inferenceRoute).toMatchObject(
     route,
   );
-  expect(result.text).toBe('cleaned:um hello there');
+  expect(result.text).toBe('hello there');
 });
 
 // A separate Cloud pass needs a signed-in account, so an anonymous session cleans on this phone.
@@ -198,7 +198,7 @@ it('cleans a Local Mode dictation on this phone with nothing saved and no accoun
     mode: 'local',
     scope: 'cleanup',
   });
-  expect(result.text).toBe('cleaned:um hello there');
+  expect(result.text).toBe('hello there');
 });
 
 it('keeps an On-Device upload raw outside Local Mode with nothing saved for cleanup', async () => {
@@ -300,7 +300,7 @@ describe('in Local Mode with nothing of its own saved for cleanup', () => {
     const result = await transcribeOnDevice();
 
     expect(mockReadiness).toHaveBeenCalledWith({ refresh: true });
-    expect(result.text).toBe('cleaned:um hello there');
+    expect(result.text).toBe('hello there');
   });
 
   // A dictation change from Cloud holds cleanup there, which Local Mode can't run without an
@@ -319,7 +319,7 @@ describe('in Local Mode with nothing of its own saved for cleanup', () => {
 
       const result = await transcribeOnDevice();
 
-      expect(result.text).toBe('cleaned:um hello there');
+      expect(result.text).toBe('hello there');
     });
 
     it('skips quietly when Apple Intelligence cannot run', async () => {
@@ -359,7 +359,7 @@ it('checks readiness again before refusing, so a fix in iOS Settings takes effec
   const result = await transcribeOnDevice();
 
   expect(mockReadiness).toHaveBeenCalledWith({ refresh: true });
-  expect(result.text).toBe('cleaned:um hello there');
+  expect(result.text).toBe('hello there');
 });
 
 it('keeps a transcript too long for the on-device reply raw rather than cut short', async () => {

@@ -26,6 +26,7 @@ import {
   LocalReasoningError,
   UNSUPPORTED_LANGUAGE_MESSAGE,
 } from './localReasoning';
+import { keepsSpokenWords } from './keepsSpokenWords';
 import { withRetry, createApiRetryStrategy } from './retry';
 
 // Only 'keyboard' and 'recording' are dictation, where the prompt is told the assistant's name.
@@ -273,6 +274,16 @@ export async function cleanupTranscript(
     // would otherwise replace the transcript with nothing.
     if (!result.text.trim()) {
       options.onSkipped?.('Cleanup returned no text. Your raw transcript is saved.');
+      return rawText;
+    }
+    // Apple's model translates or rewords some speech despite the prompt; stock cleanup keeps the
+    // transcript when the reply has words that were never spoken.
+    if (
+      inferenceRoute.mode === 'local' &&
+      !finalRequest.customPrompt &&
+      !keepsSpokenWords(rawText, result.text)
+    ) {
+      options.onSkipped?.('Cleanup changed your wording. Your raw transcript is saved.');
       return rawText;
     }
     return result.text;

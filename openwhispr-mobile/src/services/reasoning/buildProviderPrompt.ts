@@ -78,11 +78,11 @@ export function buildProviderPrompt(request: ReasoningRequest): ProviderPrompt {
   const customPrompt = request.customPrompt?.trim() ? request.customPrompt : undefined;
   const template = customPrompt ?? DEFAULT_CLEANUP_PROMPT;
   const parts = [template.replace(/\{\{agentName\}\}/g, (): string => agentName)];
-  // A custom prompt may itself ask for another language, so it is left as the user wrote it.
+  // A custom prompt keeps the saved language instruction it always had, on every route.
   let language: string | undefined;
   let closing: string | undefined;
-  if (!request.spokenLanguages) language = languageInstruction(request.language);
-  else if (!customPrompt) {
+  if (!request.spokenLanguages || customPrompt) language = languageInstruction(request.language);
+  else {
     ({ instruction: language, closing } = onDeviceLanguageInstruction(
       request.spokenLanguages,
       request.language,

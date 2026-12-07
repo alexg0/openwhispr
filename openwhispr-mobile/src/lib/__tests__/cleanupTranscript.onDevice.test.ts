@@ -129,6 +129,22 @@ describe('a long transcript', () => {
   });
 });
 
+it('keeps the transcript when Apple translated it', async () => {
+  mockNative.generateText.mockResolvedValue({
+    text: 'We should check it.',
+    model: 'apple-foundation-models',
+  });
+  const onSkipped = jest.fn();
+  const result = await cleanupTranscript('wir sollten das prüfen', {
+    inferenceRoute: onDeviceRoute,
+    onSkipped,
+  });
+  expect(result).toBe('wir sollten das prüfen');
+  expect(onSkipped).toHaveBeenCalledWith(
+    'Cleanup changed your wording. Your raw transcript is saved.',
+  );
+});
+
 it.each([
   ['APPLE_LLM_RATE_LIMITED', 'Apple Intelligence was busy.'],
   [

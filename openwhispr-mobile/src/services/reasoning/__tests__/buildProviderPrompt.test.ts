@@ -163,7 +163,10 @@ describe('on-device language instruction', () => {
 
   it('leaves a custom prompt and every other route as they were', () => {
     const custom = { customPrompt: 'Translate to English.', language: 'fr' };
-    expect(prompt({ spokenLanguages: ['German'], ...custom })).toBe('Translate to English.');
+    const withSaved = prompt({ spokenLanguages: ['German'], ...custom });
+    expect(withSaved).toContain('Translate to English.');
+    expect(withSaved).toBe(prompt({ ...custom }));
+    expect(withSaved).not.toContain('You MUST keep every word');
     expect(prompt({})).not.toContain('LANGUAGE: ');
   });
 });

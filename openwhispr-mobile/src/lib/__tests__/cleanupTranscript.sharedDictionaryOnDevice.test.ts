@@ -80,13 +80,16 @@ beforeEach(() => {
     tokenCounting: true,
   });
   mockNative.countTokens.mockImplementation(async (request) => countByLength(request));
-  mockNative.generateText.mockResolvedValue({ text: 'Clean.', model: 'apple-foundation-models' });
+  mockNative.generateText.mockResolvedValue({
+    text: 'Hello there.',
+    model: 'apple-foundation-models',
+  });
 });
 
 it('keeps a personal-only dictionary as it was', async () => {
   await expect(
     cleanupTranscript('um hello there', { inferenceRoute: onDeviceRoute }),
-  ).resolves.toBe('Clean.');
+  ).resolves.toBe('Hello there.');
   expect(sentDictionary()).toEqual(['Piha', 'Biscuit']);
 });
 
@@ -95,7 +98,7 @@ it('caps shared words lower on device, personal words first', async () => {
 
   await expect(
     cleanupTranscript('um hello there', { inferenceRoute: onDeviceRoute }),
-  ).resolves.toBe('Clean.');
+  ).resolves.toBe('Hello there.');
 
   expect(sentDictionary()).toEqual([
     'Piha',
@@ -112,7 +115,7 @@ it('drops the shared words when even the capped list would not fit', async () =>
 
   await expect(
     cleanupTranscript('um hello there', { inferenceRoute: onDeviceRoute }),
-  ).resolves.toBe('Clean.');
+  ).resolves.toBe('Hello there.');
 
   expect(sentDictionary()).toEqual(['Piha', 'Biscuit']);
 });
