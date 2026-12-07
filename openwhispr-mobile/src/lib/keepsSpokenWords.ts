@@ -180,7 +180,7 @@ function inCode(src: Source, from: number, to: number): boolean {
   if (!equals(words.slice(start, end), [...run, ...run])) return true;
   if (start > 0 && sameSentence(src, start - 1, start)) return true;
   // A colon labels what follows even through an opening quote or bracket.
-  if (/:[\s"'“”‘’«»「『([]*$/u.test(src.text.slice(0, src.spans[start][0]))) return true;
+  if (/:[^\p{L}\p{N}]*$/u.test(src.text.slice(0, src.spans[start][0]))) return true;
   const next = words[end];
   return next === undefined || !FIRST_PERSON.has(next) || !sameSentence(src, end - 1, end);
 }

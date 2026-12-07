@@ -201,6 +201,14 @@ it.each([
   },
 );
 
+it('does not name the saved script or accept a conversion when Chinese is detected beside English', async () => {
+  mockPreferredLanguage = 'zh-TW';
+  mockNative.detectLanguages.mockResolvedValue(['Chinese', 'English']);
+  const { text, skipped, instructions } = await run('会议明天开始', '會議明天開始。');
+  expect({ text, skipped }).toEqual({ text: '会议明天开始', skipped: [WORDING] });
+  expect(instructions).not.toContain('Chinese, Traditional');
+});
+
 it('sends the saved language instruction with a custom prompt and takes its rewrite', async () => {
   mockCustomPrompt = 'Rewrite as a formal email.';
   mockNative.detectLanguages.mockResolvedValue(['Chinese']);

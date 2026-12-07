@@ -1,3 +1,24 @@
+# Third-Party Licenses
+
+This document lists third-party software whose data or code is incorporated into
+`opencc-js` and describes the associated license obligations.
+
+---
+
+## opencc-data
+
+- **Package**: [`opencc-data`](https://www.npmjs.com/package/opencc-data)
+- **Repository**: <https://github.com/nk2028/opencc-data>
+- **License**: Apache License, Version 2.0
+
+Dictionary data distributed with `opencc-js` is generated at build time from the
+source files provided by the `opencc-data` package.  The generated data is
+therefore a derivative work of `opencc-data` and is redistributed under the
+terms of the Apache License, Version 2.0.
+
+A copy of the Apache License, Version 2.0 is reproduced below.
+
+```
                                  Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
@@ -168,3 +189,4 @@
       obligations and/or rights consistent with this License.
 
    END OF TERMS AND CONDITIONS
+```

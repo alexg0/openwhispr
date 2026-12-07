@@ -95,6 +95,7 @@ it.each([
   ['I I is the code', 'I is the code'],
   ['Passphrase: ‘I I think so’', 'Passphrase: ‘I think so’'],
   ['Passphrase: "I I think so"', 'Passphrase: "I think so"'],
+  ['Passphrase: `I I think so`', 'Passphrase: `I think so`'],
 ])('keeps the transcript when the reply changed or dropped content: %s', (original, cleaned) => {
   expect(keepsSpokenWords(original, cleaned)).toBe(false);
 });
@@ -121,6 +122,10 @@ it.each([
   ['會議明天開始', '會議明天開', 'zh-TW'],
   ['开始理发', '開始理發', 'zh-TW'],
   ['皇后来了', '皇後來了', 'zh-TW'],
+  ['哪吒来了', '哪咤来了', 'zh-TW'],
+  ['宁中则', '寧中則', 'zh-TW'],
+  ['宁中则', '寧中則', 'zh-CN'],
+  ['哪咤来了', '哪吒来了', 'zh-CN'],
 ] as const)(
   'keeps the transcript for a Chinese reply that is not a verified conversion: %s',
   (original, cleaned, chineseScript) => {

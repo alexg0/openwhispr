@@ -82,35 +82,39 @@ export default function LicensesScreen() {
 
       <View className="gap-3">
         {ENTRIES.map((entry) => (
-          <Pressable
+          <View
             key={entry.name}
-            onPress={() => Linking.openURL(entry.url)}
-            accessibilityRole="link"
-            accessibilityLabel={`${entry.name} license details`}
-            style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1, borderCurve: 'continuous' })}
+            style={{ borderCurve: 'continuous' }}
             className="rounded-[10px] bg-secondarySystemGroupedBackground p-4"
           >
-            <View className="mb-1 flex-row items-center justify-between gap-2">
-              <Text className="flex-1 text-[15px] font-semibold text-label">{entry.name}</Text>
-              <View
-                style={{ borderCurve: 'continuous' }}
-                className="rounded-md bg-tertiarySystemFill px-2 py-0.5"
-              >
-                <Text className="text-[11px] font-semibold text-secondaryLabel">
-                  {entry.license}
-                </Text>
+            <Pressable
+              onPress={() => Linking.openURL(entry.url)}
+              accessibilityRole="link"
+              accessibilityLabel={`${entry.name} license details`}
+              style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}
+            >
+              <View className="mb-1 flex-row items-center justify-between gap-2">
+                <Text className="flex-1 text-[15px] font-semibold text-label">{entry.name}</Text>
+                <View
+                  style={{ borderCurve: 'continuous' }}
+                  className="rounded-md bg-tertiarySystemFill px-2 py-0.5"
+                >
+                  <Text className="text-[11px] font-semibold text-secondaryLabel">
+                    {entry.license}
+                  </Text>
+                </View>
               </View>
-            </View>
-            <Text className="text-xs text-secondaryLabel">{entry.copyright}</Text>
-            {entry.note ? (
-              <Text className="mt-1 text-xs text-tertiaryLabel">{entry.note}</Text>
-            ) : null}
+              <Text className="text-xs text-secondaryLabel">{entry.copyright}</Text>
+              {entry.note ? (
+                <Text className="mt-1 text-xs text-tertiaryLabel">{entry.note}</Text>
+              ) : null}
+            </Pressable>
             {entry.text ? (
               <Text selectable className="mt-2 text-[10px] text-tertiaryLabel">
                 {entry.text}
               </Text>
             ) : null}
-          </Pressable>
+          </View>
         ))}
       </View>
     </ScrollView>
