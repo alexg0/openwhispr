@@ -78,7 +78,7 @@ afterEach(() => {
 it('pastes the raw transcript at the timeout and stops the model run', async () => {
   mockNative.generateText.mockReturnValue(new Promise(() => undefined));
   const onSkipped = jest.fn();
-  const result = cleanupTranscript('um hello there', { inferenceRoute: onDeviceRoute, onSkipped });
+  const result = cleanupTranscript('uh hello there', { inferenceRoute: onDeviceRoute, onSkipped });
 
   await jest.advanceTimersByTimeAsync(CLEANUP_TIMEOUT_MS);
   // A retry would start a second run before the next timeout; checked before awaiting the
@@ -86,7 +86,7 @@ it('pastes the raw transcript at the timeout and stops the model run', async () 
   await jest.advanceTimersByTimeAsync(CLEANUP_TIMEOUT_MS);
   expect(mockNative.generateText).toHaveBeenCalledTimes(1);
 
-  await expect(result).resolves.toBe('um hello there');
+  await expect(result).resolves.toBe('uh hello there');
   expect(onSkipped).toHaveBeenCalledWith(
     'Apple Intelligence took too long. Your raw transcript is saved.',
   );
@@ -107,7 +107,7 @@ describe('a long transcript', () => {
         setTimeout(() => resolve({ text: 'Long text.', model: 'apple-foundation-models' }), 20_000),
       ),
     );
-    const result = cleanupTranscript('um long text', { inferenceRoute: onDeviceRoute });
+    const result = cleanupTranscript('uh long text', { inferenceRoute: onDeviceRoute });
 
     await jest.advanceTimersByTimeAsync(20_000);
 
@@ -118,14 +118,14 @@ describe('a long transcript', () => {
   it('still stops a run that never finishes', async () => {
     mockNative.generateText.mockReturnValue(new Promise(() => undefined));
     const onSkipped = jest.fn();
-    const result = cleanupTranscript('um long text', { inferenceRoute: onDeviceRoute, onSkipped });
+    const result = cleanupTranscript('uh long text', { inferenceRoute: onDeviceRoute, onSkipped });
 
     // 5 s to start, plus 600 tokens at 25 a second.
     await jest.advanceTimersByTimeAsync(28_999);
     expect(mockNative.cancelGeneration).not.toHaveBeenCalled();
     await jest.advanceTimersByTimeAsync(1);
 
-    await expect(result).resolves.toBe('um long text');
+    await expect(result).resolves.toBe('uh long text');
     expect(mockNative.cancelGeneration).toHaveBeenCalledTimes(1);
     expect(onSkipped).toHaveBeenCalledWith(
       'Apple Intelligence took too long. Your raw transcript is saved.',
@@ -157,7 +157,7 @@ it('keeps the transcript when stock cleanup altered the wording', async () => {
 });
 
 it('returns the cleaned reply when stock cleanup only removed a filler', async () => {
-  const { text, skipped } = await run('um Alice pays Bob 100', 'Alice pays Bob 100.');
+  const { text, skipped } = await run('uh Alice pays Bob 100', 'Alice pays Bob 100.');
   expect({ text, skipped }).toEqual({ text: 'Alice pays Bob 100.', skipped: [] });
 });
 
@@ -187,12 +187,12 @@ it.each([
 ])('pastes the raw transcript after one %s attempt', async (code, reason) => {
   mockNative.generateText.mockRejectedValue(Object.assign(new Error('refused'), { code }));
   const onSkipped = jest.fn();
-  const result = cleanupTranscript('um hello there', { inferenceRoute: onDeviceRoute, onSkipped });
+  const result = cleanupTranscript('uh hello there', { inferenceRoute: onDeviceRoute, onSkipped });
 
   await jest.advanceTimersByTimeAsync(CLEANUP_TIMEOUT_MS);
   expect(mockNative.generateText).toHaveBeenCalledTimes(1);
 
-  await expect(result).resolves.toBe('um hello there');
+  await expect(result).resolves.toBe('uh hello there');
   expect(onSkipped).toHaveBeenCalledWith(`${reason} Your raw transcript is saved.`);
 });
 
@@ -206,8 +206,8 @@ it('names a too-long transcript when ReasoningService refuses it', async () => {
   const onSkipped = jest.fn();
 
   await expect(
-    cleanupTranscript('um hello there', { inferenceRoute: onDeviceRoute, onSkipped }),
-  ).resolves.toBe('um hello there');
+    cleanupTranscript('uh hello there', { inferenceRoute: onDeviceRoute, onSkipped }),
+  ).resolves.toBe('uh hello there');
   expect(mockNative.generateText).not.toHaveBeenCalled();
   expect(onSkipped).toHaveBeenCalledWith(
     'This transcript is too long for On-Device cleanup. Your raw transcript is saved.',
@@ -220,7 +220,7 @@ it('returns the cleaned text when the model answers in time', async () => {
     model: 'apple-foundation-models',
   });
   await expect(
-    cleanupTranscript('um hello there', { inferenceRoute: onDeviceRoute }),
+    cleanupTranscript('uh hello there', { inferenceRoute: onDeviceRoute }),
   ).resolves.toBe('Hello there.');
 });
 
@@ -265,7 +265,7 @@ it('keeps a saved tone out of the prompt Apple receives', async () => {
   mockNative.detectLanguages.mockResolvedValue(['English']);
   mockNative.generateText.mockResolvedValue('Hello there.');
 
-  await cleanupTranscript('um hello there', {
+  await cleanupTranscript('uh hello there', {
     inferenceRoute: onDeviceRoute,
     tone: 'formal',
     includeSnippetTriggers: true,

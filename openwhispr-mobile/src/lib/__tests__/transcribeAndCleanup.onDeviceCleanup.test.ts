@@ -27,7 +27,7 @@ jest.mock('@/services/transcription/TranscriptionService', () => ({
 jest.mock('@/services/reasoning/ReasoningService', () => ({
   ReasoningService: {
     processText: jest.fn(async (req: { text: string }) => ({
-      text: req.text.replace(/^um /, ''),
+      text: req.text.replace(/^uh /, ''),
       model: 'm',
     })),
   },
@@ -87,7 +87,7 @@ beforeEach(() => {
     defaultMode: 'private',
     inference: { dictation: { mode: 'local' }, cleanup: { mode: 'local' } },
   };
-  mockTranscribe.mockResolvedValue({ text: 'um hello there', provider: 'local', duration: 1 });
+  mockTranscribe.mockResolvedValue({ text: 'uh hello there', provider: 'local', duration: 1 });
   mockReadiness.mockResolvedValue({ status: 'ready', tokenCounting: true });
   mockCountTokens.mockResolvedValue(null);
   mockCustomPrompt = undefined;
@@ -101,7 +101,7 @@ it('cleans an On-Device transcript on this phone when cleanup is set to On-Devic
   expect(req.inferenceRoute).toEqual({ mode: 'local', scope: 'cleanup' });
   expect(req.routing).toEqual({ isPrivateNote: true });
   expect(result.text).toBe('hello there');
-  expect(result.originalText).toBe('um hello there');
+  expect(result.originalText).toBe('uh hello there');
   expect(result.cleanupApplied).toBe(true);
 });
 
@@ -216,7 +216,7 @@ it('keeps an On-Device upload raw outside Local Mode with nothing saved for clea
   });
 
   expect(mockReason).not.toHaveBeenCalled();
-  expect(result.text).toBe('um hello there');
+  expect(result.text).toBe('uh hello there');
   expect(result.cleanupApplied).toBe(false);
 });
 
@@ -226,7 +226,7 @@ it('keeps an On-Device transcript raw when cleanup is turned off', async () => {
   const result = await transcribeOnDevice();
 
   expect(mockReason).not.toHaveBeenCalled();
-  expect(result.text).toBe('um hello there');
+  expect(result.text).toBe('uh hello there');
 });
 
 it.each([
@@ -246,7 +246,7 @@ it.each([
   const result = await transcribeOnDevice();
 
   expect(mockReason).not.toHaveBeenCalled();
-  expect(result.text).toBe('um hello there');
+  expect(result.text).toBe('uh hello there');
   expect(result.transcription.cleanupWarning).toBe(`${reason} Your raw transcript is saved.`);
 });
 
@@ -271,7 +271,7 @@ describe('in Local Mode with nothing of its own saved for cleanup', () => {
 
       expect(mockReason).not.toHaveBeenCalled();
       expect(onStage).not.toHaveBeenCalledWith('cleaning', expect.anything());
-      expect(result.text).toBe('um hello there');
+      expect(result.text).toBe('uh hello there');
       expect(result.transcription.cleanupWarning).toBeUndefined();
     },
   );
@@ -328,7 +328,7 @@ describe('in Local Mode with nothing of its own saved for cleanup', () => {
       const result = await transcribeOnDevice();
 
       expect(mockReason).not.toHaveBeenCalled();
-      expect(result.text).toBe('um hello there');
+      expect(result.text).toBe('uh hello there');
       expect(result.transcription.cleanupWarning).toBeUndefined();
     });
   });
@@ -347,7 +347,7 @@ it('keeps a Local Mode dictation raw, without a warning, for Cloud cleanup and n
   const result = await transcribeOnDevice();
 
   expect(mockReason).not.toHaveBeenCalled();
-  expect(result.text).toBe('um hello there');
+  expect(result.text).toBe('uh hello there');
   expect(result.transcription.cleanupWarning).toBeUndefined();
 });
 
@@ -380,7 +380,7 @@ it("uses Apple Intelligence's own token count for the length check when it has o
 
   const result = await transcribeOnDevice();
 
-  expect(mockCountTokens).toHaveBeenCalledWith({ prompt: 'um hello there' });
+  expect(mockCountTokens).toHaveBeenCalledWith({ prompt: 'uh hello there' });
   expect(mockReason).not.toHaveBeenCalled();
   expect(result.transcription.cleanupWarning).toMatch(/too long for On-Device cleanup/);
 });
@@ -389,7 +389,7 @@ it('skips On-Device cleanup when the dictation was cancelled while transcribing'
   const result = await transcribeOnDevice({ shouldCancel: () => true });
 
   expect(mockReason).not.toHaveBeenCalled();
-  expect(result.text).toBe('um hello there');
+  expect(result.text).toBe('uh hello there');
 });
 
 it('sends a custom cleanup prompt to On-Device cleanup', async () => {

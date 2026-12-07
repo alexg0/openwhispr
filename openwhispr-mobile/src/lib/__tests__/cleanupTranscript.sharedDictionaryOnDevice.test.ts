@@ -88,7 +88,7 @@ beforeEach(() => {
 
 it('keeps a personal-only dictionary as it was', async () => {
   await expect(
-    cleanupTranscript('um hello there', { inferenceRoute: onDeviceRoute }),
+    cleanupTranscript('uh hello there', { inferenceRoute: onDeviceRoute }),
   ).resolves.toBe('Hello there.');
   expect(sentDictionary()).toEqual(['Piha', 'Biscuit']);
 });
@@ -97,7 +97,7 @@ it('caps shared words lower on device, personal words first', async () => {
   mockSharedWords = Array.from({ length: 300 }, (_, i) => sharedWord(i));
 
   await expect(
-    cleanupTranscript('um hello there', { inferenceRoute: onDeviceRoute }),
+    cleanupTranscript('uh hello there', { inferenceRoute: onDeviceRoute }),
   ).resolves.toBe('Hello there.');
 
   expect(sentDictionary()).toEqual([
@@ -114,7 +114,7 @@ it('drops the shared words when even the capped list would not fit', async () =>
   );
 
   await expect(
-    cleanupTranscript('um hello there', { inferenceRoute: onDeviceRoute }),
+    cleanupTranscript('uh hello there', { inferenceRoute: onDeviceRoute }),
   ).resolves.toBe('Hello there.');
 
   expect(sentDictionary()).toEqual(['Piha', 'Biscuit']);
