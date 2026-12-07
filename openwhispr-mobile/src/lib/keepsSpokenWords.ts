@@ -6,7 +6,7 @@ const CURRENCY = '\\p{Sc}';
 const DIGITS = '\\p{N}+(?:[.,٫٬]\\p{N}+)*(?:[eE][+\\-−]?\\p{N}+)?';
 const NUMBER = `(?:${CURRENCY}\\s?)?[+\\-−]?(?:${CURRENCY}\\s?)?${DIGITS}(?:\\s?[/:–—\\-−]\\s?${DIGITS})*(?:\\s?[%‰٪％﹪°]|\\s?\\p{Sc}(?!\\s?\\p{N}))?`;
 const TOKEN = new RegExp(
-  `(?<![\\p{L}\\p{N}])${NUMBER}|[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{M}])+|\\p{N}+`,
+  `(?:(?<![\\p{L}\\p{N}])|(?<=\\p{L})(?=\\p{Sc}))${NUMBER}|[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{M}])+|\\p{N}+`,
   'gu',
 );
 const SCRIPTS = [
@@ -96,13 +96,14 @@ const NAMES = new Set(
 const sameKind = (a: string, b: string | undefined): boolean =>
   b !== undefined && ((isNumber(a) && isNumber(b)) || (NAMES.has(a) && NAMES.has(b)));
 
-// Only a repeated function word is taken for a stutter. A repeated number, name or content word
+// Only a repeated function word is taken for a stutter. Words that are also spoken digits ("um",
+// "un", "una", "ein": "O código é um um dois") are left out. A repeated number, name or content word
 // ("Enter 1 1 2", "bora bora", "very very cold") may be exactly what was said.
 const STUTTER_WORDS = new Set(
   (
     'i a an the and or but so to of in on at we you he she it they is am are was be do that this ' +
-    'my your our if as for with ich und der die das ein ist wir ja je le la les un une et de il ' +
-    'nous vous est el los las una y es en yo tú que o os um uma eu e não a il lo che di non io ' +
+    'my your our if as for with ich und der die das ist wir ja je le la les et de il ' +
+    'nous vous est el los las y es en yo tú que o os eu e não il lo che di non io ' +
     'и в не я мы он на что это'
   ).split(' '),
 );
