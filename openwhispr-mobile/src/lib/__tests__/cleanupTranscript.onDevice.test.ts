@@ -133,8 +133,8 @@ describe('a long transcript', () => {
   });
 });
 
-// Stock cleanup keeps the transcript when Apple's reply changes the wording (the captain's choice
-// on the Apple cleanup review); a custom prompt is the user's own and is never held to it.
+// Stock cleanup keeps the transcript when Apple's reply changes the wording; a custom prompt is
+// the user's own and is never held to it.
 async function run(
   raw: string,
   reply: string,

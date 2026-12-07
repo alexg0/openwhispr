@@ -1,6 +1,6 @@
 import { keepsSpokenWords } from '../keepsSpokenWords';
 
-// The captain's choice on the Apple cleanup review: keep the transcript when Apple changes wording.
+// Stock Apple cleanup keeps the transcript when the reply changes its wording.
 it.each([
   ['um so we should reviewen the deployment', 'So we should reviewen the deployment.'],
   ['Thursday no wait Friday at noon', 'Friday at noon.'],
@@ -9,6 +9,7 @@ it.each([
   ['えーとはい明日行きます', 'はい、明日行きます。'],
   ['はい明日行きます', 'はい、明日行きます'],
   ['Set it to -1.5 uh today', 'Set it to -1.5 today.'],
+  ['Um, I think so', 'I think so.'],
   ['Wir müssen das reviewen Привет сказал он', 'Wir müssen das reviewen. Привет сказал он.'],
 ])(
   'accepts a reply that only removes fillers, repeats and corrections: %s',
@@ -18,6 +19,13 @@ it.each([
 );
 
 it.each([
+  ['We have no evidence', 'We have evidence.'],
+  ['Er kommt morgen', 'Kommt morgen.'],
+  ['Eu quero um café', 'Eu quero café.'],
+  ['Discount 20%', 'Discount 20.'],
+  ['Set 1e−3', 'Set 1e3.'],
+  ['Pay $5', 'Pay 5.'],
+  ['I said no thanks today', 'I said thanks today.'],
   ['wir sollten das reviewen', 'Wir sollten das überprüfen.'],
   ['Привет, как дела', 'Hello, how are you?'],
   ['Alice pays Bob 100', 'Bob pays Alice 100.'],
