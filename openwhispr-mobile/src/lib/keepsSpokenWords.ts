@@ -150,13 +150,16 @@ function isCorrection(src: Source, from: number, to: number, kept: boolean): boo
   return sameSentence(src, from, to) && sameKind(run[0], src.words[to]);
 }
 
-// A repeated single letter beside another letter or a number may be a spoken code ("Enter A A B"),
-// not a stutter of the article "a" or the pronoun "I".
+// A repeated single letter may be a spoken code ("Code A A", "Enter A A B"), not a stutter of the
+// article "a". Only the pronoun "I" is taken for a stutter, and only when the words right beside
+// the pair are not letters or numbers of their own.
 function inCode(words: string[], from: number, to: number): boolean {
   const run = words.slice(from, to);
-  if (!run.some((w) => /^\p{L}$/u.test(w))) return false;
+  const letter = (w: string): boolean => /^\p{L}$/u.test(w);
+  if (!run.some(letter)) return false;
+  if (run.some((w) => letter(w) && w !== 'i')) return true;
   const near = words.slice(Math.max(0, from - run.length - 1), to + run.length + 1);
-  return near.some((w) => !run.includes(w) && (/^\p{L}$/u.test(w) || isNumber(w)));
+  return near.some((w) => !run.includes(w) && (letter(w) || isNumber(w)));
 }
 
 // A removed run is safe when it is only fillers, repeats the words next to it within one
