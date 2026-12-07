@@ -101,6 +101,7 @@ const APPLE_INTELLIGENCE_STATUSES: Partial<Record<LocalReasoningReadiness['statu
 const PROVIDER_SETUP_URLS: Record<string, string> = {
   openai: 'https://platform.openai.com/api-keys',
   groq: 'https://console.groq.com/keys',
+  anthropic: 'https://platform.claude.com/settings/keys',
   openrouter: 'https://openrouter.ai/keys',
 };
 

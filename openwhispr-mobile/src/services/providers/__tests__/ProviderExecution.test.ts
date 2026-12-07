@@ -75,6 +75,93 @@ function makeDependencies(
   };
 }
 
+describe('ProviderExecution Anthropic adapter', () => {
+  const anthropicRoute = (modelId = 'claude-haiku-5-5'): ProviderRoute =>
+    route({ providerId: 'anthropic', modelId, endpoint: 'https://api.anthropic.com/v1' });
+
+  const reply = (content: unknown[], stopReason: string | null = 'end_turn'): Response =>
+    jsonResponse({
+      id: 'msg_fixture',
+      type: 'message',
+      role: 'assistant',
+      model: 'claude-haiku-5-5',
+      content,
+      stop_reason: stopReason,
+      stop_sequence: null,
+      usage: { input_tokens: 24, output_tokens: 9 },
+    });
+
+  const run = (response: Response, modelId?: string) => {
+    const requests: Array<{ url: string; init: RequestInit }> = [];
+    const result = createProviderExecution(
+      makeDependencies([response], requests),
+    ).processProviderText({
+      route: anthropicRoute(modelId),
+      text: 'um so we ship friday',
+      systemPrompt: 'Clean the transcript.',
+      temperature: 0.2,
+    });
+    return { requests, result };
+  };
+
+  test('sends a Messages request with its own key header and joins the text blocks', async () => {
+    const { requests, result } = run(
+      reply([
+        { type: 'text', text: 'So we ship ' },
+        { type: 'text', text: 'Friday.' },
+      ]),
+    );
+
+    await expect(result).resolves.toEqual({
+      text: 'So we ship Friday.',
+      model: 'claude-haiku-5-5',
+    });
+    expect(requests[0]?.url).toBe('https://api.anthropic.com/v1/messages');
+    expect(requests[0]?.init.method).toBe('POST');
+    expect(requests[0]?.init.headers).toEqual({
+      'Content-Type': 'application/json',
+      'anthropic-version': '2023-06-01',
+      'x-api-key': 'fixture-key',
+    });
+    // No temperature, although one was asked for: the API rejects it.
+    expect(JSON.parse(String(requests[0]?.init.body))).toEqual({
+      model: 'claude-haiku-5-5',
+      max_tokens: 16000,
+      system: 'Clean the transcript.',
+      messages: [{ role: 'user', content: 'um so we ship friday' }],
+      thinking: { type: 'disabled' },
+    });
+  });
+
+  test.each([
+    ['claude-sonnet-5-5', { type: 'between_tools' }],
+    ['claude-opus-5-5', undefined],
+    ['claude-fable-5-1', undefined],
+  ])('sends %s only a thinking setting it accepts', async (modelId, thinking) => {
+    const { requests, result } = run(reply([{ type: 'text', text: 'Done.' }]), modelId);
+    await result;
+    expect(JSON.parse(String(requests[0]?.init.body)).thinking).toEqual(thinking);
+  });
+
+  test('drops a thinking block that leaks into the text when thinking is off', async () => {
+    const { result } = run(
+      reply([{ type: 'text', text: '<thinking>filler words</thinking>\nSo we ship Friday.' }]),
+    );
+    await expect(result).resolves.toMatchObject({ text: 'So we ship Friday.' });
+  });
+
+  test.each([
+    ['pause_turn', 'PROVIDER_RESPONSE_INVALID'],
+    [null, 'PROVIDER_RESPONSE_INVALID'],
+    ['max_tokens', 'PROVIDER_RESPONSE_TRUNCATED'],
+    ['model_context_window_exceeded', 'PROVIDER_RESPONSE_TRUNCATED'],
+    ['refusal', 'PROVIDER_REQUEST_REFUSED'],
+  ])('a %s stop is an error, so partial text never replaces the transcript', async (stop, code) => {
+    const { result } = run(reply([{ type: 'text', text: 'So we' }], stop));
+    await expect(result).rejects.toMatchObject({ code, retryable: false });
+  });
+});
+
 describe('ProviderExecution text adapters', () => {
   test('OpenAI-compatible providers send chat messages and parse fixture output', async () => {
     const requests: Array<{ url: string; init: RequestInit }> = [];
@@ -277,7 +364,7 @@ describe('ProviderExecution batch transcription adapters', () => {
     ).rejects.toMatchObject({ code: 'PROVIDER_UNSUPPORTED' });
     await expect(
       execution.processProviderText({
-        route: route({ providerId: 'anthropic', endpoint: 'https://api.anthropic.com/v1' }),
+        route: route({ providerId: 'xai', endpoint: 'https://api.x.ai/v1' }),
         text: 'hi',
         systemPrompt: 'test',
       }),

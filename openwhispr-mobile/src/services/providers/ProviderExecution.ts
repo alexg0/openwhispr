@@ -338,13 +338,17 @@ function requireText(text: string | null, providerId: string): string {
   );
 }
 
-function catalogModelConfig(
-  providerId: string,
-  modelId: string,
-): { supportsTemperature: boolean; tokenParam: string } {
+interface CatalogModelConfig {
+  supportsTemperature: boolean;
+  tokenParam: string;
+  /** The Anthropic `thinking` value that turns thinking off; some models have none. */
+  thinkingOff?: { type: string };
+}
+
+function catalogModelConfig(providerId: string, modelId: string): CatalogModelConfig {
   const providers = modelCatalog.cloudProviders as Array<{
     id: string;
-    models: Array<{ id: string; supportsTemperature?: boolean; tokenParam?: string }>;
+    models: Array<{ id: string } & Partial<CatalogModelConfig>>;
   }>;
   const model = providers
     .find((provider) => provider.id === providerId)
@@ -352,21 +356,92 @@ function catalogModelConfig(
   return {
     supportsTemperature: model?.supportsTemperature ?? true,
     tokenParam: model?.tokenParam ?? 'max_tokens',
+    thinkingOff: model?.thinkingOff,
   };
+}
+
+// A cut-off cleanup would silently replace the full transcript it was given.
+function truncatedError(providerId: string): ProviderExecutionError {
+  return new ProviderExecutionError(
+    'PROVIDER_RESPONSE_TRUNCATED',
+    `${providerDisplayName(providerId)} stopped before finishing. Try a model with a larger output limit.`,
+  );
 }
 
 function responseTextFromChat(payload: unknown, providerId: string): string | null {
   const choices = objectValue(payload)?.choices;
   if (!Array.isArray(choices)) return null;
   const choice = objectValue(choices[0]);
-  // A cut-off cleanup would silently replace the full transcript it was given.
-  if (choice?.finish_reason === 'length') {
+  if (choice?.finish_reason === 'length') throw truncatedError(providerId);
+  return nonEmptyText(objectValue(choice?.message)?.content);
+}
+
+function responseTextFromMessages(
+  payload: unknown,
+  providerId: string,
+  thinkingSentOff: boolean,
+): string | null {
+  const message = objectValue(payload);
+  if (
+    message?.stop_reason === 'max_tokens' ||
+    message?.stop_reason === 'model_context_window_exceeded'
+  ) {
+    throw truncatedError(providerId);
+  }
+  // A refusal can carry partial text, which must not replace the transcript.
+  if (message?.stop_reason === 'refusal') {
     throw new ProviderExecutionError(
-      'PROVIDER_RESPONSE_TRUNCATED',
-      `${providerDisplayName(providerId)} stopped before finishing. Try a model with a larger output limit.`,
+      'PROVIDER_REQUEST_REFUSED',
+      `${providerDisplayName(providerId)} declined this request.`,
     );
   }
-  return nonEmptyText(objectValue(choice?.message)?.content);
+  // Only a finished turn is whole: a paused or unfinished one holds partial text.
+  if (message?.stop_reason !== 'end_turn' && message?.stop_reason !== 'stop_sequence') return null;
+  if (!Array.isArray(message.content)) return null;
+  const text = message.content
+    .map((block) => objectValue(block))
+    .map((block) => (block?.type === 'text' && typeof block.text === 'string' ? block.text : ''))
+    .join('');
+  // With thinking off, a model can still open its reply with a tagged block.
+  return nonEmptyText(
+    thinkingSentOff ? text.replace(/^\s*<thinking>[\s\S]*?<\/thinking>/, '') : text,
+  );
+}
+
+// Anthropic requires an output limit; this one stays under what a request that is
+// not streamed can return before it times out.
+const ANTHROPIC_MAX_TOKENS = 16_000;
+
+async function requestMessages(
+  dependencies: ProviderExecutionDependencies,
+  input: ProviderTextInput,
+  endpoint: string,
+  apiKey: string | null,
+): Promise<string> {
+  const { route } = input;
+  const { thinkingOff } = catalogModelConfig(route.providerId, route.modelId);
+  // No temperature: the listed Claude models reject it.
+  const response = await safeRequest(dependencies, route, buildApiUrl(endpoint, '/messages'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'anthropic-version': '2023-06-01',
+      ...(apiKey ? { 'x-api-key': apiKey } : {}),
+    },
+    body: JSON.stringify({
+      model: route.modelId,
+      max_tokens: input.maxTokens ?? ANTHROPIC_MAX_TOKENS,
+      system: input.systemPrompt,
+      messages: [...(input.messages ?? []), { role: 'user', content: input.text }],
+      ...(thinkingOff ? { thinking: thinkingOff } : {}),
+    }),
+    signal: input.signal,
+  });
+  const payload = await parseJson(response, route.providerId);
+  return requireText(
+    responseTextFromMessages(payload, route.providerId, thinkingOff !== undefined),
+    route.providerId,
+  );
 }
 
 function transcriptionDuration(payload: unknown): number {
@@ -429,6 +504,9 @@ async function requestChat(
   apiKey: string | null,
 ): Promise<string> {
   const { route } = input;
+  if (route.providerId === 'anthropic') {
+    return requestMessages(dependencies, input, endpoint, apiKey);
+  }
   const modelConfig = catalogModelConfig(route.providerId, route.modelId);
   const conversation = [...(input.messages ?? []), { role: 'user' as const, content: input.text }];
   const response = await safeRequest(

@@ -130,7 +130,7 @@ Use the GitHub issue templates. For security issues, follow [SECURITY.md](./SECU
 
 ## Provider development
 
-Mobile owns its provider code: the catalog is `src/config/providerCatalog.json`, routing is `src/lib/mobileProviders.ts`, and endpoint rules are `src/lib/providerEndpoints.ts`. The catalog is a trimmed copy of the desktop registry's OpenAI and Groq entries; update it by hand when those models change. Copy desktop's `"legacy": true` flags too: the model picker lists a legacy model only while it is the selection. When a provider shuts a model down, remove it and add it to `src/lib/retiredModels.ts`, which moves saved selections to its replacement.
+Mobile owns its provider code: the catalog is `src/config/providerCatalog.json`, routing is `src/lib/mobileProviders.ts`, and endpoint rules are `src/lib/providerEndpoints.ts`. The catalog is a trimmed copy of the desktop registry's OpenAI, Groq and Anthropic entries; update it by hand when those models change. Anthropic requests go to the Messages API, and an Anthropic entry's `thinkingOff` is copied from desktop's: the value that turns thinking off, absent for models that take none. Copy desktop's `"legacy": true` flags too: the model picker lists a legacy model only while it is the selection. When a provider shuts a model down, remove it and add it to `src/lib/retiredModels.ts`, which moves saved selections to its replacement.
 
 From `openwhispr-mobile`, run:
 
@@ -147,4 +147,4 @@ The native transport regression requires macOS, Python 3, and Xcode Command Line
 
 Build a fresh native iOS app after changing any native module or config plugin. Do not use a JavaScript-only update to introduce the provider request transport.
 
-Provider diagnostics are explicit user actions and may incur provider charges. Tests use mocks and synthetic credentials. Before a release, check all four providers (OpenAI, Groq, OpenRouter and a Custom server) with your own provider accounts on a physical device. Never paste keys, tokens, transcript content, or raw provider responses into test artifacts or logs.
+Provider diagnostics are explicit user actions and may incur provider charges. Tests use mocks and synthetic credentials. Before a release, check all five providers (OpenAI, Groq, Anthropic, OpenRouter and a Custom server) with your own provider accounts on a physical device. Never paste keys, tokens, transcript content, or raw provider responses into test artifacts or logs.
