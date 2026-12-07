@@ -5,6 +5,7 @@ import { useConfigStore } from '@/store/useConfigStore';
 import { getActiveCustomCleanupPrompt } from '@/store/useCustomPromptsStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 import { requiresRealAccount } from './accountAccess';
+import { AppleLLM } from './appleLLM';
 import type {
   KeyboardTone,
   LocalReasoningReadiness,
@@ -15,7 +16,10 @@ import { getDictationAgentName } from './dictationAgent';
 import { buildDictationHintTiers } from './dictationHints';
 import { splitLlmDictionary, type LlmDictionary } from './snippets';
 import { fitDictionaryOnDevice } from './onDeviceDictionary';
-import { buildProviderPrompt } from '@/services/reasoning/buildProviderPrompt';
+import {
+  buildProviderPrompt,
+  corroboratedChineseScript,
+} from '@/services/reasoning/buildProviderPrompt';
 import {
   LOCAL_CLEANUP_MAX_TRANSCRIPT_TOKENS,
   countLocalReasoningTokens,
@@ -25,6 +29,7 @@ import {
   LocalReasoningError,
   UNSUPPORTED_LANGUAGE_MESSAGE,
 } from './localReasoning';
+import { keepsSpokenWords } from './keepsSpokenWords';
 import { withRetry, createApiRetryStrategy } from './retry';
 
 // Only 'keyboard' and 'recording' are dictation, where the prompt is told the assistant's name.
@@ -201,7 +206,9 @@ export async function cleanupTranscript(
     ...(routing ? { routing } : {}),
     language: lang,
     locale: lang,
-    tone: options.tone,
+    // Tones are a Cloud option, and one can translate on Apple's model. A recovered keyboard job
+    // brings its saved tone here whatever the route.
+    tone: inferenceRoute.mode === 'local' ? undefined : options.tone,
     agentName,
     customPrompt: getActiveCustomCleanupPrompt(),
   };
@@ -218,6 +225,7 @@ export async function cleanupTranscript(
       return rawText;
     }
     timeoutMs = localCleanupTimeoutMs(localRun.tokens);
+    request.spokenLanguages = await AppleLLM.detectLanguages(rawText);
     // Built as ReasoningService builds the on-device cleanup prompt.
     dictionary = await fitDictionaryOnDevice(
       hintTiers,
@@ -229,6 +237,7 @@ export async function cleanupTranscript(
     );
   }
   const finalRequest = withDictionary(dictionary);
+  const chineseScript = corroboratedChineseScript(finalRequest.spokenLanguages, lang);
 
   try {
     const startedAt = Date.now();
@@ -269,6 +278,16 @@ export async function cleanupTranscript(
     // would otherwise replace the transcript with nothing.
     if (!result.text.trim()) {
       options.onSkipped?.('Cleanup returned no text. Your raw transcript is saved.');
+      return rawText;
+    }
+    // Apple's model translates or rewords some speech despite the prompt; stock cleanup keeps the
+    // transcript when the reply has words that were never spoken.
+    if (
+      inferenceRoute.mode === 'local' &&
+      !finalRequest.customPrompt &&
+      !keepsSpokenWords(rawText, result.text, { chineseScript })
+    ) {
+      options.onSkipped?.('Cleanup changed your wording. Your raw transcript is saved.');
       return rawText;
     }
     return result.text;
