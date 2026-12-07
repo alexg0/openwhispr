@@ -3,8 +3,8 @@ const CJK = '\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}ー';
 // mark and percent or degree mark, so "-1.5", "20%", "1e-3", "1/2" and "€ 5" can't become "1",
 // "20", "1e3", "1-2" or "5" without being noticed.
 const CURRENCY = '[$€£¥]';
-const DIGITS = '\\p{N}+(?:[.,]\\p{N}+)*(?:[eE][+\\-−]?\\p{N}+)?';
-const NUMBER = `(?:${CURRENCY}\\s?)?[+\\-−]?(?:${CURRENCY}\\s?)?${DIGITS}(?:\\s?[/:–—\\-−]\\s?${DIGITS})*(?:\\s?[%‰٪％﹪°]|\\s?[€£¥](?!\\s?\\p{N})|\\$)?`;
+const DIGITS = '\\p{N}+(?:[.,٫٬]\\p{N}+)*(?:[eE][+\\-−]?\\p{N}+)?';
+const NUMBER = `(?:${CURRENCY}\\s?)?[+\\-−]?(?:${CURRENCY}\\s?)?${DIGITS}(?:\\s?[/:–—\\-−]\\s?${DIGITS})*(?:\\s?[%‰٪％﹪°]|\\s?[€£¥$](?!\\s?\\p{N}))?`;
 const TOKEN = new RegExp(
   `(?<![\\p{L}\\p{N}])${NUMBER}|[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{M}])+|\\p{N}+`,
   'gu',
@@ -77,15 +77,14 @@ function standalone(src: Source, i: number): boolean {
   return !ALNUM.test(src.text[start - 1] ?? '') && !ALNUM.test(src.text[end] ?? '');
 }
 
-// "um" is the Portuguese word for "a" or "one" ("Eu pedi um, não dois"), so it is a filler only
-// when it is set off on both sides: after the start, a sentence break or a comma, and before a
-// comma, dash or full stop.
+// "um" is the Portuguese word for "a" or "one" ("Um, por favor", "Eu pedi um, não dois"), so it
+// is a filler only when it interrupts a sentence: set off by a comma, dash or ellipsis on both
+// sides. At the start of a sentence nothing shows it is not a quantity.
 function isHesitation(src: Source, i: number): boolean {
   const [start, end] = src.spans[i];
   const before = src.text.slice(0, start).trimEnd().at(-1);
   return (
-    (before === undefined || /[,.!?…;:—–-]/u.test(before)) &&
-    /^\s*[,.…—–-]/u.test(src.text.slice(end))
+    before !== undefined && /[,…—–-]/u.test(before) && /^\s*[,…—–-]/u.test(src.text.slice(end))
   );
 }
 
@@ -106,6 +105,20 @@ const NAMES = new Set(
 );
 const sameKind = (a: string, b: string | undefined): boolean =>
   b !== undefined && ((isNumber(a) && isNumber(b)) || (NAMES.has(a) && NAMES.has(b)));
+
+// A repeated number or capitalized name ("Enter 1 1 2", "Bora Bora") may be what was said, not a
+// stutter, so removing one is never taken as cleanup. "I" and a sentence's first word are exempt.
+function ambiguousRepeat(src: Source, from: number, to: number): boolean {
+  for (let i = Math.max(from, 0); i < to; i++) {
+    if (isNumber(src.words[i])) return true;
+    const [start, end] = src.spans[i];
+    const word = src.text.slice(start, end);
+    const prior = src.text.slice(0, start).trimEnd().at(-1);
+    const initial = prior === undefined || SENTENCE_BREAK.test(prior);
+    if (word.length > 1 && /^\p{Lu}/u.test(word) && !initial) return true;
+  }
+  return false;
+}
 
 // True when no sentence break lies in the text between the first and last of these tokens.
 function sameSentence(src: Source, first: number, last: number): boolean {
@@ -157,6 +170,7 @@ function isSafeRemoval(src: Source, from: number, to: number, kept: boolean): bo
   const before = src.words.slice(0, from);
   const after = src.words.slice(to);
   const n = run.length;
+  if (ambiguousRepeat(src, from, to)) return isCorrection(src, from, to, kept);
   if (equals(run, before.slice(-n)) && sameSentence(src, from - n, to - 1)) return true;
   if (equals(run, after.slice(0, n)) && sameSentence(src, from, to + n - 1)) return true;
   const stutter = (token: string): boolean => token === before.at(-1) || token === after[0];

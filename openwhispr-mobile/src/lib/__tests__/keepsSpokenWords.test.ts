@@ -2,14 +2,14 @@ import { keepsSpokenWords } from '../keepsSpokenWords';
 
 // Stock Apple cleanup keeps the transcript when the reply changes its wording.
 it.each([
-  ['um, so we should reviewen the deployment', 'So we should reviewen the deployment.'],
+  ['so, um, we should reviewen the deployment', 'So we should reviewen the deployment.'],
   ['Thursday no wait Friday at noon', 'Friday at noon.'],
   ['I I think go go go', 'I think go.'],
   ['Привет, как дела', 'Привет, как дела?'],
   ['えーとはい明日行きます', 'はい、明日行きます。'],
   ['はい明日行きます', 'はい、明日行きます'],
   ['Set it to -1.5 uh today', 'Set it to -1.5 today.'],
-  ['Um, I think so', 'I think so.'],
+  ['I think, um, so', 'I think so.'],
   ['Scale 1/2 today', 'Scale 1/2 today.'],
   ['Pay € 5 uh now', 'Pay €5 now.'],
   ['Meet at 3 no sorry 4', 'Meet at 4.'],
@@ -30,6 +30,11 @@ it.each([
     'Set spacing to 10 on both sides. That is enough.',
   ],
   ['Do not stop. Stop recording.', 'Do not stop recording.'],
+  ['Enter 1 1 2', 'Enter 1 2'],
+  ['Fly to Bora Bora', 'Fly to Bora'],
+  ['Um, por favor', 'Por favor'],
+  ['السعر ١٬٢٥٠', 'السعر ١٫٢٥٠'],
+  ['Pay 5 $', 'Pay 5'],
   ['Meet Tuesday. No wait Friday', 'Meet Friday'],
   ['I want absolutely no wait time', 'I want time.'],
   ['Set spacing to 10 mm', 'Set spacing to 10.'],
