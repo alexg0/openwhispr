@@ -4,7 +4,7 @@ import {
   resolveMobileInferenceRoute,
 } from '../mobileProviders';
 
-it('offers only the OpenAI-compatible providers for each scope', () => {
+it('offers each scope only the providers it can call', () => {
   expect(getMobileProvidersForScope('dictation').map((provider) => provider.id)).toEqual([
     'openai',
     'groq',
@@ -18,11 +18,33 @@ it('offers only the OpenAI-compatible providers for each scope', () => {
   expect(getMobileProvidersForScope('cleanup').map((provider) => provider.id)).toEqual([
     'openai',
     'groq',
+    'anthropic',
     'openrouter',
     'custom',
   ]);
-  expect(MOBILE_PROVIDER_IDS).toEqual(['openai', 'groq', 'openrouter', 'custom']);
+  expect(MOBILE_PROVIDER_IDS).toEqual(['openai', 'groq', 'anthropic', 'openrouter', 'custom']);
 });
+
+it.each(['notes', 'noteChat', 'agent'] as const)(
+  'does not offer or run Anthropic for %s',
+  (scope) => {
+    expect(getMobileProvidersForScope(scope).map((provider) => provider.id)).not.toContain(
+      'anthropic',
+    );
+    expect(
+      resolveMobileInferenceRoute({
+        scope,
+        selection: {
+          mode: 'providers',
+          providerId: 'anthropic',
+          modelId: 'claude-haiku-5-5',
+          credentialRef: 'provider.anthropic',
+        },
+        policy: { status: 'unmanaged' },
+      }),
+    ).toEqual({ ok: false, code: 'PROVIDER_UNSUPPORTED' });
+  },
+);
 
 it('refuses providers outside the mobile allowlist', () => {
   expect(
