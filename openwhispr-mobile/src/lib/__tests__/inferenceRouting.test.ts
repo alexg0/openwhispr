@@ -153,9 +153,9 @@ it('marks text stages unavailable for an unsupported provider instead of falling
     },
     cleanup: {
       mode: 'providers',
-      providerId: 'anthropic',
-      modelId: 'claude-sonnet-4-6',
-      credentialRef: 'provider.anthropic',
+      providerId: 'xai',
+      modelId: 'grok-4',
+      credentialRef: 'provider.xai',
     },
   };
   const snapshot = snapshotTranscriptionJob('dictation');
