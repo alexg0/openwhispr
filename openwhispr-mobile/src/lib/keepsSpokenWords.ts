@@ -204,6 +204,28 @@ function touchesLiteral(src: Source, from: number, to: number): boolean {
   return literals(src.text).some((l) => runStart < l.end && runEnd > l.start);
 }
 
+// Each labeled literal must come back unchanged at the words it was spoken with: the reply's labeled
+// literal around those matched words must hold the same text, so an identical quote elsewhere (a
+// hint after a different label) cannot stand in for a recased passphrase.
+function literalsKept(src: Source, out: Source, matched: number[]): boolean {
+  const spokenLiterals = literals(src.text);
+  const replyLiterals = literals(out.text);
+  if (spokenLiterals.length !== replyLiterals.length) return false;
+  return spokenLiterals.every((l) => {
+    const inside = src.spans.flatMap(([from, to], i) =>
+      from >= l.start && to <= l.end - 1 ? [matched[i]] : [],
+    );
+    if (inside.some((r) => r === undefined)) return false;
+    const first = inside.length ? out.spans[Math.min(...inside)][0] : undefined;
+    const last = inside.length ? out.spans[Math.max(...inside)][1] : undefined;
+    return replyLiterals.some(
+      (r) =>
+        r.content === l.content &&
+        (first === undefined || (r.start <= first && last! <= r.end - 1)),
+    );
+  });
+}
+
 // A removed run is safe when it is only fillers, repeats the words next to it within one
 // sentence, or is a spoken correction.
 function isSafeRemoval(src: Source, from: number, to: number, kept: boolean): boolean {
@@ -237,13 +259,10 @@ export function keepsSpokenWords(
   { chineseScript }: { chineseScript?: 'zh-CN' | 'zh-TW' } = {},
 ): boolean {
   const src = tokens(original);
-  const kept = literals(cleaned.normalize('NFC')).map((l) => l.content);
-  const spokenLiterals = literals(src.text).map((l) => l.content);
-  if (kept.length !== spokenLiterals.length || spokenLiterals.some((c, i) => c !== kept[i])) {
-    return false;
-  }
+  const out = tokens(cleaned);
   const spoken = src.words;
-  const reply = tokens(cleaned).words;
+  const reply = out.words;
+  const matched: number[] = [];
   let next = 0;
   let runStart = 0;
   const removed = (end: number, kept: boolean): boolean =>
@@ -252,12 +271,14 @@ export function keepsSpokenWords(
     a === b ||
     (chineseScript === 'zh-TW' && SCRIPT_VARIANTS.get(b) === a) ||
     (chineseScript === 'zh-CN' && SCRIPT_VARIANTS.get(a) === b);
-  for (const word of reply) {
+  for (const [r, word] of reply.entries()) {
     while (next < spoken.length && !same(spoken[next], word)) next++;
     if (next === spoken.length || !removed(next, true)) return false;
+    matched[next] = r;
     next++;
     runStart = next;
   }
   if (!removed(spoken.length, false)) return false;
+  if (!literalsKept(src, out, matched)) return false;
   return SCRIPTS.every((script) => !script.test(original) || script.test(cleaned));
 }

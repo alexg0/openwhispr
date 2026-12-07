@@ -104,6 +104,10 @@ it.each([
   ['Passphrase: «the the cat»', 'Passphrase: «the cat»'],
   ['Passphrase: "Open Sesame"', 'Passphrase: "open sesame"'],
   [
+    'The passphrase is: "Open Sesame". Hint — "Open Sesame".',
+    'The passphrase is "open sesame". Hint: "Open Sesame".',
+  ],
+  [
     'Passphrase: "Open Sesame" and hint: "Open Sesame Street"',
     'Passphrase: "open sesame", and hint: "Open Sesame Street".',
   ],
