@@ -158,6 +158,10 @@ export interface ReasoningRequest {
   // as dictated words.
   agentName?: string;
   routing?: ReasoningRoutingOptions;
+  // On-device cleanup only: English names of languages heard in the transcript, possibly not all of
+  // them, empty when they couldn't be told. The stock prompt built here names them as hints; nothing
+  // checks the language of the model's reply. Never sent to Cloud.
+  spokenLanguages?: string[];
   // Tells the Cloud route what the systemPrompt is for. Omitted for every other caller.
   purpose?: 'translation';
 }

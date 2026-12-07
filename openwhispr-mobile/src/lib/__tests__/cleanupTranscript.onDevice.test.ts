@@ -11,6 +11,7 @@ interface MockNativeAppleLLM {
   countTokens: jest.Mock;
   generateText: jest.Mock;
   cancelGeneration: jest.Mock;
+  detectLanguages: jest.Mock;
 }
 
 jest.mock('expo', () => {
@@ -19,6 +20,7 @@ jest.mock('expo', () => {
     countTokens: jest.fn(),
     generateText: jest.fn(),
     cancelGeneration: jest.fn(),
+    detectLanguages: jest.fn(),
   };
   return { requireNativeModule: (): MockNativeAppleLLM => native, mockNative: native };
 });
@@ -33,12 +35,20 @@ jest.mock('@/store/useSnippetsStore', () => ({
 jest.mock('@/store/useDictionaryStore', () => ({
   useDictionaryStore: { getState: () => ({ isLoaded: true, entries: [] }) },
 }));
+let mockCustomPrompt: string | undefined;
+let mockPreferredLanguage = 'zh-TW';
 jest.mock('@/store/useCustomPromptsStore', () => ({
-  getActiveCustomCleanupPrompt: () => undefined,
+  getActiveCustomCleanupPrompt: () => mockCustomPrompt,
 }));
 jest.mock('@/store/useConfigStore', () => ({
   useConfigStore: {
-    getState: () => ({ config: { cleanupEnabled: true, defaultMode: 'private' } }),
+    getState: () => ({
+      config: {
+        cleanupEnabled: true,
+        defaultMode: 'private',
+        preferredLanguage: mockPreferredLanguage,
+      },
+    }),
   },
 }));
 jest.mock('@/store/useProcessingModeStore', () => ({
@@ -53,6 +63,8 @@ const onDeviceRoute = { mode: 'local', scope: 'cleanup' } as const;
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockCustomPrompt = undefined;
+  mockPreferredLanguage = 'zh-TW';
   jest.useFakeTimers();
   mockNative.getAvailability.mockResolvedValue({
     status: 'available',
@@ -60,6 +72,7 @@ beforeEach(() => {
     tokenCounting: true,
   });
   mockNative.countTokens.mockResolvedValue(10);
+  mockNative.detectLanguages.mockResolvedValue([]);
   jest.spyOn(console, 'warn').mockImplementation(() => undefined);
 });
 
@@ -71,7 +84,7 @@ afterEach(() => {
 it('pastes the raw transcript at the timeout and stops the model run', async () => {
   mockNative.generateText.mockReturnValue(new Promise(() => undefined));
   const onSkipped = jest.fn();
-  const result = cleanupTranscript('um hello there', { inferenceRoute: onDeviceRoute, onSkipped });
+  const result = cleanupTranscript('uh hello there', { inferenceRoute: onDeviceRoute, onSkipped });
 
   await jest.advanceTimersByTimeAsync(CLEANUP_TIMEOUT_MS);
   // A retry would start a second run before the next timeout; checked before awaiting the
@@ -79,7 +92,7 @@ it('pastes the raw transcript at the timeout and stops the model run', async () 
   await jest.advanceTimersByTimeAsync(CLEANUP_TIMEOUT_MS);
   expect(mockNative.generateText).toHaveBeenCalledTimes(1);
 
-  await expect(result).resolves.toBe('um hello there');
+  await expect(result).resolves.toBe('uh hello there');
   expect(onSkipped).toHaveBeenCalledWith(
     'Apple Intelligence took too long. Your raw transcript is saved.',
   );
@@ -100,7 +113,7 @@ describe('a long transcript', () => {
         setTimeout(() => resolve({ text: 'Long text.', model: 'apple-foundation-models' }), 20_000),
       ),
     );
-    const result = cleanupTranscript('um long text', { inferenceRoute: onDeviceRoute });
+    const result = cleanupTranscript('uh long text', { inferenceRoute: onDeviceRoute });
 
     await jest.advanceTimersByTimeAsync(20_000);
 
@@ -111,19 +124,102 @@ describe('a long transcript', () => {
   it('still stops a run that never finishes', async () => {
     mockNative.generateText.mockReturnValue(new Promise(() => undefined));
     const onSkipped = jest.fn();
-    const result = cleanupTranscript('um long text', { inferenceRoute: onDeviceRoute, onSkipped });
+    const result = cleanupTranscript('uh long text', { inferenceRoute: onDeviceRoute, onSkipped });
 
     // 5 s to start, plus 600 tokens at 25 a second.
     await jest.advanceTimersByTimeAsync(28_999);
     expect(mockNative.cancelGeneration).not.toHaveBeenCalled();
     await jest.advanceTimersByTimeAsync(1);
 
-    await expect(result).resolves.toBe('um long text');
+    await expect(result).resolves.toBe('uh long text');
     expect(mockNative.cancelGeneration).toHaveBeenCalledTimes(1);
     expect(onSkipped).toHaveBeenCalledWith(
       'Apple Intelligence took too long. Your raw transcript is saved.',
     );
   });
+});
+
+// Stock cleanup keeps the transcript when Apple's reply changes the wording; a custom prompt is
+// the user's own and is never held to it.
+async function run(
+  raw: string,
+  reply: string,
+): Promise<{ text: string; skipped: string[]; instructions: string }> {
+  mockNative.generateText.mockResolvedValue({ text: reply, model: 'apple-foundation-models' });
+  const skipped: string[] = [];
+  const text = await cleanupTranscript(raw, {
+    inferenceRoute: onDeviceRoute,
+    onSkipped: (reason) => skipped.push(reason),
+  });
+  const { instructions } = mockNative.generateText.mock.calls[0][0] as { instructions: string };
+  return { text, skipped, instructions };
+}
+
+const WORDING = 'Cleanup changed your wording. Your raw transcript is saved.';
+
+it('keeps the transcript when stock cleanup altered the wording', async () => {
+  const { text, skipped } = await run('Alice pays Bob 100', 'Bob pays Alice 100.');
+  expect({ text, skipped }).toEqual({ text: 'Alice pays Bob 100', skipped: [WORDING] });
+});
+
+it('returns the cleaned reply when stock cleanup only removed a filler', async () => {
+  const { text, skipped } = await run('uh Alice pays Bob 100', 'Alice pays Bob 100.');
+  expect({ text, skipped }).toEqual({ text: 'Alice pays Bob 100.', skipped: [] });
+});
+
+it.each([
+  ['zh-TW', '会议明天开始', '會議明天開始。'],
+  ['zh-CN', '會議明天開始', '会议明天开始。'],
+])(
+  'takes a reply converted toward the saved %s script when the prompt named it',
+  async (preferred, raw, reply) => {
+    mockPreferredLanguage = preferred;
+    mockNative.detectLanguages.mockResolvedValue(['Chinese']);
+    const { text, skipped, instructions } = await run(raw, reply);
+    expect({ text, skipped }).toEqual({ text: reply, skipped: [] });
+    expect(instructions).toContain(
+      preferred === 'zh-TW' ? 'Chinese, Traditional' : 'Chinese, Simplified',
+    );
+  },
+);
+
+it.each([
+  ['zh-TW', 'Chinese', '会议明天开始', '假期今天取消。'],
+  ['zh-TW', 'Chinese', '會議明天開始', '会议明天开始。'],
+  ['zh-CN', 'Chinese', '会议明天开始', '會議明天開始。'],
+  ['zh-TW', 'Chinese', '开始理发', '開始理發。'],
+  ['zh-CN', 'Chinese', '開始理髮', '开始理发。'],
+  ['zh-TW', 'Chinese', '皇后来了', '皇後來了。'],
+  ['zh-TW', undefined, '会议明天开始', '會議明天開始。'],
+])(
+  'keeps the Chinese transcript when %s speech detected as %s is returned as %s',
+  async (preferred, detected, raw, reply) => {
+    mockPreferredLanguage = preferred;
+    mockNative.detectLanguages.mockResolvedValue(detected ? [detected] : []);
+    const { text, skipped } = await run(raw, reply);
+    expect({ text, skipped }).toEqual({ text: raw, skipped: [WORDING] });
+  },
+);
+
+it('does not name the saved script or accept a conversion when Chinese is detected beside English', async () => {
+  mockPreferredLanguage = 'zh-TW';
+  mockNative.detectLanguages.mockResolvedValue(['Chinese', 'English']);
+  const { text, skipped, instructions } = await run('会议明天开始', '會議明天開始。');
+  expect({ text, skipped }).toEqual({ text: '会议明天开始', skipped: [WORDING] });
+  expect(instructions).not.toContain('Chinese, Traditional');
+});
+
+it('sends the saved language instruction with a custom prompt and takes its rewrite', async () => {
+  mockCustomPrompt = 'Rewrite as a formal email.';
+  mockNative.detectLanguages.mockResolvedValue(['Chinese']);
+  const { text, skipped, instructions } = await run(
+    'hey sam meeting tomorrow',
+    'Dear Sam, the meeting is tomorrow.',
+  );
+  expect({ text, skipped }).toEqual({ text: 'Dear Sam, the meeting is tomorrow.', skipped: [] });
+  expect(instructions).toContain('Rewrite as a formal email.');
+  expect(instructions).toContain("The user's preferred language is Traditional Chinese");
+  expect(instructions).not.toContain('keep every word');
 });
 
 it.each([
@@ -139,12 +235,12 @@ it.each([
 ])('pastes the raw transcript after one %s attempt', async (code, reason) => {
   mockNative.generateText.mockRejectedValue(Object.assign(new Error('refused'), { code }));
   const onSkipped = jest.fn();
-  const result = cleanupTranscript('um hello there', { inferenceRoute: onDeviceRoute, onSkipped });
+  const result = cleanupTranscript('uh hello there', { inferenceRoute: onDeviceRoute, onSkipped });
 
   await jest.advanceTimersByTimeAsync(CLEANUP_TIMEOUT_MS);
   expect(mockNative.generateText).toHaveBeenCalledTimes(1);
 
-  await expect(result).resolves.toBe('um hello there');
+  await expect(result).resolves.toBe('uh hello there');
   expect(onSkipped).toHaveBeenCalledWith(`${reason} Your raw transcript is saved.`);
 });
 
@@ -158,8 +254,8 @@ it('names a too-long transcript when ReasoningService refuses it', async () => {
   const onSkipped = jest.fn();
 
   await expect(
-    cleanupTranscript('um hello there', { inferenceRoute: onDeviceRoute, onSkipped }),
-  ).resolves.toBe('um hello there');
+    cleanupTranscript('uh hello there', { inferenceRoute: onDeviceRoute, onSkipped }),
+  ).resolves.toBe('uh hello there');
   expect(mockNative.generateText).not.toHaveBeenCalled();
   expect(onSkipped).toHaveBeenCalledWith(
     'This transcript is too long for On-Device cleanup. Your raw transcript is saved.',
@@ -172,7 +268,7 @@ it('returns the cleaned text when the model answers in time', async () => {
     model: 'apple-foundation-models',
   });
   await expect(
-    cleanupTranscript('um hello there', { inferenceRoute: onDeviceRoute }),
+    cleanupTranscript('uh hello there', { inferenceRoute: onDeviceRoute }),
   ).resolves.toBe('Hello there.');
 });
 
@@ -269,4 +365,35 @@ describe('OpenWhispr Text Edit GGUF on-device cleanup', () => {
       cleanSpy.mockRestore();
     }
   });
+});
+
+// Intent (user): offline cleanup keeps the source language.
+it('tells the model the language the iPhone heard in the transcript', async () => {
+  mockNative.detectLanguages.mockResolvedValue(['German']);
+  mockNative.generateText.mockResolvedValue({ text: 'Hallo.', model: 'apple-foundation-models' });
+
+  await cleanupTranscript('ähm hallo', { inferenceRoute: onDeviceRoute });
+
+  expect(mockNative.detectLanguages).toHaveBeenCalledWith('ähm hallo');
+  const { instructions } = mockNative.generateText.mock.calls[0][0] as { instructions: string };
+  expect(instructions).toContain('You MUST respond in German, exactly as spoken.');
+});
+
+// Intent (project rule): On-Device cleanup never takes a tone, also for a recovered keyboard job,
+// which passes its saved tone straight in.
+it('keeps a saved tone out of the prompt Apple receives', async () => {
+  mockNative.detectLanguages.mockResolvedValue(['English']);
+  mockNative.generateText.mockResolvedValue('Hello there.');
+
+  await cleanupTranscript('uh hello there', {
+    inferenceRoute: onDeviceRoute,
+    tone: 'formal',
+    includeSnippetTriggers: true,
+    context: 'keyboard',
+  });
+
+  expect(mockNative.generateText).toHaveBeenCalledTimes(1);
+  const sent = JSON.stringify(mockNative.generateText.mock.calls);
+  expect(sent).toContain('You MUST respond in English');
+  expect(sent).not.toContain('Apply this tone');
 });
