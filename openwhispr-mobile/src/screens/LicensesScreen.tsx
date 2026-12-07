@@ -3,6 +3,7 @@ import { ScrollView, View, Pressable, Linking } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { readableColumn } from '@/components/ui/readableColumn';
 import { isLocalCleanupGgufEnabled } from '@/lib/localCleanupCatalog';
+import { OPENCC_LICENSE_TEXT } from './openccLicense';
 
 interface LicenseEntry {
   name: string;
@@ -10,6 +11,8 @@ interface LicenseEntry {
   copyright: string;
   note?: string;
   url: string;
+  // Full license text, shown below the entry when the license requires it to travel with the data.
+  text?: string;
 }
 
 // Static entries so the screen renders offline — CC-BY attribution must not depend on a network call.
@@ -86,6 +89,14 @@ function getLicenseEntries(): LicenseEntry[] {
       note: 'On-device Whisper speech recognition.',
       url: 'https://github.com/ggerganov/whisper.cpp',
     },
+    {
+      name: 'OpenCC character tables (via opencc-js 1.4.2)',
+      license: 'Apache-2.0',
+      copyright: '© Carbo Kuo and OpenCC contributors',
+      note: 'Traditional and Simplified Chinese character pairs, filtered to unambiguous one-for-one conversions, used to check on-device cleanup.',
+      url: 'https://github.com/BYVoid/OpenCC',
+      text: OPENCC_LICENSE_TEXT,
+    },
   ];
 }
 
@@ -104,30 +115,39 @@ export default function LicensesScreen() {
 
       <View className="gap-3">
         {entries.map((entry) => (
-          <Pressable
+          <View
             key={entry.name}
-            onPress={() => Linking.openURL(entry.url)}
-            accessibilityRole="link"
-            accessibilityLabel={`${entry.name} license details`}
-            style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1, borderCurve: 'continuous' })}
+            style={{ borderCurve: 'continuous' }}
             className="rounded-[10px] bg-secondarySystemGroupedBackground p-4"
           >
-            <View className="mb-1 flex-row items-center justify-between gap-2">
-              <Text className="flex-1 text-[15px] font-semibold text-label">{entry.name}</Text>
-              <View
-                style={{ borderCurve: 'continuous' }}
-                className="rounded-md bg-tertiarySystemFill px-2 py-0.5"
-              >
-                <Text className="text-[11px] font-semibold text-secondaryLabel">
-                  {entry.license}
-                </Text>
+            <Pressable
+              onPress={() => Linking.openURL(entry.url)}
+              accessibilityRole="link"
+              accessibilityLabel={`${entry.name} license details`}
+              style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}
+            >
+              <View className="mb-1 flex-row items-center justify-between gap-2">
+                <Text className="flex-1 text-[15px] font-semibold text-label">{entry.name}</Text>
+                <View
+                  style={{ borderCurve: 'continuous' }}
+                  className="rounded-md bg-tertiarySystemFill px-2 py-0.5"
+                >
+                  <Text className="text-[11px] font-semibold text-secondaryLabel">
+                    {entry.license}
+                  </Text>
+                </View>
               </View>
-            </View>
-            <Text className="text-xs text-secondaryLabel">{entry.copyright}</Text>
-            {entry.note ? (
-              <Text className="mt-1 text-xs text-tertiaryLabel">{entry.note}</Text>
+              <Text className="text-xs text-secondaryLabel">{entry.copyright}</Text>
+              {entry.note ? (
+                <Text className="mt-1 text-xs text-tertiaryLabel">{entry.note}</Text>
+              ) : null}
+            </Pressable>
+            {entry.text ? (
+              <Text selectable className="mt-2 text-[10px] text-tertiaryLabel">
+                {entry.text}
+              </Text>
             ) : null}
-          </Pressable>
+          </View>
         ))}
       </View>
     </ScrollView>
