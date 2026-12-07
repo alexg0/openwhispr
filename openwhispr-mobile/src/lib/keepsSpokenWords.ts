@@ -205,7 +205,7 @@ function touchesLiteral(src: Source, from: number, to: number): boolean {
 }
 
 // Each labeled literal must come back unchanged, one-to-one and in order, between the reply words that
-// the transcript words on either side of it matched, and around the words inside it. A quote with the
+// the nearest retained transcript words on either side of it matched, and around the words inside it. A quote with the
 // same text elsewhere (a hint after a different label, or a symbol like "|" in a later example)
 // cannot stand in for an edited one.
 function literalsKept(src: Source, out: Source, matched: number[]): boolean {
@@ -215,16 +215,18 @@ function literalsKept(src: Source, out: Source, matched: number[]): boolean {
   return spokenLiterals.every((l, k) => {
     const r = replyLiterals[k];
     if (r.content !== l.content) return false;
-    const before = src.spans.findLastIndex(([, to]) => to <= l.start);
-    const after = src.spans.findIndex(([from]) => from >= l.end);
+    const before = src.spans.findLastIndex(
+      ([, to], i) => to <= l.start && matched[i] !== undefined,
+    );
+    const after = src.spans.findIndex(([from], i) => from >= l.end && matched[i] !== undefined);
     const inside = src.spans.flatMap(([from, to], i) =>
       from >= l.start && to <= l.end - 1 ? [matched[i]] : [],
     );
     if (inside.some((m) => m === undefined)) return false;
-    if (before >= 0 && matched[before] !== undefined && r.start < out.spans[matched[before]][1]) {
+    if (before >= 0 && r.start < out.spans[matched[before]][1]) {
       return false;
     }
-    if (after >= 0 && matched[after] !== undefined && r.end > out.spans[matched[after]][0]) {
+    if (after >= 0 && r.end > out.spans[matched[after]][0]) {
       return false;
     }
     return (

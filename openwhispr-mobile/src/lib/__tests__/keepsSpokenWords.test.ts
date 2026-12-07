@@ -9,6 +9,7 @@ it.each([
   ['Passphrase: `hello`, uh, and then the end', 'Passphrase: `hello`, and then the end.'],
   ['Passphrase: ‘don’t uh stop’, uh fine', 'Passphrase: ‘don’t uh stop’, fine.'],
   ['passphrase: "Open Sesame" please', 'Passphrase: "Open Sesame", please.'],
+  ['Delimiter: "|". Uh, check the example: "|".', 'Delimiter: "|". Check the example: "|".'],
   ['Привет, как дела', 'Привет, как дела?'],
   ['えーとはい明日行きます', 'はい、明日行きます。'],
   ['はい明日行きます', 'はい、明日行きます'],
@@ -104,6 +105,7 @@ it.each([
   ['Passphrase: «the the cat»', 'Passphrase: «the cat»'],
   ['Passphrase: "Open Sesame"', 'Passphrase: "open sesame"'],
   ['Delimiter: "|". Example: "|".', 'Delimiter: ";". Example: "|".'],
+  ['Delimiter: "|". Uh, check the example: "|".', 'Delimiter. Check the example: "|".'],
   [
     'The passphrase is: "Open Sesame". Hint — "Open Sesame".',
     'The passphrase is "open sesame". Hint: "Open Sesame".',
