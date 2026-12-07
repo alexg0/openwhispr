@@ -2,18 +2,18 @@ import { keepsSpokenWords } from '../keepsSpokenWords';
 
 // Stock Apple cleanup keeps the transcript when the reply changes its wording.
 it.each([
-  ['so, um, we should reviewen the deployment', 'So we should reviewen the deployment.'],
+  ['so, uh, we should reviewen the deployment', 'So we should reviewen the deployment.'],
   ['Thursday no wait Friday at noon', 'Friday at noon.'],
-  ['I I think go go go', 'I think go.'],
+  ['I I think the the plan', 'I think the plan.'],
   ['Привет, как дела', 'Привет, как дела?'],
   ['えーとはい明日行きます', 'はい、明日行きます。'],
   ['はい明日行きます', 'はい、明日行きます'],
   ['Set it to -1.5 uh today', 'Set it to -1.5 today.'],
-  ['I think, um, so', 'I think so.'],
+  ['I think, uh, so', 'I think so.'],
   ['Scale 1/2 today', 'Scale 1/2 today.'],
   ['Pay € 5 uh now', 'Pay €5 now.'],
   ['Meet at 3 no sorry 4', 'Meet at 4.'],
-  ['Pay −$5, um, today', 'Pay −$5 today.'],
+  ['Pay −$5, uh, today', 'Pay −$5 today.'],
   ['Wir müssen das reviewen Привет сказал он', 'Wir müssen das reviewen. Привет сказал он.'],
 ])(
   'accepts a reply that only removes fillers, repeats and corrections: %s',
@@ -33,6 +33,10 @@ it.each([
   ['Enter 1 1 2', 'Enter 1 2'],
   ['Fly to Bora Bora', 'Fly to Bora'],
   ['Um, por favor', 'Por favor'],
+  ['Eu pedi… um, não dois', 'Eu pedi… não dois'],
+  ['Fly to bora bora', 'Fly to Bora'],
+  ['It was very very cold', 'It was very cold'],
+  ['Pay ₹500', 'Pay 500'],
   ['السعر ١٬٢٥٠', 'السعر ١٫٢٥٠'],
   ['Pay 5 $', 'Pay 5'],
   ['Meet Tuesday. No wait Friday', 'Meet Friday'],
