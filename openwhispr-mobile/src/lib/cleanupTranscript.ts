@@ -281,9 +281,7 @@ export async function cleanupTranscript(
     if (
       inferenceRoute.mode === 'local' &&
       !finalRequest.customPrompt &&
-      !keepsSpokenWords(rawText, result.text, {
-        chineseScriptChoice: lang?.startsWith('zh') ?? false,
-      })
+      !keepsSpokenWords(rawText, result.text)
     ) {
       options.onSkipped?.('Cleanup changed your wording. Your raw transcript is saved.');
       return rawText;

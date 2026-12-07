@@ -35,12 +35,15 @@ jest.mock('@/store/useSnippetsStore', () => ({
 jest.mock('@/store/useDictionaryStore', () => ({
   useDictionaryStore: { getState: () => ({ isLoaded: true, entries: [] }) },
 }));
+let mockCustomPrompt: string | undefined;
 jest.mock('@/store/useCustomPromptsStore', () => ({
-  getActiveCustomCleanupPrompt: () => undefined,
+  getActiveCustomCleanupPrompt: () => mockCustomPrompt,
 }));
 jest.mock('@/store/useConfigStore', () => ({
   useConfigStore: {
-    getState: () => ({ config: { cleanupEnabled: true, defaultMode: 'private' } }),
+    getState: () => ({
+      config: { cleanupEnabled: true, defaultMode: 'private', preferredLanguage: 'zh-TW' },
+    }),
   },
 }));
 jest.mock('@/store/useProcessingModeStore', () => ({
@@ -55,6 +58,7 @@ const onDeviceRoute = { mode: 'local', scope: 'cleanup' } as const;
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockCustomPrompt = undefined;
   jest.useFakeTimers();
   mockNative.getAvailability.mockResolvedValue({
     status: 'available',
@@ -129,20 +133,45 @@ describe('a long transcript', () => {
   });
 });
 
-it('keeps the transcript when Apple translated it', async () => {
-  mockNative.generateText.mockResolvedValue({
-    text: 'We should check it.',
-    model: 'apple-foundation-models',
-  });
-  const onSkipped = jest.fn();
-  const result = await cleanupTranscript('wir sollten das prüfen', {
+// Stock cleanup keeps the transcript when Apple's reply changes the wording (the captain's choice
+// on the Apple cleanup review); a custom prompt is the user's own and is never held to it.
+async function run(
+  raw: string,
+  reply: string,
+): Promise<{ text: string; skipped: string[]; instructions: string }> {
+  mockNative.generateText.mockResolvedValue({ text: reply, model: 'apple-foundation-models' });
+  const skipped: string[] = [];
+  const text = await cleanupTranscript(raw, {
     inferenceRoute: onDeviceRoute,
-    onSkipped,
+    onSkipped: (reason) => skipped.push(reason),
   });
-  expect(result).toBe('wir sollten das prüfen');
-  expect(onSkipped).toHaveBeenCalledWith(
-    'Cleanup changed your wording. Your raw transcript is saved.',
+  const { instructions } = mockNative.generateText.mock.calls[0][0] as { instructions: string };
+  return { text, skipped, instructions };
+}
+
+const WORDING = 'Cleanup changed your wording. Your raw transcript is saved.';
+
+it('keeps the transcript when stock cleanup altered the wording', async () => {
+  const { text, skipped } = await run('Alice pays Bob 100', 'Bob pays Alice 100.');
+  expect({ text, skipped }).toEqual({ text: 'Alice pays Bob 100', skipped: [WORDING] });
+});
+
+it('returns the cleaned reply when stock cleanup only removed a filler', async () => {
+  const { text, skipped } = await run('um Alice pays Bob 100', 'Alice pays Bob 100.');
+  expect({ text, skipped }).toEqual({ text: 'Alice pays Bob 100.', skipped: [] });
+});
+
+it('sends the saved language instruction with a custom prompt and takes its rewrite', async () => {
+  mockCustomPrompt = 'Rewrite as a formal email.';
+  mockNative.detectLanguages.mockResolvedValue(['Chinese']);
+  const { text, skipped, instructions } = await run(
+    'hey sam meeting tomorrow',
+    'Dear Sam, the meeting is tomorrow.',
   );
+  expect({ text, skipped }).toEqual({ text: 'Dear Sam, the meeting is tomorrow.', skipped: [] });
+  expect(instructions).toContain('Rewrite as a formal email.');
+  expect(instructions).toContain("The user's preferred language is Traditional Chinese");
+  expect(instructions).not.toContain('keep every word');
 });
 
 it.each([
