@@ -204,24 +204,33 @@ function touchesLiteral(src: Source, from: number, to: number): boolean {
   return literals(src.text).some((l) => runStart < l.end && runEnd > l.start);
 }
 
-// Each labeled literal must come back unchanged at the words it was spoken with: the reply's labeled
-// literal around those matched words must hold the same text, so an identical quote elsewhere (a
-// hint after a different label) cannot stand in for a recased passphrase.
+// Each labeled literal must come back unchanged, one-to-one and in order, between the reply words that
+// the transcript words on either side of it matched, and around the words inside it. A quote with the
+// same text elsewhere (a hint after a different label, or a symbol like "|" in a later example)
+// cannot stand in for an edited one.
 function literalsKept(src: Source, out: Source, matched: number[]): boolean {
   const spokenLiterals = literals(src.text);
   const replyLiterals = literals(out.text);
   if (spokenLiterals.length !== replyLiterals.length) return false;
-  return spokenLiterals.every((l) => {
+  return spokenLiterals.every((l, k) => {
+    const r = replyLiterals[k];
+    if (r.content !== l.content) return false;
+    const before = src.spans.findLastIndex(([, to]) => to <= l.start);
+    const after = src.spans.findIndex(([from]) => from >= l.end);
     const inside = src.spans.flatMap(([from, to], i) =>
       from >= l.start && to <= l.end - 1 ? [matched[i]] : [],
     );
-    if (inside.some((r) => r === undefined)) return false;
-    const first = inside.length ? out.spans[Math.min(...inside)][0] : undefined;
-    const last = inside.length ? out.spans[Math.max(...inside)][1] : undefined;
-    return replyLiterals.some(
-      (r) =>
-        r.content === l.content &&
-        (first === undefined || (r.start <= first && last! <= r.end - 1)),
+    if (inside.some((m) => m === undefined)) return false;
+    if (before >= 0 && matched[before] !== undefined && r.start < out.spans[matched[before]][1]) {
+      return false;
+    }
+    if (after >= 0 && matched[after] !== undefined && r.end > out.spans[matched[after]][0]) {
+      return false;
+    }
+    return (
+      inside.length === 0 ||
+      (r.start <= out.spans[Math.min(...inside)][0] &&
+        out.spans[Math.max(...inside)][1] <= r.end - 1)
     );
   });
 }
