@@ -1,8 +1,10 @@
 const CJK = '\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}ー';
-// A number is one token with its sign, currency symbol, separators, exponent and percent or degree
-// mark, so "-1.5", "20%" and "1e-3" can't become "1", "20" or "1e3" without being noticed.
+// A number is one token with its sign, currency symbol, separators, exponent, range or fraction
+// mark and percent or degree mark, so "-1.5", "20%", "1e-3", "1/2" and "€ 5" can't become "1",
+// "20", "1e3", "1-2" or "5" without being noticed.
 const CURRENCY = '[$€£¥]';
-const NUMBER = `${CURRENCY}?[+\\-−]?${CURRENCY}?\\p{N}+(?:[.,]\\p{N}+)*(?:[eE][+\\-−]?\\p{N}+)?[%‰٪％﹪°$€£¥]?`;
+const DIGITS = '\\p{N}+(?:[.,]\\p{N}+)*(?:[eE][+\\-−]?\\p{N}+)?';
+const NUMBER = `(?:${CURRENCY}\\s?)?[+\\-−]?(?:${CURRENCY}\\s?)?${DIGITS}(?:[/:–—\\-−]${DIGITS})*[%‰٪％﹪°$€£¥]?`;
 const TOKEN = new RegExp(
   `(?<![\\p{L}\\p{N}])${NUMBER}|[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{M}])+|\\p{N}+`,
   'gu',
@@ -25,9 +27,6 @@ const SCRIPTS = [
 // language ("er" is German for "he", "ah" and "eh" can be words) are left out, so removing one is
 // never taken for removing a filler.
 const SPACED_FILLERS = /^(?:uh+|uhm+|erm+|hm+|mm+|äh+m?|ähm|euh+|э+|эм+)$/u;
-// "um" is the Portuguese word for "a" or "one", so an occurrence is a filler only when a comma,
-// dash or full stop follows it.
-const UM = /(?<![\p{L}\p{N}])um(?![\p{L}\p{N}])(\s*[,.…—–-])?/giu;
 const CJK_FILLERS = ['えーと', 'えっと', 'あのー', 'そのー', 'うーん', 'えー', 'あー', '嗯', '呃'];
 // Only an explicit retraction cue after the replaced words makes a removal a correction. A bare
 // "no" or "actually" is ordinary speech ("absolutely no thanks").
@@ -43,10 +42,25 @@ const CORRECTION_CUES = [
 ];
 const MAX_REPLACED_TOKENS = 3;
 
+// The transcript's tokens with their positions in its text, so a decision about a token can read
+// the punctuation and letters around it.
+interface Source {
+  text: string;
+  words: string[];
+  spans: Array<[number, number]>;
+}
+
 // Unspaced Han and kana are one token per character, since a Japanese or Chinese sentence has no
 // spaces to split on; everything else is a run of letters or a number.
-function tokens(text: string): string[] {
-  return text.normalize('NFC').toLowerCase().match(TOKEN) ?? [];
+function tokens(raw: string): Source {
+  const text = raw.normalize('NFC');
+  const words: string[] = [];
+  const spans: Array<[number, number]> = [];
+  for (const m of text.matchAll(TOKEN)) {
+    words.push(m[0].toLowerCase().replace(/\s/gu, '').replace(/−/gu, '-'));
+    spans.push([m.index, m.index + m[0].length]);
+  }
+  return { text, words, spans };
 }
 
 function equals(a: string[], b: string[]): boolean {
@@ -54,17 +68,32 @@ function equals(a: string[], b: string[]): boolean {
 }
 
 const isCjk = (token: string): boolean => new RegExp(`^[${CJK}]$`, 'u').test(token);
-const isNumber = (token: string): boolean => /^[$€£¥+\-−]?\p{N}/u.test(token);
+const isNumber = (token: string): boolean => /^[$€£¥+-]*\p{N}/u.test(token);
+const ALNUM = /[\p{L}\p{N}]/u;
+const SENTENCE_BREAK = /[.!?;:…。！？]/u;
 
-// Every token is a complete filler unit: a spaced word on its own, or a run of kana and Han that
-// splits exactly into listed fillers. umOk says which tokens of the transcript are a hesitating "um".
-function onlyFillers(spoken: string[], from: number, to: number, umOk: boolean[]): boolean {
+// A token stands alone when no letter or digit touches it, so the "um" in "10um" is a unit.
+function standalone(src: Source, i: number): boolean {
+  const [start, end] = src.spans[i];
+  return !ALNUM.test(src.text[start - 1] ?? '') && !ALNUM.test(src.text[end] ?? '');
+}
+
+// "um" is the Portuguese word for "a" or "one", so it is a filler only when a comma, dash or full
+// stop follows it.
+function isHesitation(src: Source, i: number): boolean {
+  return /^\s*[,.…—–-]/u.test(src.text.slice(src.spans[i][1]));
+}
+
+// Every token is a complete filler unit: a standalone spaced word, or a run of kana and Han that
+// splits exactly into listed fillers.
+function onlyFillers(src: Source, from: number, to: number): boolean {
+  const { words } = src;
   let i = from;
   while (i < to) {
-    if (isCjk(spoken[i])) {
+    if (isCjk(words[i])) {
       let end = i;
-      while (end < to && isCjk(spoken[end])) end++;
-      let rest = spoken.slice(i, end).join('');
+      while (end < to && isCjk(words[end])) end++;
+      let rest = words.slice(i, end).join('');
       while (rest) {
         const filler = CJK_FILLERS.find((f) => rest.startsWith(f));
         if (!filler) return false;
@@ -72,7 +101,8 @@ function onlyFillers(spoken: string[], from: number, to: number, umOk: boolean[]
       }
       i = end;
     } else {
-      if (!(SPACED_FILLERS.test(spoken[i]) || umOk[i])) return false;
+      const filler = SPACED_FILLERS.test(words[i]) || (words[i] === 'um' && isHesitation(src, i));
+      if (!filler || !standalone(src, i)) return false;
       i++;
     }
   }
@@ -82,36 +112,33 @@ function onlyFillers(spoken: string[], from: number, to: number, umOk: boolean[]
 // A spoken correction replaces one to three words with what follows an explicit cue: "Thursday no
 // wait Friday". The cue must end the removed run, and the replacement must be of the same kind (a
 // word for a word, a number for a number).
-function isCorrection(run: string[], kept: boolean, next: string | undefined): boolean {
+function isCorrection(src: Source, from: number, to: number, kept: boolean): boolean {
+  const run = src.words.slice(from, to);
   if (!kept || run.length < 3 || run.length > MAX_REPLACED_TOKENS + 2) return false;
   const cue = CORRECTION_CUES.find((c) => equals(run.slice(-c.length), c));
   if (!cue) return false;
-  const replaced = run.slice(0, run.length - cue.length);
+  const replaced = run.length - cue.length;
+  const sentence = src.text.slice(src.spans[from][0], src.spans[to - 1][1]);
   return (
-    replaced.length >= 1 &&
-    replaced.length <= MAX_REPLACED_TOKENS &&
-    isNumber(replaced[0]) === isNumber(next ?? '')
+    replaced >= 1 &&
+    replaced <= MAX_REPLACED_TOKENS &&
+    !SENTENCE_BREAK.test(sentence) &&
+    isNumber(run[0]) === isNumber(src.words[to] ?? '')
   );
 }
 
 // A removed run is safe when it is only fillers, repeats the words next to it, or is a spoken
 // correction.
-function isSafeRemoval(
-  spoken: string[],
-  from: number,
-  to: number,
-  kept: boolean,
-  umOk: boolean[],
-): boolean {
-  const run = spoken.slice(from, to);
-  if (onlyFillers(spoken, from, to, umOk)) return true;
-  const before = spoken.slice(0, from);
-  const after = spoken.slice(to);
+function isSafeRemoval(src: Source, from: number, to: number, kept: boolean): boolean {
+  if (onlyFillers(src, from, to)) return true;
+  const run = src.words.slice(from, to);
+  const before = src.words.slice(0, from);
+  const after = src.words.slice(to);
   const n = run.length;
   if (equals(run, before.slice(-n)) || equals(run, after.slice(0, n))) return true;
   const stutter = (token: string): boolean => token === before.at(-1) || token === after[0];
   if (run.every(stutter)) return true;
-  return isCorrection(run, kept, after[0]);
+  return isCorrection(src, from, to, kept);
 }
 
 // Stock on-device cleanup may only remove fillers, repeats and spoken corrections, and fix
@@ -122,15 +149,13 @@ function isSafeRemoval(
 // Traditional characters, which can't be verified without a conversion table) and removals this
 // can't recognize as fillers; the transcript is kept whenever it is uncertain.
 export function keepsSpokenWords(original: string, cleaned: string): boolean {
-  const spoken = tokens(original);
-  const reply = tokens(cleaned);
+  const src = tokens(original);
+  const spoken = src.words;
+  const reply = tokens(cleaned).words;
   let next = 0;
   let runStart = 0;
-  const hesitations = [...original.normalize('NFC').matchAll(UM)].map((m) => Boolean(m[1]));
-  let ums = 0;
-  const umOk = spoken.map((token) => token === 'um' && hesitations[ums++] === true);
   const removed = (end: number, kept: boolean): boolean =>
-    end === runStart || isSafeRemoval(spoken, runStart, end, kept, umOk);
+    end === runStart || isSafeRemoval(src, runStart, end, kept);
   for (const word of reply) {
     while (next < spoken.length && spoken[next] !== word) next++;
     if (next === spoken.length || !removed(next, true)) return false;

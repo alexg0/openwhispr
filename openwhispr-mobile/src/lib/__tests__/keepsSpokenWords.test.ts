@@ -10,6 +10,8 @@ it.each([
   ['はい明日行きます', 'はい、明日行きます'],
   ['Set it to -1.5 uh today', 'Set it to -1.5 today.'],
   ['Um, I think so', 'I think so.'],
+  ['Scale 1/2 today', 'Scale 1/2 today.'],
+  ['Pay € 5 uh now', 'Pay €5 now.'],
   ['Meet at 3 no sorry 4', 'Meet at 4.'],
   ['Pay −$5 um, today', 'Pay −$5 today.'],
   ['Wir müssen das reviewen Привет сказал он', 'Wir müssen das reviewen. Привет сказал он.'],
@@ -22,6 +24,15 @@ it.each([
 
 it.each([
   ['We have no evidence', 'We have evidence.'],
+  ['I want a refund. No wait time, please', 'I want time, please.'],
+  [
+    'Set spacing to 10um on both sides. Um, that is enough',
+    'Set spacing to 10 on both sides. That is enough.',
+  ],
+  ['Set spacing to 10um, then stop', 'Set spacing to 10, then stop.'],
+  ['Scale 1/2', 'Scale 1–2.'],
+  ['Pay € 5', 'Pay 5.'],
+  ['Pay −$5', 'Pay $5.'],
   ['I said absolutely no thanks', 'I said thanks.'],
   ['Um café, por favor', 'Café, por favor.'],
   ['Um, ok. Um café', 'Ok. Café.'],
