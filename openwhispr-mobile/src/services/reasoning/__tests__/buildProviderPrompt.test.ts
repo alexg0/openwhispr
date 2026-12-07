@@ -167,6 +167,13 @@ describe('on-device language instruction', () => {
     expect(withSaved).toContain('Translate to English.');
     expect(withSaved).toBe(prompt({ ...custom }));
     expect(withSaved).not.toContain('You MUST keep every word');
+    const zh = prompt({
+      spokenLanguages: ['Chinese'],
+      customPrompt: 'Add punctuation only.',
+      language: 'zh-TW',
+    });
+    expect(zh).toContain("LANGUAGE CONTEXT: The user's preferred language is Traditional Chinese");
+    expect(zh).not.toContain('keep every word');
     expect(prompt({})).not.toContain('LANGUAGE: ');
   });
 });
