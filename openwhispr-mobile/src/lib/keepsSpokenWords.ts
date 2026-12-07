@@ -150,9 +150,9 @@ function isCorrection(src: Source, from: number, to: number, kept: boolean): boo
   return sameSentence(src, from, to) && sameKind(run[0], src.words[to]);
 }
 
-// A repeated single letter may be a spoken code ("Code A A", "Code I I"), not a stutter of the
-// article "a". Only the pronoun "I" is taken for a stutter, and only when it is followed by a
-// word of the same sentence that is not a letter or number, and not preceded by one.
+// A repeated single letter may be a spoken code ("Code A A", "Use code I I for entry"), not a
+// stutter of the article "a". Only the pronoun "I" is taken for a stutter, and only where the pair
+// starts a sentence and a word of that sentence that is not a letter or number follows it.
 function inCode(src: Source, from: number, to: number): boolean {
   const { words } = src;
   const run = words.slice(from, to);
@@ -163,9 +163,9 @@ function inCode(src: Source, from: number, to: number): boolean {
   const start = equals(run, words.slice(from - n, from)) ? from - n : from;
   const end = start + 2 * n;
   if (!equals(words.slice(start, end), [...run, ...run])) return true;
-  const codeLike = (w: string): boolean => letter(w) || isNumber(w);
-  if (end >= words.length || codeLike(words[end]) || !sameSentence(src, end - 1, end)) return true;
-  return start > 0 && codeLike(words[start - 1]) && sameSentence(src, start - 1, start);
+  if (start > 0 && sameSentence(src, start - 1, start)) return true;
+  const next = words[end];
+  return next === undefined || letter(next) || isNumber(next) || !sameSentence(src, end - 1, end);
 }
 
 // A removed run is safe when it is only fillers, repeats the words next to it within one
