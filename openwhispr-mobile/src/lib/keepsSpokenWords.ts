@@ -4,7 +4,7 @@ const CJK = '\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}ー';
 // "20", "1e3", "1-2" or "5" without being noticed.
 const CURRENCY = '[$€£¥]';
 const DIGITS = '\\p{N}+(?:[.,]\\p{N}+)*(?:[eE][+\\-−]?\\p{N}+)?';
-const NUMBER = `(?:${CURRENCY}\\s?)?[+\\-−]?(?:${CURRENCY}\\s?)?${DIGITS}(?:[/:–—\\-−]${DIGITS})*[%‰٪％﹪°$€£¥]?`;
+const NUMBER = `(?:${CURRENCY}\\s?)?[+\\-−]?(?:${CURRENCY}\\s?)?${DIGITS}(?:\\s?[/:–—\\-−]\\s?${DIGITS})*(?:\\s?[%‰٪％﹪°]|\\s?[€£¥](?!\\s?\\p{N})|\\$)?`;
 const TOKEN = new RegExp(
   `(?<![\\p{L}\\p{N}])${NUMBER}|[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{M}])+|\\p{N}+`,
   'gu',
@@ -40,7 +40,6 @@ const CORRECTION_CUES = [
   ['non', 'attends'],
   ['нет', 'постой'],
 ];
-const MAX_REPLACED_TOKENS = 3;
 
 // The transcript's tokens with their positions in its text, so a decision about a token can read
 // the punctuation and letters around it.
@@ -78,10 +77,41 @@ function standalone(src: Source, i: number): boolean {
   return !ALNUM.test(src.text[start - 1] ?? '') && !ALNUM.test(src.text[end] ?? '');
 }
 
-// "um" is the Portuguese word for "a" or "one", so it is a filler only when a comma, dash or full
-// stop follows it.
+// "um" is the Portuguese word for "a" or "one" ("Eu pedi um, não dois"), so it is a filler only
+// when it is set off on both sides: after the start, a sentence break or a comma, and before a
+// comma, dash or full stop.
 function isHesitation(src: Source, i: number): boolean {
-  return /^\s*[,.…—–-]/u.test(src.text.slice(src.spans[i][1]));
+  const [start, end] = src.spans[i];
+  const before = src.text.slice(0, start).trimEnd().at(-1);
+  return (
+    (before === undefined || /[,.!?…;:—–-]/u.test(before)) &&
+    /^\s*[,.…—–-]/u.test(src.text.slice(end))
+  );
+}
+
+// "mm" or "hm" after a number is a unit, not a hum.
+function isUnit(src: Source, i: number): boolean {
+  return /^(?:mm|hm)$/u.test(src.words[i]) && i > 0 && isNumber(src.words[i - 1]);
+}
+
+// Replaced and replacement must be clearly the same kind of thing: both numbers, or both a
+// weekday or month name. Anything else ("absolutely no wait time") may be ordinary wording.
+const NAMES = new Set(
+  (
+    'monday tuesday wednesday thursday friday saturday sunday january february march april may ' +
+    'june july august september october november december montag dienstag mittwoch donnerstag ' +
+    'freitag samstag sonntag januar februar märz juni juli oktober dezember lundi mardi mercredi ' +
+    'jeudi vendredi samedi dimanche lunes martes miércoles jueves viernes sábado domingo'
+  ).split(' '),
+);
+const sameKind = (a: string, b: string | undefined): boolean =>
+  b !== undefined && ((isNumber(a) && isNumber(b)) || (NAMES.has(a) && NAMES.has(b)));
+
+// True when no sentence break lies in the text between the first and last of these tokens.
+function sameSentence(src: Source, first: number, last: number): boolean {
+  const a = Math.max(first, 0);
+  const b = Math.min(last, src.spans.length - 1);
+  return !SENTENCE_BREAK.test(src.text.slice(src.spans[a][0], src.spans[b][1]));
 }
 
 // Every token is a complete filler unit: a standalone spaced word, or a run of kana and Han that
@@ -102,42 +132,35 @@ function onlyFillers(src: Source, from: number, to: number): boolean {
       i = end;
     } else {
       const filler = SPACED_FILLERS.test(words[i]) || (words[i] === 'um' && isHesitation(src, i));
-      if (!filler || !standalone(src, i)) return false;
+      if (!filler || !standalone(src, i) || isUnit(src, i)) return false;
       i++;
     }
   }
   return true;
 }
 
-// A spoken correction replaces one to three words with what follows an explicit cue: "Thursday no
-// wait Friday". The cue must end the removed run, and the replacement must be of the same kind (a
-// word for a word, a number for a number).
+// A spoken correction replaces one word or number with what follows an explicit cue: "Thursday no
+// wait Friday". The cue must end the removed run, and the replacement must be clearly of the same
+// kind as the word it replaces.
 function isCorrection(src: Source, from: number, to: number, kept: boolean): boolean {
   const run = src.words.slice(from, to);
-  if (!kept || run.length < 3 || run.length > MAX_REPLACED_TOKENS + 2) return false;
   const cue = CORRECTION_CUES.find((c) => equals(run.slice(-c.length), c));
-  if (!cue) return false;
-  const replaced = run.length - cue.length;
-  const sentence = src.text.slice(src.spans[from][0], src.spans[to - 1][1]);
-  return (
-    replaced >= 1 &&
-    replaced <= MAX_REPLACED_TOKENS &&
-    !SENTENCE_BREAK.test(sentence) &&
-    isNumber(run[0]) === isNumber(src.words[to] ?? '')
-  );
+  if (!kept || !cue || run.length !== cue.length + 1) return false;
+  return sameSentence(src, from, to) && sameKind(run[0], src.words[to]);
 }
 
-// A removed run is safe when it is only fillers, repeats the words next to it, or is a spoken
-// correction.
+// A removed run is safe when it is only fillers, repeats the words next to it within one
+// sentence, or is a spoken correction.
 function isSafeRemoval(src: Source, from: number, to: number, kept: boolean): boolean {
   if (onlyFillers(src, from, to)) return true;
   const run = src.words.slice(from, to);
   const before = src.words.slice(0, from);
   const after = src.words.slice(to);
   const n = run.length;
-  if (equals(run, before.slice(-n)) || equals(run, after.slice(0, n))) return true;
+  if (equals(run, before.slice(-n)) && sameSentence(src, from - n, to - 1)) return true;
+  if (equals(run, after.slice(0, n)) && sameSentence(src, from, to + n - 1)) return true;
   const stutter = (token: string): boolean => token === before.at(-1) || token === after[0];
-  if (run.every(stutter)) return true;
+  if (run.every(stutter) && sameSentence(src, from - 1, to)) return true;
   return isCorrection(src, from, to, kept);
 }
 
