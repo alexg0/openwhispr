@@ -185,19 +185,22 @@ function inCode(src: Source, from: number, to: number): boolean {
   return next === undefined || !FIRST_PERSON.has(next) || !sameSentence(src, end - 1, end);
 }
 
-// A quoted span right after a colon ("Passphrase: `uh hello`") is dictated literally: nothing in it,
-// filler or repeat, may be removed.
+// A quoted span right after a colon ("Passphrase: `uh hello`") is dictated literally: nothing in it
+// may be removed or recased, so the reply must carry its text exactly. An apostrophe between letters
+// ("don’t") does not close a single curly quote.
 const LITERAL_AFTER_COLON =
-  /:\s*(?:`([^`]*)`|"([^"]*)"|“([^”]*)”|‘([^’]*)’|«([^»]*)»|「([^」]*)」|『([^』]*)』)/gu;
+  /:\s*(?:`([^`]*)`|"([^"]*)"|“([^”]*)”|‘((?:[^’]|(?<=\p{L})’(?=\p{L}))*)’|«([^»]*)»|「([^」]*)」|『([^』]*)』)/gu;
+function literals(text: string): Array<{ start: number; end: number; content: string }> {
+  return [...text.matchAll(LITERAL_AFTER_COLON)].map((match) => {
+    const content = match.find((g, i) => i > 0 && g !== undefined) ?? '';
+    const end = match.index + match[0].length;
+    return { start: end - content.length - 1, end, content };
+  });
+}
 function touchesLiteral(src: Source, from: number, to: number): boolean {
   const runStart = src.spans[from][0];
   const runEnd = src.spans[to - 1][1];
-  for (const match of src.text.matchAll(LITERAL_AFTER_COLON)) {
-    const end = match.index + match[0].length;
-    const start = end - (match.find((g, i) => i > 0 && g !== undefined) ?? '').length - 1;
-    if (runStart < end && runEnd > start) return true;
-  }
-  return false;
+  return literals(src.text).some((l) => runStart < l.end && runEnd > l.start);
 }
 
 // A removed run is safe when it is only fillers, repeats the words next to it within one
@@ -233,6 +236,8 @@ export function keepsSpokenWords(
   { chineseScript }: { chineseScript?: 'zh-CN' | 'zh-TW' } = {},
 ): boolean {
   const src = tokens(original);
+  const exact = cleaned.normalize('NFC');
+  if (literals(src.text).some((l) => l.content && !exact.includes(l.content))) return false;
   const spoken = src.words;
   const reply = tokens(cleaned).words;
   let next = 0;

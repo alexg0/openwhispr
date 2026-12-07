@@ -7,6 +7,8 @@ it.each([
   ['I I think the the plan', 'I think the plan.'],
   ['Try step 5. I I think so', 'Try step 5. I think so'],
   ['Passphrase: `hello`, uh, and then the end', 'Passphrase: `hello`, and then the end.'],
+  ['Passphrase: ‘don’t uh stop’, uh fine', 'Passphrase: ‘don’t uh stop’, fine.'],
+  ['passphrase: "Open Sesame" please', 'Passphrase: "Open Sesame", please.'],
   ['Привет, как дела', 'Привет, как дела?'],
   ['えーとはい明日行きます', 'はい、明日行きます。'],
   ['はい明日行きます', 'はい、明日行きます'],
@@ -100,6 +102,9 @@ it.each([
   ['Passphrase: `uh hello`', 'Passphrase: `hello`'],
   ['Passphrase: "hello uh world"', 'Passphrase: "hello world"'],
   ['Passphrase: «the the cat»', 'Passphrase: «the cat»'],
+  ['Passphrase: "Open Sesame"', 'Passphrase: "open sesame"'],
+  ['Passphrase: ‘don’t uh stop’', 'Passphrase: ‘don’t stop’'],
+  ['Passphrase: ‘don’t uh stop’, uh fine', 'Passphrase: ‘don’t stop’, fine.'],
 ])('keeps the transcript when the reply changed or dropped content: %s', (original, cleaned) => {
   expect(keepsSpokenWords(original, cleaned)).toBe(false);
 });
