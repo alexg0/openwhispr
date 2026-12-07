@@ -185,9 +185,25 @@ function inCode(src: Source, from: number, to: number): boolean {
   return next === undefined || !FIRST_PERSON.has(next) || !sameSentence(src, end - 1, end);
 }
 
+// A quoted span right after a colon ("Passphrase: `uh hello`") is dictated literally: nothing in it,
+// filler or repeat, may be removed.
+const LITERAL_AFTER_COLON =
+  /:\s*(?:`([^`]*)`|"([^"]*)"|“([^”]*)”|‘([^’]*)’|«([^»]*)»|「([^」]*)」|『([^』]*)』)/gu;
+function touchesLiteral(src: Source, from: number, to: number): boolean {
+  const runStart = src.spans[from][0];
+  const runEnd = src.spans[to - 1][1];
+  for (const match of src.text.matchAll(LITERAL_AFTER_COLON)) {
+    const end = match.index + match[0].length;
+    const start = end - (match.find((g, i) => i > 0 && g !== undefined) ?? '').length - 1;
+    if (runStart < end && runEnd > start) return true;
+  }
+  return false;
+}
+
 // A removed run is safe when it is only fillers, repeats the words next to it within one
 // sentence, or is a spoken correction.
 function isSafeRemoval(src: Source, from: number, to: number, kept: boolean): boolean {
+  if (touchesLiteral(src, from, to)) return false;
   if (onlyFillers(src, from, to)) return true;
   const run = src.words.slice(from, to);
   const before = src.words.slice(0, from);

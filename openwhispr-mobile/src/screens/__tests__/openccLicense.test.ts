@@ -12,4 +12,7 @@ it('shows the same OpenCC license text as the notice file', () => {
   );
   expect(OPENCC_LICENSE_TEXT).toBe(notice);
   expect(OPENCC_LICENSE_TEXT).toContain('Apache License');
+  // Section 9 of the Apache License 2.0 carries the own-behalf and indemnity terms.
+  expect(OPENCC_LICENSE_TEXT).toContain('indemnify, defend, and hold each Contributor harmless');
+  expect(OPENCC_LICENSE_TEXT).toContain('opencc-data');
 });
