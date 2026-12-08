@@ -23,10 +23,18 @@ export interface Read {
   /** Share of the script's words the aligner heard in this take. */
   match: number;
   takes: number;
+  /** Partial attempts at this script that were left out. */
+  partial: number;
 }
 
-// A take heard worse than this is a fragment or another script, not a read of this one.
-const MIN_MATCH = 0.45;
+// A take is a read when the aligner heard this share of the script, and no less than
+// NEAR_BEST of what it heard in the fullest take. Less than that, down to FRAGMENT, is a partial
+// attempt: it is counted and never cut.
+const MIN_MATCH = 0.7;
+const NEAR_BEST = 0.8;
+const FRAGMENT = 0.4;
+// A take never spans a pause this long, or a spoken title.
+const TAKE_BREAK = 3;
 // Room left around speech when a cut falls next to a pause, so no first sound is clipped.
 const PAD = 0.25;
 
@@ -69,6 +77,9 @@ interface Take {
   trailing: number;
 }
 
+// The cost of a memo position no take may cross: a take break, or a take already found.
+const BLOCKED = -1000;
+
 // Aligns the whole script against any stretch of the memo: memo words before and after cost nothing.
 function bestTake(script: string[], memo: (string | null)[]): Take | null {
   const score = [new Array<number>(memo.length + 1).fill(0)];
@@ -77,9 +88,9 @@ function bestTake(script: string[], memo: (string | null)[]): Take | null {
     for (let j = 1; j <= memo.length; j++) {
       const same = script[i - 1] === memo[j - 1];
       score[i][j] = Math.max(
-        score[i - 1][j - 1] + (same ? 2 : memo[j - 1] === null ? -100 : -1.5),
+        score[i - 1][j - 1] + (same ? 2 : memo[j - 1] === null ? BLOCKED : -1.5),
         score[i - 1][j] - 1,
-        score[i][j - 1] - 1,
+        score[i][j - 1] + (memo[j - 1] === null ? BLOCKED : -1),
       );
     }
   }
@@ -88,7 +99,7 @@ function bestTake(script: string[], memo: (string | null)[]): Take | null {
   const pairs: [number, number][] = [];
   while (i > 0 && j > 0) {
     const same = script[i - 1] === memo[j - 1];
-    const diagonal = same ? 2 : memo[j - 1] === null ? -100 : -1.5;
+    const diagonal = same ? 2 : memo[j - 1] === null ? BLOCKED : -1.5;
     if (score[i][j] === score[i - 1][j - 1] + diagonal) {
       if (same) pairs.unshift([i - 1, j - 1]);
       i--;
@@ -121,16 +132,34 @@ export function findReads(timed: Word[], silences: Silence[], scripts: ScriptTex
   const titleWords = new Set(['#', ...scripts.flatMap((s) => wordsOf(s.title))]);
   const reads: Read[] = [];
 
+  // What the aligner sees: the memo's words with a gap (null) at each take break.
+  const titleOpeners = new Set(scripts.map((s) => wordsOf(s.title)[0]));
+  const aligned: (string | null)[] = [];
+  const wordAt: number[] = [];
+  words.forEach((word, n) => {
+    const title = word.text === '#' && titleOpeners.has(heard[n + 1]);
+    if (n > 0 && (title || word.start - words[n - 1].end >= TAKE_BREAK)) {
+      aligned.push(null);
+      wordAt.push(-1);
+    }
+    aligned.push(word.text);
+    wordAt.push(n);
+  });
+
   for (const script of scripts) {
     const expected = wordsOf(script.script);
-    const memo: (string | null)[] = [...heard];
-    const takes: Take[] = [];
+    const memo = [...aligned];
+    const attempts: Take[] = [];
     for (;;) {
       const take = bestTake(expected, memo);
-      if (!take || take.matched / expected.length < MIN_MATCH) break;
-      takes.push(take);
+      if (!take || take.matched / expected.length < FRAGMENT) break;
+      attempts.push({ ...take, first: wordAt[take.first], last: wordAt[take.last] });
       memo.fill(null, take.first, take.last + 1);
     }
+    const fullest = Math.max(0, ...attempts.map((t) => t.matched));
+    const takes = attempts.filter(
+      (t) => t.matched >= MIN_MATCH * expected.length && t.matched >= NEAR_BEST * fullest,
+    );
     if (takes.length === 0) continue;
     const take = takes.reduce((latest, next) => (next.first > latest.first ? next : latest));
 
@@ -164,6 +193,7 @@ export function findReads(timed: Word[], silences: Silence[], scripts: ScriptTex
       end,
       match: take.matched / expected.length,
       takes: takes.length,
+      partial: attempts.length - takes.length,
     });
   }
   return reads;

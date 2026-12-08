@@ -28,7 +28,8 @@
     "test:keyboard-options": "sh scripts/test-keyboard-options.sh",
     "test:keyboard-direct": "sh scripts/test-keyboard-direct.sh",
     "test:spoken-language": "sh scripts/test-spoken-language.sh",
-    "voice-samples": "jest -c tools/voice-samples/jest.config.js",
+    "voice-samples": "jest -c tools/voice-samples/jest.config.js run.voice",
+    "test:voice-samples": "jest -c tools/voice-samples/jest.config.js score.voice",
     "postinstall": "patch-package --error-on-fail && npm run test:security && npm run download:brand-fonts",
     "eas-build-pre-install": "bundle install"
   },

@@ -38,7 +38,12 @@ def words_of(text):
 
 def tokens(text):
     out, number = [], None
-    for word in words_of(text):
+    words = words_of(text)
+    for position, word in enumerate(words):
+        # "two hundred and thirty six" is the same amount as "two hundred thirty six".
+        if (word == "and" and number and number >= 100 and number % 100 == 0
+                and 0 < NUMBERS.get("".join(words[position + 1:position + 2]), 0) < 100):
+            continue
         value = NUMBERS.get(word)
         if value is None:
             if number is not None:

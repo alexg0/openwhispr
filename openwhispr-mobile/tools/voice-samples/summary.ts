@@ -31,6 +31,7 @@ export interface ReadInfo {
   seconds: number;
   match: number;
   takes: number;
+  partial: number;
   unheard: string[];
 }
 
@@ -51,7 +52,25 @@ const listed = (rows: ScoredRow[], key: 'missing' | 'retracted'): string => {
   return [...counts].map(([w, n]) => (n > 1 ? `${w} x${n}` : w)).join(', ') || 'none';
 };
 
-export function summarize(rows: ScoredRow[], reads: ReadInfo[], memos: MemoInfo[]): string {
+export const missingReads = (reads: ReadInfo[], memos: MemoInfo[]): string[] =>
+  memos.flatMap((m) =>
+    m.scripts
+      .filter((id) => !reads.some((r) => r.memo === m.label && r.script === id))
+      .map((id) => `${m.label}, script ${id}`),
+  );
+
+// The rows of the inputs Apple's model answered, so every column compares the same ones.
+const answered = (rows: ScoredRow[], replies: ScoredRow[]): ScoredRow[] =>
+  rows.filter((r) =>
+    replies.some((m) => m.script === r.script && m.memo === r.memo && m.engine === r.engine),
+  );
+
+export function summarize(
+  rows: ScoredRow[],
+  reads: ReadInfo[],
+  memos: MemoInfo[],
+  whisper: { version: string; package: string },
+): string {
   const pick = (want: Partial<Row>, scripts?: number[]) =>
     rows.filter(
       (r) =>
@@ -62,11 +81,7 @@ export function summarize(rows: ScoredRow[], reads: ReadInfo[], memos: MemoInfo[
   const typed = rows.filter((r) => r.memo === null);
   const expectedReads = memos.reduce((n, m) => n + m.scripts.length, 0);
 
-  const missingReads = memos.flatMap((m) =>
-    m.scripts
-      .filter((id) => !reads.some((r) => r.memo === m.label && r.script === id))
-      .map((id) => `${m.label}, script ${id}`),
-  );
+  const missing = missingReads(reads, memos);
 
   const voice = memos.flatMap((m) =>
     ENGINES.map((engine) => {
@@ -79,13 +94,16 @@ export function summarize(rows: ScoredRow[], reads: ReadInfo[], memos: MemoInfo[
     ENGINES.map((engine) => {
       const base = { memo: m.label, engine, dictionary: 'empty' as const };
       const app = pick({ ...base, output: 'app' });
+      const model = pick({ ...base, output: 'model' });
+      const replied = answered(app, model);
       return [
         m.label,
         engine,
-        wer(pick({ ...base, output: 'uncleaned' })),
-        wer(pick({ ...base, output: 'model' })),
-        wer(app),
-        `${app.filter((r) => r.skipped).length}/${app.length}`,
+        `${app.length - replied.length}/${app.length}`,
+        wer(answered(pick({ ...base, output: 'uncleaned' }), model)),
+        wer(model),
+        wer(replied),
+        `${replied.filter((r) => r.skipped).length}/${replied.length}`,
         listed(app, 'retracted'),
         listed(app, 'missing'),
       ];
@@ -103,12 +121,21 @@ export function summarize(rows: ScoredRow[], reads: ReadInfo[], memos: MemoInfo[
         app.dictionary,
         model ? `${model.edits}/${model.words}` : '-',
         `${app.edits}/${app.words}`,
-        app.skipped ?? 'kept',
-        listed(model ? [model] : [], 'retracted'),
-        listed(model ? [model] : [], 'missing'),
+        app.skipped ? `${model ? 'discarded' : 'no reply'}: ${app.skipped}` : 'kept',
+        model ? listed([model], 'retracted') : '-',
+        model ? listed([model], 'missing') : '-',
       ];
     });
 
+  // A comparison over different sets of reads ranks nothing, so one missing read withholds it.
+  const compared = (labels: MemoInfo[], scripts: number[], head: string[]) => {
+    const gaps = missingReads(
+      reads,
+      labels.map((m) => ({ ...m, scripts })),
+    );
+    if (gaps.length > 0) return `Withheld: missing ${gaps.join('; ')}.`;
+    return table(head, compare(labels, scripts));
+  };
   const compare = (labels: MemoInfo[], scripts: number[]) =>
     ENGINES.flatMap((engine) =>
       labels.map((m) => {
@@ -160,7 +187,7 @@ export function summarize(rows: ScoredRow[], reads: ReadInfo[], memos: MemoInfo[
         engine,
         of('transcript')?.text ?? '-',
         of('model')?.text.replace(/\s+/g, ' ') ?? '-',
-        app?.skipped ? 'discarded' : 'kept',
+        app?.skipped ? (of('model') ? 'discarded' : 'no reply') : 'kept',
       ];
     }),
   );
@@ -172,18 +199,27 @@ ${reads.length} of ${expectedReads} reads, replayed on a Mac through the app's o
 ## Reads
 
 ${table(
-  ['Memo', 'Script', 'Seconds', 'Script words heard', 'Takes', 'Words no model heard'],
+  [
+    'Memo',
+    'Script',
+    'Seconds',
+    'Script words heard',
+    'Takes',
+    'Partial attempts left out',
+    'Words no model heard',
+  ],
   reads.map((r) => [
     r.memo,
     r.script,
     r.seconds.toFixed(1),
     `${Math.round(100 * r.match)}%`,
     r.takes,
+    r.partial,
     r.unheard.join(', ') || 'none',
   ]),
 )}
 
-Missing reads: ${missingReads.join('; ') || 'none'}. A word no model heard may be a misread rather than a model error.
+Missing reads: ${missing.join('; ') || 'none'}. A word no model heard may be a misread rather than a model error.
 
 ## Voice to text alone, empty dictionary
 
@@ -191,16 +227,17 @@ ${table(['Memo', 'Model', 'WER against the script', 'Names, numbers and "not" lo
 
 ## With cleanup, empty dictionary
 
-All three WER columns compare with the expected cleaned text. "Model reply" is what Apple's model wrote. "App result" is what the app would give you: it keeps the transcript when the reply changes a word.
+All three WER columns compare with the expected cleaned text, over the reads Apple's model answered. "Model reply" is what it wrote. "App result" is what the app would give you: it keeps the transcript when the reply changes a word. The last two columns cover every read.
 
 ${table(
   [
     'Memo',
     'Model',
+    'No reply',
     'Not cleaned',
     'Model reply',
     'App result',
-    'Cleanups discarded',
+    'Replies discarded',
     'Retracted words left in',
     'Lost from app result',
   ],
@@ -228,31 +265,37 @@ ${table(
 
 Voice to text WER compares with the script; app result WER compares with the expected cleaned text.
 
-${table(['Model', 'Memo', 'Voice to text WER', 'App result WER'], compare(quiet, shared(quiet)))}
+${compared(quiet, shared(quiet), ['Model', 'Memo', 'Voice to text WER', 'App result WER'])}
 
 ## Background noise, with headphones, scripts ${shared(withHeadphones).join(', ')}
 
-${table(
-  ['Model', 'Memo', 'Voice to text WER', 'App result WER'],
-  compare(withHeadphones, shared(withHeadphones)),
-)}
+${compared(withHeadphones, shared(withHeadphones), [
+  'Model',
+  'Memo',
+  'Voice to text WER',
+  'App result WER',
+])}
 
 ## Dictionary: empty against the four names
 
 All memos. Only Whisper takes the dictionary while transcribing; both Parakeet models use it in cleanup only.
 
-${table(
-  [
-    'Model',
-    'Dictionary',
-    'Voice to text WER',
-    'Lost',
-    'App result WER',
-    'Siobhán with its accent, transcripts',
-    'Siobhán with its accent, app results',
-  ],
-  dictionary,
-)}
+${
+  missing.length > 0
+    ? `Withheld: missing ${missing.join('; ')}.`
+    : table(
+        [
+          'Model',
+          'Dictionary',
+          'Voice to text WER',
+          'Lost',
+          'App result WER',
+          'Siobhán with its accent, transcripts',
+          'Siobhán with its accent, app results',
+        ],
+        dictionary,
+      )
+}
 
 ## Each read, empty dictionary
 
@@ -261,7 +304,7 @@ ${table(['Read', 'Model', 'Heard', 'Model reply', 'App'], detail)}
 ## What this cannot show
 
 - This ran on a Mac, not an iPhone: nothing about speed, battery, microphone capture or text insertion.
-- Whisper base ran in the Mac's whisper.cpp, a newer version than the one inside the app.
+- Whisper base ran in whisper.cpp ${whisper.version}, built on the Mac from the sources in whisper.rn ${whisper.package}, the app's package: CPU, greedy decoding, 4 threads.
 - Apple's model words its replies differently from run to run, and this is one run.
 - One speaker and one recording of each setup: small differences are not meaningful.
 `;

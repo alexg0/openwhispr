@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import spec from '../scripts.json';
+import spec from './scripts.json';
 
 const folder = mkdtempSync(join(tmpdir(), 'voice-score-'));
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
@@ -18,7 +18,7 @@ function score(script: number, stage: 'transcript' | 'cleaned', text: string) {
   return JSON.parse(
     execFileSync(
       'python3',
-      [join(__dirname, '../score-wer.py'), rows, join(__dirname, '../scripts.json')],
+      [join(__dirname, 'score-wer.py'), rows, join(__dirname, 'scripts.json')],
       { encoding: 'utf8' },
     ),
   );
@@ -32,6 +32,14 @@ it('accepts digits for the numbers a script spells out', () => {
 
   expect(score(2, 'transcript', written)).toMatchObject({ edits: 0, words: 21, missing: [] });
   expect(score(2, 'cleaned', typed(2))).toMatchObject({ edits: 0, words: 21, missing: [] });
+});
+
+it('reads an amount said with "and" as the same amount', () => {
+  const written = typed(2).replace('two hundred thirty six', 'two hundred and thirty-six');
+  expect(written).not.toBe(typed(2));
+
+  expect(score(2, 'transcript', written)).toMatchObject({ edits: 0, missing: [] });
+  expect(score(2, 'cleaned', written)).toMatchObject({ edits: 0, missing: [] });
 });
 
 it('counts only the dropped unit words when an amount is written without them', () => {

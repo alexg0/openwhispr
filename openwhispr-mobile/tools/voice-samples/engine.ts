@@ -11,19 +11,26 @@ export class Engine {
   private pending = new Map<number, Pending>();
   private nextId = 1;
   private buffer = '';
+  private failure: Error | null = null;
 
-  constructor(binary: string) {
-    this.process = spawn(binary);
+  constructor(binary: string, args: string[] = []) {
+    this.process = spawn(binary, args);
     this.process.stdout.setEncoding('utf8');
     this.process.stdout.on('data', (chunk: string) => this.read(chunk));
     this.process.stderr.resume();
-    this.process.on('exit', (code) => {
-      for (const { reject } of this.pending.values()) reject(new Error(`engine exited ${code}`));
-      this.pending.clear();
-    });
+    this.process.on('error', (error) => this.fail(error));
+    this.process.stdin.on('error', (error) => this.fail(error));
+    this.process.on('exit', (code) => this.fail(new Error(`engine exited ${code}`)));
+  }
+
+  private fail(error: Error): void {
+    this.failure ??= error;
+    for (const { reject } of this.pending.values()) reject(this.failure);
+    this.pending.clear();
   }
 
   request<T>(op: string, args: Record<string, unknown> = {}): Promise<T> {
+    if (this.failure) return Promise.reject(this.failure);
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, { resolve, reject });

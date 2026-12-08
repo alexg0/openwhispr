@@ -1,8 +1,9 @@
-// The on-demand voice sample run. The normal test run never matches run.voice.ts.
+// The on-demand voice sample run and its scorer's tests, which need Python 3. The normal test run
+// matches neither .voice.ts file.
 const base = require('../../jest.config');
 
 module.exports = {
   ...base,
   rootDir: '../..',
-  testMatch: ['<rootDir>/tools/voice-samples/run.voice.ts'],
+  testMatch: ['<rootDir>/tools/voice-samples/*.voice.ts'],
 };

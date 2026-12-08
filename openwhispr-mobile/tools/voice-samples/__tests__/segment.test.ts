@@ -53,3 +53,30 @@ it('reports no read for a script that was not recorded', () => {
 
   expect(reads.map((r) => r.scriptId)).toEqual([1, 2, 3, 4]);
 });
+
+// Script 2 as the synthetic voice read it, from "The meeting" to "at 555-0142."
+const scriptTwo = () => {
+  const first = memo.words.findIndex((w) => w.text === 'The');
+  const last = memo.words.findIndex((w) => w.text === '555-0142.');
+  return memo.words.slice(first, last + 1);
+};
+
+const delayed = (words: Word[], seconds: number) =>
+  words.map((w) => ({ ...w, start: w.start + seconds, end: w.end + seconds }));
+
+it('does not join two partial takes across a long pause into one read', () => {
+  const words = scriptTwo();
+  const middle = Math.floor(words.length / 2);
+  const halves = [...words.slice(0, middle), ...delayed(words.slice(middle), 10)];
+
+  expect(cut(halves).map((r) => r.scriptId)).not.toContain(2);
+});
+
+it('keeps the full take over a later fragment of it', () => {
+  const words = scriptTwo();
+  const fragment = delayed(words.slice(0, Math.ceil(words.length * 0.55)), 600);
+  const read = cut([...memo.words, ...fragment]).find((r) => r.scriptId === 2)!;
+
+  expect(read).toMatchObject({ takes: 1, partial: 1 });
+  expect(read.end).toBeLessThan(fragment[0].start);
+});

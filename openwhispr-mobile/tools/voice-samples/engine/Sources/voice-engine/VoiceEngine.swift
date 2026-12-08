@@ -16,6 +16,7 @@ private struct Request: Decodable {
   var prompt: String?
   var temperature: Double?
   var maxTokens: Int?
+  var requestId: String?
 }
 
 private struct EngineError: Error {
@@ -27,6 +28,8 @@ private struct EngineError: Error {
 private struct VoiceEngine {
   static func main() async {
     var parakeet: (version: String, manager: AsrManager)?
+    // Detached, so a cancel can be read while the model is still generating.
+    var generations: [String: Task<Void, Never>] = [:]
     while let line = readLine() {
       guard let request = try? JSONDecoder().decode(Request.self, from: Data(line.utf8)) else {
         continue
@@ -58,15 +61,12 @@ private struct VoiceEngine {
         case "detectLanguages":
           result = SpokenLanguage.names(in: request.prompt ?? "")
         case "generate":
-          let session = LanguageModelSession(instructions: request.instructions ?? "")
-          let response = try await session.respond(
-            to: request.prompt ?? "",
-            options: GenerationOptions(
-              temperature: request.temperature,
-              maximumResponseTokens: request.maxTokens
-            )
-          )
-          result = ["text": response.content, "model": "apple-foundation-models"]
+          let task = Task.detached { await generate(request) }
+          if let requestId = request.requestId { generations[requestId] = task }
+          continue
+        case "cancel":
+          generations[request.requestId ?? ""]?.cancel()
+          continue
         default:
           throw EngineError(code: "UNKNOWN_OP", message: request.op)
         }
@@ -74,9 +74,28 @@ private struct VoiceEngine {
       } catch let error as EngineError {
         reply(["id": request.id, "error": ["code": error.code, "message": error.message]])
       } catch {
-        let code = request.op == "generate" ? "APPLE_LLM_FAILED" : "ENGINE_FAILED"
-        reply(["id": request.id, "error": ["code": code, "message": "\(error)"]])
+        reply(["id": request.id, "error": ["code": "ENGINE_FAILED", "message": "\(error)"]])
       }
+    }
+  }
+
+  private static func generate(_ request: Request) async {
+    do {
+      let session = LanguageModelSession(instructions: request.instructions ?? "")
+      let response = try await session.respond(
+        to: request.prompt ?? "",
+        options: GenerationOptions(
+          temperature: request.temperature,
+          maximumResponseTokens: request.maxTokens
+        )
+      )
+      reply([
+        "id": request.id,
+        "result": ["text": response.content, "model": "apple-foundation-models"],
+      ])
+    } catch {
+      let code = error is CancellationError ? "APPLE_LLM_CANCELLED" : "APPLE_LLM_FAILED"
+      reply(["id": request.id, "error": ["code": code, "message": "\(error)"]])
     }
   }
 

@@ -124,7 +124,7 @@ Before submitting:
 
 The mobile test suite uses Jest. Run it locally with `npm test -- --runInBand`; the mobile CI workflow runs the same suite for mobile changes.
 
-`npm run voice-samples` is a separate, on-demand run on a Mac that scores on-device voice to text and cleanup against your own recordings; see [`tools/voice-samples`](./tools/voice-samples/README.md). Its Swift engine pins the same FluidAudio version as `plugins/speaker-diarization`, so update the two together.
+`npm run voice-samples` is a separate, on-demand run on a Mac that scores on-device voice to text and cleanup against your own recordings; see [`tools/voice-samples`](./tools/voice-samples/README.md). `npm run test:voice-samples` checks its scorer and needs Python 3. Its Swift engine pins the same FluidAudio version as `plugins/speaker-diarization`, so update the two together.
 
 ## Reporting Bugs and Requesting Features
 

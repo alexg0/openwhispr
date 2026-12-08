@@ -3,7 +3,7 @@
  * and cleanup, and score the results. Run with `npm run voice-samples`; see README.md.
  */
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -12,8 +12,9 @@ import { tokenTimingsToWhisperSegments } from '@/services/transcription/parakeet
 import { cleanupTranscript } from '@/lib/cleanupTranscript';
 import type { LocalModelKey } from '@/lib/localModelCatalog';
 import { Engine } from './engine';
+import { assertOutsideCheckout } from './folders';
 import { findReads, parseSilences } from './segment';
-import { summarize, type ReadInfo, type Row, type ScoredRow } from './summary';
+import { missingReads, summarize, type ReadInfo, type Row, type ScoredRow } from './summary';
 import spec from './scripts.json';
 
 const mockRun = promisify(execFile);
@@ -22,11 +23,17 @@ const samples = process.env.VOICE_SAMPLES_DIR ?? join(homedir(), 'OpenWhisprVoic
 const models = join(samples, 'models');
 const mockWhisperModel = join(models, 'ggml-base.bin');
 const build = join(samples, 'engine-build');
+const mockWhisper = join(samples, 'whisper-build', 'voice-whisper');
+const { version: whisperRn } = JSON.parse(
+  readFileSync(join(__dirname, '../../node_modules/whisper.rn/package.json'), 'utf8'),
+) as { version: string };
 
 let mockEngine: Engine;
 let mockModel: LocalModelKey = 'parakeet-v2';
 let mockWords: string[] = [];
 let mockReply: string | null = null;
+let mockPrompts: string[] = [];
+const mockCancelled = new Set<string>();
 
 const mockParakeet = (wav: string, version: string, language?: string) =>
   mockEngine.request<{ text: string; tokenTimings: [] }>('parakeet', {
@@ -106,28 +113,40 @@ jest.mock('whisper.rn', () => ({
     transcribe: (
       wav: string,
       options: { language: string; maxThreads: number; prompt?: string },
-    ) => ({
-      // Greedy decoding on the CPU, as whisper.rn runs it in the app.
-      promise: mockRun('whisper-cli', [
-        ...['-m', mockWhisperModel, '-f', wav, '-l', options.language],
-        ...['-t', String(options.maxThreads), '-bs', '1', '-ng', '-nt', '-np'],
-        ...(options.prompt ? ['--prompt', options.prompt] : []),
-      ]).then(({ stdout }) => ({ result: stdout.replace(/\s+/g, ' ').trim() })),
-    }),
+    ) => {
+      mockPrompts.push(options.prompt ?? '');
+      const args = [mockWhisperModel, wav, options.language, String(options.maxThreads)];
+      return {
+        promise: mockRun(mockWhisper, [...args, ...(options.prompt ? [options.prompt] : [])]).then(
+          ({ stdout }) => ({ result: stdout }),
+        ),
+      };
+    },
   }),
 }));
-jest.mock('../../modules/apple-llm/src', () => ({
-  AppleLLM: {
+// The native module under the app's own AppleLLM adapter, so its deadline and cancel still apply.
+jest.mock('expo', () => {
+  const actual = jest.requireActual('expo');
+  const appleLLM = {
     getAvailability: () => mockEngine.request('availability'),
     countTokens: (request: object) => mockEngine.request('countTokens', { ...request }),
     detectLanguages: (text: string) => mockEngine.request('detectLanguages', { prompt: text }),
-    generateText: async (request: object) => {
+    generateText: async (request: { requestId?: string }) => {
       const reply = await mockEngine.request<{ text: string }>('generate', { ...request });
-      mockReply = reply.text.trim();
+      if (!mockCancelled.has(request.requestId ?? '')) mockReply = reply.text.trim();
       return reply;
     },
-  },
-}));
+    cancelGeneration: (requestId: string) => {
+      mockCancelled.add(requestId);
+      mockEngine.request('cancel', { requestId }).catch(() => undefined);
+    },
+  };
+  return {
+    ...actual,
+    requireNativeModule: (name: string) =>
+      name === 'AppleLLM' ? appleLLM : actual.requireNativeModule(name),
+  };
+});
 
 function prepareTools(): void {
   mkdirSync(models, { recursive: true });
@@ -144,6 +163,10 @@ function prepareTools(): void {
     ],
     { stdio: 'inherit' },
   );
+  const whisper = join(__dirname, 'whisper');
+  const whisperBuild = join(samples, 'whisper-build');
+  execFileSync('cmake', ['-S', whisper, '-B', whisperBuild, '-DCMAKE_BUILD_TYPE=Release']);
+  execFileSync('cmake', ['--build', whisperBuild, '--parallel'], { stdio: 'inherit' });
   if (!existsSync(mockWhisperModel)) {
     execFileSync('curl', [
       '-fL',
@@ -192,6 +215,7 @@ async function cutReads(out: string) {
           seconds: read.end - read.start,
           match: read.match,
           takes: read.takes,
+          partial: read.partial,
           unheard: [],
         },
       });
@@ -241,7 +265,9 @@ it(
   async () => {
     const absent = memos.filter((m) => !existsSync(join(samples, m.file))).map((m) => m.file);
     if (absent.length > 0) throw new Error(`Missing from ${samples}: ${absent.join(', ')}`);
+    assertOutsideCheckout(samples, join(__dirname, '../../..'));
     prepareTools();
+    const whisperVersion = execFileSync(mockWhisper, ['--version'], { encoding: 'utf8' }).trim();
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const out = join(samples, 'results', stamp);
     mkdirSync(join(out, 'clips'), { recursive: true });
@@ -255,12 +281,19 @@ it(
         for (const engine of ['parakeet-v2', 'parakeet-v3', 'whisper-base'] as const) {
           mockModel = engine;
           for (const clip of clips) {
-            const { text } = await TranscriptionService.transcribe({
+            mockPrompts = [];
+            const { text, endpoint } = await TranscriptionService.transcribe({
               provider: 'local',
               audioUri: clip.wav,
               language: 'en',
               requestContext: 'recording',
             });
+            // The row's labels must be what ran: the engine, and the words Whisper was given.
+            expect(endpoint).toBe(engine);
+            expect(mockPrompts).toHaveLength(engine === 'whisper-base' ? 1 : 0);
+            for (const prompt of mockPrompts) {
+              expect(spec.dictionary.filter((name) => prompt.includes(name))).toEqual(mockWords);
+            }
             const base = { memo: clip.memo.label, script: clip.script, engine, dictionary };
             rows.push({ ...base, stage: 'transcript', output: 'transcript', text });
             rows.push({ ...base, stage: 'cleaned', output: 'uncleaned', text });
@@ -284,15 +317,21 @@ it(
         );
         info.unheard = heard[0].unheard.filter((w) => heard.every((r) => r.unheard.includes(w)));
       }
-      const summary = summarize(
-        scored,
-        clips.map((c) => c.info),
-        memos,
-      );
+      const reads = clips.map((c) => c.info);
+      const summary = summarize(scored, reads, memos, {
+        version: whisperVersion,
+        package: whisperRn,
+      });
       writeFileSync(join(out, 'summary.md'), summary);
       process.stdout.write(`\n${join(out, 'summary.md')}\n`);
-      expect(readdirSync(out)).toContain('summary.md');
-      expect(statSync(join(out, 'summary.md')).size).toBeGreaterThan(0);
+
+      // The summary is written first, so an incomplete run still says which reads are missing.
+      expect(missingReads(reads, memos)).toEqual([]);
+      const spoken = scored.filter((r) => r.memo !== null);
+      for (const output of ['transcript', 'uncleaned', 'app']) {
+        // 13 reads, each heard by three models, with and without the dictionary.
+        expect(spoken.filter((r) => r.output === output)).toHaveLength(13 * 3 * 2);
+      }
     } finally {
       mockEngine.close();
     }
