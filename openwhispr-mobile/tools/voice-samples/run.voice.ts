@@ -12,9 +12,16 @@ import { tokenTimingsToWhisperSegments } from '@/services/transcription/parakeet
 import { cleanupTranscript } from '@/lib/cleanupTranscript';
 import type { LocalModelKey } from '@/lib/localModelCatalog';
 import { Engine } from './engine';
-import { assertOutsideCheckout } from './folders';
+import { assertOutsideCheckout, createRunFolder } from './folders';
 import { findReads, parseSilences } from './segment';
-import { missingReads, summarize, type ReadInfo, type Row, type ScoredRow } from './summary';
+import {
+  cleanupGaps,
+  missingReads,
+  summarize,
+  type ReadInfo,
+  type Row,
+  type ScoredRow,
+} from './summary';
 import spec from './scripts.json';
 
 const mockRun = promisify(execFile);
@@ -33,7 +40,6 @@ let mockModel: LocalModelKey = 'parakeet-v2';
 let mockWords: string[] = [];
 let mockReply: string | null = null;
 let mockPrompts: string[] = [];
-const mockCancelled = new Set<string>();
 
 const mockParakeet = (wav: string, version: string, language?: string) =>
   mockEngine.request<{ text: string; tokenTimings: [] }>('parakeet', {
@@ -124,23 +130,12 @@ jest.mock('whisper.rn', () => ({
     },
   }),
 }));
-// The native module under the app's own AppleLLM adapter, so its deadline and cancel still apply.
 jest.mock('expo', () => {
   const actual = jest.requireActual('expo');
-  const appleLLM = {
-    getAvailability: () => mockEngine.request('availability'),
-    countTokens: (request: object) => mockEngine.request('countTokens', { ...request }),
-    detectLanguages: (text: string) => mockEngine.request('detectLanguages', { prompt: text }),
-    generateText: async (request: { requestId?: string }) => {
-      const reply = await mockEngine.request<{ text: string }>('generate', { ...request });
-      if (!mockCancelled.has(request.requestId ?? '')) mockReply = reply.text.trim();
-      return reply;
-    },
-    cancelGeneration: (requestId: string) => {
-      mockCancelled.add(requestId);
-      mockEngine.request('cancel', { requestId }).catch(() => undefined);
-    },
-  };
+  const appleLLM = jest.requireActual('./appleNative').appleNative(
+    () => mockEngine,
+    (text: string) => (mockReply = text),
+  );
   return {
     ...actual,
     requireNativeModule: (name: string) =>
@@ -265,12 +260,13 @@ it(
   async () => {
     const absent = memos.filter((m) => !existsSync(join(samples, m.file))).map((m) => m.file);
     if (absent.length > 0) throw new Error(`Missing from ${samples}: ${absent.join(', ')}`);
-    assertOutsideCheckout(samples, join(__dirname, '../../..'));
+    const checkout = join(__dirname, '../../..');
+    assertOutsideCheckout(samples, checkout);
     prepareTools();
     const whisperVersion = execFileSync(mockWhisper, ['--version'], { encoding: 'utf8' }).trim();
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const out = join(samples, 'results', stamp);
-    mkdirSync(join(out, 'clips'), { recursive: true });
+    const out = createRunFolder(samples, checkout, stamp);
+    mkdirSync(join(out, 'clips'));
     mockEngine = new Engine(join(build, 'release', 'voice-engine'));
 
     try {
@@ -327,6 +323,7 @@ it(
 
       // The summary is written first, so an incomplete run still says which reads are missing.
       expect(missingReads(reads, memos)).toEqual([]);
+      expect(cleanupGaps(scored)).toEqual([]);
       const spoken = scored.filter((r) => r.memo !== null);
       for (const output of ['transcript', 'uncleaned', 'app']) {
         // 13 reads, each heard by three models, with and without the dictionary.

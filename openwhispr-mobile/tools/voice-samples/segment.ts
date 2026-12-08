@@ -33,6 +33,9 @@ export interface Read {
 const MIN_MATCH = 0.7;
 const NEAR_BEST = 0.8;
 const FRAGMENT = 0.4;
+// A take with more script words than this missing at an edge, with no memo words to be them
+// misheard, started late or stopped early.
+const EDGE_SLACK = 2;
 // A take never spans a pause this long, or a spoken title.
 const TAKE_BREAK = 3;
 // Room left around speech when a cut falls next to a pause, so no first sound is clipped.
@@ -146,6 +149,24 @@ export function findReads(timed: Word[], silences: Silence[], scripts: ScriptTex
     wordAt.push(n);
   });
 
+  // Misheard script words at either edge belong to the take; spoken titles do not.
+  const widen = (take: Take): Take | null => {
+    let first = take.first;
+    for (let n = 0; n < take.leading && first > 0 && !titleWords.has(heard[first - 1]); n++) {
+      if (words[first].start - words[first - 1].end > 1) break;
+      first--;
+    }
+    let last = take.last;
+    for (let n = 0; n < take.trailing && last + 1 < words.length; n++) {
+      if (titleWords.has(heard[last + 1]) || words[last + 1].start - words[last].end > 1) break;
+      last++;
+    }
+    const short =
+      take.leading - (take.first - first) > EDGE_SLACK ||
+      take.trailing - (last - take.last) > EDGE_SLACK;
+    return short ? null : { ...take, first, last };
+  };
+
   for (const script of scripts) {
     const expected = wordsOf(script.script);
     const memo = [...aligned];
@@ -157,23 +178,13 @@ export function findReads(timed: Word[], silences: Silence[], scripts: ScriptTex
       memo.fill(null, take.first, take.last + 1);
     }
     const fullest = Math.max(0, ...attempts.map((t) => t.matched));
-    const takes = attempts.filter(
-      (t) => t.matched >= MIN_MATCH * expected.length && t.matched >= NEAR_BEST * fullest,
-    );
+    const takes = attempts
+      .filter((t) => t.matched >= MIN_MATCH * expected.length && t.matched >= NEAR_BEST * fullest)
+      .map(widen)
+      .filter((t) => t !== null);
     if (takes.length === 0) continue;
     const take = takes.reduce((latest, next) => (next.first > latest.first ? next : latest));
-
-    // Misheard script words at either edge belong to the read; spoken titles do not.
-    let first = take.first;
-    for (let n = 0; n < take.leading && first > 0 && !titleWords.has(heard[first - 1]); n++) {
-      if (words[first].start - words[first - 1].end > 1) break;
-      first--;
-    }
-    let last = take.last;
-    for (let n = 0; n < take.trailing && last + 1 < words.length; n++) {
-      if (titleWords.has(heard[last + 1]) || words[last + 1].start - words[last].end > 1) break;
-      last++;
-    }
+    const { first, last } = take;
 
     // The pause, not the nearest word, sets the cut: a filler the aligner dropped sits between them.
     const from = first > 0 ? words[first - 1].end : 0;

@@ -80,3 +80,13 @@ it('keeps the full take over a later fragment of it', () => {
   expect(read).toMatchObject({ takes: 1, partial: 1 });
   expect(read.end).toBeLessThan(fragment[0].start);
 });
+
+it('keeps the full take over a later one that stops a few words short', () => {
+  const first = memo.words.findIndex((w) => w.text === 'David');
+  const last = memo.words.findIndex((w) => w.text === 'parts.');
+  const stopped = delayed(memo.words.slice(first, last - 3), 600);
+  const read = cut([...memo.words, ...stopped]).find((r) => r.scriptId === 1)!;
+
+  expect(read).toMatchObject({ takes: 2, partial: 1 });
+  expect(read.end).toBeLessThan(stopped[0].start);
+});

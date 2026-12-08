@@ -65,6 +65,15 @@ const answered = (rows: ScoredRow[], replies: ScoredRow[]): ScoredRow[] =>
     replies.some((m) => m.script === r.script && m.memo === r.memo && m.engine === r.engine),
   );
 
+// A run in which the model never answered has compared nothing, though every row has a fallback.
+export const cleanupGaps = (rows: ScoredRow[]): string[] =>
+  [
+    { label: 'any spoken read', typed: false },
+    { label: 'any typed script', typed: true },
+  ]
+    .filter(({ typed }) => !rows.some((r) => r.output === 'model' && (r.memo === null) === typed))
+    .map(({ label }) => label);
+
 export function summarize(
   rows: ScoredRow[],
   reads: ReadInfo[],
@@ -228,7 +237,9 @@ ${table(['Memo', 'Model', 'WER against the script', 'Names, numbers and "not" lo
 ## With cleanup, empty dictionary
 
 All three WER columns compare with the expected cleaned text, over the reads Apple's model answered. "Model reply" is what it wrote. "App result" is what the app would give you: it keeps the transcript when the reply changes a word. The last two columns cover every read.
-
+${cleanupGaps(rows)
+  .map((gap) => `\nCleanup incomplete: Apple's model gave no reply for ${gap}.\n`)
+  .join('')}
 ${table(
   [
     'Memo',

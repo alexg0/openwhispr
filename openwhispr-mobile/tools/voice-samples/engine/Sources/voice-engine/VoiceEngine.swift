@@ -24,12 +24,29 @@ private struct EngineError: Error {
   let message: String
 }
 
+// The generations still running, so a cancel can reach one and a finished one is forgotten.
+private actor Generations {
+  private var running: [String: Task<Void, Never>] = [:]
+
+  func start(_ requestId: String, _ work: @escaping @Sendable () async -> Void) {
+    // The task cannot remove itself before it is stored: both run on this actor.
+    running[requestId] = Task {
+      await work()
+      running[requestId] = nil
+    }
+  }
+
+  func cancel(_ requestId: String) {
+    running[requestId]?.cancel()
+  }
+}
+
 @main
 private struct VoiceEngine {
   static func main() async {
     var parakeet: (version: String, manager: AsrManager)?
-    // Detached, so a cancel can be read while the model is still generating.
-    var generations: [String: Task<Void, Never>] = [:]
+    // Generation runs beside this loop, so a cancel can be read while the model is still writing.
+    let generations = Generations()
     while let line = readLine() {
       guard let request = try? JSONDecoder().decode(Request.self, from: Data(line.utf8)) else {
         continue
@@ -61,12 +78,11 @@ private struct VoiceEngine {
         case "detectLanguages":
           result = SpokenLanguage.names(in: request.prompt ?? "")
         case "generate":
-          let task = Task.detached { await generate(request) }
-          if let requestId = request.requestId { generations[requestId] = task }
+          await generations.start(request.requestId ?? "\(request.id)") { await generate(request) }
           continue
         case "cancel":
-          generations[request.requestId ?? ""]?.cancel()
-          continue
+          await generations.cancel(request.requestId ?? "")
+          result = [String: String]()
         default:
           throw EngineError(code: "UNKNOWN_OP", message: request.op)
         }
