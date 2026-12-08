@@ -4,14 +4,18 @@ extension DirectDictationTests {
   static func makeConfig(
     cleanup: Bool = true, language: String? = "en", toneApplies: Bool = true, personal: [String] = ["Kubernetes"],
     shared: [String] = ["Gizmo"], prompt: String = "Kubernetes, Gizmo", appVersion: String? = "1.2.6",
-    translation: DirectDictationConfig.Translation = .init(enabled: false, prompt: "")
+    translation: DirectDictationConfig.Translation = .init(enabled: false, prompt: ""),
+    customPrompt: String? = nil, agentName: String? = nil
   ) -> DirectDictationConfig {
     DirectDictationConfig(
       userId: "u1",
       engine: .cloud(apiBaseURL: URL(string: "https://api.openwhispr.com")!),
       appVersion: appVersion,
       language: language,
-      cleanup: .init(enabled: cleanup, language: language, toneApplies: toneApplies),
+      cleanup: .init(
+        enabled: cleanup, language: language, toneApplies: toneApplies, customPrompt: customPrompt,
+        agentName: agentName
+      ),
       dictionary: .init(personal: personal, shared: shared, prompt: prompt),
       snippets: [],
       translation: translation
@@ -59,6 +63,10 @@ extension DirectDictationTests {
     expect(fieldList(makeConfig(language: nil, prompt: ""), tone: "casual"),
            base + cleanupFields + ["customDictionary=[\"Kubernetes\"]", "sharedDictionary=[\"Gizmo\"]", "tone=casual"],
            "fields: no language, no prompt")
+
+    // The server's fused cleanup knows only its own prompt, so it is not asked for one.
+    expect(fieldList(makeConfig(customPrompt: "Write as {{agentName}} would.", agentName: "Jarvis"), tone: "formal"),
+           base + ["language=en", "prompt=Kubernetes, Gizmo"], "fields: custom prompt, no cleanup fields")
 
     // The body file, byte for byte.
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("direct-req-\(UUID().uuidString)")
@@ -117,6 +125,20 @@ extension DirectDictationTests {
     let plain = DirectRequestContext(config: makeConfig(language: nil, toneApplies: false, shared: []), jobId: "j1", tone: "formal", cookie: "c", translationTarget: nil, translationLabel: nil)
     let plainBody = (try? JSONSerialization.jsonObject(with: (try! DirectDictationRequests.makeReasonRequest(plain, rawText: "x")).httpBody ?? Data())) as? [String: Any] ?? [:]
     expect(Set(plainBody.keys), ["text", "promptMode", "purpose", "clientType", "customDictionary"], "reason keys without optional values")
+
+    // A custom prompt rides on the cleanup request beside everything else the app sends with it.
+    let prompted = DirectRequestContext(
+      config: makeConfig(customPrompt: "Write as {{agentName}} would.", agentName: "Jarvis"), jobId: "j1",
+      tone: "formal", cookie: "c", translationTarget: nil, translationLabel: nil
+    )
+    let promptedBody = (try? JSONSerialization.jsonObject(with: (try! DirectDictationRequests.makeReasonRequest(prompted, rawText: "hello there")).httpBody ?? Data())) as? [String: Any] ?? [:]
+    expect(promptedBody["promptMode"] as? String, "cleanup", "custom prompt: promptMode")
+    expect(promptedBody["customPrompt"] as? String, "Write as {{agentName}} would.", "custom prompt: sent as a template")
+    expect(promptedBody["agentName"] as? String, "Jarvis", "custom prompt: agent name")
+    expect(promptedBody["tone"] as? String, "formal", "custom prompt: tone kept")
+    expect(promptedBody["language"] as? String, "en", "custom prompt: language kept")
+    expect(promptedBody["customDictionary"] as? [String], ["Kubernetes"], "custom prompt: dictionary kept")
+    expect(promptedBody["sharedDictionary"] as? [String], ["Gizmo"], "custom prompt: shared dictionary kept")
 
     // Responses.
     typealias R = DirectDictationRequests
