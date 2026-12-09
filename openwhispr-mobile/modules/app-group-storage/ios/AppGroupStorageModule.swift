@@ -202,6 +202,28 @@ public class AppGroupStorageModule: Module {
       try self.takeAuthority().declareUnits(takeID: id, ordinal: ordinal, units: units)
     }
 
+    Function("classifyTakeCloud") { (id: String, ordinal: Int) throws -> String in
+      switch try self.takeAuthority().classifyCloud(takeID: id, ordinal: ordinal) {
+      case .pending: return "pending"
+      case .silence: return "silence"
+      case .needsProcessing: return "needsProcessing"
+      case .unclassified: return "unclassified"
+      }
+    }
+
+    Function("recordTakeVerdict") { (id: String, ordinal: Int, kind: String, payload: String?) throws -> Int? in
+      let verdict: TakeAuthority.Verdict
+      switch kind {
+      case "failure" where payload == nil: verdict = .failure
+      case "silence" where payload == nil: verdict = .silence
+      case "success":
+        guard let payload, !payload.isEmpty else { throw TakeAuthority.AuthorityError.invalidState }
+        verdict = .success(Data(payload.utf8))
+      default: throw TakeAuthority.AuthorityError.invalidState
+      }
+      return try self.takeAuthority().recordVerdict(takeID: id, ordinal: ordinal, verdict: verdict)
+    }
+
     Function("readTakeCompletion") { (id: String, ordinal: Int, transferID: String) throws -> String? in
       try self.takeAuthority().completion(takeID: id, ordinal: ordinal, transferID: transferID)?.base64EncodedString()
     }

@@ -12,6 +12,13 @@ interface AppGroupStorageModule {
   createTakeRecord?(id: string): number;
   registerTakeRetry?(id: string): number;
   declareTakeUnits?(id: string, ordinal: number, units: string[]): void;
+  classifyTakeCloud?(id: string, ordinal: number): CloudTakeDisposition;
+  recordTakeVerdict?(
+    id: string,
+    ordinal: number,
+    kind: TakeVerdict['kind'],
+    payload: string | null,
+  ): number | null;
   readTakeCompletion?(id: string, ordinal: number, transferId: string): string | null;
   readTakeWinner?(id: string): TakeWinner | null;
   setItem(key: string, value: string): boolean;
@@ -39,6 +46,9 @@ interface AppGroupStorageModule {
   supportsKeyboardDirectPauseAudio?: boolean;
   supportsKeyboardAppleCleanup?: boolean;
 }
+
+export type CloudTakeDisposition = 'pending' | 'silence' | 'needsProcessing' | 'unclassified';
+export type TakeVerdict = { kind: 'failure' | 'silence' } | { kind: 'success'; payload: string };
 
 export interface TakeWinner {
   ordinal: number;
@@ -114,6 +124,19 @@ export const AppGroupStorage = {
     declareUnits(id: string, ordinal: number, units: string[]): void {
       if (!NativeModule?.declareTakeUnits) throw new Error('Take authority is unavailable.');
       NativeModule.declareTakeUnits(id, ordinal, units);
+    },
+    classifyCloud(id: string, ordinal: number): CloudTakeDisposition {
+      if (!NativeModule?.classifyTakeCloud) throw new Error('Take authority is unavailable.');
+      return NativeModule.classifyTakeCloud(id, ordinal);
+    },
+    recordVerdict(id: string, ordinal: number, verdict: TakeVerdict): number | null {
+      if (!NativeModule?.recordTakeVerdict) throw new Error('Take authority is unavailable.');
+      return NativeModule.recordTakeVerdict(
+        id,
+        ordinal,
+        verdict.kind,
+        verdict.kind === 'success' ? verdict.payload : null,
+      );
     },
     readCompletion(id: string, ordinal: number, transferId: string): string | null {
       if (!NativeModule?.readTakeCompletion) throw new Error('Take authority is unavailable.');
