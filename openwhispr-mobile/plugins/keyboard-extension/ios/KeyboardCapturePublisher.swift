@@ -12,6 +12,18 @@ enum KeyboardCapturePublisher {
     return true
   }
 
+  static func cancel(defaults: UserDefaults, authority: TakeAuthority, jobID: String,
+                     afterCommit: () throws -> Void) -> Bool {
+    do {
+      try authority.cancelCurrentCapture(takeID: jobID, ownerIsCurrent: {
+        defaults.synchronize() && defaults.string(forKey: "keyboard_recording_job_id") == jobID
+      }, afterCommit: afterCommit)
+      return true
+    } catch {
+      return false
+    }
+  }
+
   static func publish(defaults: UserDefaults, authority: TakeAuthority, jobID: String, startedAt: Int64) throws {
     _ = try authority.createPublishedKeyboardCapture(takeID: jobID, defaults: defaults) {
       defaults.set("0", forKey: "keyboard_stop_requested")

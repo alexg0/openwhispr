@@ -44,6 +44,39 @@ struct KeyboardCapturePublisherTests {
     }
     precondition(defaults.string(forKey: "keyboard_recording_job_id") == "keyboard-42" &&
       defaults.string(forKey: "keyboard_start_requested_at_ms") == "1700000000000", "A refused publication changed the previous owner")
-    print("PASS: keyboard publisher persists its owner before admission and refuses lock contention")
+    var cancelEffects = 0
+    defaults.set("newer-take", forKey: "keyboard_recording_job_id")
+    let staleCancel = KeyboardCapturePublisher.cancel(defaults: defaults, authority: authority, jobID: "keyboard-42") {
+      cancelEffects += 1
+    }
+    precondition(!staleCancel && cancelEffects == 0, "A stale owner cancelled a take")
+    defaults.set("keyboard-42", forKey: "keyboard_recording_job_id")
+    try journal.transaction { _, _ in
+      let lockedCancel = KeyboardCapturePublisher.cancel(defaults: defaults, authority: authority, jobID: "keyboard-42") {
+        cancelEffects += 1
+      }
+      precondition(!lockedCancel && cancelEffects == 0, "A cancellation effect ran without the journal lock")
+    }
+    let cancelled = KeyboardCapturePublisher.cancel(defaults: defaults, authority: authority, jobID: "keyboard-42") {
+      cancelEffects += 1
+    }
+    precondition(cancelled && cancelEffects == 1, "The current owner's cancellation effect did not run")
+    do {
+      _ = try TakeAuthority(journal: TakeJournal(directory: directory)).registerRetry(takeID: "keyboard-42")
+      preconditionFailure("A cancelled take allowed a retry after reopening")
+    } catch TakeAuthority.AuthorityError.blocked {}
+
+    precondition(KeyboardCapturePublisher.start(defaults: defaults, authority: authority,
+      jobID: "keyboard-44", startedAt: 1700000000002) {}, "The next take did not start")
+    enum EffectFailure: Error { case refused }
+    let effectFailed = KeyboardCapturePublisher.cancel(defaults: defaults, authority: authority, jobID: "keyboard-44") {
+      throw EffectFailure.refused
+    }
+    precondition(!effectFailed, "A failed cancellation effect was reported as complete")
+    do {
+      _ = try TakeAuthority(journal: TakeJournal(directory: directory)).registerRetry(takeID: "keyboard-44")
+      preconditionFailure("A failed cancellation effect rolled back its durable verdict")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    print("PASS: keyboard publication and exact-owner cancellation use the durable journal")
   }
 }
