@@ -50,11 +50,19 @@ public final class TakeAuthority {
     let version: Int
     var nextBirth: Int64
     var takes: [Take]
+    var clearThrough: Int64? = nil
+    var clearExemption: String? = nil
+
+    func covers(_ take: Take) -> Bool {
+      take.birth <= (clearThrough ?? 0) && take.id != clearExemption
+    }
 
     static let empty = State(version: 1, nextBirth: 1, takes: [])
 
     func validate() throws {
-      guard version == 1, nextBirth > 0,
+      guard version == 1, nextBirth > 0, (clearThrough ?? 0) >= 0,
+            (clearThrough ?? 0) < nextBirth,
+            clearExemption == nil || takes.contains(where: { $0.id == clearExemption && $0.birth <= (clearThrough ?? 0) }),
             Set(takes.map(\.id)).count == takes.count,
             Set(takes.map(\.birth)).count == takes.count else { throw AuthorityError.invalidState }
       var transferIDs = Set<String>()
@@ -104,10 +112,24 @@ public final class TakeAuthority {
     }
   }
 
+  public func clear(verifiedActiveTakeID: String?) throws {
+    try change { state in
+      var exemption: String?
+      if let id = verifiedActiveTakeID {
+        guard let take = state.takes.first(where: { $0.id == id }), !state.covers(take), !take.cancelled else {
+          throw AuthorityError.invalidState
+        }
+        exemption = id
+      }
+      state.clearThrough = state.nextBirth - 1
+      state.clearExemption = exemption
+    }
+  }
+
   public func registerRetry(takeID: String) throws -> Int {
     try change { state in
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
-      guard !state.takes[index].cancelled,
+      guard !state.takes[index].cancelled, !state.covers(state.takes[index]),
             !state.takes[index].attempts.contains(where: { $0.state == .success || $0.state == .silence }) else {
         throw AuthorityError.blocked
       }
@@ -123,7 +145,7 @@ public final class TakeAuthority {
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
       let take = state.takes[index]
       guard take.attempts.indices.contains(ordinal) else { throw AuthorityError.unknownAttempt }
-      guard !take.cancelled, take.winnerOrdinal == nil, take.attempts[ordinal].state == .pending,
+      guard !take.cancelled, !state.covers(take), take.winnerOrdinal == nil, take.attempts[ordinal].state == .pending,
             !take.attempts.prefix(ordinal).contains(where: { $0.state == .success || $0.state == .silence }) else {
         throw AuthorityError.blocked
       }
@@ -140,7 +162,7 @@ public final class TakeAuthority {
       guard !completion.isEmpty else { throw AuthorityError.invalidState }
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
       guard state.takes[index].attempts.indices.contains(ordinal) else { throw AuthorityError.unknownAttempt }
-      guard !state.takes[index].cancelled else { throw AuthorityError.blocked }
+      guard !state.takes[index].cancelled, !state.covers(state.takes[index]) else { throw AuthorityError.blocked }
       guard let transfer = state.takes[index].attempts[ordinal].transfers.firstIndex(where: { $0.id == transferID }) else {
         throw AuthorityError.invalidState
       }
@@ -154,7 +176,7 @@ public final class TakeAuthority {
     try change { state in
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
       guard state.takes[index].attempts.indices.contains(ordinal) else { throw AuthorityError.unknownAttempt }
-      guard !state.takes[index].cancelled else { throw AuthorityError.blocked }
+      guard !state.takes[index].cancelled, !state.covers(state.takes[index]) else { throw AuthorityError.blocked }
       if let winner = state.takes[index].winnerOrdinal { return winner }
       let kind: AttemptState
       let payload: Data?
@@ -199,7 +221,7 @@ public final class TakeAuthority {
       catch { throw AuthorityError.invalidState }
       try state.validate()
       guard let take = state.takes.first(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
-      guard !take.cancelled else { throw AuthorityError.blocked }
+      guard !take.cancelled, !state.covers(take) else { throw AuthorityError.blocked }
       guard let ordinal = take.winnerOrdinal, let version = take.winnerVersion else { return nil }
       let attempt = take.attempts[ordinal]
       return Winner(ordinal: ordinal, version: version, payload: attempt.verdictPayload,
@@ -210,7 +232,7 @@ public final class TakeAuthority {
   public func acknowledgeHistory(takeID: String, version: String) throws {
     try change { state in
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
-      guard !state.takes[index].cancelled, state.takes[index].winnerVersion == version,
+      guard !state.takes[index].cancelled, !state.covers(state.takes[index]), state.takes[index].winnerVersion == version,
             state.takes[index].winnerOrdinal != nil else { throw AuthorityError.blocked }
       state.takes[index].historyAcknowledged = true
     }

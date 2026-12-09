@@ -75,6 +75,29 @@ struct TakeAuthorityTests {
     try authority.acknowledgeHistory(takeID: "keyboard-take-44", version: savedWinner.version)
     let acknowledged = try TakeAuthority(journal: TakeJournal(directory: directory)).winner(takeID: "keyboard-take-44")!
     precondition(acknowledged.version == savedWinner.version && acknowledged.payload == corrected && acknowledged.historyAcknowledged)
-    print("Take authority orders attempts, retains verdicts and acknowledges the exact winner")
+    _ = try authority.createTake(id: "active-capture")
+    try authority.clear(verifiedActiveTakeID: "active-capture")
+    let relaunched = TakeAuthority(journal: TakeJournal(directory: directory))
+    do {
+      _ = try relaunched.winner(takeID: "keyboard-take-44")
+      preconditionFailure("A covered winner returned after Clear")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    do {
+      try relaunched.acknowledgeHistory(takeID: "keyboard-take-44", version: savedWinner.version)
+      preconditionFailure("A covered winner was acknowledged")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    _ = try relaunched.registerRetry(takeID: "active-capture")
+    _ = try relaunched.createTake(id: "after-clear")
+    _ = try relaunched.registerRetry(takeID: "after-clear")
+    try relaunched.clear(verifiedActiveTakeID: nil)
+    do {
+      _ = try relaunched.registerRetry(takeID: "active-capture")
+      preconditionFailure("A later Clear left the old exemption alive")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    do {
+      try relaunched.clear(verifiedActiveTakeID: "keyboard-take-44")
+      preconditionFailure("A later Clear resurrected a covered take")
+    } catch TakeAuthority.AuthorityError.invalidState {}
+    print("Take authority orders attempts, retains verdicts and keeps a monotone Clear fence")
   }
 }
