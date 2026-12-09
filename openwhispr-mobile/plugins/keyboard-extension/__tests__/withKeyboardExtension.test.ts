@@ -339,7 +339,11 @@ function phaseCount(project: Project, targetUuid: string, isa: string) {
     [targetUuid].buildPhases.filter((ref: { value: string }) => phases[ref.value]).length;
 }
 
-const SHARED_AUTHORITY_SOURCES = ['TakeAuthority.swift', 'TakeJournal.swift'];
+const SHARED_AUTHORITY_SOURCES = [
+  'NativeKeyboardDelivery.swift',
+  'TakeAuthority.swift',
+  'TakeJournal.swift',
+];
 
 // Sorted, as phaseFiles returns them.
 const KEYBOARD_SOURCES = [
@@ -368,10 +372,11 @@ const KEYBOARD_SOURCES = [
   'KeyboardParakeetTranscriber.swift',
   'KeyboardViewController.swift',
   'MeetingCaptureLease.swift',
+  SHARED_AUTHORITY_SOURCES[0],
   'SnippetExpander.swift',
   'SuggestionBarView.swift',
   'SwipeDecoder.swift',
-  ...SHARED_AUTHORITY_SOURCES,
+  ...SHARED_AUTHORITY_SOURCES.slice(1),
   'TrackpadModel.swift',
   'TypingEngine.swift',
   'TypingLexicon.swift',

@@ -133,6 +133,7 @@ jobs:
           bash openwhispr-mobile/modules/app-group-storage/tests/run-native-capture-admission-tests.sh
           bash openwhispr-mobile/modules/app-group-storage/tests/run-native-clear-fence-tests.sh
           bash openwhispr-mobile/modules/app-group-storage/tests/run-initial-delivery-tests.sh
+          bash openwhispr-mobile/modules/app-group-storage/tests/run-native-keyboard-delivery-tests.sh
           bash openwhispr-mobile/modules/app-group-storage/tests/run-capture-cancellation-tests.sh
           bash openwhispr-mobile/plugins/keyboard-extension/tests/run-keyboard-capture-publisher-tests.sh
           bash openwhispr-mobile/plugins/hotkey-dictation/tests/run-hotkey-capture-publisher-tests.sh

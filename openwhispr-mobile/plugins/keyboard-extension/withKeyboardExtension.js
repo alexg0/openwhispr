@@ -55,6 +55,12 @@ const EXTENSION_FILES = [
     fileType: 'sourcecode.swift',
     phase: 'Sources',
   },
+  {
+    name: 'NativeKeyboardDelivery.swift',
+    source: '../../../modules/app-group-storage/ios/NativeKeyboardDelivery.swift',
+    fileType: 'sourcecode.swift',
+    phase: 'Sources',
+  },
   { name: 'DirectAudioRoute.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'WebAudioCapture.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'DirectDictationRuntime.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
