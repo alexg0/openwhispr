@@ -1301,6 +1301,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
   private var didRequestCancelForCurrentSession = false
   private var displayedRecordingJobId: String?
+  private var displayedProcessingJobId: String?
 
   private var layoutMode: KeyboardLayoutMode = .letters
   /// Something was typed on the 123/#+= pages since leaving letters; space then returns to
@@ -5147,6 +5148,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private func refreshRecordButton() {
+    displayedProcessingJobId = nil
     issueResetTimer?.invalidate()
     issueResetTimer = nil
 
@@ -5377,6 +5379,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private func showLongRunningRecordState(title: String) {
+    if displayedProcessingJobId == nil {
+      displayedProcessingJobId = displayedRecordingJobId ?? KeyboardHandoffProvider.shared.currentRecordingJobId()
+    }
     issueResetTimer?.invalidate()
     issueResetTimer = nil
     clearRecordButtonTargets()
@@ -5903,6 +5908,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     let wasCancel = didRequestCancelForCurrentSession
     didRequestCancelForCurrentSession = false
+    displayedProcessingJobId = wasCancel ? nil : displayedRecordingJobId
     displayedRecordingJobId = nil
 
     recordButton.removeTarget(self, action: #selector(handleDarwinRecordTapped), for: .touchUpInside)
@@ -6079,12 +6085,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       return
     }
 
-    cancelledProcessingJobId = provider.currentRecordingJobId()
-    logRecordMarker(
-      "handleProcessingCancelTapped",
-      extra: "job=\(cancelledProcessingJobId ?? "-")"
-    )
-    provider.cancelProcessingJob()
+    guard let jobID = displayedProcessingJobId, provider.cancelGuardedProcessing(jobID: jobID) else {
+      applyRecordButtonStyle(title: "Try again", systemImage: "exclamationmark", solidBackground: Palette.issue)
+      processingCancelButton.isHidden = false
+      return
+    }
+    cancelledProcessingJobId = jobID
+    logRecordMarker("handleProcessingCancelTapped", extra: "job=\(jobID)")
     waitForTranscriptTimer?.invalidate()
     waitForTranscriptTimer = nil
     refreshRecordButton()
@@ -7614,9 +7621,16 @@ private struct KeyboardHandoffProvider {
     sharedDefaults()?.string(forKey: recordingJobIdKey)
   }
 
-  /// Cancel during the transcription phase (recording already stopped). Raises
-  /// the cancel flag the app polls at its checkpoints and clears any transcript
-  /// already written for this job, leaving the status idle.
+  func cancelGuardedProcessing(jobID: String) -> Bool {
+    guard let defaults = UserDefaults(suiteName: appGroupId),
+          let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) else {
+      return false
+    }
+    return KeyboardCapturePublisher.cancelProcessing(defaults: defaults,
+      authority: TakeAuthority(journal: TakeJournal(directory: container)), jobID: jobID)
+  }
+
+  /// Agent generations and startup timeouts use their existing cancellation path.
   func cancelProcessingJob() {
     guard let defaults = sharedDefaults() else { return }
     defaults.removeObject(forKey: startRequestedAtMsKey)
