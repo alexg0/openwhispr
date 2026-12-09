@@ -40,6 +40,7 @@ public final class TakeAuthority {
   struct Take: Codable, Equatable {
     let id: String
     let birth: Int64
+    var context: Data? = nil
     var cancelled: Bool
     var attempts: [Attempt]
     var winnerOrdinal: Int? = nil
@@ -77,7 +78,7 @@ public final class TakeAuthority {
       var transferIDs = Set<String>()
       for take in takes {
         guard !take.id.isEmpty, take.birth > 0, take.birth < nextBirth,
-              !take.attempts.isEmpty else { throw AuthorityError.invalidState }
+              take.context?.isEmpty != true, !take.attempts.isEmpty else { throw AuthorityError.invalidState }
         let eligible = take.attempts.firstIndex(where: { $0.state != .failed })
         let expectedWinner = eligible.flatMap { index in
           [.success, .silence].contains(take.attempts[index].state) ? index : nil
@@ -124,15 +125,28 @@ public final class TakeAuthority {
     self.journal = journal
   }
 
-  public func createTake(id: String) throws -> Int64 {
+  public func createTake(id: String, context: Data? = nil) throws -> Int64 {
     try change { state in
-      guard !id.isEmpty, !state.takes.contains(where: { $0.id == id }),
+      guard !id.isEmpty, context?.isEmpty != true, !state.takes.contains(where: { $0.id == id }),
             state.nextBirth < Int64.max else { throw AuthorityError.invalidState }
       let birth = state.nextBirth
       state.nextBirth += 1
-      state.takes.append(Take(id: id, birth: birth, cancelled: false,
+      state.takes.append(Take(id: id, birth: birth, context: context, cancelled: false,
                               attempts: [Attempt(ordinal: 0, state: .pending, transfers: [])]))
       return birth
+    }
+  }
+
+  public func context(takeID: String) throws -> Data? {
+    try journal.transaction { record, _ in
+      guard let record else { throw AuthorityError.unknownTake }
+      let state: State
+      do { state = try JSONDecoder().decode(State.self, from: record.payload) }
+      catch { throw AuthorityError.invalidState }
+      try state.validate()
+      guard let take = state.takes.first(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
+      guard !take.cancelled, !state.covers(take) else { throw AuthorityError.blocked }
+      return take.context
     }
   }
 

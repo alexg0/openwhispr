@@ -248,6 +248,15 @@ struct TakeAuthorityTests {
         write: { preconditionFailure("A cancelled copy was written") })
       preconditionFailure("A cancelled copy was claimed after restart")
     } catch TakeAuthority.AuthorityError.blocked {}
+    let capturedContext = Data("{\"provider\":\"cloud\",\"language\":\"en\",\"clientTranscriptionId\":\"recording-42\",\"audioUri\":\"file:///recordings/42.m4a\"}".utf8)
+    _ = try afterCancel.createTake(id: "captured-settings", context: capturedContext)
+    let restoredContext = try TakeAuthority(journal: TakeJournal(directory: directory)).context(takeID: "captured-settings")
+    precondition(restoredContext == capturedContext, "A relaunched take lost its captured context")
+    try afterCancel.clear(verifiedActiveTakeID: nil)
+    do {
+      _ = try afterCancel.context(takeID: "captured-settings")
+      preconditionFailure("A Clear-covered take exposed its captured context")
+    } catch TakeAuthority.AuthorityError.blocked {}
     print("Take authority orders attempts, fences Clear and classifies complete Cloud manifests")
   }
 }
