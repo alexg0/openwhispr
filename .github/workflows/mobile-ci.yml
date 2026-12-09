@@ -123,6 +123,11 @@ jobs:
         run: bash openwhispr-mobile/modules/app-group-storage/tests/run-return-target-tests.sh
       - name: Run keyboard recording startup tests
         run: python3 openwhispr-mobile/modules/app-group-storage/tests/run-recording-startup-tests.py
+      - name: Run durable take authority tests
+        run: |
+          bash openwhispr-mobile/modules/app-group-storage/tests/run-take-journal-tests.sh
+          bash openwhispr-mobile/modules/app-group-storage/tests/run-take-authority-tests.sh
+          python3 openwhispr-mobile/modules/app-group-storage/tests/run-capture-admission-process-tests.py
       - name: Run hotkey dictation logic tests
         run: python3 openwhispr-mobile/plugins/hotkey-dictation/tests/run-hotkey-logic-tests.py
       - name: Run Live Activity resolver tests
