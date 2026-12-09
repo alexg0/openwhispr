@@ -3,6 +3,9 @@ import { AppGroupStorage } from '../index';
 jest.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 jest.mock('expo', () => {
   const native = {
+    createTakeWithContext: jest.fn(),
+    listLiveTakes: jest.fn(),
+    readTakeContext: jest.fn(),
     cancelTake: jest.fn(),
     classifyTakeCloud: jest.fn(() => 'pending'),
     recordTakeVerdict: jest.fn(() => null),
@@ -17,6 +20,19 @@ jest.mock('expo', () => {
 const { __native: native } = jest.requireMock('expo');
 
 beforeEach(() => jest.clearAllMocks());
+
+it('creates a take with the captured context intact', () => {
+  const context = '{"provider":"cloud","language":"en","clientTranscriptionId":"recording-42"}';
+  AppGroupStorage.takeAuthority.createWithContext('take-42', context);
+  expect(native.createTakeWithContext).toHaveBeenCalledWith('take-42', context);
+});
+
+it('uses the native authority to enumerate live takes and read each context', () => {
+  AppGroupStorage.takeAuthority.listLive();
+  AppGroupStorage.takeAuthority.readContext('take-42');
+  expect(native.listLiveTakes).toHaveBeenCalledTimes(1);
+  expect(native.readTakeContext).toHaveBeenCalledWith('take-42');
+});
 
 it('cancels the exact take through the native authority', () => {
   AppGroupStorage.takeAuthority.cancel('take-42');

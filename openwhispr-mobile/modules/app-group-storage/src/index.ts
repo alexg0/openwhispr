@@ -10,6 +10,9 @@ type EventSubscription = {
 
 interface AppGroupStorageModule {
   createTakeRecord?(id: string): number;
+  createTakeWithContext?(id: string, context: string): number;
+  listLiveTakes?(): string[];
+  readTakeContext?(id: string): string | null;
   cancelTake?(id: string): void;
   registerTakeRetry?(id: string): number;
   declareTakeUnits?(id: string, ordinal: number, units: string[]): void;
@@ -117,6 +120,18 @@ export const AppGroupStorage = {
     create(id: string): number {
       if (!NativeModule?.createTakeRecord) throw new Error('Take authority is unavailable.');
       return NativeModule.createTakeRecord(id);
+    },
+    createWithContext(id: string, context: string): number {
+      if (!NativeModule?.createTakeWithContext) throw new Error('Take authority is unavailable.');
+      return NativeModule.createTakeWithContext(id, context);
+    },
+    listLive(): string[] {
+      if (!NativeModule?.listLiveTakes) throw new Error('Take authority is unavailable.');
+      return NativeModule.listLiveTakes();
+    },
+    readContext(id: string): string | null {
+      if (!NativeModule?.readTakeContext) throw new Error('Take authority is unavailable.');
+      return NativeModule.readTakeContext(id);
     },
     cancel(id: string): void {
       if (!NativeModule?.cancelTake) throw new Error('Take authority is unavailable.');

@@ -194,6 +194,24 @@ public class AppGroupStorageModule: Module {
       Double(try self.takeAuthority().createTake(id: id))
     }
 
+    Function("createTakeWithContext") { (id: String, context: String) throws -> Double in
+      let data = Data(context.utf8)
+      guard (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else {
+        throw TakeAuthority.AuthorityError.invalidState
+      }
+      return Double(try self.takeAuthority().createTake(id: id, context: data))
+    }
+
+    Function("listLiveTakes") { () throws -> [String] in
+      try self.takeAuthority().liveTakeIDs()
+    }
+
+    Function("readTakeContext") { (id: String) throws -> String? in
+      guard let data = try self.takeAuthority().context(takeID: id) else { return nil }
+      guard let text = String(data: data, encoding: .utf8) else { throw TakeAuthority.AuthorityError.invalidState }
+      return text
+    }
+
     Function("cancelTake") { (id: String) throws in
       try self.takeAuthority().cancel(takeID: id)
     }
