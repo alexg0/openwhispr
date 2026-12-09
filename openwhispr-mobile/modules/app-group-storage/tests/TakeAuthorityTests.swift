@@ -190,6 +190,36 @@ struct TakeAuthorityTests {
       _ = try relaunched.recordVerdict(takeID: "mixed-meeting-upload", ordinal: 0, verdict: .silence)
       preconditionFailure("A mixed failure settled as silence")
     } catch TakeAuthority.AuthorityError.blocked {}
+    _ = try relaunched.createTake(id: "temporary-cloud-error")
+    try relaunched.declareUnits(takeID: "temporary-cloud-error", ordinal: 0, units: ["whole"])
+    try relaunched.admit(takeID: "temporary-cloud-error", ordinal: 0, transferID: "upload-first", unit: "whole") {}
+    try relaunched.retainCompletion(takeID: "temporary-cloud-error", ordinal: 0, transferID: "upload-first",
+      completion: cloudCompletion(503, "{\"error\":\"Service unavailable\"}"))
+    do {
+      try relaunched.admit(takeID: "temporary-cloud-error", ordinal: 0, transferID: "upload-second", unit: "whole") {}
+    } catch {
+      preconditionFailure("A confirmed transient failure could not retry its upload")
+    }
+    let retryPending = try relaunched.classifyCloud(takeID: "temporary-cloud-error", ordinal: 0)
+    precondition(retryPending == .pending, "A replacement upload still in flight holds classification")
+    try relaunched.retainCompletion(takeID: "temporary-cloud-error", ordinal: 0, transferID: "upload-second",
+      completion: cloudCompletion(422, "{\"code\":\"NO_SPEECH_DETECTED\"}"))
+    let retrySilent = try TakeAuthority(journal: TakeJournal(directory: directory))
+      .classifyCloud(takeID: "temporary-cloud-error", ordinal: 0)
+    precondition(retrySilent == .silence, "The latest confirmed upload determines its unit after restart")
+    do {
+      try relaunched.admit(takeID: "temporary-cloud-error", ordinal: 0, transferID: "upload-third", unit: "whole") {}
+      preconditionFailure("A settled silent upload was sent again")
+    } catch TakeAuthority.AuthorityError.duplicateTransfer {}
+    _ = try relaunched.createTake(id: "unsupported-cloud-endpoint")
+    try relaunched.declareUnits(takeID: "unsupported-cloud-endpoint", ordinal: 0, units: ["whole"])
+    try relaunched.admit(takeID: "unsupported-cloud-endpoint", ordinal: 0, transferID: "endpoint-first", unit: "whole") {}
+    try relaunched.retainCompletion(takeID: "unsupported-cloud-endpoint", ordinal: 0, transferID: "endpoint-first",
+      completion: cloudCompletion(501, "{\"error\":\"Not implemented\"}"))
+    do {
+      try relaunched.admit(takeID: "unsupported-cloud-endpoint", ordinal: 0, transferID: "endpoint-second", unit: "whole") {}
+      preconditionFailure("A deterministic 501 response was retried")
+    } catch TakeAuthority.AuthorityError.duplicateTransfer {}
     print("Take authority orders attempts, fences Clear and classifies complete Cloud manifests")
   }
 }

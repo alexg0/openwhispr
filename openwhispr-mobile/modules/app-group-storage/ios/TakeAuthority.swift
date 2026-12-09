@@ -100,13 +100,18 @@ public final class TakeAuthority {
                   Set(expected).count == expected.count,
                   attempt.transfers.allSatisfy({ expected.contains($0.unit) }) else { throw AuthorityError.invalidState }
           }
-          var units = Set<String>()
+          var latestByUnit: [String: Transfer] = [:]
           for transfer in attempt.transfers {
             guard !transfer.id.isEmpty, !transfer.unit.isEmpty,
                   transfer.completion?.isEmpty != true,
-                  transferIDs.insert(transfer.id).inserted, units.insert(transfer.unit).inserted else {
+                  transferIDs.insert(transfer.id).inserted else {
               throw AuthorityError.invalidState
             }
+            if let previous = latestByUnit[transfer.unit],
+               !TakeAuthority.canRetryCloudCompletion(previous.completion) {
+              throw AuthorityError.invalidState
+            }
+            latestByUnit[transfer.unit] = transfer
           }
         }
       }
@@ -189,8 +194,11 @@ public final class TakeAuthority {
             !take.attempts.prefix(ordinal).contains(where: { $0.state == .success || $0.state == .silence }) else {
         throw AuthorityError.blocked
       }
-      guard !state.takes.flatMap(\.attempts).flatMap(\.transfers).contains(where: { $0.id == transferID }),
-            !take.attempts[ordinal].transfers.contains(where: { $0.unit == unit }) else {
+      guard !state.takes.flatMap(\.attempts).flatMap(\.transfers).contains(where: { $0.id == transferID }) else {
+        throw AuthorityError.duplicateTransfer
+      }
+      if let previous = take.attempts[ordinal].transfers.last(where: { $0.unit == unit }),
+         !Self.canRetryCloudCompletion(previous.completion) {
         throw AuthorityError.duplicateTransfer
       }
       state.takes[index].attempts[ordinal].transfers.append(Transfer(id: transferID, unit: unit))
@@ -227,6 +235,12 @@ public final class TakeAuthority {
     let errorCode: Int?
   }
 
+  private static func canRetryCloudCompletion(_ data: Data?) -> Bool {
+    guard let data, let response = try? JSONDecoder().decode(CloudCompletion.self, from: data) else { return false }
+    return response.errorDomain != nil || response.errorCode != nil ||
+      (response.status >= 500 && response.status != 501)
+  }
+
   public func classifyCloud(takeID: String, ordinal: Int) throws -> CloudDisposition {
     try journal.transaction { record, _ in
       guard let record else { throw AuthorityError.unknownTake }
@@ -249,7 +263,7 @@ public final class TakeAuthority {
     var incomplete = false
     var unclassified = false
     for unit in expected {
-      guard let data = attempt.transfers.first(where: { $0.unit == unit })?.completion else {
+      guard let data = attempt.transfers.last(where: { $0.unit == unit })?.completion else {
         incomplete = true
         continue
       }
