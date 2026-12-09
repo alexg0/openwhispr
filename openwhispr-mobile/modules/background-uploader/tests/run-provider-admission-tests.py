@@ -43,8 +43,10 @@ def main():
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver)
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
+        suite_prefix = f"org.openwhispr.provider-test.{Path(temporary).name}"
         try:
-            environment = dict(os.environ, PROVIDER_ADMISSION_TEST_URL=f"http://127.0.0.1:{server.server_port}")
+            environment = dict(os.environ, PROVIDER_ADMISSION_TEST_URL=f"http://127.0.0.1:{server.server_port}",
+                               PROVIDER_ADMISSION_TEST_ID=suite_prefix)
             subprocess.run([executable], env=environment, check=True, timeout=30)
             assert Receiver.paths[0] == "/allowed" and sorted(Receiver.paths[1:]) == ["/release", "/started-before-error"], f"Unexpected provider requests: {Receiver.paths}"
             print("PASS: loopback received only the started requests and release control")
@@ -52,6 +54,9 @@ def main():
             server.shutdown()
             server.server_close()
             thread.join()
+            for suffix in ("sync", "route", "audio", "index"):
+                subprocess.run(["defaults", "delete", f"{suite_prefix}.{suffix}"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
 
 if __name__ == "__main__":

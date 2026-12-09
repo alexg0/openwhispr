@@ -59,7 +59,8 @@ struct ProviderAdmissionTests {
     let snapshot: [String: Any] = ["version": 1, "jobId": "provider-refused-sync", "requestContext": "keyboard",
                                    "route": ["provider": "byok", "inferenceRoute": ["mode": "providers", "scope": "dictation", "providerId": "custom", "modelId": "speech-model", "endpoint": baseURL]]]
     let snapshotJSON = String(data: try JSONSerialization.data(withJSONObject: snapshot), encoding: .utf8)!
-    let refusedSyncSuite = "provider-refused-sync-\(UUID().uuidString)"
+    let suitePrefix = ProcessInfo.processInfo.environment["PROVIDER_ADMISSION_TEST_ID"]!
+    let refusedSyncSuite = "\(suitePrefix).sync"
     let refusingDefaults = RefusedSyncDefaults(suiteName: refusedSyncSuite)!
     defer { refusingDefaults.removePersistentDomain(forName: refusedSyncSuite) }
     let refusedSync = GuardedProviderRequest(authority: authority, takeID: "provider-refused-sync", ordinal: 0,
@@ -77,7 +78,7 @@ struct ProviderAdmissionTests {
       var changedSnapshot = snapshot
       changedSnapshot["jobId"] = takeID
       let changedJSON = String(data: try JSONSerialization.data(withJSONObject: changedSnapshot), encoding: .utf8)!
-      let suite = "\(takeID)-\(UUID().uuidString)"
+      let suite = "\(suitePrefix).\(suffix)"
       let refusingWrite = RefusedWriteDefaults(suiteName: suite)!
       defer { refusingWrite.removePersistentDomain(forName: suite) }
       refusingWrite.refusedKey = refusedKey.replacingOccurrences(of: "provider-refused-sync", with: takeID)
