@@ -92,7 +92,8 @@ public final class TakeAuthority {
       var transferIDs = Set<String>()
       for take in takes {
         guard !take.id.isEmpty, take.birth > 0, take.birth < nextBirth,
-              take.context?.isEmpty != true, !take.attempts.isEmpty else { throw AuthorityError.invalidState }
+              take.context?.isEmpty != true, !take.attempts.isEmpty,
+              take.erasurePending != true || take.cancelled || covers(take) else { throw AuthorityError.invalidState }
         let eligible = take.attempts.firstIndex(where: { $0.state != .failed })
         let expectedWinner = eligible.flatMap { index in
           [.success, .silence].contains(take.attempts[index].state) ? index : nil

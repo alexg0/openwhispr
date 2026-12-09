@@ -693,6 +693,20 @@ struct TakeAuthorityTests {
     try eraseReopened.clear(verifiedActiveTakeID: nil)
     let releasedPending = try eraseReopened.pendingErasures()
     precondition(releasedPending == ["active-for-erasure", "new-after-erasure"], "A later Clear did not track the former active capture")
+    let corruptDirectory = directory.appendingPathComponent("corrupt-erasure")
+    try FileManager.default.createDirectory(at: corruptDirectory, withIntermediateDirectories: true)
+    let corruptJournal = TakeJournal(directory: corruptDirectory)
+    let corruptAuthority = TakeAuthority(journal: corruptJournal)
+    _ = try corruptAuthority.createTake(id: "live-capture")
+    try corruptJournal.transaction { record, save in
+      var corruptState = try JSONDecoder().decode(TakeAuthority.State.self, from: record!.payload)
+      corruptState.takes[0].erasurePending = true
+      try save(JSONEncoder().encode(corruptState))
+    }
+    do {
+      _ = try corruptAuthority.pendingErasures()
+      preconditionFailure("A live capture appeared in a corrupt erasure queue")
+    } catch TakeAuthority.AuthorityError.invalidState {}
     print("Take authority orders attempts, fences Clear and classifies complete Cloud manifests")
   }
 }
