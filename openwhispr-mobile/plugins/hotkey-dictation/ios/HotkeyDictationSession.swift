@@ -1,5 +1,6 @@
 import Foundation
 import os.log
+import AppGroupStorage
 
 /// The App Group handshake the keyboard extension uses (KeyboardHandoffProvider
 /// requestStart/requestStop in KeyboardViewController.swift), driven from the
@@ -59,10 +60,13 @@ final class HotkeyDictationSession {
   func startWarm() async -> String? {
     let startedAt = Self.nowMs()
     let jobId = "\(startedAt)-\(UUID().uuidString)"
-    prepareHotkeyRecording(defaults, jobId: jobId, startedAt: startedAt)
-    // Flush before the post: the app's start handler records under whatever job id it reads.
-    defaults.synchronize()
-    post(HotkeyNotification.startRecording)
+    guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.\(bundleId)"),
+          HotkeyCapturePublisher.start(defaults: defaults,
+            authority: TakeAuthority(journal: TakeJournal(directory: container)), jobID: jobId, startedAt: startedAt,
+            notify: { self.post(HotkeyNotification.startRecording) }) else {
+      Self.log.error("Hotkey capture publication failed")
+      return nil
+    }
 
     let started = await HotkeyDecision.waitUntil(
       timeoutMs: HotkeyDecision.warmStartTimeoutMs, nowMs: Self.nowMs, sleepMs: Self.sleepMs
