@@ -13,6 +13,13 @@ struct CaptureAdmissionProcess {
       _ = try authority.createTake(id: takeID)
       return
     }
+    if action == "exit-during-publication" {
+      _ = try authority.createPublishedCapture(takeID: takeID, publish: {
+        try Data(takeID.utf8).write(to: directory.appendingPathComponent("owner"))
+        _exit(0)
+      }, ownerIsCurrent: { true })
+      return
+    }
     if action == "publish" {
       try authority.markCapturePublished(takeID: takeID, ownerIsCurrent: {
         (try String(contentsOf: directory.appendingPathComponent("owner"), encoding: .utf8)) == takeID

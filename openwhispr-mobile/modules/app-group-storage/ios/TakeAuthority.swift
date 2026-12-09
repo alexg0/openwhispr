@@ -183,6 +183,13 @@ public final class TakeAuthority {
     }
   }
 
+  public func createPublishedCapture(takeID: String, context: Data? = nil,
+                                     publish: () throws -> Void, ownerIsCurrent: () throws -> Bool) throws -> Int64 {
+    let birth = try createTake(id: takeID, context: context, afterCreate: publish)
+    try markCapturePublished(takeID: takeID, ownerIsCurrent: ownerIsCurrent)
+    return birth
+  }
+
   public func markCapturePublished(takeID: String, ownerIsCurrent: () throws -> Bool) throws {
     try change { state in
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }

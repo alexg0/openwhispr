@@ -22,6 +22,10 @@ def main():
         def run(action, take):
             return subprocess.run([str(binary), str(journal), action, take], check=True, capture_output=True, text=True).stdout
 
+        run("exit-during-publication", "capture-publisher-exited")
+        assert (journal / "owner").read_text() == "capture-publisher-exited"
+        assert "BLOCKED" in run("start", "capture-publisher-exited"), "A capture started after its publisher exited before confirmation"
+        assert not (journal / "started").exists(), "An interrupted publication started recording"
         run("create", "capture-owned")
         (journal / "owner").write_text("capture-owned")
         assert "BLOCKED" in run("start", "capture-owned"), "An unpublished capture started"

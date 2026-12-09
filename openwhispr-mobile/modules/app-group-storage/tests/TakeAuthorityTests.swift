@@ -604,6 +604,50 @@ struct TakeAuthorityTests {
     } catch TakeAuthority.AuthorityError.blocked {}
     precondition(starts == 2, "An uncertain capture started twice")
 
+    let publicationDirectory = directory.appendingPathComponent("publication")
+    try FileManager.default.createDirectory(at: publicationDirectory, withIntermediateDirectories: true)
+    let publication = TakeAuthority(journal: TakeJournal(directory: publicationDirectory))
+    let ownerFile = publicationDirectory.appendingPathComponent("owner")
+    var publishedCaptureStarts = 0
+    do {
+      _ = try publication.createPublishedCapture(takeID: "published-capture", publish: {
+        try Data("published-capture".utf8).write(to: ownerFile)
+      }, ownerIsCurrent: {
+        try String(contentsOf: ownerFile, encoding: .utf8) == "published-capture"
+      })
+      try TakeAuthority(journal: TakeJournal(directory: publicationDirectory)).admitCapture(takeID: "published-capture", ownerIsCurrent: {
+        try String(contentsOf: ownerFile, encoding: .utf8) == "published-capture"
+      }, start: { publishedCaptureStarts += 1 })
+    } catch {
+      preconditionFailure("A successfully published capture did not start")
+    }
+    precondition(publishedCaptureStarts == 1, "A successfully published capture did not start")
+    do {
+      _ = try publication.createPublishedCapture(takeID: "failed-publication", publish: {
+        try Data("failed-publication".utf8).write(to: ownerFile)
+        throw NSError(domain: "publication", code: 1)
+      }, ownerIsCurrent: { true })
+      preconditionFailure("A failed capture publication was confirmed")
+    } catch let error as NSError where error.domain == "publication" {}
+    do {
+      try publication.admitCapture(takeID: "failed-publication", ownerIsCurrent: { true }, start: { publishedCaptureStarts += 1 })
+      preconditionFailure("A failed capture publication permitted recording")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    do {
+      _ = try publication.createPublishedCapture(takeID: "replaced-publication", publish: {
+        try Data("newer-owner".utf8).write(to: ownerFile)
+      }, ownerIsCurrent: {
+        try String(contentsOf: ownerFile, encoding: .utf8) == "replaced-publication"
+      })
+      preconditionFailure("A replaced capture owner was confirmed")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    try Data("replaced-publication".utf8).write(to: ownerFile)
+    do {
+      try publication.admitCapture(takeID: "replaced-publication", ownerIsCurrent: { true }, start: { publishedCaptureStarts += 1 })
+      preconditionFailure("An unconfirmed replaced owner permitted recording")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    precondition(publishedCaptureStarts == 1, "A failed or replaced publication started recording")
+
     let legacyDirectory = directory.appendingPathComponent("legacy")
     try FileManager.default.createDirectory(at: legacyDirectory, withIntermediateDirectories: true)
     let legacy = TakeAuthority(journal: TakeJournal(directory: legacyDirectory))
