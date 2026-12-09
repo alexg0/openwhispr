@@ -1,0 +1,73 @@
+{
+  "dictionary": ["David", "Andrew", "Craig", "Siobhán"],
+  "scripts": [
+    {
+      "id": 1,
+      "title": "Names",
+      "script": "David asked Siobhán to send Andrew the notes. Craig will divide the work on Friday, and Siobhán will crack on with the handier parts.",
+      "cleaned": "David asked Siobhán to send Andrew the notes. Craig will divide the work on Friday, and Siobhán will crack on with the handier parts.",
+      "mustKeep": ["David", "Siobhan", "Andrew", "Craig", "Friday"],
+      "retracted": []
+    },
+    {
+      "id": 2,
+      "title": "Numbers and times",
+      "script": "The meeting moved to three forty five on Tuesday, March ninth. The total is two hundred thirty six dollars and fifty cents. Call me at five five five, zero one four two.",
+      "cleaned": "The meeting moved to 3:45 on Tuesday, March 9th. The total is $236.50. Call me at 555-0142.",
+      "mustKeep": ["345", "Tuesday", "March 9", "236", "50", "5550142"],
+      "retracted": []
+    },
+    {
+      "id": 3,
+      "title": "Fillers and corrections",
+      "script": "Um, so, can we meet on Thursday, no wait, Friday at, uh, ten? I, I don't think the draft is ready. Do not send it yet.",
+      "cleaned": "Can we meet on Friday at 10? I don't think the draft is ready. Do not send it yet.",
+      "mustKeep": ["Friday", "10", ["don't think", "do not think"], ["not send", "don't send"]],
+      "retracted": ["um", "uh", "hm", "hmm", "mm", "ah", "Thursday", "no wait", "I I"]
+    },
+    {
+      "id": 4,
+      "title": "Long dictation",
+      "script": "Here is my update for the week. We finished the first version of the settings screen, and Andrew tested it on two phones. The older phone was slower, but nothing crashed. Craig found one problem: the save button stays gray after you change only the language. I think that is a small fix. Um, David wants to ship on the twelfth, sorry, the nineteenth, so we have a little more room. Before then we need to check the offline case, update the help page, and ask Siobhán to read the new wording. I do not want to add any more features this month. If the tests pass on Monday, we can send the build to the first group on Wednesday. Let me know if that timing does not work for you.",
+      "cleaned": "Here is my update for the week. We finished the first version of the settings screen, and Andrew tested it on two phones. The older phone was slower, but nothing crashed. Craig found one problem: the save button stays gray after you change only the language. I think that is a small fix. David wants to ship on the 19th, so we have a little more room. Before then we need to check the offline case, update the help page, and ask Siobhán to read the new wording. I do not want to add any more features this month. If the tests pass on Monday, we can send the build to the first group on Wednesday. Let me know if that timing does not work for you.",
+      "mustKeep": [
+        "Andrew",
+        "Craig",
+        "David",
+        "Siobhan",
+        "19",
+        ["do not want", "don't want"],
+        ["does not work", "doesn't work"]
+      ],
+      "retracted": ["um", "hm", "hmm", "12", "sorry"]
+    },
+    {
+      "id": 5,
+      "title": "Short message",
+      "script": "Running late. I'll be there in fifteen minutes, so please don't wait for me.",
+      "cleaned": "Running late. I'll be there in 15 minutes, so please don't wait for me.",
+      "mustKeep": ["15", ["don't wait", "do not wait"]],
+      "retracted": []
+    }
+  ],
+  "memos": [
+    {
+      "file": "Openwhisper no headphones.m4a",
+      "setup": "quiet",
+      "headphones": false,
+      "scripts": [1, 2, 3, 4, 5]
+    },
+    {
+      "file": "Openwhisper headphones.m4a",
+      "setup": "quiet",
+      "headphones": true,
+      "scripts": [1, 2, 3, 4, 5]
+    },
+    {
+      "file": "Openwhisper headphones noisy.m4a",
+      "setup": "noisy",
+      "headphones": true,
+      "scripts": [1, 2, 3]
+    }
+  ]
+}

@@ -1,0 +1,1266 @@
+{
+  "about": "A macOS synthetic voice reading the five scripts, script 1 twice. Word times from Parakeet v2, pauses from ffmpeg silencedetect.",
+  "words": [
+    {
+      "text": "One",
+      "start": 1.2,
+      "end": 1.52
+    },
+    {
+      "text": "names.",
+      "start": 1.68,
+      "end": 2.72
+    },
+    {
+      "text": "David",
+      "start": 3.04,
+      "end": 3.52
+    },
+    {
+      "text": "asked",
+      "start": 3.52,
+      "end": 3.76
+    },
+    {
+      "text": "Siobhan",
+      "start": 3.76,
+      "end": 4.24
+    },
+    {
+      "text": "to",
+      "start": 4.32,
+      "end": 4.4
+    },
+    {
+      "text": "send",
+      "start": 4.4,
+      "end": 4.64
+    },
+    {
+      "text": "Andrew",
+      "start": 4.64,
+      "end": 5.04
+    },
+    {
+      "text": "the",
+      "start": 5.04,
+      "end": 5.2
+    },
+    {
+      "text": "notes,",
+      "start": 5.2,
+      "end": 5.76
+    },
+    {
+      "text": "Craig",
+      "start": 5.76,
+      "end": 6.16
+    },
+    {
+      "text": "will",
+      "start": 6.16,
+      "end": 6.32
+    },
+    {
+      "text": "divide",
+      "start": 6.32,
+      "end": 6.64
+    },
+    {
+      "text": "the",
+      "start": 6.64,
+      "end": 6.8
+    },
+    {
+      "text": "work",
+      "start": 6.8,
+      "end": 6.96
+    },
+    {
+      "text": "on",
+      "start": 6.96,
+      "end": 7.2
+    },
+    {
+      "text": "Friday,",
+      "start": 7.2,
+      "end": 7.84
+    },
+    {
+      "text": "and",
+      "start": 7.84,
+      "end": 8
+    },
+    {
+      "text": "Siobhan",
+      "start": 8,
+      "end": 8.48
+    },
+    {
+      "text": "will",
+      "start": 8.56,
+      "end": 8.72
+    },
+    {
+      "text": "crack",
+      "start": 8.72,
+      "end": 9.04
+    },
+    {
+      "text": "on",
+      "start": 9.04,
+      "end": 9.2
+    },
+    {
+      "text": "with",
+      "start": 9.2,
+      "end": 9.36
+    },
+    {
+      "text": "the",
+      "start": 9.36,
+      "end": 9.44
+    },
+    {
+      "text": "handier",
+      "start": 9.44,
+      "end": 10
+    },
+    {
+      "text": "parts.",
+      "start": 10.32,
+      "end": 11.2
+    },
+    {
+      "text": "David",
+      "start": 12.8,
+      "end": 13.28
+    },
+    {
+      "text": "asked",
+      "start": 13.28,
+      "end": 13.52
+    },
+    {
+      "text": "Siobhan",
+      "start": 13.52,
+      "end": 14
+    },
+    {
+      "text": "to",
+      "start": 14,
+      "end": 14.08
+    },
+    {
+      "text": "send",
+      "start": 14.08,
+      "end": 14.24
+    },
+    {
+      "text": "Andrew",
+      "start": 14.24,
+      "end": 14.48
+    },
+    {
+      "text": "the",
+      "start": 14.48,
+      "end": 14.56
+    },
+    {
+      "text": "notes,",
+      "start": 14.64,
+      "end": 15.52
+    },
+    {
+      "text": "Craig",
+      "start": 15.52,
+      "end": 15.92
+    },
+    {
+      "text": "will",
+      "start": 15.92,
+      "end": 16.08
+    },
+    {
+      "text": "divide",
+      "start": 16.08,
+      "end": 16.48
+    },
+    {
+      "text": "the",
+      "start": 16.48,
+      "end": 16.64
+    },
+    {
+      "text": "work",
+      "start": 16.64,
+      "end": 16.8
+    },
+    {
+      "text": "on",
+      "start": 16.8,
+      "end": 16.96
+    },
+    {
+      "text": "Friday,",
+      "start": 16.96,
+      "end": 17.68
+    },
+    {
+      "text": "and",
+      "start": 17.68,
+      "end": 17.84
+    },
+    {
+      "text": "Siobhan",
+      "start": 17.84,
+      "end": 18.32
+    },
+    {
+      "text": "will",
+      "start": 18.4,
+      "end": 18.56
+    },
+    {
+      "text": "crack",
+      "start": 18.56,
+      "end": 18.8
+    },
+    {
+      "text": "on",
+      "start": 18.8,
+      "end": 19.04
+    },
+    {
+      "text": "with",
+      "start": 19.04,
+      "end": 19.2
+    },
+    {
+      "text": "the",
+      "start": 19.2,
+      "end": 19.28
+    },
+    {
+      "text": "handier",
+      "start": 19.28,
+      "end": 20.16
+    },
+    {
+      "text": "parts.",
+      "start": 20.16,
+      "end": 21.36
+    },
+    {
+      "text": "Two",
+      "start": 22.64,
+      "end": 22.96
+    },
+    {
+      "text": "numbers",
+      "start": 22.96,
+      "end": 23.36
+    },
+    {
+      "text": "and",
+      "start": 23.36,
+      "end": 23.6
+    },
+    {
+      "text": "times.",
+      "start": 23.6,
+      "end": 24.64
+    },
+    {
+      "text": "The",
+      "start": 24.96,
+      "end": 25.2
+    },
+    {
+      "text": "meeting",
+      "start": 25.2,
+      "end": 25.6
+    },
+    {
+      "text": "moved",
+      "start": 25.6,
+      "end": 25.84
+    },
+    {
+      "text": "to",
+      "start": 25.84,
+      "end": 26
+    },
+    {
+      "text": "3:45",
+      "start": 26,
+      "end": 26.96
+    },
+    {
+      "text": "on",
+      "start": 26.96,
+      "end": 27.12
+    },
+    {
+      "text": "Tuesday,",
+      "start": 27.12,
+      "end": 27.84
+    },
+    {
+      "text": "March",
+      "start": 27.84,
+      "end": 28.24
+    },
+    {
+      "text": "9th.",
+      "start": 28.24,
+      "end": 28.96
+    },
+    {
+      "text": "The",
+      "start": 28.96,
+      "end": 29.12
+    },
+    {
+      "text": "total",
+      "start": 29.12,
+      "end": 29.44
+    },
+    {
+      "text": "is",
+      "start": 29.44,
+      "end": 29.6
+    },
+    {
+      "text": "$236.50.",
+      "start": 29.6,
+      "end": 32.64
+    },
+    {
+      "text": "Call",
+      "start": 32.64,
+      "end": 32.88
+    },
+    {
+      "text": "me",
+      "start": 32.88,
+      "end": 33.04
+    },
+    {
+      "text": "at",
+      "start": 33.04,
+      "end": 33.2
+    },
+    {
+      "text": "555-0142.",
+      "start": 33.2,
+      "end": 36.4
+    },
+    {
+      "text": "3",
+      "start": 38,
+      "end": 38.24
+    },
+    {
+      "text": "Fillers",
+      "start": 38.4,
+      "end": 38.72
+    },
+    {
+      "text": "and",
+      "start": 38.8,
+      "end": 38.96
+    },
+    {
+      "text": "Corrections.",
+      "start": 38.96,
+      "end": 40.4
+    },
+    {
+      "text": "Um,",
+      "start": 40.56,
+      "end": 41.36
+    },
+    {
+      "text": "so,",
+      "start": 41.36,
+      "end": 41.84
+    },
+    {
+      "text": "can",
+      "start": 41.84,
+      "end": 42.08
+    },
+    {
+      "text": "we",
+      "start": 42.08,
+      "end": 42.16
+    },
+    {
+      "text": "meet",
+      "start": 42.16,
+      "end": 42.48
+    },
+    {
+      "text": "on",
+      "start": 42.48,
+      "end": 42.64
+    },
+    {
+      "text": "Thursday?",
+      "start": 42.64,
+      "end": 43.36
+    },
+    {
+      "text": "No,",
+      "start": 43.36,
+      "end": 43.6
+    },
+    {
+      "text": "wait,",
+      "start": 43.6,
+      "end": 44.16
+    },
+    {
+      "text": "Friday",
+      "start": 44.16,
+      "end": 44.56
+    },
+    {
+      "text": "at,",
+      "start": 44.64,
+      "end": 44.96
+    },
+    {
+      "text": "uh,",
+      "start": 45.04,
+      "end": 45.44
+    },
+    {
+      "text": "10,",
+      "start": 45.6,
+      "end": 46.24
+    },
+    {
+      "text": "I,",
+      "start": 46.24,
+      "end": 46.64
+    },
+    {
+      "text": "I",
+      "start": 46.8,
+      "end": 46.96
+    },
+    {
+      "text": "don't",
+      "start": 46.96,
+      "end": 47.28
+    },
+    {
+      "text": "think",
+      "start": 47.2,
+      "end": 47.36
+    },
+    {
+      "text": "the",
+      "start": 47.36,
+      "end": 47.52
+    },
+    {
+      "text": "draft",
+      "start": 47.52,
+      "end": 47.92
+    },
+    {
+      "text": "is",
+      "start": 47.92,
+      "end": 48.08
+    },
+    {
+      "text": "ready,",
+      "start": 48.08,
+      "end": 48.64
+    },
+    {
+      "text": "do",
+      "start": 48.64,
+      "end": 48.88
+    },
+    {
+      "text": "not",
+      "start": 48.88,
+      "end": 49.04
+    },
+    {
+      "text": "send",
+      "start": 49.04,
+      "end": 49.44
+    },
+    {
+      "text": "it",
+      "start": 49.44,
+      "end": 49.68
+    },
+    {
+      "text": "yet.",
+      "start": 49.68,
+      "end": 52.16
+    },
+    {
+      "text": "For",
+      "start": 52.16,
+      "end": 52.32
+    },
+    {
+      "text": "long",
+      "start": 52.56,
+      "end": 52.64
+    },
+    {
+      "text": "dictation.",
+      "start": 52.8,
+      "end": 54.16
+    },
+    {
+      "text": "Here",
+      "start": 54.48,
+      "end": 54.72
+    },
+    {
+      "text": "is",
+      "start": 54.72,
+      "end": 54.88
+    },
+    {
+      "text": "my",
+      "start": 54.88,
+      "end": 55.12
+    },
+    {
+      "text": "update",
+      "start": 55.12,
+      "end": 55.52
+    },
+    {
+      "text": "for",
+      "start": 55.52,
+      "end": 55.68
+    },
+    {
+      "text": "the",
+      "start": 55.68,
+      "end": 55.76
+    },
+    {
+      "text": "week.",
+      "start": 55.76,
+      "end": 56.4
+    },
+    {
+      "text": "We",
+      "start": 56.4,
+      "end": 56.56
+    },
+    {
+      "text": "finished",
+      "start": 56.56,
+      "end": 56.96
+    },
+    {
+      "text": "the",
+      "start": 56.96,
+      "end": 57.12
+    },
+    {
+      "text": "first",
+      "start": 57.12,
+      "end": 57.36
+    },
+    {
+      "text": "version",
+      "start": 57.36,
+      "end": 57.68
+    },
+    {
+      "text": "of",
+      "start": 57.68,
+      "end": 57.84
+    },
+    {
+      "text": "the",
+      "start": 57.84,
+      "end": 58
+    },
+    {
+      "text": "settings",
+      "start": 58,
+      "end": 58.48
+    },
+    {
+      "text": "screen,",
+      "start": 58.48,
+      "end": 59.04
+    },
+    {
+      "text": "and",
+      "start": 59.04,
+      "end": 59.2
+    },
+    {
+      "text": "Andrew",
+      "start": 59.2,
+      "end": 59.68
+    },
+    {
+      "text": "tested",
+      "start": 59.68,
+      "end": 60.08
+    },
+    {
+      "text": "it",
+      "start": 60.08,
+      "end": 60.24
+    },
+    {
+      "text": "on",
+      "start": 60.24,
+      "end": 60.4
+    },
+    {
+      "text": "two",
+      "start": 60.4,
+      "end": 60.64
+    },
+    {
+      "text": "phones.",
+      "start": 60.64,
+      "end": 61.28
+    },
+    {
+      "text": "The",
+      "start": 61.28,
+      "end": 61.44
+    },
+    {
+      "text": "older",
+      "start": 61.44,
+      "end": 61.84
+    },
+    {
+      "text": "phone",
+      "start": 61.84,
+      "end": 62.16
+    },
+    {
+      "text": "was",
+      "start": 62.16,
+      "end": 62.32
+    },
+    {
+      "text": "slower,",
+      "start": 62.32,
+      "end": 62.96
+    },
+    {
+      "text": "but",
+      "start": 62.96,
+      "end": 63.12
+    },
+    {
+      "text": "nothing",
+      "start": 63.12,
+      "end": 63.52
+    },
+    {
+      "text": "crashed.",
+      "start": 63.52,
+      "end": 64.16
+    },
+    {
+      "text": "Craig",
+      "start": 64.16,
+      "end": 64.64
+    },
+    {
+      "text": "found",
+      "start": 64.64,
+      "end": 64.96
+    },
+    {
+      "text": "one",
+      "start": 64.96,
+      "end": 65.2
+    },
+    {
+      "text": "problem:",
+      "start": 65.2,
+      "end": 65.68
+    },
+    {
+      "text": "the",
+      "start": 65.68,
+      "end": 65.84
+    },
+    {
+      "text": "save",
+      "start": 65.84,
+      "end": 66.08
+    },
+    {
+      "text": "button",
+      "start": 66.08,
+      "end": 66.64
+    },
+    {
+      "text": "stays",
+      "start": 66.64,
+      "end": 66.96
+    },
+    {
+      "text": "gray",
+      "start": 66.96,
+      "end": 67.28
+    },
+    {
+      "text": "after",
+      "start": 67.36,
+      "end": 67.6
+    },
+    {
+      "text": "you",
+      "start": 67.6,
+      "end": 67.76
+    },
+    {
+      "text": "change",
+      "start": 67.76,
+      "end": 68.16
+    },
+    {
+      "text": "only",
+      "start": 68.16,
+      "end": 68.4
+    },
+    {
+      "text": "the",
+      "start": 68.4,
+      "end": 68.56
+    },
+    {
+      "text": "language.",
+      "start": 68.56,
+      "end": 69.52
+    },
+    {
+      "text": "I",
+      "start": 69.52,
+      "end": 69.68
+    },
+    {
+      "text": "think",
+      "start": 69.68,
+      "end": 69.84
+    },
+    {
+      "text": "that",
+      "start": 69.84,
+      "end": 70
+    },
+    {
+      "text": "is",
+      "start": 70,
+      "end": 70.16
+    },
+    {
+      "text": "a",
+      "start": 70.16,
+      "end": 70.32
+    },
+    {
+      "text": "small",
+      "start": 70.32,
+      "end": 70.64
+    },
+    {
+      "text": "fix.",
+      "start": 70.64,
+      "end": 71.28
+    },
+    {
+      "text": "Um,",
+      "start": 71.28,
+      "end": 71.84
+    },
+    {
+      "text": "David",
+      "start": 71.84,
+      "end": 72.24
+    },
+    {
+      "text": "wants",
+      "start": 72.24,
+      "end": 72.48
+    },
+    {
+      "text": "to",
+      "start": 72.48,
+      "end": 72.64
+    },
+    {
+      "text": "ship",
+      "start": 72.64,
+      "end": 72.96
+    },
+    {
+      "text": "on",
+      "start": 72.96,
+      "end": 73.12
+    },
+    {
+      "text": "the",
+      "start": 73.12,
+      "end": 73.28
+    },
+    {
+      "text": "12th,",
+      "start": 73.28,
+      "end": 74
+    },
+    {
+      "text": "sorry,",
+      "start": 74,
+      "end": 74.64
+    },
+    {
+      "text": "the",
+      "start": 74.64,
+      "end": 74.8
+    },
+    {
+      "text": "19th,",
+      "start": 74.8,
+      "end": 75.76
+    },
+    {
+      "text": "so",
+      "start": 75.76,
+      "end": 76
+    },
+    {
+      "text": "we",
+      "start": 76,
+      "end": 76.16
+    },
+    {
+      "text": "have",
+      "start": 76.16,
+      "end": 76.32
+    },
+    {
+      "text": "a",
+      "start": 76.32,
+      "end": 76.4
+    },
+    {
+      "text": "little",
+      "start": 76.4,
+      "end": 76.64
+    },
+    {
+      "text": "more",
+      "start": 76.64,
+      "end": 76.88
+    },
+    {
+      "text": "room.",
+      "start": 76.88,
+      "end": 77.44
+    },
+    {
+      "text": "Before",
+      "start": 77.44,
+      "end": 77.76
+    },
+    {
+      "text": "then,",
+      "start": 77.76,
+      "end": 78
+    },
+    {
+      "text": "we",
+      "start": 78,
+      "end": 78.16
+    },
+    {
+      "text": "need",
+      "start": 78.16,
+      "end": 78.32
+    },
+    {
+      "text": "to",
+      "start": 78.32,
+      "end": 78.4
+    },
+    {
+      "text": "check",
+      "start": 78.4,
+      "end": 78.64
+    },
+    {
+      "text": "the",
+      "start": 78.64,
+      "end": 78.8
+    },
+    {
+      "text": "offline",
+      "start": 78.8,
+      "end": 79.12
+    },
+    {
+      "text": "case,",
+      "start": 79.52,
+      "end": 80.16
+    },
+    {
+      "text": "update",
+      "start": 80.16,
+      "end": 80.56
+    },
+    {
+      "text": "the",
+      "start": 80.56,
+      "end": 80.8
+    },
+    {
+      "text": "help",
+      "start": 80.8,
+      "end": 80.96
+    },
+    {
+      "text": "page,",
+      "start": 81.12,
+      "end": 81.68
+    },
+    {
+      "text": "and",
+      "start": 81.68,
+      "end": 81.84
+    },
+    {
+      "text": "ask",
+      "start": 81.84,
+      "end": 82
+    },
+    {
+      "text": "Siobhan",
+      "start": 82,
+      "end": 82.56
+    },
+    {
+      "text": "to",
+      "start": 82.64,
+      "end": 82.72
+    },
+    {
+      "text": "read",
+      "start": 82.72,
+      "end": 82.88
+    },
+    {
+      "text": "the",
+      "start": 82.88,
+      "end": 82.96
+    },
+    {
+      "text": "new",
+      "start": 82.96,
+      "end": 83.2
+    },
+    {
+      "text": "wording.",
+      "start": 83.2,
+      "end": 83.84
+    },
+    {
+      "text": "I",
+      "start": 83.84,
+      "end": 84
+    },
+    {
+      "text": "do",
+      "start": 84,
+      "end": 84.24
+    },
+    {
+      "text": "not",
+      "start": 84.24,
+      "end": 84.4
+    },
+    {
+      "text": "want",
+      "start": 84.4,
+      "end": 84.64
+    },
+    {
+      "text": "to",
+      "start": 84.64,
+      "end": 84.8
+    },
+    {
+      "text": "add",
+      "start": 84.8,
+      "end": 84.96
+    },
+    {
+      "text": "any",
+      "start": 84.96,
+      "end": 85.2
+    },
+    {
+      "text": "more",
+      "start": 85.2,
+      "end": 85.44
+    },
+    {
+      "text": "features",
+      "start": 85.44,
+      "end": 85.92
+    },
+    {
+      "text": "this",
+      "start": 85.92,
+      "end": 86.08
+    },
+    {
+      "text": "month.",
+      "start": 86.08,
+      "end": 86.72
+    },
+    {
+      "text": "If",
+      "start": 86.72,
+      "end": 86.88
+    },
+    {
+      "text": "the",
+      "start": 86.88,
+      "end": 87.04
+    },
+    {
+      "text": "tests",
+      "start": 87.04,
+      "end": 87.44
+    },
+    {
+      "text": "pass",
+      "start": 87.44,
+      "end": 87.76
+    },
+    {
+      "text": "on",
+      "start": 87.76,
+      "end": 87.92
+    },
+    {
+      "text": "Monday,",
+      "start": 87.92,
+      "end": 88.56
+    },
+    {
+      "text": "we",
+      "start": 88.56,
+      "end": 88.72
+    },
+    {
+      "text": "can",
+      "start": 88.72,
+      "end": 88.88
+    },
+    {
+      "text": "send",
+      "start": 88.88,
+      "end": 89.12
+    },
+    {
+      "text": "the",
+      "start": 89.12,
+      "end": 89.2
+    },
+    {
+      "text": "build",
+      "start": 89.2,
+      "end": 89.52
+    },
+    {
+      "text": "to",
+      "start": 89.52,
+      "end": 89.68
+    },
+    {
+      "text": "the",
+      "start": 89.68,
+      "end": 89.76
+    },
+    {
+      "text": "first",
+      "start": 89.76,
+      "end": 90
+    },
+    {
+      "text": "group",
+      "start": 90,
+      "end": 90.4
+    },
+    {
+      "text": "on",
+      "start": 90.4,
+      "end": 90.56
+    },
+    {
+      "text": "Wednesday.",
+      "start": 90.56,
+      "end": 91.28
+    },
+    {
+      "text": "Let",
+      "start": 91.28,
+      "end": 91.44
+    },
+    {
+      "text": "me",
+      "start": 91.44,
+      "end": 91.52
+    },
+    {
+      "text": "know",
+      "start": 91.52,
+      "end": 91.68
+    },
+    {
+      "text": "if",
+      "start": 91.68,
+      "end": 91.84
+    },
+    {
+      "text": "that",
+      "start": 91.84,
+      "end": 91.92
+    },
+    {
+      "text": "timing",
+      "start": 92.24,
+      "end": 92.64
+    },
+    {
+      "text": "does",
+      "start": 92.64,
+      "end": 92.96
+    },
+    {
+      "text": "not",
+      "start": 92.96,
+      "end": 93.2
+    },
+    {
+      "text": "work",
+      "start": 93.2,
+      "end": 93.44
+    },
+    {
+      "text": "for",
+      "start": 93.44,
+      "end": 93.76
+    },
+    {
+      "text": "you.",
+      "start": 93.76,
+      "end": 94.64
+    },
+    {
+      "text": "5",
+      "start": 95.92,
+      "end": 96.24
+    },
+    {
+      "text": "Short",
+      "start": 96.4,
+      "end": 96.72
+    },
+    {
+      "text": "message.",
+      "start": 96.72,
+      "end": 97.92
+    },
+    {
+      "text": "Running",
+      "start": 98.24,
+      "end": 98.72
+    },
+    {
+      "text": "late,",
+      "start": 98.72,
+      "end": 99.2
+    },
+    {
+      "text": "I'll",
+      "start": 99.2,
+      "end": 99.52
+    },
+    {
+      "text": "be",
+      "start": 99.44,
+      "end": 99.52
+    },
+    {
+      "text": "there",
+      "start": 99.52,
+      "end": 99.68
+    },
+    {
+      "text": "in",
+      "start": 99.68,
+      "end": 99.84
+    },
+    {
+      "text": "15",
+      "start": 99.84,
+      "end": 100.32
+    },
+    {
+      "text": "minutes,",
+      "start": 100.32,
+      "end": 100.96
+    },
+    {
+      "text": "so",
+      "start": 100.96,
+      "end": 101.2
+    },
+    {
+      "text": "please",
+      "start": 101.2,
+      "end": 101.52
+    },
+    {
+      "text": "don't",
+      "start": 101.52,
+      "end": 101.92
+    },
+    {
+      "text": "wait",
+      "start": 101.84,
+      "end": 102.32
+    },
+    {
+      "text": "for",
+      "start": 102.32,
+      "end": 102.64
+    },
+    {
+      "text": "me.",
+      "start": 102.64,
+      "end": 103.28
+    }
+  ],
+  "silenceLog": "silence_start: 0\nsilence_end: 1.40875 | silence_duration: 1.40875\nsilence_start: 2.126063\nsilence_end: 3.264687 | silence_duration: 1.138625\nsilence_start: 10.567063\nsilence_end: 13.00725 | silence_duration: 2.440187\nsilence_start: 20.308813\nsilence_end: 22.750688 | silence_duration: 2.441875\nsilence_start: 24.026937\nsilence_end: 25.157063 | silence_duration: 1.130125\nsilence_start: 28.621875\nsilence_end: 28.977563 | silence_duration: 0.355687\nsilence_start: 35.710062\nsilence_end: 38.154063 | silence_duration: 2.444\nsilence_start: 39.57\nsilence_end: 40.688 | silence_duration: 1.118\nsilence_start: 43.890188\nsilence_end: 44.25275 | silence_duration: 0.362563\nsilence_start: 49.82725\nsilence_end: 52.332 | silence_duration: 2.50475\nsilence_start: 53.443812\nsilence_end: 54.594813 | silence_duration: 1.151\nsilence_start: 63.917125\nsilence_end: 64.219625 | silence_duration: 0.3025\nsilence_start: 73.659875\nsilence_end: 73.989937 | silence_duration: 0.330062\nsilence_start: 75.377688\nsilence_end: 75.706563 | silence_duration: 0.328875\nsilence_start: 86.4225\nsilence_end: 86.765313 | silence_duration: 0.342813\nsilence_start: 93.678813\nsilence_end: 96.07925 | silence_duration: 2.400438\nsilence_start: 97.20475\nsilence_end: 98.318375 | silence_duration: 1.113625\nsilence_start: 98.904438\nsilence_end: 99.205438 | silence_duration: 0.301\nsilence_start: 102.459937\nsilence_end: 104.867937 | silence_duration: 2.408"
+}
