@@ -327,6 +327,15 @@ public final class TakeAuthority {
     }
   }
 
+  public func cancelCurrentCapture(takeID: String, ownerIsCurrent: () throws -> Bool,
+                                   afterCommit: () throws -> Void) throws {
+    try change(afterCommit: { _ in try afterCommit() }) { state in
+      guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
+      guard try ownerIsCurrent() else { throw AuthorityError.blocked }
+      state.takes[index].cancelled = true
+    }
+  }
+
   public func registerRetry(takeID: String) throws -> Int {
     try change { state in
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
