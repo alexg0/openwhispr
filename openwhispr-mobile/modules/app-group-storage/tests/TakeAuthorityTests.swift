@@ -86,6 +86,15 @@ struct TakeAuthorityTests {
       try relaunched.acknowledgeHistory(takeID: "keyboard-take-44", version: savedWinner.version)
       preconditionFailure("A covered winner was acknowledged")
     } catch TakeAuthority.AuthorityError.blocked {}
+    do {
+      try relaunched.retainCompletion(takeID: "keyboard-take-42", ordinal: 0, transferID: "original-chunk-1", completion: completion)
+      preconditionFailure("A covered completion survived Clear")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    do {
+      try relaunched.admit(takeID: "keyboard-take-42", ordinal: 1, transferID: "after-clear", unit: "chunk-1") { sends += 1 }
+      preconditionFailure("A covered Retry was admitted")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    precondition(sends == 3)
     _ = try relaunched.registerRetry(takeID: "active-capture")
     _ = try relaunched.createTake(id: "after-clear")
     _ = try relaunched.registerRetry(takeID: "after-clear")
