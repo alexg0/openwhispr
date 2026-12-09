@@ -119,6 +119,7 @@ export interface Transcript extends CleanupInferenceSnapshot {
   originalText?: string;
   reasonedText?: string;
   run?: RunRecord;
+  takeWinnerVersion?: string;
   createdAt: number;
   updatedAt: number;
   audioUrl?: string;
