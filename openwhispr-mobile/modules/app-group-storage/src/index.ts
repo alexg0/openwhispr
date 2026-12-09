@@ -9,6 +9,11 @@ type EventSubscription = {
 };
 
 interface AppGroupStorageModule {
+  createTakeRecord?(id: string): number;
+  registerTakeRetry?(id: string): number;
+  declareTakeUnits?(id: string, ordinal: number, units: string[]): void;
+  readTakeCompletion?(id: string, ordinal: number, transferId: string): string | null;
+  readTakeWinner?(id: string): TakeWinner | null;
   setItem(key: string, value: string): boolean;
   getItem(key: string): string | null;
   removeItem(key: string): boolean;
@@ -33,6 +38,14 @@ interface AppGroupStorageModule {
   wrapPcmAsWav?(pcmPath: string, wavPath: string): boolean;
   supportsKeyboardDirectPauseAudio?: boolean;
   supportsKeyboardAppleCleanup?: boolean;
+}
+
+export interface TakeWinner {
+  ordinal: number;
+  version: string;
+  silent: boolean;
+  historyAcknowledged: boolean;
+  payload?: string;
 }
 
 export interface SpeechActivityAnalysis {
@@ -89,6 +102,29 @@ const NativeModuleEvents = NativeModule
   : null;
 
 export const AppGroupStorage = {
+  takeAuthority: {
+    create(id: string): number {
+      if (!NativeModule?.createTakeRecord) throw new Error('Take authority is unavailable.');
+      return NativeModule.createTakeRecord(id);
+    },
+    registerRetry(id: string): number {
+      if (!NativeModule?.registerTakeRetry) throw new Error('Take authority is unavailable.');
+      return NativeModule.registerTakeRetry(id);
+    },
+    declareUnits(id: string, ordinal: number, units: string[]): void {
+      if (!NativeModule?.declareTakeUnits) throw new Error('Take authority is unavailable.');
+      NativeModule.declareTakeUnits(id, ordinal, units);
+    },
+    readCompletion(id: string, ordinal: number, transferId: string): string | null {
+      if (!NativeModule?.readTakeCompletion) throw new Error('Take authority is unavailable.');
+      return NativeModule.readTakeCompletion(id, ordinal, transferId);
+    },
+    readWinner(id: string): TakeWinner | null {
+      if (!NativeModule?.readTakeWinner) throw new Error('Take authority is unavailable.');
+      return NativeModule.readTakeWinner(id);
+    },
+  },
+
   supportsKeyboardDirectDictation: typeof NativeModule?.setKeyboardSessionCredential === 'function',
   supportsKeyboardDirectPauseAudio: Boolean(NativeModule?.supportsKeyboardDirectPauseAudio),
   supportsKeyboardAppleCleanup: Boolean(NativeModule?.supportsKeyboardAppleCleanup),

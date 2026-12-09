@@ -11,6 +11,13 @@ public class AppGroupStorageModule: Module {
   private var appGroupId: String {
     "group.\(appBundleId)"
   }
+
+  private func takeAuthority() throws -> TakeAuthority {
+    guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) else {
+      throw NSError(domain: "TakeAuthority", code: 1, userInfo: [NSLocalizedDescriptionKey: "Take storage is unavailable."])
+    }
+    return TakeAuthority(journal: TakeJournal(directory: container))
+  }
   private let stopRequestedKey = "keyboard_stop_requested"
   private let stopRequestedAtMsKey = "keyboard_stop_requested_at_ms"
   private let cancelRequestedKey = "keyboard_cancel_requested"
@@ -181,6 +188,30 @@ public class AppGroupStorageModule: Module {
         }
       }
       self.logMarker("onCreate")
+    }
+
+    Function("createTakeRecord") { (id: String) throws -> Double in
+      Double(try self.takeAuthority().createTake(id: id))
+    }
+
+    Function("registerTakeRetry") { (id: String) throws -> Int in
+      try self.takeAuthority().registerRetry(takeID: id)
+    }
+
+    Function("declareTakeUnits") { (id: String, ordinal: Int, units: [String]) throws in
+      try self.takeAuthority().declareUnits(takeID: id, ordinal: ordinal, units: units)
+    }
+
+    Function("readTakeCompletion") { (id: String, ordinal: Int, transferID: String) throws -> String? in
+      try self.takeAuthority().completion(takeID: id, ordinal: ordinal, transferID: transferID)?.base64EncodedString()
+    }
+
+    Function("readTakeWinner") { (id: String) throws -> [String: Any]? in
+      guard let winner = try self.takeAuthority().winner(takeID: id) else { return nil }
+      var result: [String: Any] = ["ordinal": winner.ordinal, "version": winner.version,
+                                   "silent": winner.silent, "historyAcknowledged": winner.historyAcknowledged]
+      if let payload = winner.payload { result["payload"] = payload.base64EncodedString() }
+      return result
     }
 
     Function("setItem") { (key: String, value: String) -> Bool in

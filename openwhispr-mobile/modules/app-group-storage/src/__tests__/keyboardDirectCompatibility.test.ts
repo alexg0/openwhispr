@@ -6,6 +6,15 @@ jest.mock('expo', () => ({
   requireNativeModule: () => ({ getItem: () => 'legacy value' }),
 }));
 
+it('refuses guarded work when an older native build has no take authority', () => {
+  expect(() => AppGroupStorage.takeAuthority.create('keyboard-take-42')).toThrow(
+    'Take authority is unavailable.',
+  );
+  expect(() => AppGroupStorage.takeAuthority.registerRetry('keyboard-take-42')).toThrow(
+    'Take authority is unavailable.',
+  );
+});
+
 it('leaves the original keyboard handoff usable on native builds predating direct dictation', () => {
   expect(AppGroupStorage.supportsKeyboardDirectDictation).toBe(false);
   expect(AppGroupStorage.supportsKeyboardDirectPauseAudio).toBe(false);
