@@ -7,6 +7,7 @@ import { Transcript } from '@/types';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { GlassIconButton } from '@/components/ui/GlassIconButton';
 import { GradientGlassSurface } from '@/components/ui/GradientGlassSurface';
+import { formatRunLine } from '@/lib/runRecord';
 import { formatRelativeTime, safeHaptics } from '@/lib/utils';
 
 interface TranscriptModalProps {
@@ -33,6 +34,7 @@ export function TranscriptModal({
   const hasOriginalComparison = Boolean(
     transcript?.originalText && transcript.originalText !== transcript.text,
   );
+  const runLine = transcript?.run ? formatRunLine(transcript.run) : '';
   const displayText = transcript
     ? hasOriginalComparison && activeTab === 'original'
       ? (transcript.originalText ?? transcript.text)
@@ -91,6 +93,8 @@ export function TranscriptModal({
               {transcript.cleanupWarning}
             </Text>
           ) : null}
+
+          {runLine ? <Text className="mx-6 mb-2 text-xs text-tertiaryLabel">{runLine}</Text> : null}
 
           {hasOriginalComparison && (
             <View className="mx-6 mb-2 flex-row bg-tertiarySystemFill rounded-lg p-0.5">

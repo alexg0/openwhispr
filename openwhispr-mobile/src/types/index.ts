@@ -7,6 +7,17 @@ import type {
 
 export type ProcessingMode = 'cloud' | 'private' | 'providers';
 export type TranscriptionProvider = 'local' | 'cloud' | 'byok';
+
+export type RunStage = 'transcription' | 'cleanup' | 'translation';
+export interface RunRecord {
+  speechModel?: string;
+  textModel?: string;
+  translationModel?: string;
+  transcribeMs?: number;
+  cleanupMs?: number;
+  translateMs?: number;
+  fallbacks?: { stage: RunStage; reason: string }[];
+}
 export type KeyboardTone = 'default' | 'formal' | 'casual' | 'very_casual' | 'excited';
 // 'other': a language the keyboard has no word list for, typed without suggestions or autocorrect.
 // 'fr_CH': the same, with è, é and à on keys of their own ('fr' is French with typing help).
@@ -106,6 +117,8 @@ export interface Transcript extends CleanupInferenceSnapshot {
   id: string;
   text: string;
   originalText?: string;
+  reasonedText?: string;
+  run?: RunRecord;
   createdAt: number;
   updatedAt: number;
   audioUrl?: string;
