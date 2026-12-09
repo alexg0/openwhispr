@@ -25,6 +25,7 @@ interface AppGroupStorageModule {
   ): number | null;
   readTakeCompletion?(id: string, ordinal: number, transferId: string): string | null;
   readTakeWinner?(id: string): TakeWinner | null;
+  acknowledgeTakeHistory?(id: string, version: string): void;
   setItem(key: string, value: string): boolean;
   getItem(key: string): string | null;
   removeItem(key: string): boolean;
@@ -165,6 +166,10 @@ export const AppGroupStorage = {
     readWinner(id: string): TakeWinner | null {
       if (!NativeModule?.readTakeWinner) throw new Error('Take authority is unavailable.');
       return NativeModule.readTakeWinner(id);
+    },
+    acknowledgeHistory(id: string, version: string): void {
+      if (!NativeModule?.acknowledgeTakeHistory) throw new Error('Take authority is unavailable.');
+      NativeModule.acknowledgeTakeHistory(id, version);
     },
   },
 

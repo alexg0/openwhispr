@@ -247,15 +247,24 @@ public class AppGroupStorageModule: Module {
     }
 
     Function("readTakeCompletion") { (id: String, ordinal: Int, transferID: String) throws -> String? in
-      try self.takeAuthority().completion(takeID: id, ordinal: ordinal, transferID: transferID)?.base64EncodedString()
+      guard let data = try self.takeAuthority().completion(takeID: id, ordinal: ordinal, transferID: transferID) else { return nil }
+      guard let text = String(data: data, encoding: .utf8) else { throw TakeAuthority.AuthorityError.invalidState }
+      return text
     }
 
     Function("readTakeWinner") { (id: String) throws -> [String: Any]? in
       guard let winner = try self.takeAuthority().winner(takeID: id) else { return nil }
       var result: [String: Any] = ["ordinal": winner.ordinal, "version": winner.version,
                                    "silent": winner.silent, "historyAcknowledged": winner.historyAcknowledged]
-      if let payload = winner.payload { result["payload"] = payload.base64EncodedString() }
+      if let payload = winner.payload {
+        guard let text = String(data: payload, encoding: .utf8) else { throw TakeAuthority.AuthorityError.invalidState }
+        result["payload"] = text
+      }
       return result
+    }
+
+    Function("acknowledgeTakeHistory") { (id: String, version: String) throws in
+      try self.takeAuthority().acknowledgeHistory(takeID: id, version: version)
     }
 
     Function("setItem") { (key: String, value: String) -> Bool in

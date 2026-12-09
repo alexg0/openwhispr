@@ -6,6 +6,9 @@ jest.mock('expo', () => {
     createTakeWithContext: jest.fn(),
     listLiveTakes: jest.fn(),
     readTakeContext: jest.fn(),
+    readTakeCompletion: jest.fn(),
+    readTakeWinner: jest.fn(),
+    acknowledgeTakeHistory: jest.fn(),
     cancelTake: jest.fn(),
     classifyTakeCloud: jest.fn(() => 'pending'),
     recordTakeVerdict: jest.fn(() => null),
@@ -32,6 +35,15 @@ it('uses the native authority to enumerate live takes and read each context', ()
   AppGroupStorage.takeAuthority.readContext('take-42');
   expect(native.listLiveTakes).toHaveBeenCalledTimes(1);
   expect(native.readTakeContext).toHaveBeenCalledWith('take-42');
+});
+
+it('forwards exact completion and winner acknowledgement identities', () => {
+  AppGroupStorage.takeAuthority.readCompletion('take-42', 1, 'transfer-42');
+  AppGroupStorage.takeAuthority.readWinner('take-42');
+  AppGroupStorage.takeAuthority.acknowledgeHistory('take-42', 'winner-version-42');
+  expect(native.readTakeCompletion).toHaveBeenCalledWith('take-42', 1, 'transfer-42');
+  expect(native.readTakeWinner).toHaveBeenCalledWith('take-42');
+  expect(native.acknowledgeTakeHistory).toHaveBeenCalledWith('take-42', 'winner-version-42');
 });
 
 it('cancels the exact take through the native authority', () => {
