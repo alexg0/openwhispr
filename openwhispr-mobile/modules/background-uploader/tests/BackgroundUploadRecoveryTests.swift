@@ -111,6 +111,9 @@ private struct BackgroundUploadRecoveryTests {
     precondition(defaults.string(forKey: "keyboard_pending_transcript_job_id") == "recovered-job")
     precondition(defaults.string(forKey: "keyboard_orphaned_raw_transcript") == "Recovered dictation")
     precondition(defaults.string(forKey: "keyboard_transcription_status") == "ready")
+    RecoveryTestEnvironment.deliver("{\"text\":\"Must not be delivered\"}", jobId: "openwhispr-guarded-v1:{invalid")
+    precondition(defaults.string(forKey: "keyboard_pending_transcript") == "Recovered dictation",
+                 "An unreadable guarded identity must never enter legacy recovery")
     RecoveryTestEnvironment.finishEvents()
     precondition(completions == 1 && completionOnMainThread, "Finish the system callback once, on the main thread")
     RecoveryTestEnvironment.finishEvents()

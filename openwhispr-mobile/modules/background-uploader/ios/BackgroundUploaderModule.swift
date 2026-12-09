@@ -78,6 +78,31 @@ private enum BackgroundUploaderConstants {
   }
 }
 
+private struct GuardedUploadIdentity: Codable {
+  static let prefix = "openwhispr-guarded-v1:"
+  let takeID: String
+  let ordinal: Int
+  let transferID: String
+
+  var description: String? {
+    guard let data = try? JSONEncoder().encode(self), let json = String(data: data, encoding: .utf8) else { return nil }
+    return Self.prefix + json
+  }
+
+  static func decode(_ description: String?) -> GuardedUploadIdentity? {
+    guard let description, description.hasPrefix(prefix),
+          let data = String(description.dropFirst(prefix.count)).data(using: .utf8) else { return nil }
+    return try? JSONDecoder().decode(Self.self, from: data)
+  }
+}
+
+private struct GuardedUploadCompletion: Codable {
+  let status: Int
+  let body: Data
+  let errorDomain: String?
+  let errorCode: Int?
+}
+
 private final class PendingUpload {
   let promise: Promise
   var responseData = Data()
@@ -130,6 +155,28 @@ private final class UploadDelegate: NSObject, URLSessionDataDelegate, URLSession
     let orphanData = orphanedBuffers.removeValue(forKey: task.taskIdentifier) ?? Data()
     lock.unlock()
 
+    if task.taskDescription?.hasPrefix(GuardedUploadIdentity.prefix) == true {
+      guard let identity = GuardedUploadIdentity.decode(task.taskDescription),
+            let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: BackgroundUploaderConstants.appGroupId) else {
+        upload?.promise.reject("BG_UPLOAD_GUARD_UNAVAILABLE", "The upload result could not be safely retained.")
+        return
+      }
+      let errorInfo = error as NSError?
+      let completion = GuardedUploadCompletion(status: (task.response as? HTTPURLResponse)?.statusCode ?? 0,
+        body: upload?.responseData ?? orphanData, errorDomain: errorInfo?.domain, errorCode: errorInfo?.code)
+      do {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        try TakeAuthority(journal: TakeJournal(directory: container)).retainCompletion(
+          takeID: identity.takeID, ordinal: identity.ordinal, transferID: identity.transferID,
+          completion: encoder.encode(completion))
+      } catch {
+        upload?.promise.reject("BG_UPLOAD_GUARD_UNAVAILABLE", "The upload result could not be safely retained.")
+        return
+      }
+      if let upload { handleAlive(upload: upload, task: task, error: error) }
+      return
+    }
     if let upload {
       handleAlive(upload: upload, task: task, error: error)
     } else if error == nil {
@@ -501,6 +548,13 @@ public class BackgroundUploaderModule: Module {
         promise.reject("BG_UPLOAD_GUARD_UNAVAILABLE", "The upload could not be safely admitted.")
         return
       }
+      guard let description = GuardedUploadIdentity(takeID: takeID, ordinal: ordinal, transferID: transferID).description else {
+        task.cancel()
+        try? FileManager.default.removeItem(at: bodyFileUrl)
+        promise.reject("BG_UPLOAD_GUARD_UNAVAILABLE", "The upload could not be safely admitted.")
+        return
+      }
+      task.taskDescription = description
       do {
         try TakeAuthority(journal: TakeJournal(directory: container)).admit(
           takeID: takeID, ordinal: ordinal, transferID: transferID, unit: unit
