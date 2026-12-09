@@ -85,7 +85,7 @@ const CONTEXT_TIME_KEPT_MS = 60 * 60 * 1000;
  * `version` in step with that file.
  */
 export interface KeyboardDirectConfig {
-  version: 2;
+  version: 3;
   enabled: boolean;
   disabledReason: KeyboardDirectDisabledReason | null;
   engine: 'cloud' | 'local' | 'openai';
@@ -102,6 +102,10 @@ export interface KeyboardDirectConfig {
     toneApplies: boolean;
     /** Present when the user has custom-instruction style rules, so the keyboard can call /api/reason directly. */
     customStyleTemplate?: string;
+    /** The user's cleanup prompt as a template; with one the keyboard cleans up in a request of its own. */
+    customPrompt: string | null;
+    /** Fills `{{agentName}}` in `customPrompt`, so set only beside one. */
+    agentName: string | null;
   };
   /**
    * Set when the keyboard may run Apple Intelligence (`FoundationModels`) cleanup on device.
@@ -252,9 +256,10 @@ function buildAppleCleanupConfig(
   };
 }
 
-// The keyboard sends one fused /api/transcribe request, so it may only take dictations the app
-// itself would send that way: Cloud transcription with cleanup off, OpenWhispr Cloud cleanup, or
-// on-device Apple Intelligence cleanup on builds that run it inside the keyboard.
+// The keyboard sends one fused /api/transcribe request (or /api/reason for custom cleanup
+// prompts), so it may only take dictations the app itself would send that way: Cloud transcription
+// with cleanup off, OpenWhispr Cloud cleanup, or on-device Apple Intelligence cleanup on builds
+// that run it inside the keyboard.
 function sendsLikeTheApp(inputs: KeyboardDirectInputs): boolean {
   const { route, cleanupEnabled } = inputs;
   if (route?.provider !== 'cloud') return false;
@@ -344,15 +349,6 @@ function disabledReason(inputs: KeyboardDirectInputs): KeyboardDirectDisabledRea
   }
   if (!inputs.userId || !inputs.hasSessionCookie) return 'signed_out';
   if (!sendsLikeTheApp(inputs)) return 'not_cloud';
-  // The fused /api/transcribe request can't carry a custom prompt; on-device Apple Intelligence
-  // cleanup applies it directly in the keyboard, and with cleanup off there's nothing to carry.
-  if (
-    inputs.cleanupEnabled &&
-    inputs.customCleanupPrompt &&
-    !canRequireKeyboardAppleCleanup(inputs)
-  ) {
-    return 'custom_prompt';
-  }
   if (!inputs.cloudTranscriptionAllowed) return 'policy';
   if (inputs.overWordLimit) return 'word_limit';
   return null;
@@ -386,8 +382,12 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
     inputs.cleanupEnabled &&
     inputs.route?.cleanupMode === 'openwhispr' &&
     !inputs.route.cleanupUnavailable;
+  const customPrompt =
+    enabled && serverCleanupEnabled && inputs.customCleanupPrompt
+      ? (resolveCustomCleanupPrompt(inputs) ?? null)
+      : null;
   return {
-    version: 2,
+    version: 3,
     enabled,
     disabledReason: reason,
     engine: openAI ? 'openai' : local ? 'local' : 'cloud',
@@ -410,6 +410,8 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
       enabled: serverCleanupEnabled,
       language: inputs.language,
       toneApplies: local || appleCleanup ? false : inputs.toneApplies,
+      customPrompt,
+      agentName: customPrompt === null ? null : (inputs.cleanupAgentName ?? null),
       ...(enabled && serverCleanupEnabled && inputs.hasCustomStyleRules
         ? {
             customStyleTemplate: DEFAULT_CLEANUP_PROMPT.replace(

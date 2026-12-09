@@ -4,7 +4,9 @@ import Foundation
 /// `keyboard_direct_config` (written by `src/lib/keyboardDirectSync.ts`). A snapshot this
 /// build can't trust decodes to nil, and the keyboard keeps today's handoff.
 struct DirectDictationConfig: Equatable {
-  static let supportedVersion = 2
+  /// Version 2 snapshots carry no custom cleanup prompt, and the app that wrote one kept every
+  /// custom prompt for itself, so they stay usable until the updated app rewrites them.
+  static let supportedVersions: Set<Int> = [2, 3]
 
   /// Where the take is transcribed. Only `.cloud` carries a server: OpenAI's address is fixed in
   /// `DirectDictationRequests`, and a Local snapshot has no URL to send anything to.
@@ -47,6 +49,11 @@ struct DirectDictationConfig: Equatable {
     /// Default cleanup template (with `{{agentName}}` filled), used when a custom style rule runs
     /// `/api/reason` directly from the keyboard.
     var customStyleTemplate: String? = nil
+    /// The user's own cleanup prompt. The transcribe request can't carry one, so with it the
+    /// keyboard uploads without cleanup and cleans up through `/api/reason`.
+    var customPrompt: String? = nil
+    /// Fills `{{agentName}}` in `customPrompt`.
+    var agentName: String? = nil
   }
 
   /// On-device Apple Intelligence cleanup instructions computed by the app. When `required` is
@@ -137,14 +144,14 @@ struct DirectDictationConfig: Equatable {
     }
   }
 
-  /// nil unless the JSON parses, `version == 2`, `enabled == true` and `userId` is non-empty.
+  /// nil unless the JSON parses, `version` is supported, `enabled == true` and `userId` is non-empty.
   /// A Cloud snapshot also needs `apiBaseUrl` to be https (or http on localhost / 127.0.0.1);
   /// an OpenAI one needs a non-empty `openAI.model` (plus non-empty `model` and `prompt` when
   /// `openAI.cleanup` is present); a Local one needs a known `local.model` and no URL.
   static func decode(_ json: String?) -> DirectDictationConfig? {
     guard let data = json?.data(using: .utf8),
       let raw = try? JSONDecoder().decode(Raw.self, from: data),
-      raw.version == supportedVersion,
+      let version = raw.version, supportedVersions.contains(version),
       raw.enabled == true,
       let userId = raw.userId, !userId.isEmpty,
       let engine = decodeEngine(raw)
@@ -159,7 +166,9 @@ struct DirectDictationConfig: Equatable {
         enabled: raw.cleanup?.enabled ?? false,
         language: nonEmpty(raw.cleanup?.language),
         toneApplies: raw.cleanup?.toneApplies ?? false,
-        customStyleTemplate: nonEmpty(raw.cleanup?.customStyleTemplate)
+        customStyleTemplate: nonEmpty(raw.cleanup?.customStyleTemplate),
+        customPrompt: nonEmpty(raw.cleanup?.customPrompt),
+        agentName: nonEmpty(raw.cleanup?.agentName)
       ),
       appleCleanup: decodeAppleCleanup(raw),
       dictionary: Dictionary(
@@ -204,7 +213,7 @@ struct DirectDictationConfig: Equatable {
     )
   }
 
-  // A missing `engine` is not read as Cloud: version 2 always writes it, so its absence means
+  // A missing `engine` is not read as Cloud: every supported version writes it, so its absence means
   // a snapshot this build doesn't understand.
   private static func decodeEngine(_ raw: Raw) -> Engine? {
     switch raw.engine {
@@ -252,6 +261,8 @@ struct DirectDictationConfig: Equatable {
       let language: String?
       let toneApplies: Bool?
       let customStyleTemplate: String?
+      let customPrompt: String?
+      let agentName: String?
     }
 
     struct RawAppleCleanup: Decodable {

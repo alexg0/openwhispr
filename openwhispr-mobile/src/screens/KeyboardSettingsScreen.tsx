@@ -120,8 +120,8 @@ function explainDirectDictation(supportsPauseAudio: boolean): void {
     ? '\n\nWith your own OpenAI key, you can dictate in the keyboard when cleanup also uses that key, uses Apple Intelligence or is off. Your custom cleanup prompt works too. The assistant, translation, custom styles and style language overrides use the app.'
     : '';
   const opensFor = supportsOpenAI
-    ? 'other providers, Local Mode Whisper, a custom cleanup prompt with OpenWhispr Cloud cleanup'
-    : 'Bring Your Own Key, Whisper, a custom cleanup prompt';
+    ? 'other providers, Local Mode Whisper, a custom cleanup prompt in Local Mode'
+    : 'Bring Your Own Key, Whisper, a custom cleanup prompt in Local Mode';
   const unlessPaused = supportsPauseAudio ? ' unless Pause audio to dictate is on' : '';
   Alert.alert(
     DIRECT_DICTATION_HELP_TITLE,

@@ -110,8 +110,9 @@ enum DirectDictationRequests {
       config.cleanup.toneApplies
       && context.effectiveCustomStyle != nil
       && config.cleanup.customStyleTemplate != nil
-    guard config.cleanup.enabled, !context.isAssistantInstruction, !context.skipsCleanup,
-      !usesCustomStyleReason
+    // The endpoint's cleanup takes flags only, so a custom prompt's cleanup is a request of its own.
+    guard config.cleanup.enabled, config.cleanup.customPrompt == nil,
+      !context.isAssistantInstruction, !context.skipsCleanup, !usesCustomStyleReason
     else { return fields }
 
     fields.append(("cleanup", "full"))
@@ -170,7 +171,8 @@ enum DirectDictationRequests {
     return request
   }
 
-  /// The cleanup pass the app runs when the fused request comes back without one.
+  /// The cleanup pass the app runs when the transcribe request comes back without one, which with a
+  /// custom prompt is every time.
   static func makeReasonRequest(_ context: DirectRequestContext, rawText: String) throws -> URLRequest {
     if context.config.isOpenAI {
       guard let cleanup = context.config.openAICleanup else { throw DirectRequestError.cleanupOff }
@@ -206,8 +208,12 @@ enum DirectDictationRequests {
       let template = config.cleanup.customStyleTemplate, !template.isEmpty
     {
       payload["customPrompt"] = "\(template)\n\n\(DirectStyleRule.formatCleanupBlock(customStyle))"
-    } else if let tone = appliedTone(context) {
-      payload["tone"] = tone
+    } else {
+      if let tone = appliedTone(context) { payload["tone"] = tone }
+      if let prompt = config.cleanup.customPrompt {
+        payload["customPrompt"] = prompt
+        if let name = config.cleanup.agentName { payload["agentName"] = name }
+      }
     }
 
     var request = baseRequest(context, base: base, path: "api/reason", timeout: reasonTimeout)
