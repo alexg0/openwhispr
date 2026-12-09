@@ -18,6 +18,7 @@ public final class TakeAuthority {
   }
 
   public enum AttemptProvider: String, Codable { case local, byok, cloud }
+  public enum LegacyMigration: Equatable { case absent, imported, existing, blocked }
 
   public enum Verdict: Equatable {
     case failure
@@ -150,6 +151,27 @@ public final class TakeAuthority {
       state.takes.append(Take(id: id, birth: birth, context: context, cancelled: false,
                               attempts: [Attempt(ordinal: 0, state: .pending, transfers: [])]))
       return birth
+    }
+  }
+
+  public func migrateLegacyTake(id: String, readContext: () throws -> Data?) throws -> LegacyMigration {
+    try change { state in
+      guard !id.isEmpty else { throw AuthorityError.invalidState }
+      guard let context = try readContext() else { return .absent }
+      guard !context.isEmpty else { throw AuthorityError.invalidState }
+      if let take = state.takes.first(where: { $0.id == id }) {
+        if take.cancelled || state.covers(take) { return .blocked }
+        guard take.context == context else { throw AuthorityError.invalidState }
+        return .existing
+      }
+      guard state.nextBirth < Int64.max else { throw AuthorityError.invalidState }
+      let birth = state.nextBirth
+      state.nextBirth += 1
+      let blocked = state.clearThrough != nil
+      state.takes.append(Take(id: id, birth: birth, context: blocked ? nil : context, cancelled: blocked,
+                              captureAdmitted: true,
+                              attempts: [Attempt(ordinal: 0, state: .pending, transfers: [])]))
+      return blocked ? .blocked : .imported
     }
   }
 

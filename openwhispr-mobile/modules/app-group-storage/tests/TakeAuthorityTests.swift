@@ -557,6 +557,53 @@ struct TakeAuthorityTests {
       preconditionFailure("An uncertain capture start was replayed")
     } catch TakeAuthority.AuthorityError.blocked {}
     precondition(starts == 2, "An uncertain capture started twice")
+
+    let legacyDirectory = directory.appendingPathComponent("legacy")
+    try FileManager.default.createDirectory(at: legacyDirectory, withIntermediateDirectories: true)
+    let legacy = TakeAuthority(journal: TakeJournal(directory: legacyDirectory))
+    let legacyContext = Data("{\"audio\":\"recording.m4a\",\"provider\":\"cloud\"}".utf8)
+    let absent = try legacy.migrateLegacyTake(id: "legacy-take", readContext: { nil })
+    let liveAfterAbsent = try legacy.liveTakeIDs()
+    precondition(absent == .absent && liveAfterAbsent.isEmpty, "Absent legacy audio made a take")
+    do {
+      _ = try legacy.migrateLegacyTake(id: "unreadable-legacy", readContext: { throw NSError(domain: "legacy-read", code: 1) })
+      preconditionFailure("An unreadable legacy source was treated as absent")
+    } catch let error as NSError where error.domain == "legacy-read" {}
+    let liveAfterReadFailure = try legacy.liveTakeIDs()
+    precondition(liveAfterReadFailure.isEmpty, "A failed legacy read made a take")
+    let imported = try legacy.migrateLegacyTake(id: "legacy-take", readContext: { legacyContext })
+    precondition(imported == .imported, "A provable legacy take was not imported")
+    let reopenedLegacy = TakeAuthority(journal: TakeJournal(directory: legacyDirectory))
+    let restoredLegacyContext = try reopenedLegacy.context(takeID: "legacy-take")
+    precondition(restoredLegacyContext == legacyContext, "Legacy context was not retained")
+    let existing = try reopenedLegacy.migrateLegacyTake(id: "legacy-take", readContext: { legacyContext })
+    precondition(existing == .existing, "Legacy migration was not durable and idempotent")
+    do {
+      _ = try reopenedLegacy.migrateLegacyTake(id: "legacy-take", readContext: { Data("another recording".utf8) })
+      preconditionFailure("A different legacy take replaced a known identity")
+    } catch TakeAuthority.AuthorityError.invalidState {}
+    do {
+      try reopenedLegacy.admitCapture(takeID: "legacy-take", ownerIsCurrent: { true }, start: { starts += 1 })
+      preconditionFailure("A migrated recording started capturing again")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    try reopenedLegacy.clear(verifiedActiveTakeID: nil)
+    let blockedExisting = try reopenedLegacy.migrateLegacyTake(id: "legacy-take", readContext: { legacyContext })
+    let blockedNew = try reopenedLegacy.migrateLegacyTake(id: "legacy-found-after-clear", readContext: { legacyContext })
+    precondition(blockedExisting == .blocked && blockedNew == .blocked,
+                 "Legacy recovery escaped the durable Clear fence")
+    let migratedAfterClear = TakeAuthority(journal: TakeJournal(directory: legacyDirectory))
+    let blockedLegacyIDs = try migratedAfterClear.blockedTakeIDs()
+    precondition(blockedLegacyIDs.contains("legacy-found-after-clear"), "A blocked legacy identity was lost on reopen")
+    do {
+      _ = try migratedAfterClear.context(takeID: "legacy-found-after-clear")
+      preconditionFailure("A blocked legacy recovery exposed its context")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    let emptyClearDirectory = directory.appendingPathComponent("empty-clear")
+    try FileManager.default.createDirectory(at: emptyClearDirectory, withIntermediateDirectories: true)
+    let emptyClear = TakeAuthority(journal: TakeJournal(directory: emptyClearDirectory))
+    try emptyClear.clear(verifiedActiveTakeID: nil)
+    let blockedAfterEmptyClear = try emptyClear.migrateLegacyTake(id: "legacy-after-empty-clear", readContext: { legacyContext })
+    precondition(blockedAfterEmptyClear == .blocked, "Clear of empty History did not fence later legacy discovery")
     print("Take authority orders attempts, fences Clear and classifies complete Cloud manifests")
   }
 }
