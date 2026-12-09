@@ -48,6 +48,7 @@ public final class TakeAuthority {
     let birth: Int64
     var context: Data? = nil
     var cancelled: Bool
+    var captureAdmitted: Bool? = nil
     var attempts: [Attempt]
     var winnerOrdinal: Int? = nil
     var winnerVersion: String? = nil
@@ -149,6 +150,18 @@ public final class TakeAuthority {
       state.takes.append(Take(id: id, birth: birth, context: context, cancelled: false,
                               attempts: [Attempt(ordinal: 0, state: .pending, transfers: [])]))
       return birth
+    }
+  }
+
+  public func admitCapture(takeID: String, ownerIsCurrent: () throws -> Bool, start: () throws -> Void) throws {
+    try change(afterCommit: { _ in try start() }) { state in
+      guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
+      let take = state.takes[index]
+      guard !take.cancelled, !state.covers(take), take.winnerOrdinal == nil,
+            take.captureAdmitted != true, take.attempts.count == 1,
+            take.attempts[0].state == .pending, take.attempts[0].transfers.isEmpty,
+            try ownerIsCurrent() else { throw AuthorityError.blocked }
+      state.takes[index].captureAdmitted = true
     }
   }
 
