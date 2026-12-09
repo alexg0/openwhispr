@@ -68,17 +68,34 @@ public enum ProviderRecoveryStore {
   }
 
   public static func savePending(snapshotJSON: String, audioUri: String) throws {
+    lock.lock(); defer { lock.unlock() }
+    try savePending(snapshotJSON: snapshotJSON, audioUri: audioUri, in: defaults())
+  }
+
+  static func savePending(snapshotJSON: String, audioUri: String, in storage: UserDefaults) throws {
     let metadata = try validated(snapshotJSON)
     guard let audioURL = audioUri.hasPrefix("file://") ? URL(string: audioUri) : (audioUri.hasPrefix("/") ? URL(fileURLWithPath: audioUri) : nil),
           audioURL.isFileURL, FileManager.default.fileExists(atPath: audioURL.path) else {
       throw NSError(domain: "ProviderRecovery", code: 3, userInfo: [NSLocalizedDescriptionKey: "The original recording is unavailable."])
     }
-    lock.lock(); defer { lock.unlock() }
-    let storage = try defaults()
-    storage.set(metadata.encoded, forKey: "keyboard_upload_route.\(metadata.jobId)")
-    storage.set(audioUri, forKey: "keyboard_upload_audio.\(metadata.jobId)")
+    let routeKey = "keyboard_upload_route.\(metadata.jobId)"
+    let audioKey = "keyboard_upload_audio.\(metadata.jobId)"
+    guard let encodedRoute = metadata.encoded else {
+      throw NSError(domain: "ProviderRecovery", code: 5, userInfo: [NSLocalizedDescriptionKey: "The original recording could not be preserved."])
+    }
+    storage.set(encodedRoute, forKey: routeKey)
+    storage.set(audioUri, forKey: audioKey)
     writeIndex(pendingJobIds(in: storage), in: storage)
-    storage.synchronize()
+    let synchronized = storage.synchronize()
+    let routeMatches = storage.string(forKey: routeKey) == encodedRoute
+    let audioMatches = storage.string(forKey: audioKey) == audioUri
+    guard synchronized, routeMatches,
+          audioMatches,
+          let rawIndex = storage.string(forKey: indexKey), let indexData = rawIndex.data(using: .utf8),
+          let index = try? JSONDecoder().decode(PendingIndex.self, from: indexData),
+          index.version == 1, index.jobIds.contains(metadata.jobId) else {
+      throw NSError(domain: "ProviderRecovery", code: 5, userInfo: [NSLocalizedDescriptionKey: "The original recording could not be preserved."])
+    }
   }
 
   public static func saveResult(snapshotJSON: String, text: String) throws {

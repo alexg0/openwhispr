@@ -1,5 +1,16 @@
 import Foundation
 
+private final class RefusedSyncDefaults: UserDefaults {
+  override func synchronize() -> Bool { false }
+}
+
+private final class RefusedWriteDefaults: UserDefaults {
+  var refusedKey = ""
+  override func set(_ value: Any?, forKey key: String) {
+    if key != refusedKey { super.set(value, forKey: key) }
+  }
+}
+
 @main
 struct ProviderAdmissionTests {
   static func main() throws {
@@ -40,6 +51,42 @@ struct ProviderAdmissionTests {
       throw NSError(domain: "ProviderRecovery", code: 1)
     }
     denied(request("no-original", admit: { resume in try noOriginal.admit(resume) }), "A provider request started without its original")
+    _ = try authority.createTake(id: "provider-refused-sync")
+    try authority.bindAttemptProvider(takeID: "provider-refused-sync", ordinal: 0, provider: .byok)
+    try authority.declareUnits(takeID: "provider-refused-sync", ordinal: 0, units: ["whole"])
+    let originalAudio = directory.appendingPathComponent("original.wav")
+    try Data("recording".utf8).write(to: originalAudio)
+    let snapshot: [String: Any] = ["version": 1, "jobId": "provider-refused-sync", "requestContext": "keyboard",
+                                   "route": ["provider": "byok", "inferenceRoute": ["mode": "providers", "scope": "dictation", "providerId": "custom", "modelId": "speech-model", "endpoint": baseURL]]]
+    let snapshotJSON = String(data: try JSONSerialization.data(withJSONObject: snapshot), encoding: .utf8)!
+    let refusedSyncSuite = "provider-refused-sync-\(UUID().uuidString)"
+    let refusingDefaults = RefusedSyncDefaults(suiteName: refusedSyncSuite)!
+    defer { refusingDefaults.removePersistentDomain(forName: refusedSyncSuite) }
+    let refusedSync = GuardedProviderRequest(authority: authority, takeID: "provider-refused-sync", ordinal: 0,
+                                             transferID: "provider-refused-sync-transfer", unit: "whole") {
+      try ProviderRecoveryStore.savePending(snapshotJSON: snapshotJSON, audioUri: originalAudio.path, in: refusingDefaults)
+    }
+    denied(request("refused-sync", admit: { resume in try refusedSync.admit(resume) }), "A provider request ran after recovery synchronization failed")
+    for (suffix, refusedKey) in [("route", "keyboard_upload_route.provider-refused-sync"),
+                                 ("audio", "keyboard_upload_audio.provider-refused-sync"),
+                                 ("index", "provider_pending_jobs")] {
+      let takeID = "provider-refused-\(suffix)"
+      _ = try authority.createTake(id: takeID)
+      try authority.bindAttemptProvider(takeID: takeID, ordinal: 0, provider: .byok)
+      try authority.declareUnits(takeID: takeID, ordinal: 0, units: ["whole"])
+      var changedSnapshot = snapshot
+      changedSnapshot["jobId"] = takeID
+      let changedJSON = String(data: try JSONSerialization.data(withJSONObject: changedSnapshot), encoding: .utf8)!
+      let suite = "\(takeID)-\(UUID().uuidString)"
+      let refusingWrite = RefusedWriteDefaults(suiteName: suite)!
+      defer { refusingWrite.removePersistentDomain(forName: suite) }
+      refusingWrite.refusedKey = refusedKey.replacingOccurrences(of: "provider-refused-sync", with: takeID)
+      let guardedWrite = GuardedProviderRequest(authority: authority, takeID: takeID, ordinal: 0,
+                                                transferID: "\(takeID)-transfer", unit: "whole") {
+        try ProviderRecoveryStore.savePending(snapshotJSON: changedJSON, audioUri: originalAudio.path, in: refusingWrite)
+      }
+      denied(request("refused-\(suffix)", admit: { resume in try guardedWrite.admit(resume) }), "A provider request ran after its recovery \(suffix) write failed")
+    }
     try authority.clear(verifiedActiveTakeID: nil)
     denied(request("cleared", admit: { resume in
       try authority.admit(takeID: "provider-cleared", ordinal: 0, transferID: "provider-cleared-transfer", unit: "whole", resume: resume)

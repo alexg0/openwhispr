@@ -273,7 +273,7 @@ private struct BackgroundUploadRecoveryTests {
       RunLoop.current.run(until: Date().addingTimeInterval(0.01))
     }
     precondition(providerValidError == nil && providerResult?["body"] as? String == "{\"text\":\"Provider transcript\"}",
-                 "A valid provider request must return its response")
+                 "A valid provider request must return its response; error=\(providerValidError ?? "none") body=\(providerResult?["body"] as? String ?? "none")")
     guard let providerCompletion = try! authority.completion(takeID: "provider-valid", ordinal: 0, transferID: "provider-valid-transfer") else {
       preconditionFailure("A provider response must be retained under its transfer before delivery")
     }

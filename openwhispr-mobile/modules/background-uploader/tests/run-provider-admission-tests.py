@@ -37,6 +37,7 @@ def main():
             str(module / "ios/ProviderRequestTransport.swift"),
             str(module / "ios/GuardedProviderCompletion.swift"),
             str(module / "ios/ProviderJobMetadata.swift"),
+            str(module / "ios/ProviderRecoveryStore.swift"),
             str(module / "tests/ProviderAdmissionTests.swift"), "-lsqlite3",
         ], check=True)
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver)
