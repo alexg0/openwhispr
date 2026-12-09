@@ -224,6 +224,10 @@ public class AppGroupStorageModule: Module {
       try self.takeAuthority().declareUnits(takeID: id, ordinal: ordinal, units: units)
     }
 
+    Function("replaceTakeManifestAfterFallback") { (id: String, ordinal: Int, sourceTransferID: String, units: [String]) throws in
+      try self.takeAuthority().replaceManifestAfterFallback(takeID: id, ordinal: ordinal, sourceTransferID: sourceTransferID, units: units)
+    }
+
     Function("classifyTakeCloud") { (id: String, ordinal: Int) throws -> String in
       switch try self.takeAuthority().classifyCloud(takeID: id, ordinal: ordinal) {
       case .pending: return "pending"

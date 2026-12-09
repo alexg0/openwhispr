@@ -16,6 +16,12 @@ interface AppGroupStorageModule {
   cancelTake?(id: string): void;
   registerTakeRetry?(id: string): number;
   declareTakeUnits?(id: string, ordinal: number, units: string[]): void;
+  replaceTakeManifestAfterFallback?(
+    id: string,
+    ordinal: number,
+    sourceTransferId: string,
+    units: string[],
+  ): void;
   classifyTakeCloud?(id: string, ordinal: number): CloudTakeDisposition;
   recordTakeVerdict?(
     id: string,
@@ -145,6 +151,16 @@ export const AppGroupStorage = {
     declareUnits(id: string, ordinal: number, units: string[]): void {
       if (!NativeModule?.declareTakeUnits) throw new Error('Take authority is unavailable.');
       NativeModule.declareTakeUnits(id, ordinal, units);
+    },
+    replaceManifestAfterFallback(
+      id: string,
+      ordinal: number,
+      sourceTransferId: string,
+      units: string[],
+    ): void {
+      if (!NativeModule?.replaceTakeManifestAfterFallback)
+        throw new Error('Take authority is unavailable.');
+      NativeModule.replaceTakeManifestAfterFallback(id, ordinal, sourceTransferId, units);
     },
     classifyCloud(id: string, ordinal: number): CloudTakeDisposition {
       if (!NativeModule?.classifyTakeCloud) throw new Error('Take authority is unavailable.');

@@ -6,6 +6,7 @@ jest.mock('expo', () => {
     createTakeWithContext: jest.fn(),
     listLiveTakes: jest.fn(),
     readTakeContext: jest.fn(),
+    replaceTakeManifestAfterFallback: jest.fn(),
     readTakeCompletion: jest.fn(),
     readTakeWinner: jest.fn(),
     acknowledgeTakeHistory: jest.fn(),
@@ -35,6 +36,19 @@ it('uses the native authority to enumerate live takes and read each context', ()
   AppGroupStorage.takeAuthority.readContext('take-42');
   expect(native.listLiveTakes).toHaveBeenCalledTimes(1);
   expect(native.readTakeContext).toHaveBeenCalledWith('take-42');
+});
+
+it('forwards the fallback source and replacement manifest to the native authority', () => {
+  AppGroupStorage.takeAuthority.replaceManifestAfterFallback('take-42', 1, 'transfer-42', [
+    'chunk-0',
+    'chunk-1',
+  ]);
+  expect(native.replaceTakeManifestAfterFallback).toHaveBeenCalledWith(
+    'take-42',
+    1,
+    'transfer-42',
+    ['chunk-0', 'chunk-1'],
+  );
 });
 
 it('forwards exact completion and winner acknowledgement identities', () => {
