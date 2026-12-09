@@ -4,6 +4,7 @@ jest.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 jest.mock('expo', () => {
   const native = {
     createTakeWithContext: jest.fn(),
+    bindTakeContext: jest.fn(),
     listLiveTakes: jest.fn(),
     readTakeContext: jest.fn(),
     replaceTakeManifestAfterFallback: jest.fn(),
@@ -30,6 +31,12 @@ it('creates a take with the captured context intact', () => {
   const context = '{"provider":"cloud","language":"en","clientTranscriptionId":"recording-42"}';
   AppGroupStorage.takeAuthority.createWithContext('take-42', context);
   expect(native.createTakeWithContext).toHaveBeenCalledWith('take-42', context);
+});
+
+it('binds the captured settings to the native-born take', () => {
+  const context = '{"provider":"cloud","language":"en","clientTranscriptionId":"recording-42"}';
+  AppGroupStorage.takeAuthority.bindContext('take-42', context);
+  expect(native.bindTakeContext).toHaveBeenCalledWith('take-42', context);
 });
 
 it('uses the native authority to enumerate live takes and read each context', () => {

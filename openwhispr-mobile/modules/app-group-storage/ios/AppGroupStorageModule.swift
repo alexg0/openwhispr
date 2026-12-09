@@ -202,6 +202,14 @@ public class AppGroupStorageModule: Module {
       return Double(try self.takeAuthority().createTake(id: id, context: data))
     }
 
+    Function("bindTakeContext") { (id: String, context: String) throws in
+      let data = Data(context.utf8)
+      guard (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else {
+        throw TakeAuthority.AuthorityError.invalidState
+      }
+      try self.takeAuthority().bindContext(takeID: id, context: data)
+    }
+
     Function("listLiveTakes") { () throws -> [String] in
       try self.takeAuthority().liveTakeIDs()
     }
