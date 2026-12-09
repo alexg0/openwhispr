@@ -252,6 +252,14 @@ public class AppGroupStorageModule: Module {
       try self.takeAuthority().replaceManifestAfterFallback(takeID: id, ordinal: ordinal, sourceTransferID: sourceTransferID, units: units)
     }
 
+    Function("clearTakeRecords") { () throws in
+      try NativeClearFence.clear(authority: self.takeAuthority(), pipelineLock: self.audioPipelineLock) {
+        self.audioStateLock.lock()
+        defer { self.audioStateLock.unlock() }
+        return (active: self.isClipRecording, takeID: self.currentRecordingJobId)
+      }
+    }
+
     Function("classifyTakeCloud") { (id: String, ordinal: Int) throws -> String in
       switch try self.takeAuthority().classifyCloud(takeID: id, ordinal: ordinal) {
       case .pending: return "pending"

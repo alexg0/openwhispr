@@ -18,6 +18,7 @@ jest.mock('expo', () => {
     cancelTake: jest.fn(),
     classifyTakeCloud: jest.fn(() => 'pending'),
     classifyTakeProvider: jest.fn(() => 'unclassified'),
+    clearTakeRecords: jest.fn(),
     recordTakeVerdict: jest.fn(() => null),
   };
   return {
@@ -141,6 +142,25 @@ it('fails closed when an older native build lacks provider classification', () =
   } finally {
     native.classifyTakeProvider = classify;
   }
+});
+
+it('commits Clear through the native authority', () => {
+  AppGroupStorage.takeAuthority.clear();
+  expect(native.clearTakeRecords).toHaveBeenCalledTimes(1);
+});
+
+it('refuses Clear if native authority is absent or cannot commit', () => {
+  const clear = native.clearTakeRecords;
+  native.clearTakeRecords = undefined;
+  try {
+    expect(() => AppGroupStorage.takeAuthority.clear()).toThrow('Take authority is unavailable.');
+  } finally {
+    native.clearTakeRecords = clear;
+  }
+  native.clearTakeRecords.mockImplementationOnce(() => {
+    throw new Error('journal locked');
+  });
+  expect(() => AppGroupStorage.takeAuthority.clear()).toThrow('journal locked');
 });
 
 it('submits a success with its complete payload and identity', () => {
