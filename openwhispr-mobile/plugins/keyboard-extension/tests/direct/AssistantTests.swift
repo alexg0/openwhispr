@@ -613,7 +613,7 @@ extension DirectDictationTests {
       a.h.feed(a.h.loud(seconds: 1))
       a.h.dictation.confirm()
       a.h.dictation.keyboardWillDisappear()
-      a.h.configJSON = #"{"version":2,"enabled":false,"disabledReason":"signed_out","userId":null}"#
+      a.h.configJSON = #"{"version":3,"enabled":false,"disabledReason":"signed_out","userId":null}"#
       a.h.cookie = nil
       a.h.transport.uploads.last?.complete(200, #"{"text":"rewrite this"}"#)
       expect(a.h.transport.sends.count, 0, "No new agent request with selection after logout")

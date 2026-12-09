@@ -69,7 +69,9 @@ enum DirectDictationRequests {
     ]
     if let language = config.language { fields.append(("language", language)) }
     if !config.dictionary.prompt.isEmpty { fields.append(("prompt", config.dictionary.prompt)) }
-    guard config.cleanup.enabled, !context.isAssistantInstruction else { return fields }
+    // The endpoint's cleanup takes flags only, so a custom prompt's cleanup is a request of its own.
+    guard config.cleanup.enabled, config.cleanup.customPrompt == nil, !context.isAssistantInstruction
+    else { return fields }
 
     fields.append(("cleanup", "full"))
     fields.append(("cleanupEnabled", "1"))
@@ -122,7 +124,8 @@ enum DirectDictationRequests {
     return request
   }
 
-  /// The cleanup pass the app runs when the fused request comes back without one.
+  /// The cleanup pass the app runs when the transcribe request comes back without one, which with a
+  /// custom prompt is every time.
   static func makeReasonRequest(_ context: DirectRequestContext, rawText: String) throws -> URLRequest {
     let base = try cloudBaseURL(context)
     let config = context.config
@@ -139,6 +142,10 @@ enum DirectDictationRequests {
       payload["language"] = language
     }
     if let tone = appliedTone(context) { payload["tone"] = tone }
+    if let prompt = config.cleanup.customPrompt {
+      payload["customPrompt"] = prompt
+      if let name = config.cleanup.agentName { payload["agentName"] = name }
+    }
 
     var request = baseRequest(context, base: base, path: "api/reason", timeout: reasonTimeout)
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")

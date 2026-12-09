@@ -4,7 +4,9 @@ import Foundation
 /// `keyboard_direct_config` (written by `src/lib/keyboardDirectSync.ts`). A snapshot this
 /// build can't trust decodes to nil, and the keyboard keeps today's handoff.
 struct DirectDictationConfig: Equatable {
-  static let supportedVersion = 2
+  /// Version 2 snapshots carry no custom cleanup prompt, and the app that wrote one kept every
+  /// custom prompt for itself, so they stay usable until the updated app rewrites them.
+  static let supportedVersions: Set<Int> = [2, 3]
 
   /// Where the take is transcribed. Only `.cloud` carries a server: a Local snapshot has no
   /// URL to send anything to.
@@ -17,6 +19,11 @@ struct DirectDictationConfig: Equatable {
     let enabled: Bool
     let language: String?
     let toneApplies: Bool
+    /// The user's own cleanup prompt. The transcribe request can't carry one, so with it the
+    /// keyboard uploads without cleanup and cleans up through `/api/reason`.
+    var customPrompt: String? = nil
+    /// Fills `{{agentName}}` in `customPrompt`.
+    var agentName: String? = nil
   }
 
   struct Dictionary: Equatable {
@@ -61,13 +68,13 @@ struct DirectDictationConfig: Equatable {
   /// keyboard asks iOS to resume it afterwards. False keeps the handoff, which mixes with it.
   var pausesOtherAudio = false
 
-  /// nil unless the JSON parses, `version == 2`, `enabled == true` and `userId` is non-empty.
+  /// nil unless the JSON parses, `version` is supported, `enabled == true` and `userId` is non-empty.
   /// A Cloud snapshot also needs `apiBaseUrl` to be https (or http on localhost / 127.0.0.1);
   /// a Local one needs a known `local.model` and no URL.
   static func decode(_ json: String?) -> DirectDictationConfig? {
     guard let data = json?.data(using: .utf8),
       let raw = try? JSONDecoder().decode(Raw.self, from: data),
-      raw.version == supportedVersion,
+      let version = raw.version, supportedVersions.contains(version),
       raw.enabled == true,
       let userId = raw.userId, !userId.isEmpty,
       let engine = decodeEngine(raw)
@@ -81,7 +88,9 @@ struct DirectDictationConfig: Equatable {
       cleanup: Cleanup(
         enabled: raw.cleanup?.enabled ?? false,
         language: nonEmpty(raw.cleanup?.language),
-        toneApplies: raw.cleanup?.toneApplies ?? false
+        toneApplies: raw.cleanup?.toneApplies ?? false,
+        customPrompt: nonEmpty(raw.cleanup?.customPrompt),
+        agentName: nonEmpty(raw.cleanup?.agentName)
       ),
       dictionary: Dictionary(
         personal: raw.dictionary?.personal ?? [],
@@ -106,7 +115,7 @@ struct DirectDictationConfig: Equatable {
     return Assistant(promptPrefix: prefix, promptSuffix: prompt.suffix ?? "", tones: prompt.tones ?? [:])
   }
 
-  // A missing `engine` is not read as Cloud: version 2 always writes it, so its absence means
+  // A missing `engine` is not read as Cloud: every supported version writes it, so its absence means
   // a snapshot this build doesn't understand.
   private static func decodeEngine(_ raw: Raw) -> Engine? {
     switch raw.engine {
@@ -141,6 +150,8 @@ struct DirectDictationConfig: Equatable {
       let enabled: Bool?
       let language: String?
       let toneApplies: Bool?
+      let customPrompt: String?
+      let agentName: String?
     }
 
     struct RawDictionary: Decodable {

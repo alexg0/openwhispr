@@ -337,6 +337,8 @@ extension DirectDictationTests {
     machineServerNoSpeech()
     machineCleanupRetry()
     machineCleanupRetryFails()
+    machineCustomPrompt()
+    machineCustomPromptFails()
     machineCleanupOff()
     machineDisappearWhileRecording()
     machineDisappearWithNoSpeech()
@@ -2051,6 +2053,43 @@ extension DirectDictationTests {
     h.transport.uploads.first?.complete(422, #"{"code":"NO_SPEECH_DETECTED"}"#)
     expect(h.state, .failed(.noSpeech), "server no speech: no speech")
     expect(h.files(), [], "server no speech: files deleted")
+  }
+
+  static func machineCustomPrompt() {
+    let h = Harness()
+    defer { h.cleanup() }
+    h.configJSON = promptedConfig.replacingOccurrences(
+      of: #","futureField":1"#,
+      with: #","translation":{"enabled":true,"prompt":"Translate the text into {{targetLanguage}}."}"#
+    )
+    h.translation = (code: "es", label: "Spanish")
+    h.record(seconds: 1)
+    h.dictation.confirm()
+    // An upload that asked for no cleanup comes back with no cleanup flag.
+    h.transport.uploads.first?.complete(200, #"{"text":"raw words"}"#)
+    expect(h.transport.sends.count, 1, "custom prompt: one cleanup call")
+    expect(sentBody(h.transport.sends.first)["customPrompt"] as? String, "Write as {{agentName}} would.",
+           "custom prompt: the cleanup call carries it")
+    expect(h.texts, [], "custom prompt: nothing typed before cleanup")
+    h.transport.sends.first?.complete(200, #"{"text":"Prompted words."}"#)
+    expect(sentBody(h.transport.sends.last)["text"] as? String, "Prompted words.",
+           "custom prompt: translation follows its cleanup")
+    h.transport.sends.last?.complete(200, #"{"text":"Palabras."}"#)
+    expect(h.texts, ["Palabras."], "custom prompt: translation typed")
+    expect(h.store.record(jobId: "job-1")?.cleanupApplied, true, "custom prompt: recorded as cleaned")
+    expect(h.store.record(jobId: "job-1")?.originalText, "raw words", "custom prompt: original is the transcript")
+  }
+
+  static func machineCustomPromptFails() {
+    let h = Harness()
+    defer { h.cleanup() }
+    h.configJSON = promptedConfig
+    h.record(seconds: 1)
+    h.dictation.confirm()
+    h.transport.uploads.first?.complete(200, #"{"text":"raw words"}"#)
+    h.transport.sends.first?.complete(500, "")
+    expect(h.texts, ["raw words"], "custom prompt failure: the transcript is typed")
+    expect(h.store.record(jobId: "job-1")?.cleanupApplied, false, "custom prompt failure: recorded as not cleaned")
   }
 
   static func machineCleanupRetry() {

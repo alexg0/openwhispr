@@ -2,19 +2,19 @@ import Foundation
 
 extension DirectDictationTests {
   static let validConfig = """
-    {"version":2,"enabled":true,"disabledReason":null,"engine":"cloud","local":null,"userId":"u1",
+    {"version":3,"enabled":true,"disabledReason":null,"engine":"cloud","local":null,"userId":"u1",
      "apiBaseUrl":"https://api.openwhispr.com","appVersion":"1.2.6","language":"en",
-     "cleanup":{"enabled":true,"language":"en","toneApplies":true},
+     "cleanup":{"enabled":true,"language":"en","toneApplies":true,"customPrompt":null,"agentName":null},
      "dictionary":{"personal":["Kubernetes"],"shared":["Gizmo"],"prompt":"Kubernetes, Gizmo"},
      "snippets":[{"trigger":"my email","replacement":"a@b.co"}],"futureField":1}
     """
 
   /// The contract's Local example, as `src/lib/keyboardDirectSync.ts` writes it.
   static let localConfig = """
-    {"version":2,"enabled":true,"disabledReason":null,"engine":"local",
+    {"version":3,"enabled":true,"disabledReason":null,"engine":"local",
      "local":{"model":"parakeet-v3","languageHint":"de"},"userId":"u1",
      "apiBaseUrl":"https://api.openwhispr.com","appVersion":"1.2.7","language":"de",
-     "cleanup":{"enabled":false,"language":"de","toneApplies":false},
+     "cleanup":{"enabled":false,"language":"de","toneApplies":false,"customPrompt":null,"agentName":null},
      "dictionary":{"personal":[],"shared":[],"prompt":""},
      "snippets":[{"trigger":"my email","replacement":"a@b.co"}]}
     """
@@ -22,6 +22,11 @@ extension DirectDictationTests {
   static let translatedConfig = validConfig.replacingOccurrences(
     of: #","futureField":1"#,
     with: #","translation":{"enabled":true,"prompt":"Translate the text into {{targetLanguage}}."},"futureField":1"#
+  )
+
+  static let promptedConfig = validConfig.replacingOccurrences(
+    of: #""customPrompt":null,"agentName":null"#,
+    with: #""customPrompt":"Write as {{agentName}} would.","agentName":"Jarvis""#
   )
 
   static func testConfig() {
@@ -33,12 +38,12 @@ extension DirectDictationTests {
     expect(config?.snippets, [.init(trigger: "my email", replacement: "a@b.co")], "snippets")
     expect(DirectDictationConfig.decode(nil) == nil, true, "nil json")
     expect(DirectDictationConfig.decode("{") == nil, true, "malformed")
-    expect(DirectDictationConfig.decode(validConfig.replacingOccurrences(of: "\"version\":2", with: "\"version\":3")) == nil, true, "other version")
+    expect(DirectDictationConfig.decode(validConfig.replacingOccurrences(of: "\"version\":3", with: "\"version\":4")) == nil, true, "other version")
     expect(DirectDictationConfig.decode(validConfig.replacingOccurrences(of: "\"enabled\":true", with: "\"enabled\":false")) == nil, true, "disabled")
     expect(DirectDictationConfig.decode(validConfig.replacingOccurrences(of: "https://api.openwhispr.com", with: "http://evil.example")) == nil, true, "http refused")
     expect(DirectDictationConfig.decode(validConfig.replacingOccurrences(of: "https://api.openwhispr.com", with: "http://localhost:3000")) != nil, true, "localhost http allowed")
     expect(DirectDictationConfig.decode(validConfig.replacingOccurrences(of: "\"u1\"", with: "\"\"")) == nil, true, "empty user")
-    let sparse = #"{"version":2,"enabled":true,"engine":"cloud","userId":"u1","apiBaseUrl":"https://api.openwhispr.com","cleanup":{"enabled":false},"dictionary":{},"snippets":[]}"#
+    let sparse = #"{"version":3,"enabled":true,"engine":"cloud","userId":"u1","apiBaseUrl":"https://api.openwhispr.com","cleanup":{"enabled":false},"dictionary":{},"snippets":[]}"#
     expect(DirectDictationConfig.decode(sparse)?.language == nil, true, "language optional")
     expect(DirectDictationConfig.decode(sparse)?.cleanup.toneApplies, false, "toneApplies defaults false")
     expect(DirectDictationConfig.decode(sparse)?.dictionary.prompt, "", "prompt defaults empty")
@@ -62,6 +67,8 @@ extension DirectDictationTests {
            .init(enabled: true, prompt: "Translate the text into {{targetLanguage}}."), "translation decoded")
 
     testDecodesLocalConfig()
+    testDecodesCustomPrompt()
+    testDecodesOlderSnapshot()
     testLocalNeedsNoApiBase()
     testRejectsVersion1()
     testRejectsUnknownEngine()
@@ -86,6 +93,21 @@ extension DirectDictationTests {
     expect(DirectLocalModel.parakeetV3.folderName, "parakeet-tdt-0.6b-v3", "v3 folder")
   }
 
+  static func testDecodesCustomPrompt() {
+    let cleanup = DirectDictationConfig.decode(promptedConfig)?.cleanup
+    expect(cleanup?.customPrompt, "Write as {{agentName}} would.", "custom prompt decoded")
+    expect(cleanup?.agentName, "Jarvis", "agent name decoded")
+    expect(DirectDictationConfig.decode(validConfig)?.cleanup.customPrompt == nil, true, "no custom prompt")
+  }
+
+  /// What the previous app wrote, byte for byte but for the values: after an update the keyboard
+  /// meets it until the app is next opened.
+  static func testDecodesOlderSnapshot() {
+    let older = #"{"version":2,"enabled":true,"disabledReason":null,"engine":"cloud","local":null,"userId":"u1","apiBaseUrl":"https://api.openwhispr.com","appVersion":"1.1.0","language":"en","cleanup":{"enabled":true,"language":"en","toneApplies":true},"dictionary":{"personal":[],"shared":[],"prompt":""},"snippets":[],"translation":{"enabled":false,"prompt":""},"assistant":null}"#
+    let config = DirectDictationConfig.decode(older)
+    expect(config?.cleanup, .init(enabled: true, language: "en", toneApplies: true), "version 2 still decodes")
+  }
+
   static func testLocalNeedsNoApiBase() {
     let noBase = localConfig.replacingOccurrences(of: #""apiBaseUrl":"https://api.openwhispr.com","#, with: "")
     expect(noBase.contains("apiBaseUrl"), false, "fixture has no apiBaseUrl")
@@ -95,20 +117,20 @@ extension DirectDictationTests {
   }
 
   static func testRejectsVersion1() {
-    expect(DirectDictationConfig.decode(validConfig.replacingOccurrences(of: "\"version\":2", with: "\"version\":1")) == nil, true, "cloud v1 refused")
-    expect(DirectDictationConfig.decode(localConfig.replacingOccurrences(of: "\"version\":2", with: "\"version\":1")) == nil, true, "local v1 refused")
+    expect(DirectDictationConfig.decode(validConfig.replacingOccurrences(of: "\"version\":3", with: "\"version\":1")) == nil, true, "cloud v1 refused")
+    expect(DirectDictationConfig.decode(localConfig.replacingOccurrences(of: "\"version\":3", with: "\"version\":1")) == nil, true, "local v1 refused")
     let legacy = #"{"version":1,"enabled":true,"userId":"u1","apiBaseUrl":"https://api.openwhispr.com"}"#
     expect(DirectDictationConfig.decode(legacy) == nil, true, "a version 1 snapshot (no engine) refused")
   }
 
   static func testRejectsUnknownEngine() {
     expect(DirectDictationConfig.decode(validConfig.replacingOccurrences(of: #""engine":"cloud""#, with: #""engine":"whisper""#)) == nil, true, "unknown engine")
-    // Version 2 with no "engine" key, otherwise the valid Cloud snapshot: refused, never read as
+    // The current version with no "engine" key, otherwise the valid Cloud snapshot: refused, never read as
     // Cloud (the v1 case fails earlier, on its version).
     let noEngine = validConfig.replacingOccurrences(of: #""engine":"cloud","#, with: "")
     expect(noEngine.contains("\"engine\""), false, "fixture: no engine key")
-    expect(noEngine.contains("\"version\":2"), true, "fixture: version 2")
-    expect(DirectDictationConfig.decode(noEngine) == nil, true, "v2 snapshot without engine refused")
+    expect(noEngine.contains("\"version\":3"), true, "fixture: version 3")
+    expect(DirectDictationConfig.decode(noEngine) == nil, true, "v3 snapshot without engine refused")
     expect(DirectDictationConfig.decode(localConfig.replacingOccurrences(of: "parakeet-v3", with: "parakeet-v9")) == nil, true, "unknown local model")
     expect(DirectDictationConfig.decode(localConfig.replacingOccurrences(of: #""local":{"model":"parakeet-v3","languageHint":"de"}"#, with: #""local":null"#)) == nil, true, "local without its model")
     let disabled = localConfig.replacingOccurrences(of: "\"enabled\":true", with: "\"enabled\":false")
@@ -121,7 +143,7 @@ extension DirectDictationTests {
                              ("http://localhost:3000", true), ("http://127.0.0.1:3000", true),
                              ("https://api.openwhispr.com", true)] {
       let json = validConfig.replacingOccurrences(of: "https://api.openwhispr.com", with: base)
-      expect(DirectDictationConfig.decode(json) != nil, accepted, "cloud v2 base \(base)")
+      expect(DirectDictationConfig.decode(json) != nil, accepted, "cloud base \(base)")
     }
     let noBase = validConfig.replacingOccurrences(of: #""apiBaseUrl":"https://api.openwhispr.com","#, with: "")
     expect(DirectDictationConfig.decode(noBase) == nil, true, "cloud needs apiBaseUrl")

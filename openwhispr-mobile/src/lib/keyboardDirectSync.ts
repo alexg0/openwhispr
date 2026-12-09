@@ -30,7 +30,7 @@ export type KeyboardLocalModel = 'openwhispr-ribbon-1' | 'parakeet-v2' | 'parake
  * `version` in step with that file.
  */
 export interface KeyboardDirectConfig {
-  version: 2;
+  version: 3;
   enabled: boolean;
   disabledReason: KeyboardDirectDisabledReason | null;
   engine: 'cloud' | 'local';
@@ -40,7 +40,15 @@ export interface KeyboardDirectConfig {
   apiBaseUrl: string;
   appVersion: string | null;
   language: string | null;
-  cleanup: { enabled: boolean; language: string | null; toneApplies: boolean };
+  cleanup: {
+    enabled: boolean;
+    language: string | null;
+    toneApplies: boolean;
+    /** The user's cleanup prompt as a template; with one the keyboard cleans up in a request of its own. */
+    customPrompt: string | null;
+    /** Fills `{{agentName}}` in `customPrompt`, so set only beside one. */
+    agentName: string | null;
+  };
   dictionary: { personal: string[]; shared: string[]; prompt: string };
   snippets: { trigger: string; replacement: string }[];
   /** `prompt` carries `{{targetLanguage}}`; the keyboard fills in the label of its target. */
@@ -71,7 +79,10 @@ export interface KeyboardDirectInputs {
     cleanupUnavailable: boolean;
   } | null;
   cleanupEnabled: boolean;
-  customCleanupPrompt: boolean;
+  /** The active custom cleanup prompt; null when the built-in one is in use. */
+  customCleanupPrompt: string | null;
+  /** The assistant's name, as the app sends it with a dictation cleanup. */
+  agentName: string;
   cloudTranscriptionAllowed: boolean;
   overWordLimit: boolean;
   apiBaseUrl: string;
@@ -98,8 +109,8 @@ export interface KeyboardDirectInputs {
   };
 }
 
-// The keyboard sends one fused /api/transcribe request, so it may only take dictations the app
-// itself would send that way: Cloud transcription, and cleanup either off or on OpenWhispr Cloud.
+// The keyboard sends only to OpenWhispr Cloud, so it may only take dictations the app itself would
+// send there: Cloud transcription, and cleanup either off or on OpenWhispr Cloud.
 function sendsLikeTheApp({ route, cleanupEnabled }: KeyboardDirectInputs): boolean {
   if (route?.provider !== 'cloud') return false;
   if (!cleanupEnabled) return true;
@@ -118,7 +129,7 @@ function localDisabledReason(inputs: KeyboardDirectInputs): KeyboardDirectDisabl
   if (!inputs.userId) return 'signed_out';
   switch (inputs.localEngine?.engine) {
     case 'parakeet':
-      return inputs.cleanupEnabled && inputs.customCleanupPrompt ? 'custom_prompt' : null;
+      return inputs.cleanupEnabled && inputs.customCleanupPrompt !== null ? 'custom_prompt' : null;
     case 'whisper':
       return 'local_engine_unsupported';
     default:
@@ -131,8 +142,6 @@ function disabledReason(inputs: KeyboardDirectInputs): KeyboardDirectDisabledRea
   if (isLocal(inputs)) return localDisabledReason(inputs);
   if (!inputs.userId || !inputs.hasSessionCookie) return 'signed_out';
   if (!sendsLikeTheApp(inputs)) return 'not_cloud';
-  // The fused request can't carry a custom prompt; with cleanup off there's nothing to carry.
-  if (inputs.cleanupEnabled && inputs.customCleanupPrompt) return 'custom_prompt';
   if (!inputs.cloudTranscriptionAllowed) return 'policy';
   if (inputs.overWordLimit) return 'word_limit';
   return null;
@@ -154,8 +163,10 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
   // The assistant rides on the Cloud path's session and audio upload: a Local take never reaches
   // the network, and a provider or on-device assistant route is the app's to run.
   const assists = enabled && !local && inputs.assistant.onCloud;
+  const customPrompt =
+    enabled && !local && inputs.cleanupEnabled ? inputs.customCleanupPrompt : null;
   return {
-    version: 2,
+    version: 3,
     enabled,
     disabledReason: reason,
     engine: local ? 'local' : 'cloud',
@@ -176,6 +187,8 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
       enabled: local ? false : inputs.cleanupEnabled,
       language: inputs.language,
       toneApplies: local ? false : inputs.toneApplies,
+      customPrompt,
+      agentName: customPrompt === null ? null : inputs.agentName,
     },
     dictionary: enabled ? inputs.dictionary : { personal: [], shared: [], prompt: '' },
     snippets: enabled ? inputs.snippets : [],

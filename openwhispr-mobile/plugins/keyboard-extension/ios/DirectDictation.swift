@@ -1022,7 +1022,7 @@ final class DirectDictation {
     case let .success(text, _, _) where current.assistant != nil:
       instructed(text, by: current)
     case let .success(text, original, applied):
-      // As the app: a fused request that came back without cleanup gets one cleanup pass.
+      // As the app: a transcript that came back without cleanup gets one cleanup pass.
       if current.config.cleanup.enabled && applied != true {
         cleanUp(raw: text, original: original ?? text, token: token)
       } else {
