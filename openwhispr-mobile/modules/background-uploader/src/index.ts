@@ -1,6 +1,13 @@
 import { requireNativeModule } from 'expo';
 import { Platform } from 'react-native';
 
+export interface GuardedUploadIdentity {
+  takeId: string;
+  attempt: number;
+  transferId: string;
+  unit: string;
+}
+
 export interface BackgroundUploadOptions {
   url: string;
   fileUri: string;
@@ -10,6 +17,7 @@ export interface BackgroundUploadOptions {
   parameters?: Record<string, string>;
   headers?: Record<string, string>;
   timeoutSeconds?: number;
+  guardedTake?: GuardedUploadIdentity;
 }
 
 export interface BackgroundUploadResult {
@@ -46,6 +54,7 @@ export interface ProviderRequestResult {
 }
 
 interface NativeBackgroundUploader {
+  supportsGuardedTake?(): boolean;
   listProviderRecoveryJobIds?(): string[];
   clearProviderRecovery?(jobId: string): void;
   requestProvider(options: ProviderRequestOptions): Promise<ProviderRequestResult>;
@@ -59,6 +68,10 @@ interface NativeBackgroundUploader {
     parameters: Record<string, string>;
     headers: Record<string, string>;
     timeoutSeconds?: number;
+    guardedTakeId?: string;
+    guardedAttempt?: number;
+    guardedTransferId?: string;
+    guardedUnit?: string;
   }): Promise<BackgroundUploadResult>;
 }
 
@@ -96,6 +109,22 @@ export const BackgroundUploader = {
     if (!NativeModule) {
       throw new Error('BackgroundUploader is only available on iOS');
     }
+    if (options.guardedTake !== undefined) {
+      const guard = options.guardedTake;
+      if (
+        !guard ||
+        !guard.takeId ||
+        !Number.isSafeInteger(guard.attempt) ||
+        guard.attempt < 0 ||
+        !guard.transferId ||
+        !guard.unit ||
+        NativeModule.supportsGuardedTake?.() !== true
+      ) {
+        throw Object.assign(new Error('Guarded upload identity or native support is unavailable'), {
+          code: 'BG_UPLOAD_GUARD_UNAVAILABLE',
+        });
+      }
+    }
     return NativeModule.upload({
       url: options.url,
       fileUri: options.fileUri,
@@ -105,6 +134,10 @@ export const BackgroundUploader = {
       parameters: options.parameters ?? {},
       headers: options.headers ?? {},
       timeoutSeconds: options.timeoutSeconds,
+      guardedTakeId: options.guardedTake?.takeId,
+      guardedAttempt: options.guardedTake?.attempt,
+      guardedTransferId: options.guardedTake?.transferId,
+      guardedUnit: options.guardedTake?.unit,
     });
   },
 };

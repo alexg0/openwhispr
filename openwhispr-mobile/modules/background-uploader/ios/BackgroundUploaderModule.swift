@@ -377,6 +377,8 @@ public class BackgroundUploaderModule: Module {
   public func definition() -> ModuleDefinition {
     Name("BackgroundUploader")
 
+    Function("supportsGuardedTake") { true }
+
     AsyncFunction("upload") { (request: UploadRequest, promise: Promise) in
       self.startUpload(request: request, promise: promise)
     }
