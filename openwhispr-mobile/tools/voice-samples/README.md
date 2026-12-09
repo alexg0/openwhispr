@@ -13,7 +13,8 @@ and followed by Apple Intelligence cleanup, and scores both. It is not part of `
 
 Read each script in [`scripts.json`](scripts.json), saying its title first ("One, names"). Pause
 about three seconds between takes and less than that within one. Reading a script again keeps the
-later full take. Save three memos in `~/OpenWhisprVoiceSamples`:
+later full take, unless it
+lost words at its start or end; the run's reads table shows any that did. Save three memos in `~/OpenWhisprVoiceSamples`:
 
 | File                               | Room  | Headphones | Scripts |
 | ---------------------------------- | ----- | ---------- | ------- |

@@ -25,6 +25,8 @@ export interface Read {
   takes: number;
   /** Partial attempts at this script that were left out. */
   partial: number;
+  /** Script words at the take's edges that nothing in the memo accounts for. */
+  missingEdges: number;
 }
 
 // A take is a read when the aligner heard this share of the script, and no less than
@@ -33,8 +35,9 @@ export interface Read {
 const MIN_MATCH = 0.7;
 const NEAR_BEST = 0.8;
 const FRAGMENT = 0.4;
-// A take with more script words than this missing at an edge, with no memo words to be them
-// misheard, started late or stopped early.
+// Of those, the take with the fewest script words missing at its edges is the read, and the latest
+// of equals. A take with more than this many missing at an edge, with no memo words to be them
+// misheard started late or stopped early, and is partial.
 const EDGE_SLACK = 2;
 // A take never spans a pause this long, or a spoken title.
 const TAKE_BREAK = 3;
@@ -150,7 +153,7 @@ export function findReads(timed: Word[], silences: Silence[], scripts: ScriptTex
   });
 
   // Misheard script words at either edge belong to the take; spoken titles do not.
-  const widen = (take: Take): Take | null => {
+  const widen = (take: Take) => {
     let first = take.first;
     for (let n = 0; n < take.leading && first > 0 && !titleWords.has(heard[first - 1]); n++) {
       if (words[first].start - words[first - 1].end > 1) break;
@@ -161,10 +164,10 @@ export function findReads(timed: Word[], silences: Silence[], scripts: ScriptTex
       if (titleWords.has(heard[last + 1]) || words[last + 1].start - words[last].end > 1) break;
       last++;
     }
-    const short =
-      take.leading - (take.first - first) > EDGE_SLACK ||
-      take.trailing - (last - take.last) > EDGE_SLACK;
-    return short ? null : { ...take, first, last };
+    const before = take.leading - (take.first - first);
+    const after = take.trailing - (last - take.last);
+    if (before > EDGE_SLACK || after > EDGE_SLACK) return null;
+    return { ...take, first, last, missing: before + after };
   };
 
   for (const script of scripts) {
@@ -177,13 +180,14 @@ export function findReads(timed: Word[], silences: Silence[], scripts: ScriptTex
       attempts.push({ ...take, first: wordAt[take.first], last: wordAt[take.last] });
       memo.fill(null, take.first, take.last + 1);
     }
-    const fullest = Math.max(0, ...attempts.map((t) => t.matched));
-    const takes = attempts
-      .filter((t) => t.matched >= MIN_MATCH * expected.length && t.matched >= NEAR_BEST * fullest)
-      .map(widen)
-      .filter((t) => t !== null);
+    // A take cut short at an edge is set aside first, so it cannot raise the bar for the others.
+    const complete = attempts.map(widen).filter((t) => t !== null);
+    const fullest = Math.max(0, ...complete.map((t) => t.matched));
+    const takes = complete.filter(
+      (t) => t.matched >= MIN_MATCH * expected.length && t.matched >= NEAR_BEST * fullest,
+    );
     if (takes.length === 0) continue;
-    const take = takes.reduce((latest, next) => (next.first > latest.first ? next : latest));
+    const [take] = [...takes].sort((a, b) => a.missing - b.missing || b.first - a.first);
     const { first, last } = take;
 
     // The pause, not the nearest word, sets the cut: a filler the aligner dropped sits between them.
@@ -205,6 +209,7 @@ export function findReads(timed: Word[], silences: Silence[], scripts: ScriptTex
       match: take.matched / expected.length,
       takes: takes.length,
       partial: attempts.length - takes.length,
+      missingEdges: take.missing,
     });
   }
   return reads;

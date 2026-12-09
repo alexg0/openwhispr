@@ -32,6 +32,7 @@ export interface ReadInfo {
   match: number;
   takes: number;
   partial: number;
+  missingEdges: number;
   unheard: string[];
 }
 
@@ -215,6 +216,7 @@ ${table(
     'Script words heard',
     'Takes',
     'Partial attempts left out',
+    'Words missing at the edges',
     'Words no model heard',
   ],
   reads.map((r) => [
@@ -224,6 +226,7 @@ ${table(
     `${Math.round(100 * r.match)}%`,
     r.takes,
     r.partial,
+    r.missingEdges,
     r.unheard.join(', ') || 'none',
   ]),
 )}

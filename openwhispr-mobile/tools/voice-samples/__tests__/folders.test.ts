@@ -1,5 +1,5 @@
 /** Intent: recordings and results are personal and never land where git could commit them. */
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { assertOutsideCheckout, createRunFolder } from '../folders';
@@ -18,11 +18,14 @@ it('refuses a samples folder inside the checkout, however it is reached', () => 
   expect(() => assertOutsideCheckout(outside, checkout)).not.toThrow();
 });
 
-it('writes a run only into a new folder that resolves outside the checkout', () => {
+it('writes a run only into a new folder inside the samples folder', () => {
   const linked = join(outside, 'linked');
+  const elsewhere = join(outside, 'elsewhere');
   mkdirSync(linked);
-  symlinkSync(__dirname, join(linked, 'results'), 'junction');
-  expect(() => createRunFolder(linked, checkout, 'run')).toThrow('inside the checkout');
+  mkdirSync(elsewhere);
+  symlinkSync(elsewhere, join(linked, 'results'), 'junction');
+  expect(() => createRunFolder(linked, checkout, 'run')).toThrow('leads outside');
+  expect(readdirSync(elsewhere)).toEqual([]);
 
   createRunFolder(outside, checkout, 'run');
   expect(() => createRunFolder(outside, checkout, 'run')).toThrow('EEXIST');

@@ -90,3 +90,28 @@ it('keeps the full take over a later one that stops a few words short', () => {
   expect(read).toMatchObject({ takes: 2, partial: 1 });
   expect(read.end).toBeLessThan(stopped[0].start);
 });
+
+const firstTake = (opening: string, ending: string) => {
+  const first = memo.words.findIndex((w) => w.text === opening);
+  const last = memo.words.findIndex((w) => w.text === ending);
+  return memo.words.slice(first, last + 1);
+};
+
+it('keeps a complete take over a later one missing its last two words', () => {
+  const restart = delayed(firstTake('David', 'parts.').slice(0, -2), 600);
+  const read = cut([...memo.words, ...restart]).find((r) => r.scriptId === 1)!;
+
+  expect(read.missingEdges).toBe(0);
+  expect(read.end).toBeLessThan(restart[0].start);
+});
+
+it('judges a poorly heard full take without a longer one that stopped early', () => {
+  const full = firstTake('Here', 'you.');
+  // Two words in seven misheard, as in a noisy room: under what the clear restart reaches.
+  const misheard = full.map((w, n) => (n % 7 === 1 || n % 7 === 4 ? { ...w, text: 'mm' } : w));
+  const restart = delayed(full.slice(0, -10), 600);
+  const others = memo.words.filter((w) => !full.includes(w));
+  const words = [...others, ...misheard, ...restart].sort((a, b) => a.start - b.start);
+
+  expect(cut(words).find((r) => r.scriptId === 4)).toMatchObject({ takes: 1, partial: 1 });
+});

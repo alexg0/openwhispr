@@ -211,6 +211,7 @@ async function cutReads(out: string) {
           match: read.match,
           takes: read.takes,
           partial: read.partial,
+          missingEdges: read.missingEdges,
           unheard: [],
         },
       });
