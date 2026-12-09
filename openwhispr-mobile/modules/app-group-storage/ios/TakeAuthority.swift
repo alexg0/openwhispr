@@ -34,6 +34,7 @@ public final class TakeAuthority {
     var state: AttemptState
     var transfers: [Transfer]
     var verdictPayload: Data? = nil
+    var expectedUnits: [String]? = nil
   }
 
   struct Take: Codable, Equatable {
@@ -94,6 +95,11 @@ public final class TakeAuthority {
                 (attempt.state == .success) == (attempt.verdictPayload?.isEmpty == false) else {
             throw AuthorityError.invalidState
           }
+          if let expected = attempt.expectedUnits {
+            guard !expected.isEmpty, expected.allSatisfy({ !$0.isEmpty }),
+                  Set(expected).count == expected.count,
+                  attempt.transfers.allSatisfy({ expected.contains($0.unit) }) else { throw AuthorityError.invalidState }
+          }
           var units = Set<String>()
           for transfer in attempt.transfers {
             guard !transfer.id.isEmpty, !transfer.unit.isEmpty,
@@ -152,6 +158,26 @@ public final class TakeAuthority {
     }
   }
 
+  public func declareUnits(takeID: String, ordinal: Int, units: [String]) throws {
+    try change { state in
+      guard !units.isEmpty, units.allSatisfy({ !$0.isEmpty }), Set(units).count == units.count else {
+        throw AuthorityError.invalidState
+      }
+      guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
+      let take = state.takes[index]
+      guard take.attempts.indices.contains(ordinal) else { throw AuthorityError.unknownAttempt }
+      guard !take.cancelled, !state.covers(take), take.winnerOrdinal == nil,
+            take.attempts[ordinal].state == .pending, take.attempts[ordinal].transfers.isEmpty else {
+        throw AuthorityError.blocked
+      }
+      if let declared = take.attempts[ordinal].expectedUnits {
+        guard declared == units else { throw AuthorityError.invalidState }
+      } else {
+        state.takes[index].attempts[ordinal].expectedUnits = units
+      }
+    }
+  }
+
   public func admit(takeID: String, ordinal: Int, transferID: String, unit: String, resume: () throws -> Void) throws {
     try change(afterCommit: { _ in try resume() }) { state in
       guard !transferID.isEmpty, !unit.isEmpty else { throw AuthorityError.invalidState }
@@ -159,6 +185,7 @@ public final class TakeAuthority {
       let take = state.takes[index]
       guard take.attempts.indices.contains(ordinal) else { throw AuthorityError.unknownAttempt }
       guard !take.cancelled, !state.covers(take), take.winnerOrdinal == nil, take.attempts[ordinal].state == .pending,
+            take.attempts[ordinal].expectedUnits?.contains(unit) ?? true,
             !take.attempts.prefix(ordinal).contains(where: { $0.state == .success || $0.state == .silence }) else {
         throw AuthorityError.blocked
       }
@@ -182,6 +209,60 @@ public final class TakeAuthority {
       let prior = state.takes[index].attempts[ordinal].transfers[transfer].completion
       guard prior == nil || prior == completion else { throw AuthorityError.invalidState }
       state.takes[index].attempts[ordinal].transfers[transfer].completion = completion
+    }
+  }
+
+  public enum CloudDisposition: Equatable {
+    case pending
+    case silence
+    case needsProcessing
+    case unclassified
+  }
+
+  private struct CloudCompletion: Decodable {
+    let status: Int
+    let body: Data
+    let errorDomain: String?
+    let errorCode: Int?
+  }
+
+  public func classifyCloud(takeID: String, ordinal: Int) throws -> CloudDisposition {
+    try journal.transaction { record, _ in
+      guard let record else { throw AuthorityError.unknownTake }
+      let state: State
+      do { state = try JSONDecoder().decode(State.self, from: record.payload) }
+      catch { throw AuthorityError.invalidState }
+      try state.validate()
+      guard let take = state.takes.first(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
+      guard !take.cancelled, !state.covers(take) else { throw AuthorityError.blocked }
+      guard take.attempts.indices.contains(ordinal) else { throw AuthorityError.unknownAttempt }
+      let attempt = take.attempts[ordinal]
+      guard let expected = attempt.expectedUnits else { return .pending }
+      var allSilent = true
+      var incomplete = false
+      var unclassified = false
+      for unit in expected {
+        guard let data = attempt.transfers.first(where: { $0.unit == unit })?.completion else {
+          incomplete = true
+          continue
+        }
+        guard let response = try? JSONDecoder().decode(CloudCompletion.self, from: data),
+              response.errorDomain == nil, response.errorCode == nil else {
+          unclassified = true
+          continue
+        }
+        let body = String(data: response.body, encoding: .utf8) ?? ""
+        let silent = response.status == 422 &&
+          (body.range(of: "NO_SPEECH_DETECTED", options: .caseInsensitive) != nil ||
+           body.range(of: "no speech", options: .caseInsensitive) != nil)
+        if !silent {
+          allSilent = false
+          if response.status != 200 { unclassified = true }
+        }
+      }
+      if unclassified { return .unclassified }
+      if incomplete { return .pending }
+      return allSilent ? .silence : .needsProcessing
     }
   }
 

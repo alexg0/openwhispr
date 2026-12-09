@@ -122,6 +122,7 @@ private struct BackgroundUploadRecoveryTests {
                  "An unreadable guarded identity must never enter legacy recovery")
     let authority = TakeAuthority(journal: TakeJournal(directory: RecoveryTestEnvironment.container))
     _ = try! authority.createTake(id: "guarded-recovery")
+    try! authority.declareUnits(takeID: "guarded-recovery", ordinal: 0, units: ["whole"])
     try! authority.admit(takeID: "guarded-recovery", ordinal: 0, transferID: "whole-upload", unit: "whole") {}
     let identity = GuardedUploadIdentity(takeID: "guarded-recovery", ordinal: 0, transferID: "whole-upload")
     RecoveryTestEnvironment.deliver("{\"text\":\"Recovered guarded text\"}", jobId: identity.description!)
@@ -129,6 +130,8 @@ private struct BackgroundUploadRecoveryTests {
       .completion(takeID: "guarded-recovery", ordinal: 0, transferID: "whole-upload")!
     let retainedJSON = try! JSONSerialization.jsonObject(with: retained) as! [String: Any]
     precondition(Data(base64Encoded: retainedJSON["body"] as! String) == Data("{\"text\":\"Recovered guarded text\"}".utf8))
+    precondition(try! authority.classifyCloud(takeID: "guarded-recovery", ordinal: 0) == .unclassified,
+                 "A callback without an HTTP response is not a success or silence")
     precondition(defaults.string(forKey: "keyboard_pending_transcript") == "Recovered dictation",
                  "A guarded completion must not enter legacy recovery")
     RecoveryTestEnvironment.deliver("{\"text\":\"Recovered guarded text\"}", jobId: identity.description!)

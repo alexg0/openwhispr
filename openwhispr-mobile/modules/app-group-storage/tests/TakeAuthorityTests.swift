@@ -134,6 +134,34 @@ struct TakeAuthorityTests {
     let copied = try relaunched.claimDeferredCopy(takeID: "new-copy-take", version: nextWinner.version,
       readBaseline: { baseline }, write: { copyWrites += 1 })
     precondition(copied && copyWrites == 1, "An unchanged continuous baseline permits one copy")
-    print("Take authority orders attempts, fences Clear and claims deferred copy once")
+    func cloudCompletion(_ status: Int, _ body: String) throws -> Data {
+      try JSONSerialization.data(withJSONObject: ["status": status, "body": Data(body.utf8).base64EncodedString()])
+    }
+    _ = try relaunched.createTake(id: "silent-meeting-upload")
+    try relaunched.declareUnits(takeID: "silent-meeting-upload", ordinal: 0, units: ["chunk-0", "chunk-1"])
+    try relaunched.admit(takeID: "silent-meeting-upload", ordinal: 0, transferID: "silent-0", unit: "chunk-0") {}
+    try relaunched.retainCompletion(takeID: "silent-meeting-upload", ordinal: 0, transferID: "silent-0",
+      completion: cloudCompletion(422, "{\"code\":\"NO_SPEECH_DETECTED\"}"))
+    let partialDisposition = try relaunched.classifyCloud(takeID: "silent-meeting-upload", ordinal: 0)
+    precondition(partialDisposition == .pending,
+                 "One silent chunk cannot settle the recording")
+    try relaunched.admit(takeID: "silent-meeting-upload", ordinal: 0, transferID: "silent-1", unit: "chunk-1") {}
+    try relaunched.retainCompletion(takeID: "silent-meeting-upload", ordinal: 0, transferID: "silent-1",
+      completion: cloudCompletion(422, "{\"error\":\"No speech detected\"}"))
+    let silentDisposition = try relaunched.classifyCloud(takeID: "silent-meeting-upload", ordinal: 0)
+    precondition(silentDisposition == .silence,
+                 "Only a complete all-silent manifest is silence")
+    _ = try relaunched.createTake(id: "mixed-meeting-upload")
+    try relaunched.declareUnits(takeID: "mixed-meeting-upload", ordinal: 0, units: ["chunk-0", "chunk-1"])
+    try relaunched.admit(takeID: "mixed-meeting-upload", ordinal: 0, transferID: "mixed-0", unit: "chunk-0") {}
+    try relaunched.retainCompletion(takeID: "mixed-meeting-upload", ordinal: 0, transferID: "mixed-0",
+      completion: cloudCompletion(422, "{\"code\":\"NO_SPEECH_DETECTED\"}"))
+    try relaunched.admit(takeID: "mixed-meeting-upload", ordinal: 0, transferID: "mixed-1", unit: "chunk-1") {}
+    try relaunched.retainCompletion(takeID: "mixed-meeting-upload", ordinal: 0, transferID: "mixed-1",
+      completion: cloudCompletion(503, "{\"error\":\"Service unavailable\"}"))
+    let mixedDisposition = try relaunched.classifyCloud(takeID: "mixed-meeting-upload", ordinal: 0)
+    precondition(mixedDisposition == .unclassified,
+                 "A mixed failure is not silence")
+    print("Take authority orders attempts, fences Clear and classifies complete Cloud manifests")
   }
 }
