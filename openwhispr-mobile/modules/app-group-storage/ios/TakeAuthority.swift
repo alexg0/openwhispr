@@ -202,7 +202,8 @@ public final class TakeAuthority {
       guard !completion.isEmpty else { throw AuthorityError.invalidState }
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
       guard state.takes[index].attempts.indices.contains(ordinal) else { throw AuthorityError.unknownAttempt }
-      guard !state.takes[index].cancelled, !state.covers(state.takes[index]) else { throw AuthorityError.blocked }
+      guard !state.takes[index].cancelled, !state.covers(state.takes[index]),
+            state.takes[index].winnerOrdinal == nil else { throw AuthorityError.blocked }
       guard let transfer = state.takes[index].attempts[ordinal].transfers.firstIndex(where: { $0.id == transferID }) else {
         throw AuthorityError.invalidState
       }
@@ -234,7 +235,9 @@ public final class TakeAuthority {
       catch { throw AuthorityError.invalidState }
       try state.validate()
       guard let take = state.takes.first(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
-      guard !take.cancelled, !state.covers(take) else { throw AuthorityError.blocked }
+      guard !take.cancelled, !state.covers(take), take.winnerOrdinal == nil || take.winnerOrdinal == ordinal else {
+        throw AuthorityError.blocked
+      }
       guard take.attempts.indices.contains(ordinal) else { throw AuthorityError.unknownAttempt }
       return Self.classifyCloud(take.attempts[ordinal])
     }
@@ -277,7 +280,9 @@ public final class TakeAuthority {
       catch { throw AuthorityError.invalidState }
       try state.validate()
       guard let take = state.takes.first(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
-      guard !take.cancelled, !state.covers(take) else { throw AuthorityError.blocked }
+      guard !take.cancelled, !state.covers(take), take.winnerOrdinal == nil || take.winnerOrdinal == ordinal else {
+        throw AuthorityError.blocked
+      }
       guard take.attempts.indices.contains(ordinal) else { throw AuthorityError.unknownAttempt }
       guard let transfer = take.attempts[ordinal].transfers.first(where: { $0.id == transferID }) else {
         throw AuthorityError.invalidState

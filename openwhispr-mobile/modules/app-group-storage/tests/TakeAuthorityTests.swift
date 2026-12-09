@@ -140,6 +140,18 @@ struct TakeAuthorityTests {
     let copied = try relaunched.claimDeferredCopy(takeID: "new-copy-take", version: nextWinner.version,
       readBaseline: { baseline }, write: { copyWrites += 1 })
     precondition(copied && copyWrites == 1, "An unchanged continuous baseline permits one copy")
+    _ = try relaunched.createTake(id: "competing-completions")
+    let competingRetry = try relaunched.registerRetry(takeID: "competing-completions")
+    try relaunched.declareUnits(takeID: "competing-completions", ordinal: 0, units: ["whole"])
+    try relaunched.declareUnits(takeID: "competing-completions", ordinal: competingRetry, units: ["whole"])
+    try relaunched.admit(takeID: "competing-completions", ordinal: 0, transferID: "original-whole", unit: "whole") {}
+    try relaunched.admit(takeID: "competing-completions", ordinal: competingRetry, transferID: "retry-whole", unit: "whole") {}
+    _ = try relaunched.recordVerdict(takeID: "competing-completions", ordinal: 0, verdict: .success(corrected))
+    do {
+      try relaunched.retainCompletion(takeID: "competing-completions", ordinal: competingRetry, transferID: "retry-whole", completion: completion)
+      preconditionFailure("A later completion returned after a winner committed")
+    } catch TakeAuthority.AuthorityError.blocked {}
+
     func cloudCompletion(_ status: Int, _ body: String) throws -> Data {
       try JSONSerialization.data(withJSONObject: ["status": status, "body": Data(body.utf8).base64EncodedString()])
     }
