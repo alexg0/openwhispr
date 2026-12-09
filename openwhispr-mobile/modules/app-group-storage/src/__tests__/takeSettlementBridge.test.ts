@@ -3,6 +3,7 @@ import { AppGroupStorage } from '../index';
 jest.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 jest.mock('expo', () => {
   const native = {
+    createKeyboardCapture: jest.fn(),
     createTakeWithContext: jest.fn(),
     bindTakeContext: jest.fn(),
     listLiveTakes: jest.fn(),
@@ -27,6 +28,33 @@ jest.mock('expo', () => {
 const { __native: native } = jest.requireMock('expo');
 
 beforeEach(() => jest.clearAllMocks());
+
+it('publishes the exact keyboard capture through native authority', () => {
+  native.createKeyboardCapture.mockReturnValueOnce(42);
+  expect(AppGroupStorage.takeAuthority.createKeyboardCapture('keyboard-42')).toBe(42);
+  expect(native.createKeyboardCapture).toHaveBeenCalledWith('keyboard-42');
+});
+
+it('refuses keyboard capture publication when native authority is unavailable', () => {
+  const create = native.createKeyboardCapture;
+  native.createKeyboardCapture = undefined;
+  try {
+    expect(() => AppGroupStorage.takeAuthority.createKeyboardCapture('keyboard-42')).toThrow(
+      'Capture authority is unavailable.',
+    );
+  } finally {
+    native.createKeyboardCapture = create;
+  }
+});
+
+it('propagates a refused native keyboard capture publication', () => {
+  native.createKeyboardCapture.mockImplementationOnce(() => {
+    throw new Error('owner unavailable');
+  });
+  expect(() => AppGroupStorage.takeAuthority.createKeyboardCapture('keyboard-42')).toThrow(
+    'owner unavailable',
+  );
+});
 
 it('creates a take with the captured context intact', () => {
   const context = '{"provider":"cloud","language":"en","clientTranscriptionId":"recording-42"}';

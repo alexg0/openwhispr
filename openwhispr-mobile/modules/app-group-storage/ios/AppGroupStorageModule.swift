@@ -194,6 +194,13 @@ public class AppGroupStorageModule: Module {
       Double(try self.takeAuthority().createTake(id: id))
     }
 
+    Function("createKeyboardCapture") { (id: String) throws -> Double in
+      guard let defaults = UserDefaults(suiteName: self.appGroupId) else {
+        throw TakeAuthority.AuthorityError.blocked
+      }
+      return Double(try self.takeAuthority().createPublishedKeyboardCapture(takeID: id, defaults: defaults))
+    }
+
     Function("createTakeWithContext") { (id: String, context: String) throws -> Double in
       let data = Data(context.utf8)
       guard (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else {
