@@ -7,6 +7,7 @@ import {
 } from '@/lib/keyboardInferenceRoute';
 import { AudioTools } from '../../modules/audio-tools/src';
 import { transcribeAndCleanup } from '@/lib/transcribeAndCleanup';
+import { saveHistoryWinner } from '@/lib/historyWinner';
 import {
   getPreferredTranscriptionLanguage,
   getUploadAndMeetingLanguage,
@@ -76,6 +77,7 @@ interface TranscriptState {
   error: string | null;
 
   loadTranscripts: () => Promise<void>;
+  saveTakeWinner: (takeId: string) => Promise<boolean>;
   addTranscript: (transcript: AddTranscriptInput, mayWrite?: () => boolean) => Promise<void>;
   addFailedTranscript: (
     transcript: FailedTranscriptInput,
@@ -444,6 +446,20 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         inFlightLoad = null;
       });
       return inFlightLoad;
+    },
+
+    saveTakeWinner: async (takeId) => {
+      await ensureLoaded();
+      return exclusive(async () => {
+        const saved = await saveHistoryWinner(
+          AppGroupStorage.takeAuthority,
+          takeId,
+          get().transcripts,
+        );
+        if (!saved) return false;
+        set({ transcripts: saved, error: null });
+        return true;
+      });
     },
 
     addTranscript: async (transcript, mayWrite) => {

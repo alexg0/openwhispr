@@ -63,7 +63,7 @@ beforeEach(() => {
 
 it('saves and reads the immutable winning History row before acknowledgement', async () => {
   const saved = await saveHistoryWinner(authority, 'take-42', []);
-  expect(saved).toEqual([{ ...row, takeWinnerVersion: 'winner-42' }]);
+  expect(saved).toEqual([{ ...row, retryCount: 0, takeWinnerVersion: 'winner-42' }]);
   expect(await StorageService.getTranscripts()).toEqual(saved);
   expect(acknowledgements).toEqual(['take-42:winner-42']);
 });
@@ -88,7 +88,7 @@ it('does not acknowledge a row the storage read cannot see and resumes without r
   const stored = await StorageService.getTranscripts();
   await saveHistoryWinner(authority, 'take-42', stored);
   expect(await StorageService.getTranscripts()).toEqual([
-    { ...row, takeWinnerVersion: 'winner-42' },
+    { ...row, retryCount: 0, takeWinnerVersion: 'winner-42' },
   ]);
   expect(acknowledgements).toEqual(['take-42:winner-42']);
 });
@@ -119,7 +119,7 @@ it('replaces the retryable failed row with the exact winning result', async () =
   };
   await StorageService.saveTranscripts([failed]);
   const saved = await saveHistoryWinner(authority, 'take-42', [failed]);
-  expect(saved).toEqual([{ ...row, takeWinnerVersion: 'winner-42' }]);
+  expect(saved).toEqual([{ ...row, retryCount: 0, takeWinnerVersion: 'winner-42' }]);
   expect(acknowledgements).toEqual(['take-42:winner-42']);
 });
 

@@ -1,0 +1,167 @@
+jest.mock('expo-sqlite/localStorage/install', () => ({}));
+jest.mock('expo-secure-store', () => ({}));
+jest.mock('@/services/providers/ProviderCredentials', () => ({
+  clearProviderCredentials: jest.fn(),
+}));
+jest.mock('@/lib/keyboardInferenceRoute', () => ({
+  listPendingProviderRecoveryJobs: () => [],
+  clearKeyboardProviderRecovery: jest.fn(),
+}));
+jest.mock('@/lib/transcribeAndCleanup', () => ({ transcribeAndCleanup: jest.fn() }));
+jest.mock('@/lib/transcriptAudio', () => ({
+  deleteManagedTranscriptAudio: jest.fn(async () => undefined),
+  garbageCollectTranscriptAudio: jest.fn(async () => undefined),
+  isManagedTranscriptAudioUri: () => false,
+  isWavAudioFile: () => false,
+  retainTranscriptAudio: jest.fn(),
+  RETAINED_AUDIO_MAX_AGE_MS: 172800000,
+  transcriptAudioExists: jest.fn(),
+}));
+jest.mock('@/lib/appsflyer', () => ({ logTranscriptionCompleted: jest.fn() }));
+jest.mock('../../../modules/audio-tools/src', () => ({ AudioTools: {} }));
+const mockReadWinner = jest.fn();
+const mockAcknowledgeHistory = jest.fn();
+jest.mock('../../../modules/app-group-storage/src', () => ({
+  APP_GROUP_KEYS: {},
+  AppGroupStorage: {
+    getItem: () => null,
+    takeAuthority: {
+      readWinner: (...args: unknown[]) => mockReadWinner(...args),
+      acknowledgeHistory: (...args: unknown[]) => mockAcknowledgeHistory(...args),
+    },
+  },
+}));
+
+import { StorageService } from '@/services/storage/StorageService';
+import type { Transcript } from '@/types';
+import { useTranscriptStore } from '../useTranscriptStore';
+
+const row: Transcript = {
+  id: 'take-42',
+  text: 'We met Monday.',
+  originalText: 'we met monday',
+  run: { speechModel: 'whisper-1', transcribeMs: 1200 },
+  createdAt: 1731000000000,
+  updatedAt: 1731000001500,
+  provider: 'cloud',
+  status: 'completed',
+};
+const winner = {
+  ordinal: 0,
+  version: 'winner-42',
+  silent: false,
+  historyAcknowledged: false,
+  payload: JSON.stringify(row),
+};
+let values: Map<string, string>;
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  values = new Map();
+  Object.defineProperty(global, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key),
+    },
+  });
+  mockReadWinner.mockReturnValue(winner);
+  useTranscriptStore.setState({
+    transcripts: [],
+    currentTranscript: null,
+    isLoading: false,
+    isLoaded: true,
+    error: null,
+  });
+});
+
+it('commits the winner through the History store and publishes the readback', async () => {
+  expect(await useTranscriptStore.getState().saveTakeWinner('take-42')).toBe(true);
+  const expected = [{ ...row, retryCount: 0, takeWinnerVersion: 'winner-42' }];
+  expect(await StorageService.getTranscripts()).toEqual(expected);
+  expect(useTranscriptStore.getState().transcripts).toEqual(expected);
+  expect(mockAcknowledgeHistory).toHaveBeenCalledWith('take-42', 'winner-42');
+});
+
+it('leaves the visible History unchanged when readback refuses the winner', async () => {
+  const read = jest.spyOn(StorageService, 'getTranscripts').mockResolvedValueOnce([]);
+  try {
+    await expect(useTranscriptStore.getState().saveTakeWinner('take-42')).rejects.toThrow(
+      'History did not retain',
+    );
+    expect(useTranscriptStore.getState().transcripts).toEqual([]);
+    expect(mockAcknowledgeHistory).not.toHaveBeenCalled();
+  } finally {
+    read.mockRestore();
+  }
+});
+
+it('does nothing when no winner is available', async () => {
+  mockReadWinner.mockReturnValue(null);
+  expect(await useTranscriptStore.getState().saveTakeWinner('take-42')).toBe(false);
+  expect(await StorageService.getTranscripts()).toEqual([]);
+  expect(mockAcknowledgeHistory).not.toHaveBeenCalled();
+});
+
+it('reconciles a saved winner after acknowledgement failed and History reloads', async () => {
+  mockAcknowledgeHistory.mockImplementationOnce(() => {
+    throw new Error('Authority unavailable');
+  });
+  await expect(useTranscriptStore.getState().saveTakeWinner('take-42')).rejects.toThrow(
+    'Authority unavailable',
+  );
+  useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+  expect(await useTranscriptStore.getState().saveTakeWinner('take-42')).toBe(true);
+  expect(await StorageService.getTranscripts()).toEqual([
+    { ...row, retryCount: 0, takeWinnerVersion: 'winner-42' },
+  ]);
+  expect(mockAcknowledgeHistory).toHaveBeenCalledTimes(2);
+});
+
+it('loads existing History before saving a winner after launch', async () => {
+  const other: Transcript = { ...row, id: 'take-43', text: 'Other take.' };
+  await StorageService.saveTranscripts([other]);
+  useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+  await useTranscriptStore.getState().saveTakeWinner('take-42');
+  expect((await StorageService.getTranscripts()).map(({ id }) => id)).toEqual([
+    'take-42',
+    'take-43',
+  ]);
+});
+
+it('retains other History updates while a winner readback is pending', async () => {
+  const other: Transcript = { ...row, id: 'take-43', text: 'Other take.' };
+  await StorageService.saveTranscripts([other]);
+  useTranscriptStore.setState({ transcripts: [other] });
+  let release!: () => void;
+  let started!: () => void;
+  const entered = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const realRead = StorageService.getTranscripts.bind(StorageService);
+  const read = jest.spyOn(StorageService, 'getTranscripts').mockImplementationOnce(async () => {
+    started();
+    await held;
+    return realRead();
+  });
+  try {
+    const saving = useTranscriptStore.getState().saveTakeWinner('take-42');
+    await entered;
+    const updating = useTranscriptStore
+      .getState()
+      .updateTranscript('take-43', { text: 'Edited other take.' });
+    release();
+    await Promise.all([saving, updating]);
+    expect((await StorageService.getTranscripts()).map(({ id, text }) => ({ id, text }))).toEqual([
+      { id: 'take-42', text: 'We met Monday.' },
+      { id: 'take-43', text: 'Edited other take.' },
+    ]);
+  } finally {
+    release();
+    read.mockRestore();
+  }
+});

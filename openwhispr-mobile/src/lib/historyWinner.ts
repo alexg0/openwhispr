@@ -34,7 +34,11 @@ export async function saveHistoryWinner(
   ) {
     throw new Error('The winning take is incomplete.');
   }
-  const candidate: Transcript = { ...row, takeWinnerVersion: winner.version };
+  const candidate: Transcript = {
+    ...row,
+    retryCount: row.retryCount ?? 0,
+    takeWinnerVersion: winner.version,
+  };
   const current = existing.find((item) => item.id === takeId);
   if (
     current?.status !== 'failed' &&
