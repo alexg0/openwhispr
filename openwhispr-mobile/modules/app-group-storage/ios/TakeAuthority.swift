@@ -481,8 +481,44 @@ public final class TakeAuthority {
   private struct ProviderCompletion: Decodable {
     let version: Int
     let status: Int?
+    let body: String?
     let errorCode: String?
   }
+
+  private struct ProviderTranscript: Decodable { let text: String }
+
+  // Foundation keeps the first duplicate key; the renderer's JSON.parse keeps the last.
+  private static func hasOneTextKey(_ data: Data) -> Bool {
+    let bytes = [UInt8](data)
+    var index = 0
+    var count = 0
+    while index < bytes.count {
+      guard bytes[index] == 0x22 else { index += 1; continue }
+      let start = index
+      index += 1
+      var closed = false
+      while index < bytes.count {
+        if bytes[index] == 0x5C { index += 2; continue }
+        if bytes[index] == 0x22 { index += 1; closed = true; break }
+        index += 1
+      }
+      guard closed, index <= bytes.count else { return false }
+      let stringData = Data(bytes[start..<index])
+      guard let key = try? JSONDecoder().decode(String.self, from: stringData) else { return false }
+      var next = index
+      while next < bytes.count && [0x20, 0x09, 0x0A, 0x0D].contains(bytes[next]) { next += 1 }
+      if next < bytes.count && bytes[next] == 0x3A && key == "text" {
+        count += 1
+        if count > 1 { return false }
+      }
+    }
+    return count == 1
+  }
+
+  private static let providerTrimCharacters = CharacterSet(charactersIn:
+    "\u{0009}\u{000A}\u{000B}\u{000C}\u{000D}\u{0020}\u{00A0}\u{1680}" +
+    "\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200A}" +
+    "\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}\u{FEFF}")
 
   private static func canRetryCompletion(_ data: Data?, provider: AttemptProvider?) -> Bool {
     guard let data else { return false }
@@ -541,6 +577,42 @@ public final class TakeAuthority {
       guard take.attempts.indices.contains(ordinal) else { throw AuthorityError.unknownAttempt }
       return Self.classifyCloud(take.attempts[ordinal])
     }
+  }
+
+  public func classifyProvider(takeID: String, ordinal: Int) throws -> CloudDisposition {
+    try journal.transaction { record, _ in
+      guard let record else { throw AuthorityError.unknownTake }
+      let state: State
+      do { state = try JSONDecoder().decode(State.self, from: record.payload) }
+      catch { throw AuthorityError.invalidState }
+      try state.validate()
+      guard let take = state.takes.first(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
+      guard !take.cancelled, !state.covers(take), take.winnerOrdinal == nil || take.winnerOrdinal == ordinal else {
+        throw AuthorityError.blocked
+      }
+      guard take.attempts.indices.contains(ordinal) else { throw AuthorityError.unknownAttempt }
+      return Self.classifyProvider(take.attempts[ordinal])
+    }
+  }
+
+  private static func classifyProvider(_ attempt: Attempt) -> CloudDisposition {
+    guard attempt.provider == .byok else { return .unclassified }
+    guard let expected = attempt.expectedUnits else { return .pending }
+    guard expected == ["whole"] else { return .unclassified }
+    let generation = attempt.previousManifests?.count ?? 0
+    guard let data = attempt.transfers.last(where: { ($0.manifest ?? 0) == generation && $0.unit == "whole" })?.completion else {
+      return .pending
+    }
+    // Response rejects a body with status 204 or 205, even if a server sent one.
+    guard let completion = try? JSONDecoder().decode(ProviderCompletion.self, from: data),
+          completion.version == 1, completion.errorCode == nil,
+          let status = completion.status, (200..<300).contains(status), status != 204, status != 205,
+          let body = completion.body, let bodyData = body.data(using: .utf8),
+          hasOneTextKey(bodyData),
+          let transcript = try? JSONDecoder().decode(ProviderTranscript.self, from: bodyData) else {
+      return .unclassified
+    }
+    return transcript.text.trimmingCharacters(in: providerTrimCharacters).isEmpty ? .silence : .needsProcessing
   }
 
   private static func classifyCloud(_ attempt: Attempt) -> CloudDisposition {
@@ -613,7 +685,7 @@ public final class TakeAuthority {
         case .local:
           guard current.expectedUnits == nil else { throw AuthorityError.blocked }
         case .byok:
-          guard current.expectedUnits == nil else { throw AuthorityError.blocked }
+          guard Self.classifyProvider(current) == .silence else { throw AuthorityError.blocked }
         case .cloud, nil:
           guard current.expectedUnits != nil, Self.classifyCloud(current) == .silence else { throw AuthorityError.blocked }
         }

@@ -351,11 +351,113 @@ struct TakeAuthorityTests {
     try relaunched.bindAttemptProvider(takeID: "provider-silence", ordinal: 0, provider: .byok)
     let providerReopened = TakeAuthority(journal: TakeJournal(directory: directory))
     do {
-      let providerWinner = try providerReopened.recordVerdict(takeID: "provider-silence", ordinal: 0, verdict: .silence)
-      precondition(providerWinner == 0, "A non-Cloud silence did not survive provider binding and reopen")
-    } catch {
-      preconditionFailure("A non-Cloud silence did not survive provider binding and reopen")
+      _ = try providerReopened.recordVerdict(takeID: "provider-silence", ordinal: 0, verdict: .silence)
+      preconditionFailure("A provider silence settled without a whole-file completion")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    func providerCompletion(_ status: Int, _ body: String) throws -> Data {
+      try JSONSerialization.data(withJSONObject: ["version": 1, "status": status, "body": body])
     }
+    try providerReopened.declareUnits(takeID: "provider-silence", ordinal: 0, units: ["whole"])
+    try providerReopened.admit(takeID: "provider-silence", ordinal: 0, transferID: "provider-silent-whole", unit: "whole") {}
+    let pendingProvider = try providerReopened.classifyProvider(takeID: "provider-silence", ordinal: 0)
+    precondition(pendingProvider == .pending, "A provider transfer with no completion was not pending")
+    try providerReopened.retainCompletion(takeID: "provider-silence", ordinal: 0, transferID: "provider-silent-whole",
+      completion: providerCompletion(200, "{\"text\":\" \\n\\uFEFF\"}"))
+    let silentProviderReopened = TakeAuthority(journal: TakeJournal(directory: directory))
+    let silentProvider = try silentProviderReopened.classifyProvider(takeID: "provider-silence", ordinal: 0)
+    precondition(silentProvider == .silence, "A whole-file provider response containing only JavaScript-trim whitespace was not silent")
+    let providerWinner = try silentProviderReopened.recordVerdict(takeID: "provider-silence", ordinal: 0, verdict: .silence)
+    precondition(providerWinner == 0, "A proven provider silence did not survive reopen")
+
+    for (name, status, body, expected) in [
+      ("spoken", 200, "{\"text\":\"Hello world.\"}", TakeAuthority.CloudDisposition.needsProcessing),
+      ("not-js-whitespace", 200, "{\"text\":\"\\u0085\"}", .needsProcessing),
+      ("unauthorized", 401, "{\"text\":\"\"}", .unclassified),
+      ("no-content", 204, "{\"text\":\"\"}", .unclassified),
+      ("reset-content", 205, "{\"text\":\"\"}", .unclassified),
+      ("malformed", 200, "{\"text\":null}", .unclassified),
+      ("duplicate-text", 200, "{\"text\":\"\",\"text\":\"Speech\"}", .unclassified),
+      ("escaped-duplicate-text", 200, "{\"text\":\"\",\"te\\u0078t\":\"Speech\"}", .unclassified),
+    ] {
+      let takeID = "provider-classification-\(name)"
+      _ = try relaunched.createTake(id: takeID)
+      try relaunched.bindAttemptProvider(takeID: takeID, ordinal: 0, provider: .byok)
+      try relaunched.declareUnits(takeID: takeID, ordinal: 0, units: ["whole"])
+      try relaunched.admit(takeID: takeID, ordinal: 0, transferID: name, unit: "whole") {}
+      try relaunched.retainCompletion(takeID: takeID, ordinal: 0, transferID: name, completion: providerCompletion(status, body))
+      let actual = try relaunched.classifyProvider(takeID: takeID, ordinal: 0)
+      precondition(actual == expected, "Provider classification was wrong for \(name)")
+      do {
+        _ = try relaunched.recordVerdict(takeID: takeID, ordinal: 0, verdict: .silence)
+        preconditionFailure("A \(name) provider result was accepted as silence")
+      } catch TakeAuthority.AuthorityError.blocked {}
+    }
+    _ = try relaunched.createTake(id: "provider-version")
+    try relaunched.bindAttemptProvider(takeID: "provider-version", ordinal: 0, provider: .byok)
+    try relaunched.declareUnits(takeID: "provider-version", ordinal: 0, units: ["whole"])
+    try relaunched.admit(takeID: "provider-version", ordinal: 0, transferID: "new-version", unit: "whole") {}
+    let unknownEnvelope = try JSONSerialization.data(withJSONObject: ["version": 2, "status": 200, "body": "{\"text\":\"\"}"])
+    try relaunched.retainCompletion(takeID: "provider-version", ordinal: 0, transferID: "new-version", completion: unknownEnvelope)
+    let versionResult = try relaunched.classifyProvider(takeID: "provider-version", ordinal: 0)
+    precondition(versionResult == .unclassified, "An unknown provider completion version was classified as silence")
+    _ = try relaunched.createTake(id: "provider-wrong-route")
+    try relaunched.bindAttemptProvider(takeID: "provider-wrong-route", ordinal: 0, provider: .cloud)
+    try relaunched.declareUnits(takeID: "provider-wrong-route", ordinal: 0, units: ["whole"])
+    try relaunched.admit(takeID: "provider-wrong-route", ordinal: 0, transferID: "cloud-result", unit: "whole") {}
+    try relaunched.retainCompletion(takeID: "provider-wrong-route", ordinal: 0, transferID: "cloud-result",
+      completion: providerCompletion(200, "{\"text\":\"\"}"))
+    let wrongRoute = try relaunched.classifyProvider(takeID: "provider-wrong-route", ordinal: 0)
+    precondition(wrongRoute == .unclassified, "A Cloud attempt was classified as provider silence")
+
+    _ = try relaunched.createTake(id: "ordered-provider-silence")
+    let silentRetry = try relaunched.registerRetry(takeID: "ordered-provider-silence")
+    let laterRetry = try relaunched.registerRetry(takeID: "ordered-provider-silence")
+    try relaunched.bindAttemptProvider(takeID: "ordered-provider-silence", ordinal: silentRetry, provider: .byok)
+    try relaunched.declareUnits(takeID: "ordered-provider-silence", ordinal: silentRetry, units: ["whole"])
+    try relaunched.admit(takeID: "ordered-provider-silence", ordinal: silentRetry, transferID: "retry-silent", unit: "whole") {}
+    try relaunched.retainCompletion(takeID: "ordered-provider-silence", ordinal: silentRetry, transferID: "retry-silent",
+      completion: providerCompletion(200, "{\"text\":\"\"}"))
+    let heldSilence = try relaunched.recordVerdict(takeID: "ordered-provider-silence", ordinal: silentRetry, verdict: .silence)
+    precondition(heldSilence == nil, "Provider silence overtook a pending original")
+    let heldSuccess = try relaunched.recordVerdict(takeID: "ordered-provider-silence", ordinal: laterRetry,
+      verdict: .success(Data("{\"text\":\"Later answer\"}".utf8)))
+    precondition(heldSuccess == nil, "A later answer overtook a pending original")
+    let orderedWinner = try relaunched.recordVerdict(takeID: "ordered-provider-silence", ordinal: 0, verdict: .failure)
+    precondition(orderedWinner == silentRetry, "An earlier provider silence lost to a later success")
+
+    _ = try relaunched.createTake(id: "provider-chunks")
+    try relaunched.bindAttemptProvider(takeID: "provider-chunks", ordinal: 0, provider: .byok)
+    try relaunched.declareUnits(takeID: "provider-chunks", ordinal: 0, units: ["chunk-0", "chunk-1"])
+    for unit in ["chunk-0", "chunk-1"] {
+      try relaunched.admit(takeID: "provider-chunks", ordinal: 0, transferID: unit, unit: unit) {}
+      try relaunched.retainCompletion(takeID: "provider-chunks", ordinal: 0, transferID: unit,
+        completion: providerCompletion(200, "{\"text\":\"\"}"))
+    }
+    let providerChunks = try relaunched.classifyProvider(takeID: "provider-chunks", ordinal: 0)
+    precondition(providerChunks == .unclassified, "A provider chunk manifest was treated as a whole upload")
+    do {
+      _ = try relaunched.recordVerdict(takeID: "provider-chunks", ordinal: 0, verdict: .silence)
+      preconditionFailure("Provider chunks settled as whole-file silence")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    try relaunched.cancel(takeID: "provider-chunks")
+    do {
+      _ = try relaunched.classifyProvider(takeID: "provider-chunks", ordinal: 0)
+      preconditionFailure("A cancelled provider take remained classifiable")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    let clearedDirectory = directory.appendingPathComponent("provider-clear")
+    try FileManager.default.createDirectory(at: clearedDirectory, withIntermediateDirectories: true)
+    let clearedAuthority = TakeAuthority(journal: TakeJournal(directory: clearedDirectory))
+    _ = try clearedAuthority.createTake(id: "cleared-provider")
+    try clearedAuthority.bindAttemptProvider(takeID: "cleared-provider", ordinal: 0, provider: .byok)
+    try clearedAuthority.declareUnits(takeID: "cleared-provider", ordinal: 0, units: ["whole"])
+    try clearedAuthority.admit(takeID: "cleared-provider", ordinal: 0, transferID: "before-clear", unit: "whole") {}
+    try clearedAuthority.retainCompletion(takeID: "cleared-provider", ordinal: 0, transferID: "before-clear",
+      completion: providerCompletion(200, "{\"text\":\"\"}"))
+    try clearedAuthority.clear(verifiedActiveTakeID: nil)
+    do {
+      _ = try TakeAuthority(journal: TakeJournal(directory: clearedDirectory)).classifyProvider(takeID: "cleared-provider", ordinal: 0)
+      preconditionFailure("A cleared provider take remained classifiable after reopen")
+    } catch TakeAuthority.AuthorityError.blocked {}
     _ = try relaunched.createTake(id: "local-upload-refusal")
     try relaunched.bindAttemptProvider(takeID: "local-upload-refusal", ordinal: 0, provider: .local)
     do {
