@@ -755,16 +755,31 @@ public final class TakeAuthority {
     }
   }
 
+  private static func initialDelivery(_ state: State, takeID: String, version: String,
+                                      ownerIsCurrent: () throws -> Bool) throws -> (Int, Data) {
+    guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
+    let take = state.takes[index]
+    guard !take.cancelled, !state.covers(take), state.ownsLatestCopy(take),
+          take.winnerVersion == version, take.winnerOrdinal == 0,
+          take.attempts[0].state == .success, let payload = take.attempts[0].verdictPayload,
+          take.initialDeliveryClaimed != true, try ownerIsCurrent() else { throw AuthorityError.blocked }
+    return (index, payload)
+  }
+
+  public func stageInitialDelivery(takeID: String, version: String,
+                                   ownerIsCurrent: () throws -> Bool,
+                                   stage: (Data) throws -> Void) throws {
+    _ = try change(afterCommit: { payload in try stage(payload) }) { state -> Data in
+      try Self.initialDelivery(state, takeID: takeID, version: version, ownerIsCurrent: ownerIsCurrent).1
+    }
+  }
+
   public func claimInitialDelivery(takeID: String, version: String,
                                    ownerIsCurrent: () throws -> Bool,
                                    deliver: (Data) throws -> Void) throws {
     _ = try change(afterCommit: { payload in try deliver(payload) }) { state -> Data in
-      guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
-      let take = state.takes[index]
-      guard !take.cancelled, !state.covers(take), state.ownsLatestCopy(take),
-            take.winnerVersion == version, take.winnerOrdinal == 0,
-            take.attempts[0].state == .success, let payload = take.attempts[0].verdictPayload,
-            take.initialDeliveryClaimed != true, try ownerIsCurrent() else { throw AuthorityError.blocked }
+      let (index, payload) = try Self.initialDelivery(state, takeID: takeID, version: version,
+                                                       ownerIsCurrent: ownerIsCurrent)
       state.takes[index].initialDeliveryClaimed = true
       return payload
     }

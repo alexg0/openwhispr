@@ -22,6 +22,16 @@ struct InitialDeliveryTests {
     }
     try blocked("keyboard-take-1", "wrong-version")
     try blocked("keyboard-take-1", version, owner: false)
+    let stagedFile = root.appendingPathComponent("staged-delivery.json")
+    try authority.stageInitialDelivery(takeID: "keyboard-take-1", version: version, ownerIsCurrent: { true }) { actual in
+      do {
+        try journal.transaction { _, _ in }
+        preconditionFailure("Staging ran outside the journal lock")
+      } catch TakeJournal.JournalError.lockUnavailable {}
+      try actual.write(to: stagedFile)
+    }
+    let staged = try Data(contentsOf: stagedFile)
+    precondition(staged == payload, "Staging must preserve the winning payload")
     var delivered: Data?
     try authority.claimInitialDelivery(takeID: "keyboard-take-1", version: version, ownerIsCurrent: {
       do {
@@ -38,6 +48,10 @@ struct InitialDeliveryTests {
     }
     precondition(delivered == payload, "Delivery must use the exact winning payload")
     try blocked("keyboard-take-1", version)
+    do {
+      try authority.stageInitialDelivery(takeID: "keyboard-take-1", version: version, ownerIsCurrent: { true }) { _ in }
+      preconditionFailure("A claimed delivery was staged again")
+    } catch TakeAuthority.AuthorityError.blocked {}
     let reopened = TakeAuthority(journal: TakeJournal(directory: root))
     do {
       try reopened.claimInitialDelivery(takeID: "keyboard-take-1", version: version, ownerIsCurrent: { true }) { _ in }
@@ -79,6 +93,10 @@ struct InitialDeliveryTests {
     let clearedVersion = try authority.winner(takeID: "keyboard-take-6")!.version
     try authority.clear(verifiedActiveTakeID: nil)
     try blocked("keyboard-take-6", clearedVersion)
+    do {
+      try authority.stageInitialDelivery(takeID: "keyboard-take-6", version: clearedVersion, ownerIsCurrent: { true }) { _ in }
+      preconditionFailure("A cleared delivery was staged")
+    } catch TakeAuthority.AuthorityError.blocked {}
     print("PASS: Initial delivery is exact-owner, one-shot, original-only and fenced")
   }
 }
