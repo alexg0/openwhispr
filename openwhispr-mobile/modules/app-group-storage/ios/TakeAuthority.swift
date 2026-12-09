@@ -185,7 +185,7 @@ public final class TakeAuthority {
       let take = state.takes[index]
       guard take.attempts.indices.contains(ordinal) else { throw AuthorityError.unknownAttempt }
       guard !take.cancelled, !state.covers(take), take.winnerOrdinal == nil, take.attempts[ordinal].state == .pending,
-            take.attempts[ordinal].expectedUnits?.contains(unit) ?? true,
+            take.attempts[ordinal].expectedUnits?.contains(unit) == true,
             !take.attempts.prefix(ordinal).contains(where: { $0.state == .success || $0.state == .silence }) else {
         throw AuthorityError.blocked
       }
@@ -236,34 +236,37 @@ public final class TakeAuthority {
       guard let take = state.takes.first(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
       guard !take.cancelled, !state.covers(take) else { throw AuthorityError.blocked }
       guard take.attempts.indices.contains(ordinal) else { throw AuthorityError.unknownAttempt }
-      let attempt = take.attempts[ordinal]
-      guard let expected = attempt.expectedUnits else { return .pending }
-      var allSilent = true
-      var incomplete = false
-      var unclassified = false
-      for unit in expected {
-        guard let data = attempt.transfers.first(where: { $0.unit == unit })?.completion else {
-          incomplete = true
-          continue
-        }
-        guard let response = try? JSONDecoder().decode(CloudCompletion.self, from: data),
-              response.errorDomain == nil, response.errorCode == nil else {
-          unclassified = true
-          continue
-        }
-        let body = String(data: response.body, encoding: .utf8) ?? ""
-        let silent = response.status == 422 &&
-          (body.range(of: "NO_SPEECH_DETECTED", options: .caseInsensitive) != nil ||
-           body.range(of: "no speech", options: .caseInsensitive) != nil)
-        if !silent {
-          allSilent = false
-          if response.status != 200 { unclassified = true }
-        }
-      }
-      if unclassified { return .unclassified }
-      if incomplete { return .pending }
-      return allSilent ? .silence : .needsProcessing
+      return Self.classifyCloud(take.attempts[ordinal])
     }
+  }
+
+  private static func classifyCloud(_ attempt: Attempt) -> CloudDisposition {
+    guard let expected = attempt.expectedUnits else { return .pending }
+    var allSilent = true
+    var incomplete = false
+    var unclassified = false
+    for unit in expected {
+      guard let data = attempt.transfers.first(where: { $0.unit == unit })?.completion else {
+        incomplete = true
+        continue
+      }
+      guard let response = try? JSONDecoder().decode(CloudCompletion.self, from: data),
+            response.errorDomain == nil, response.errorCode == nil else {
+        unclassified = true
+        continue
+      }
+      let body = String(data: response.body, encoding: .utf8) ?? ""
+      let silent = response.status == 422 &&
+        (body.range(of: "NO_SPEECH_DETECTED", options: .caseInsensitive) != nil ||
+         body.range(of: "no speech", options: .caseInsensitive) != nil)
+      if !silent {
+        allSilent = false
+        if response.status != 200 { unclassified = true }
+      }
+    }
+    if unclassified { return .unclassified }
+    if incomplete { return .pending }
+    return allSilent ? .silence : .needsProcessing
   }
 
   public func completion(takeID: String, ordinal: Int, transferID: String) throws -> Data? {
@@ -299,6 +302,9 @@ public final class TakeAuthority {
         kind = .success; payload = text
       }
       let current = state.takes[index].attempts[ordinal]
+      if kind == .silence, current.expectedUnits != nil, Self.classifyCloud(current) != .silence {
+        throw AuthorityError.blocked
+      }
       guard current.state == .pending || (current.state == kind && current.verdictPayload == payload) else {
         throw AuthorityError.invalidState
       }

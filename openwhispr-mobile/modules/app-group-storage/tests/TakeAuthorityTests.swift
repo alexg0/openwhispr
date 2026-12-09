@@ -12,6 +12,12 @@ struct TakeAuthorityTests {
     let retry = try authority.registerRetry(takeID: "keyboard-take-42")
     precondition(birth == 1 && retry == 1)
     var sends = 0
+    do {
+      try authority.admit(takeID: "keyboard-take-42", ordinal: 1, transferID: "unmanifested", unit: "whole") { sends += 1 }
+      preconditionFailure("A transfer without a manifest was admitted")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    try authority.declareUnits(takeID: "keyboard-take-42", ordinal: 0, units: ["chunk-0", "chunk-1"])
+    try authority.declareUnits(takeID: "keyboard-take-42", ordinal: 1, units: ["whole"])
     try authority.admit(takeID: "keyboard-take-42", ordinal: 1, transferID: "retry-1-whole", unit: "whole") { sends += 1 }
     precondition(sends == 1, "The approved ordering permits Retry to run while the original is unresolved")
     try authority.admit(takeID: "keyboard-take-42", ordinal: 0, transferID: "original-chunk-0", unit: "chunk-0") { sends += 1 }
@@ -145,12 +151,18 @@ struct TakeAuthorityTests {
     let partialDisposition = try relaunched.classifyCloud(takeID: "silent-meeting-upload", ordinal: 0)
     precondition(partialDisposition == .pending,
                  "One silent chunk cannot settle the recording")
+    do {
+      _ = try relaunched.recordVerdict(takeID: "silent-meeting-upload", ordinal: 0, verdict: .silence)
+      preconditionFailure("A partial silent manifest settled the take")
+    } catch TakeAuthority.AuthorityError.blocked {}
     try relaunched.admit(takeID: "silent-meeting-upload", ordinal: 0, transferID: "silent-1", unit: "chunk-1") {}
     try relaunched.retainCompletion(takeID: "silent-meeting-upload", ordinal: 0, transferID: "silent-1",
       completion: cloudCompletion(422, "{\"error\":\"No speech detected\"}"))
     let silentDisposition = try relaunched.classifyCloud(takeID: "silent-meeting-upload", ordinal: 0)
     precondition(silentDisposition == .silence,
                  "Only a complete all-silent manifest is silence")
+    let silentWinner = try relaunched.recordVerdict(takeID: "silent-meeting-upload", ordinal: 0, verdict: .silence)
+    precondition(silentWinner == 0)
     _ = try relaunched.createTake(id: "mixed-meeting-upload")
     try relaunched.declareUnits(takeID: "mixed-meeting-upload", ordinal: 0, units: ["chunk-0", "chunk-1"])
     try relaunched.admit(takeID: "mixed-meeting-upload", ordinal: 0, transferID: "mixed-0", unit: "chunk-0") {}
@@ -162,6 +174,10 @@ struct TakeAuthorityTests {
     let mixedDisposition = try relaunched.classifyCloud(takeID: "mixed-meeting-upload", ordinal: 0)
     precondition(mixedDisposition == .unclassified,
                  "A mixed failure is not silence")
+    do {
+      _ = try relaunched.recordVerdict(takeID: "mixed-meeting-upload", ordinal: 0, verdict: .silence)
+      preconditionFailure("A mixed failure settled as silence")
+    } catch TakeAuthority.AuthorityError.blocked {}
     print("Take authority orders attempts, fences Clear and classifies complete Cloud manifests")
   }
 }
