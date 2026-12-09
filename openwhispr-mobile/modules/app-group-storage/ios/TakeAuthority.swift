@@ -42,6 +42,8 @@ public final class TakeAuthority {
     var cancelled: Bool
     var attempts: [Attempt]
     var winnerOrdinal: Int? = nil
+    var winnerVersion: String? = nil
+    var historyAcknowledged: Bool = false
   }
 
   struct State: Codable, Equatable {
@@ -63,7 +65,9 @@ public final class TakeAuthority {
         let expectedWinner = eligible.flatMap { index in
           [.success, .silence].contains(take.attempts[index].state) ? index : nil
         }
-        guard take.winnerOrdinal == expectedWinner else { throw AuthorityError.invalidState }
+        guard take.winnerOrdinal == expectedWinner,
+              (take.winnerOrdinal != nil) == (take.winnerVersion?.isEmpty == false),
+              !take.historyAcknowledged || take.winnerOrdinal != nil else { throw AuthorityError.invalidState }
         for (index, attempt) in take.attempts.enumerated() {
           guard attempt.ordinal == index,
                 (attempt.state == .success) == (attempt.verdictPayload?.isEmpty == false) else {
@@ -171,10 +175,44 @@ public final class TakeAuthority {
         if attempt.state == .pending { break }
         if attempt.state == .success || attempt.state == .silence {
           state.takes[index].winnerOrdinal = attempt.ordinal
+          state.takes[index].winnerVersion = UUID().uuidString
           break
         }
       }
       return state.takes[index].winnerOrdinal
+    }
+  }
+
+  public struct Winner {
+    public let ordinal: Int
+    public let version: String
+    public let payload: Data?
+    public let silent: Bool
+    public let historyAcknowledged: Bool
+  }
+
+  public func winner(takeID: String) throws -> Winner? {
+    try journal.transaction { record, _ in
+      guard let record else { throw AuthorityError.unknownTake }
+      let state: State
+      do { state = try JSONDecoder().decode(State.self, from: record.payload) }
+      catch { throw AuthorityError.invalidState }
+      try state.validate()
+      guard let take = state.takes.first(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
+      guard !take.cancelled else { throw AuthorityError.blocked }
+      guard let ordinal = take.winnerOrdinal, let version = take.winnerVersion else { return nil }
+      let attempt = take.attempts[ordinal]
+      return Winner(ordinal: ordinal, version: version, payload: attempt.verdictPayload,
+                    silent: attempt.state == .silence, historyAcknowledged: take.historyAcknowledged)
+    }
+  }
+
+  public func acknowledgeHistory(takeID: String, version: String) throws {
+    try change { state in
+      guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
+      guard !state.takes[index].cancelled, state.takes[index].winnerVersion == version,
+            state.takes[index].winnerOrdinal != nil else { throw AuthorityError.blocked }
+      state.takes[index].historyAcknowledged = true
     }
   }
 

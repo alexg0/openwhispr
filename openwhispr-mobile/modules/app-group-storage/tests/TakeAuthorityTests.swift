@@ -65,6 +65,16 @@ struct TakeAuthorityTests {
     let held = try authority.recordVerdict(takeID: "keyboard-take-44", ordinal: retry44, verdict: .success(corrected))
     let released = try authority.recordVerdict(takeID: "keyboard-take-44", ordinal: 0, verdict: .failure)
     precondition(held == nil && released == retry44, "Original failure must release the provisional success")
-    print("Take authority orders attempts, admits unique units and retains provisional verdicts")
+    let savedWinner = try authority.winner(takeID: "keyboard-take-44")!
+    precondition(savedWinner.payload == corrected && !savedWinner.historyAcknowledged)
+    do {
+      try authority.acknowledgeHistory(takeID: "keyboard-take-44", version: "another-version")
+      preconditionFailure("History acknowledged a different winner")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    try authority.acknowledgeHistory(takeID: "keyboard-take-44", version: savedWinner.version)
+    try authority.acknowledgeHistory(takeID: "keyboard-take-44", version: savedWinner.version)
+    let acknowledged = try TakeAuthority(journal: TakeJournal(directory: directory)).winner(takeID: "keyboard-take-44")!
+    precondition(acknowledged.version == savedWinner.version && acknowledged.payload == corrected && acknowledged.historyAcknowledged)
+    print("Take authority orders attempts, retains verdicts and acknowledges the exact winner")
   }
 }
