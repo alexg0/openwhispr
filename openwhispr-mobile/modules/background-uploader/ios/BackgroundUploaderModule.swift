@@ -33,6 +33,10 @@ private struct ProviderRequest: Record {
   @Field var parameters: [String: String] = [:]
   @Field var listParameters: [String: [String]] = [:]
   @Field var timeoutSeconds: Double = 60
+  @Field var guardedTakeId: String?
+  @Field var guardedAttempt: Int?
+  @Field var guardedTransferId: String?
+  @Field var guardedUnit: String?
 }
 
 private enum BackgroundUploaderConstants {
@@ -400,23 +404,43 @@ public class BackgroundUploaderModule: Module {
     }
   }
 
-  private func startProviderRequest(request: ProviderRequest, promise: Promise) {
+  fileprivate func startProviderRequest(request: ProviderRequest, promise: Promise) {
     guard let url = URL(string: request.url), ProviderRequestTransport.isAllowedURL(url) else {
       promise.reject(ProviderTransportError.invalidURL.code, ProviderTransportError.invalidURL.message)
       return
     }
     let snapshotJSON = request.routeSnapshot
     let metadata = ProviderJobMetadata.decode(snapshotJSON)
+    let audioUri = request.recoveryAudioUri ?? request.fileUri ?? ""
+    let guardFieldsPresent = request.guardedTakeId != nil || request.guardedAttempt != nil ||
+      request.guardedTransferId != nil || request.guardedUnit != nil
+    let guarded: GuardedProviderRequest?
+    if guardFieldsPresent {
+      guard let takeID = request.guardedTakeId, let ordinal = request.guardedAttempt,
+            let transferID = request.guardedTransferId, let unit = request.guardedUnit,
+            let snapshotJSON, metadata?.jobId == takeID,
+            let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: BackgroundUploaderConstants.appGroupId) else {
+        promise.reject("PROVIDER_ADMISSION_DENIED", "Unable to verify this provider request.")
+        return
+      }
+      guarded = GuardedProviderRequest(authority: TakeAuthority(journal: TakeJournal(directory: container)),
+                                       takeID: takeID, ordinal: ordinal, transferID: transferID, unit: unit) {
+        try ProviderRecoveryStore.savePending(snapshotJSON: snapshotJSON, audioUri: audioUri)
+      }
+    } else {
+      guarded = nil
+    }
     if let snapshotJSON {
-      let audioUri = request.recoveryAudioUri ?? request.fileUri ?? ""
       if let error = ProviderRequestTransport.recoveryError(snapshotJSON: snapshotJSON, destination: url, audioUri: audioUri) {
         promise.reject(error.code, error.message)
         return
       }
-      do { try ProviderRecoveryStore.savePending(snapshotJSON: snapshotJSON, audioUri: audioUri) }
-      catch {
-        promise.reject("PROVIDER_RECOVERY_UNAVAILABLE", "Unable to preserve the original recording for recovery.")
-        return
+      if guarded == nil {
+        do { try ProviderRecoveryStore.savePending(snapshotJSON: snapshotJSON, audioUri: audioUri) }
+        catch {
+          promise.reject("PROVIDER_RECOVERY_UNAVAILABLE", "Unable to preserve the original recording for recovery.")
+          return
+        }
       }
     }
     var headers = request.headers
@@ -454,16 +478,30 @@ public class BackgroundUploaderModule: Module {
         UIApplication.shared.endBackgroundTask(backgroundTask)
         backgroundTask = .invalid
       }
-      self.providerTransport.request(requestId: request.requestId, url: url, method: request.method, headers: headers, body: request.body.map { Data($0.utf8) }, bodyFileURL: bodyFileURL, timeout: request.timeoutSeconds) { result in
+      let admit: (() -> Void) throws -> Void = { resume in
+        if let guarded { try guarded.admit(resume) } else { resume() }
+      }
+      self.providerTransport.request(requestId: request.requestId, url: url, method: request.method, headers: headers, body: request.body.map { Data($0.utf8) }, bodyFileURL: bodyFileURL, timeout: request.timeoutSeconds, admit: admit) { result in
         DispatchQueue.main.async {
           if backgroundTask != .invalid {
             UIApplication.shared.endBackgroundTask(backgroundTask)
             backgroundTask = .invalid
           }
         }
+        if let guarded {
+          if case .failure(.admissionDenied) = result {
+            promise.reject(ProviderTransportError.admissionDenied.code, ProviderTransportError.admissionDenied.message)
+            return
+          }
+          do { try guarded.retain(result) }
+          catch {
+            promise.reject("PROVIDER_ADMISSION_DENIED", "Unable to retain this provider result.")
+            return
+          }
+        }
         switch result {
         case .success(let response):
-          if (200..<300).contains(response.status), let snapshotJSON, let metadata, let text = metadata.transcript(from: response.body) {
+          if guarded == nil, (200..<300).contains(response.status), let snapshotJSON, let metadata, let text = metadata.transcript(from: response.body) {
             do { try ProviderRecoveryStore.saveResult(snapshotJSON: snapshotJSON, text: text) }
             catch {
               promise.reject("PROVIDER_RECOVERY_UNAVAILABLE", "The transcript could not be saved for recovery. The original audio is retained.")

@@ -66,6 +66,7 @@ def main() -> None:
             "-lExpoModulesCore", "-lAppGroupStorage", "-Xlinker", "-rpath", "-Xlinker", str(output),
             str(source),
             str(module / "ios/ProviderRequestTransport.swift"),
+            str(module / "ios/GuardedProviderCompletion.swift"),
             str(module / "ios/ProviderJobMetadata.swift"),
             str(module / "ios/ProviderRecoveryStore.swift"),
             "-o", str(executable),
@@ -75,8 +76,16 @@ def main() -> None:
 
             def do_POST(self):
                 self.received.append(self.path)
-                self.send_response(204)
-                self.end_headers()
+                if self.path == "/provider-allowed":
+                    body = b'{"text":"Provider transcript"}'
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    self.send_response(204)
+                    self.end_headers()
 
             def log_message(self, *_args):
                 pass
@@ -96,8 +105,8 @@ def main() -> None:
                     **os.environ, "BACKGROUND_RECOVERY_TEST_ID": output.name,
                     "BACKGROUND_RECOVERY_TEST_URL": endpoint,
                 })
-            if Requests.received:
-                raise AssertionError(f"Blocked uploads reached the server: {Requests.received}")
+            if Requests.received != ["/provider-allowed", "/provider-allowed"]:
+                raise AssertionError(f"Blocked uploads reached the server or allowed controls were missing: {Requests.received}")
         finally:
             server.shutdown()
             thread.join()

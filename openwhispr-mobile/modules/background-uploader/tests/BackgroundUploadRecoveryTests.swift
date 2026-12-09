@@ -183,6 +183,9 @@ private struct BackgroundUploadRecoveryTests {
 
     _ = try! authority.createTake(id: "covered-upload")
     try! authority.declareUnits(takeID: "covered-upload", ordinal: 0, units: ["whole"])
+    _ = try! authority.createTake(id: "provider-covered")
+    try! authority.bindAttemptProvider(takeID: "provider-covered", ordinal: 0, provider: .byok)
+    try! authority.declareUnits(takeID: "provider-covered", ordinal: 0, units: ["whole"])
     try! authority.clear(verifiedActiveTakeID: nil)
     var covered = unmanifested
     covered.guardedTakeId = "covered-upload"
@@ -192,6 +195,96 @@ private struct BackgroundUploadRecoveryTests {
       preconditionFailure("A cleared upload was sent")
     }, reject: { code, _ in blockedByClear = code }))
     precondition(blockedByClear == "BG_UPLOAD_GUARD_UNAVAILABLE")
+
+    var incompleteProvider = ProviderRequest()
+    incompleteProvider.url = endpoint
+    incompleteProvider.guardedTakeId = "provider-incomplete"
+    var incompleteProviderError: String?
+    module!.startProviderRequest(request: incompleteProvider, promise: Promise(resolve: { _ in
+      preconditionFailure("An incomplete provider guard sent a request")
+    }, reject: { code, _ in incompleteProviderError = code }))
+    precondition(incompleteProviderError == "PROVIDER_ADMISSION_DENIED")
+    _ = try! authority.createTake(id: "provider-unmanifested")
+    try! authority.bindAttemptProvider(takeID: "provider-unmanifested", ordinal: 0, provider: .byok)
+    let snapshot: [String: Any] = ["version": 1, "jobId": "provider-unmanifested", "requestContext": "keyboard",
+                                   "route": ["provider": "byok", "inferenceRoute": ["mode": "providers", "scope": "dictation", "providerId": "custom", "modelId": "speech-model", "endpoint": endpoint]]]
+    var provider = ProviderRequest()
+    provider.requestId = "provider-request"
+    provider.url = endpoint
+    provider.fileUri = audio.path
+    provider.routeSnapshot = String(data: try! JSONSerialization.data(withJSONObject: snapshot), encoding: .utf8)!
+    provider.guardedTakeId = "provider-unmanifested"
+    provider.guardedAttempt = 0
+    provider.guardedTransferId = "provider-unmanifested-transfer"
+    provider.guardedUnit = "whole"
+    var mismatched = provider
+    mismatched.guardedTakeId = "different-take"
+    var mismatchError: String?
+    module!.startProviderRequest(request: mismatched, promise: Promise(resolve: { _ in
+      preconditionFailure("A provider request bound another take's recovery snapshot")
+    }, reject: { code, _ in mismatchError = code }))
+    precondition(mismatchError == "PROVIDER_ADMISSION_DENIED", "A provider recovery snapshot must match its take")
+    var providerError: String?
+    module!.startProviderRequest(request: provider, promise: Promise(resolve: { _ in
+      preconditionFailure("An unmanifested provider request was sent")
+    }, reject: { code, _ in DispatchQueue.main.async { providerError = code } }))
+    let deadline = Date().addingTimeInterval(5)
+    while providerError == nil && Date() < deadline {
+      RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+    }
+    precondition(providerError == "PROVIDER_ADMISSION_DENIED", "An unmanifested provider request must be rejected")
+    precondition(defaults.string(forKey: "keyboard_upload_route.provider-unmanifested") == nil,
+                 "A refused provider request must not restore a recovery snapshot")
+    var coveredSnapshot = snapshot
+    coveredSnapshot["jobId"] = "provider-covered"
+    provider.routeSnapshot = String(data: try! JSONSerialization.data(withJSONObject: coveredSnapshot), encoding: .utf8)!
+    provider.guardedTakeId = "provider-covered"
+    provider.guardedTransferId = "provider-covered-transfer"
+    provider.requestId = "provider-covered-request"
+    var providerClearError: String?
+    module!.startProviderRequest(request: provider, promise: Promise(resolve: { _ in
+      preconditionFailure("A cleared provider request was sent")
+    }, reject: { code, _ in DispatchQueue.main.async { providerClearError = code } }))
+    let clearDeadline = Date().addingTimeInterval(5)
+    while providerClearError == nil && Date() < clearDeadline {
+      RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+    }
+    precondition(providerClearError == "PROVIDER_ADMISSION_DENIED", "A cleared provider request must be rejected")
+    precondition(defaults.string(forKey: "keyboard_upload_route.provider-covered") == nil,
+                 "A cleared provider request must not restore a recovery snapshot")
+    _ = try! authority.createTake(id: "provider-valid")
+    try! authority.bindAttemptProvider(takeID: "provider-valid", ordinal: 0, provider: .byok)
+    try! authority.declareUnits(takeID: "provider-valid", ordinal: 0, units: ["whole"])
+    let providerEndpoint = endpoint.replacingOccurrences(of: "/transcribe", with: "/provider-allowed")
+    let validSnapshot: [String: Any] = ["version": 1, "jobId": "provider-valid", "requestContext": "keyboard",
+                                        "route": ["provider": "byok", "inferenceRoute": ["mode": "providers", "scope": "dictation", "providerId": "custom", "modelId": "speech-model", "endpoint": providerEndpoint]]]
+    provider.url = providerEndpoint
+    provider.routeSnapshot = String(data: try! JSONSerialization.data(withJSONObject: validSnapshot), encoding: .utf8)!
+    provider.guardedTakeId = "provider-valid"
+    provider.guardedTransferId = "provider-valid-transfer"
+    provider.requestId = "provider-valid-request"
+    var providerResult: [String: Any]?
+    var providerValidError: String?
+    module!.startProviderRequest(request: provider, promise: Promise(resolve: { value in
+      DispatchQueue.main.async { providerResult = value as? [String: Any] }
+    }, reject: { code, _ in DispatchQueue.main.async { providerValidError = code } }))
+    let validDeadline = Date().addingTimeInterval(5)
+    while providerResult == nil && providerValidError == nil && Date() < validDeadline {
+      RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+    }
+    precondition(providerValidError == nil && providerResult?["body"] as? String == "{\"text\":\"Provider transcript\"}",
+                 "A valid provider request must return its response")
+    guard let providerCompletion = try! authority.completion(takeID: "provider-valid", ordinal: 0, transferID: "provider-valid-transfer") else {
+      preconditionFailure("A provider response must be retained under its transfer before delivery")
+    }
+    let retainedProvider = try! JSONDecoder().decode(GuardedProviderCompletion.self, from: providerCompletion)
+    precondition(retainedProvider.status == 200 && retainedProvider.body == "{\"text\":\"Provider transcript\"}",
+                 "The retained provider response must match what the server sent")
+    precondition(defaults.string(forKey: "keyboard_upload_route.provider-valid") != nil,
+                 "A provider request must preserve its original before resume")
+    precondition(defaults.string(forKey: "keyboard_provider_result.provider-valid") == nil,
+                 "A guarded response must not bypass settlement through legacy recovery")
+    let sessionCountAfterProvider = RecoveryTestEnvironment.configurations.count
 
     // Newer dictations and agent instructions must retain their existing safeguards.
     defaults.set("new-job", forKey: "keyboard_recording_job_id")
@@ -241,7 +334,7 @@ private struct BackgroundUploadRecoveryTests {
     )
     RecoveryTestEnvironment.finishEvents()
     precondition(completions == 2, "Later background wakeups must also complete")
-    precondition(RecoveryTestEnvironment.configurations.count == 1)
+    precondition(RecoveryTestEnvironment.configurations.count == sessionCountAfterProvider)
     print("PASS: \(CommandLine.arguments[1]) — recovery, session reuse, orphan safeguards, live promise and completion delivery")
   }
 }

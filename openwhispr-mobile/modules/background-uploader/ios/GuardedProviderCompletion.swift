@@ -3,6 +3,27 @@ import Foundation
 import AppGroupStorage
 #endif
 
+struct GuardedProviderRequest {
+  let authority: TakeAuthority
+  let takeID: String
+  let ordinal: Int
+  let transferID: String
+  let unit: String
+  let preserveOriginal: () throws -> Void
+
+  func admit(_ resume: () -> Void) throws {
+    try authority.admit(takeID: takeID, ordinal: ordinal, transferID: transferID, unit: unit) {
+      try preserveOriginal()
+      resume()
+    }
+  }
+
+  func retain(_ result: Result<ProviderTransportResponse, ProviderTransportError>) throws {
+    try GuardedProviderCompletion.retain(result, authority: authority, takeID: takeID,
+                                         ordinal: ordinal, transferID: transferID)
+  }
+}
+
 struct GuardedProviderCompletion: Codable {
   let version: Int
   let status: Int?

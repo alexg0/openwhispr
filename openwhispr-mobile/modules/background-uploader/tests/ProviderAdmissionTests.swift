@@ -32,6 +32,14 @@ struct ProviderAdmissionTests {
     _ = try authority.createTake(id: "provider-cleared")
     try authority.bindAttemptProvider(takeID: "provider-cleared", ordinal: 0, provider: .byok)
     try authority.declareUnits(takeID: "provider-cleared", ordinal: 0, units: ["whole"])
+    _ = try authority.createTake(id: "provider-no-original")
+    try authority.bindAttemptProvider(takeID: "provider-no-original", ordinal: 0, provider: .byok)
+    try authority.declareUnits(takeID: "provider-no-original", ordinal: 0, units: ["whole"])
+    let noOriginal = GuardedProviderRequest(authority: authority, takeID: "provider-no-original", ordinal: 0,
+                                            transferID: "provider-no-original-transfer", unit: "whole") {
+      throw NSError(domain: "ProviderRecovery", code: 1)
+    }
+    denied(request("no-original", admit: { resume in try noOriginal.admit(resume) }), "A provider request started without its original")
     try authority.clear(verifiedActiveTakeID: nil)
     denied(request("cleared", admit: { resume in
       try authority.admit(takeID: "provider-cleared", ordinal: 0, transferID: "provider-cleared-transfer", unit: "whole", resume: resume)
@@ -40,17 +48,21 @@ struct ProviderAdmissionTests {
     _ = try authority.createTake(id: "provider-live")
     try authority.bindAttemptProvider(takeID: "provider-live", ordinal: 0, provider: .byok)
     try authority.declareUnits(takeID: "provider-live", ordinal: 0, units: ["whole"])
-    let success = request("allowed", admit: { resume in
-      try authority.admit(takeID: "provider-live", ordinal: 0, transferID: "provider-live-transfer", unit: "whole", resume: resume)
-    })
+    let preserved = directory.appendingPathComponent("provider-original")
+    let guarded = GuardedProviderRequest(authority: authority, takeID: "provider-live", ordinal: 0,
+                                         transferID: "provider-live-transfer", unit: "whole") {
+      try Data("original audio".utf8).write(to: preserved)
+    }
+    let success = request("allowed", admit: { resume in try guarded.admit(resume) })
+    precondition(FileManager.default.fileExists(atPath: preserved.path), "Provider request ran without preserving its original")
     guard case .success(let response) = success, response.status == 200 else { preconditionFailure("A valid provider request did not run") }
     do {
       try GuardedProviderCompletion.retain(success, authority: authority, takeID: "provider-live", ordinal: 0, transferID: "missing-transfer")
       preconditionFailure("A provider completion attached to a different transfer")
     } catch TakeAuthority.AuthorityError.invalidState {}
     do {
-      try GuardedProviderCompletion.retain(success, authority: authority, takeID: "provider-live", ordinal: 0, transferID: "provider-live-transfer")
-      try GuardedProviderCompletion.retain(success, authority: authority, takeID: "provider-live", ordinal: 0, transferID: "provider-live-transfer")
+      try guarded.retain(success)
+      try guarded.retain(success)
     } catch {
       preconditionFailure("Provider completion did not survive under its exact transfer")
     }
