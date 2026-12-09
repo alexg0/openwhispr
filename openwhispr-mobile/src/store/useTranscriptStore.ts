@@ -313,11 +313,23 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
     set({ isLoading: true, error: null });
     try {
       const now = Date.now();
-      const loaded = (await StorageService.getTranscripts()).map(normalizeTranscript);
+      const stored = await StorageService.getTranscripts();
+      const guarded = stored.filter((row) => row.takeWinnerVersion !== undefined);
+      const live = guarded.length ? new Set(AppGroupStorage.takeAuthority.listLive()) : null;
+      const covered = new Set(
+        guarded
+          .filter((row) => !live?.has(row.id))
+          .flatMap((row) => [row.id, row.jobId].filter((id): id is string => !!id)),
+      );
+      const loaded = stored
+        .filter((row) => row.takeWinnerVersion === undefined || live?.has(row.id))
+        .map(normalizeTranscript);
       const pendingJobs = listPendingProviderRecoveryJobs();
       const activeKeyboardJobId = AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_RECORDING_JOB_ID);
       const recoveredJobIds: string[] = [];
       for (const job of pendingJobs) {
+        if (covered.has(job.jobId) || covered.has(RETRY_JOB_ID.exec(job.jobId)?.[1] ?? ''))
+          continue;
         // The keyboard handoff owns insertion and cleanup for its active job.
         if (
           job.jobId === activeKeyboardJobId ||
@@ -393,7 +405,14 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       if (mutated) {
         await StorageService.saveTranscripts(transcripts);
       }
-      set({ transcripts, isLoading: false, isLoaded: true });
+      const current = get().currentTranscript;
+      set({
+        transcripts,
+        currentTranscript:
+          current?.takeWinnerVersion !== undefined && !live?.has(current.id) ? null : current,
+        isLoading: false,
+        isLoaded: true,
+      });
       for (const jobId of recoveredJobIds) clearKeyboardProviderRecovery(jobId);
       if (
         recoveredJobIds.length > 0 &&
@@ -430,7 +449,14 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         }
       });
     } catch (error) {
-      set({ error: (error as Error).message, isLoading: false });
+      const current = get().currentTranscript;
+      set({
+        transcripts: get().transcripts.filter((row) => row.takeWinnerVersion === undefined),
+        currentTranscript: current?.takeWinnerVersion !== undefined ? null : current,
+        error: (error as Error).message,
+        isLoading: false,
+        isLoaded: false,
+      });
     }
   };
 

@@ -3,8 +3,9 @@ jest.mock('expo-secure-store', () => ({}));
 jest.mock('@/services/providers/ProviderCredentials', () => ({
   clearProviderCredentials: jest.fn(),
 }));
+const mockListPendingProviderRecoveryJobs = jest.fn((): unknown[] => []);
 jest.mock('@/lib/keyboardInferenceRoute', () => ({
-  listPendingProviderRecoveryJobs: () => [],
+  listPendingProviderRecoveryJobs: () => mockListPendingProviderRecoveryJobs(),
   clearKeyboardProviderRecovery: jest.fn(),
 }));
 jest.mock('@/lib/transcribeAndCleanup', () => ({ transcribeAndCleanup: jest.fn() }));
@@ -21,11 +22,13 @@ jest.mock('@/lib/appsflyer', () => ({ logTranscriptionCompleted: jest.fn() }));
 jest.mock('../../../modules/audio-tools/src', () => ({ AudioTools: {} }));
 const mockReadWinner = jest.fn();
 const mockAcknowledgeHistory = jest.fn();
+const mockListLive = jest.fn((): string[] => []);
 jest.mock('../../../modules/app-group-storage/src', () => ({
   APP_GROUP_KEYS: {},
   AppGroupStorage: {
     getItem: () => null,
     takeAuthority: {
+      listLive: () => mockListLive(),
       readWinner: (...args: unknown[]) => mockReadWinner(...args),
       acknowledgeHistory: (...args: unknown[]) => mockAcknowledgeHistory(...args),
     },
@@ -67,6 +70,8 @@ beforeEach(() => {
     },
   });
   mockReadWinner.mockReturnValue(winner);
+  mockListLive.mockReturnValue(['take-42']);
+  mockListPendingProviderRecoveryJobs.mockReturnValue([]);
   useTranscriptStore.setState({
     transcripts: [],
     currentTranscript: null,
@@ -128,6 +133,60 @@ it('loads existing History before saving a winner after launch', async () => {
     'take-42',
     'take-43',
   ]);
+});
+
+it('hides a fenced winner and its leftover recovery while keeping live and legacy History', async () => {
+  const covered = { ...row, takeWinnerVersion: 'winner-42', jobId: 'take-42' };
+  const live = { ...row, id: 'take-43', text: 'Live take.', takeWinnerVersion: 'winner-43' };
+  const legacy = { ...row, id: 'take-44', text: 'Older take.' };
+  await StorageService.saveTranscripts([covered, live, legacy]);
+  mockListLive.mockReturnValue(['take-43']);
+  mockListPendingProviderRecoveryJobs.mockReturnValue([
+    { jobId: 'take-42', route: { provider: 'cloud' }, result: { text: 'Old recovered text.' } },
+    { jobId: 'take-42-retry-123', route: { provider: 'cloud' }, result: { text: 'Old retry.' } },
+  ]);
+  useTranscriptStore.setState({
+    transcripts: [covered, live, legacy],
+    currentTranscript: covered,
+    isLoaded: false,
+  });
+  await useTranscriptStore.getState().loadTranscripts();
+  expect(useTranscriptStore.getState().currentTranscript).toBeNull();
+  expect(useTranscriptStore.getState().transcripts.map(({ id, text }) => ({ id, text }))).toEqual([
+    { id: 'take-43', text: 'Live take.' },
+    { id: 'take-44', text: 'Older take.' },
+  ]);
+});
+
+it('loads untagged legacy History without requiring the new authority', async () => {
+  const legacy = { ...row, id: 'take-44', text: 'Older take.' };
+  await StorageService.saveTranscripts([legacy]);
+  mockListLive.mockImplementationOnce(() => {
+    throw new Error('Authority unavailable');
+  });
+  useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+  await useTranscriptStore.getState().loadTranscripts();
+  expect(useTranscriptStore.getState().transcripts.map(({ id }) => id)).toEqual(['take-44']);
+  expect(mockListLive).not.toHaveBeenCalled();
+});
+
+it('keeps stored History untouched when the native fence cannot be read', async () => {
+  const guarded = { ...row, takeWinnerVersion: 'winner-42' };
+  await StorageService.saveTranscripts([guarded]);
+  mockListLive.mockImplementationOnce(() => {
+    throw new Error('Authority unavailable');
+  });
+  useTranscriptStore.setState({
+    transcripts: [guarded],
+    currentTranscript: guarded,
+    isLoaded: false,
+  });
+  await useTranscriptStore.getState().loadTranscripts();
+  expect(useTranscriptStore.getState().transcripts).toEqual([]);
+  expect(useTranscriptStore.getState().currentTranscript).toBeNull();
+  expect(useTranscriptStore.getState().isLoaded).toBe(false);
+  expect(useTranscriptStore.getState().error).toBe('Authority unavailable');
+  expect(await StorageService.getTranscripts()).toEqual([guarded]);
 });
 
 it('retains other History updates while a winner readback is pending', async () => {
