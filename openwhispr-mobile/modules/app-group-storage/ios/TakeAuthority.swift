@@ -127,7 +127,7 @@ public final class TakeAuthority {
                   !transfer.id.isEmpty, !transfer.unit.isEmpty, transfer.completion?.isEmpty != true,
                   transferIDs.insert(transfer.id).inserted else { throw AuthorityError.invalidState }
             if let previous = latestByManifest[manifest]?[transfer.unit],
-               !TakeAuthority.canRetryCloudCompletion(previous.completion) {
+               !TakeAuthority.canRetryCompletion(previous.completion, provider: attempt.provider) {
               throw AuthorityError.invalidState
             }
             latestByManifest[manifest, default: [:]][transfer.unit] = transfer
@@ -398,7 +398,7 @@ public final class TakeAuthority {
       }
       let generation = take.attempts[ordinal].previousManifests?.count ?? 0
       if let previous = take.attempts[ordinal].transfers.last(where: { ($0.manifest ?? 0) == generation && $0.unit == unit }),
-         !Self.canRetryCloudCompletion(previous.completion) {
+         !Self.canRetryCompletion(previous.completion, provider: take.attempts[ordinal].provider) {
         throw AuthorityError.duplicateTransfer
       }
       state.takes[index].attempts[ordinal].transfers.append(Transfer(id: transferID, unit: unit, manifest: generation == 0 ? nil : generation))
@@ -435,8 +435,22 @@ public final class TakeAuthority {
     let errorCode: Int?
   }
 
-  private static func canRetryCloudCompletion(_ data: Data?) -> Bool {
-    guard let data, let response = try? JSONDecoder().decode(CloudCompletion.self, from: data) else { return false }
+  private struct ProviderCompletion: Decodable {
+    let version: Int
+    let status: Int?
+    let errorCode: String?
+  }
+
+  private static func canRetryCompletion(_ data: Data?, provider: AttemptProvider?) -> Bool {
+    guard let data else { return false }
+    if provider == .byok {
+      guard let response = try? JSONDecoder().decode(ProviderCompletion.self, from: data), response.version == 1,
+            (response.status == nil) != (response.errorCode == nil) else { return false }
+      if let status = response.status { return status >= 500 && status != 501 }
+      return ["PROVIDER_NETWORK_ERROR", "PROVIDER_LOCAL_NETWORK_ERROR", "PROVIDER_TIMED_OUT",
+              "PROVIDER_BACKGROUND_EXPIRED"].contains(response.errorCode ?? "")
+    }
+    guard let response = try? JSONDecoder().decode(CloudCompletion.self, from: data) else { return false }
     return response.errorDomain != nil || response.errorCode != nil ||
       (response.status >= 500 && response.status != 501)
   }

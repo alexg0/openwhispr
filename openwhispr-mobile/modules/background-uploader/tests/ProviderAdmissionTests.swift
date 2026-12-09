@@ -103,6 +103,63 @@ struct ProviderAdmissionTests {
     let failureData = try reopened.completion(takeID: "provider-failed", ordinal: 0, transferID: "provider-failed-transfer")!
     let failure = try JSONDecoder().decode(GuardedProviderCompletion.self, from: failureData)
     precondition(failure.errorCode == "PROVIDER_NETWORK_ERROR" && failure.body == nil, "Provider transport failure was not retained safely")
+    do {
+      try authority.admit(takeID: "provider-failed", ordinal: 0, transferID: "provider-retry", unit: "whole") {}
+    } catch {
+      preconditionFailure("A confirmed transient provider failure could not retry")
+    }
+    let unauthorized = ProviderTransportResponse(status: 401, body: "", url: "https://provider.example", headers: [:])
+    try GuardedProviderCompletion.retain(.success(unauthorized), authority: authority, takeID: "provider-failed", ordinal: 0, transferID: "provider-retry")
+    do {
+      try authority.admit(takeID: "provider-failed", ordinal: 0, transferID: "provider-after-auth", unit: "whole") {}
+      preconditionFailure("An authentication refusal was retried")
+    } catch TakeAuthority.AuthorityError.duplicateTransfer {}
+    _ = try authority.createTake(id: "provider-server-error")
+    try authority.bindAttemptProvider(takeID: "provider-server-error", ordinal: 0, provider: .byok)
+    try authority.declareUnits(takeID: "provider-server-error", ordinal: 0, units: ["whole"])
+    try authority.admit(takeID: "provider-server-error", ordinal: 0, transferID: "provider-server-1", unit: "whole") {}
+    let unavailable = ProviderTransportResponse(status: 503, body: "", url: "https://provider.example", headers: [:])
+    try GuardedProviderCompletion.retain(.success(unavailable), authority: authority, takeID: "provider-server-error", ordinal: 0, transferID: "provider-server-1")
+    do {
+      try authority.admit(takeID: "provider-server-error", ordinal: 0, transferID: "provider-server-2", unit: "whole") {}
+    } catch {
+      preconditionFailure("A provider server error could not retry")
+    }
+    let unsupported = ProviderTransportResponse(status: 501, body: "", url: "https://provider.example", headers: [:])
+    try GuardedProviderCompletion.retain(.success(unsupported), authority: authority, takeID: "provider-server-error", ordinal: 0, transferID: "provider-server-2")
+    do {
+      try authority.admit(takeID: "provider-server-error", ordinal: 0, transferID: "provider-after-501", unit: "whole") {}
+      preconditionFailure("A provider 501 was retried")
+    } catch TakeAuthority.AuthorityError.duplicateTransfer {}
+    _ = try authority.createTake(id: "provider-cancelled")
+    try authority.bindAttemptProvider(takeID: "provider-cancelled", ordinal: 0, provider: .byok)
+    try authority.declareUnits(takeID: "provider-cancelled", ordinal: 0, units: ["whole"])
+    try authority.admit(takeID: "provider-cancelled", ordinal: 0, transferID: "provider-cancelled-1", unit: "whole") {}
+    try GuardedProviderCompletion.retain(.failure(.cancelled), authority: authority, takeID: "provider-cancelled", ordinal: 0, transferID: "provider-cancelled-1")
+    do {
+      try authority.admit(takeID: "provider-cancelled", ordinal: 0, transferID: "provider-cancelled-2", unit: "whole") {}
+      preconditionFailure("A cancelled provider request was retried")
+    } catch TakeAuthority.AuthorityError.duplicateTransfer {}
+    _ = try authority.createTake(id: "provider-malformed")
+    try authority.bindAttemptProvider(takeID: "provider-malformed", ordinal: 0, provider: .byok)
+    try authority.declareUnits(takeID: "provider-malformed", ordinal: 0, units: ["whole"])
+    try authority.admit(takeID: "provider-malformed", ordinal: 0, transferID: "provider-malformed-1", unit: "whole") {}
+    try authority.retainCompletion(takeID: "provider-malformed", ordinal: 0, transferID: "provider-malformed-1",
+                                   completion: Data("{\"version\":1,\"status\":503,\"errorCode\":\"PROVIDER_NETWORK_ERROR\"}".utf8))
+    do {
+      try authority.admit(takeID: "provider-malformed", ordinal: 0, transferID: "provider-malformed-2", unit: "whole") {}
+      preconditionFailure("A malformed provider completion was retried")
+    } catch TakeAuthority.AuthorityError.duplicateTransfer {}
+    _ = try authority.createTake(id: "provider-future-format")
+    try authority.bindAttemptProvider(takeID: "provider-future-format", ordinal: 0, provider: .byok)
+    try authority.declareUnits(takeID: "provider-future-format", ordinal: 0, units: ["whole"])
+    try authority.admit(takeID: "provider-future-format", ordinal: 0, transferID: "provider-future-1", unit: "whole") {}
+    try authority.retainCompletion(takeID: "provider-future-format", ordinal: 0, transferID: "provider-future-1",
+                                   completion: Data("{\"version\":2,\"status\":503}".utf8))
+    do {
+      try authority.admit(takeID: "provider-future-format", ordinal: 0, transferID: "provider-future-2", unit: "whole") {}
+      preconditionFailure("An unknown provider completion format was retried")
+    } catch TakeAuthority.AuthorityError.duplicateTransfer {}
     _ = try authority.createTake(id: "provider-late")
     try authority.bindAttemptProvider(takeID: "provider-late", ordinal: 0, provider: .byok)
     try authority.declareUnits(takeID: "provider-late", ordinal: 0, units: ["whole"])
