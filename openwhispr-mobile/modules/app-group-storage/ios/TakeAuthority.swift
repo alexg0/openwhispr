@@ -37,6 +37,7 @@ public final class TakeAuthority {
     var verdictPayload: Data? = nil
     var expectedUnits: [String]? = nil
     var previousManifests: [[String]]? = nil
+    var previousFallbackTransfers: [String]? = nil
   }
 
   struct Take: Codable, Equatable {
@@ -99,12 +100,14 @@ public final class TakeAuthority {
             throw AuthorityError.invalidState
           }
           let previousManifests = attempt.previousManifests ?? []
-          guard attempt.expectedUnits != nil || (previousManifests.isEmpty && attempt.transfers.isEmpty) else {
+          guard attempt.expectedUnits != nil || (previousManifests.isEmpty && attempt.transfers.isEmpty),
+                attempt.previousFallbackTransfers == nil || attempt.previousFallbackTransfers?.count == previousManifests.count else {
             throw AuthorityError.invalidState
           }
           let manifests = previousManifests + (attempt.expectedUnits.map { [$0] } ?? [])
-          guard manifests.allSatisfy({ !$0.isEmpty && $0.allSatisfy { !$0.isEmpty } && Set($0).count == $0.count }),
-                previousManifests.allSatisfy({ $0 == ["whole"] }) else { throw AuthorityError.invalidState }
+          guard manifests.allSatisfy({ !$0.isEmpty && $0.allSatisfy { !$0.isEmpty } && Set($0).count == $0.count }) else {
+            throw AuthorityError.invalidState
+          }
           var latestByManifest: [Int: [String: Transfer]] = [:]
           for transfer in attempt.transfers {
             let manifest = transfer.manifest ?? 0
@@ -118,9 +121,10 @@ public final class TakeAuthority {
             latestByManifest[manifest, default: [:]][transfer.unit] = transfer
           }
           for manifest in previousManifests.indices {
-            guard TakeAuthority.canFallbackCloudCompletion(latestByManifest[manifest]?["whole"]?.completion) else {
-              throw AuthorityError.invalidState
-            }
+            let source = attempt.previousFallbackTransfers?[manifest] ?? latestByManifest[manifest]?["whole"]?.id
+            guard let source, TakeAuthority.canFallbackManifest(
+              previousManifests[manifest], transfers: attempt.transfers, generation: manifest, sourceTransferID: source
+            ) else { throw AuthorityError.invalidState }
           }
         }
       }
@@ -236,16 +240,26 @@ public final class TakeAuthority {
       let generation = attempt.previousManifests?.count ?? 0
       guard !take.cancelled, !state.covers(take), take.winnerOrdinal == nil,
             attempt.state == .pending else { throw AuthorityError.blocked }
-      if generation > 0, attempt.expectedUnits == units,
-         attempt.transfers.last(where: { ($0.manifest ?? 0) == generation - 1 && $0.unit == "whole" })?.id == sourceTransferID {
+      let previousSources: [String]
+      if let sources = attempt.previousFallbackTransfers {
+        previousSources = sources
+      } else {
+        previousSources = try (attempt.previousManifests ?? []).indices.map { oldGeneration in
+          guard let source = attempt.transfers.last(where: { ($0.manifest ?? 0) == oldGeneration && $0.unit == "whole" }) else {
+            throw AuthorityError.invalidState
+          }
+          return source.id
+        }
+      }
+      if generation > 0, attempt.expectedUnits == units, previousSources.last == sourceTransferID {
         return
       }
-      guard attempt.expectedUnits == ["whole"],
-            let source = attempt.transfers.last(where: { ($0.manifest ?? 0) == generation && $0.unit == "whole" }),
-            source.id == sourceTransferID, Self.canFallbackCloudCompletion(source.completion) else {
+      guard let expected = attempt.expectedUnits,
+            Self.canFallbackManifest(expected, transfers: attempt.transfers, generation: generation, sourceTransferID: sourceTransferID) else {
         throw AuthorityError.blocked
       }
-      state.takes[index].attempts[ordinal].previousManifests = (attempt.previousManifests ?? []) + [["whole"]]
+      state.takes[index].attempts[ordinal].previousManifests = (attempt.previousManifests ?? []) + [expected]
+      state.takes[index].attempts[ordinal].previousFallbackTransfers = previousSources + [sourceTransferID]
       state.takes[index].attempts[ordinal].expectedUnits = units
     }
   }
@@ -309,13 +323,33 @@ public final class TakeAuthority {
       (response.status >= 500 && response.status != 501)
   }
 
-  private static func canFallbackCloudCompletion(_ data: Data?) -> Bool {
+  private static func canFallbackCloudCompletion(_ data: Data?, allowUnavailable: Bool) -> Bool {
     guard let data, let response = try? JSONDecoder().decode(CloudCompletion.self, from: data),
           response.errorDomain == nil, response.errorCode == nil else { return false }
-    if [404, 405, 501].contains(response.status) { return true }
+    if allowUnavailable && [404, 405, 501].contains(response.status) { return true }
     guard response.status != 200, let body = String(data: response.body, encoding: .utf8) else { return false }
     let pattern = "model\\s+does\\s+not\\s+support\\s+the\\s+format|does\\s+not\\s+support\\s+the\\s+format|unsupported\\s+(audio\\s+)?format|format\\s+(is\\s+)?not\\s+supported"
     return body.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+  }
+
+  private static func canFallbackManifest(_ units: [String], transfers: [Transfer], generation: Int, sourceTransferID: String) -> Bool {
+    let admitted = transfers.filter { ($0.manifest ?? 0) == generation }
+    guard admitted.allSatisfy({ $0.completion != nil }),
+          let source = admitted.first(where: { $0.id == sourceTransferID }), units.contains(source.unit),
+          admitted.last(where: { $0.unit == source.unit })?.id == sourceTransferID,
+          canFallbackCloudCompletion(source.completion, allowUnavailable: units == ["whole"]) else { return false }
+    for unit in units {
+      guard let transfer = admitted.last(where: { $0.unit == unit }) else { continue }
+      if transfer.id == sourceTransferID { continue }
+      guard let data = transfer.completion, let response = try? JSONDecoder().decode(CloudCompletion.self, from: data),
+            response.errorDomain == nil, response.errorCode == nil else { return false }
+      let body = String(data: response.body, encoding: .utf8) ?? ""
+      let silent = response.status == 422 &&
+        (body.range(of: "NO_SPEECH_DETECTED", options: .caseInsensitive) != nil ||
+         body.range(of: "no speech", options: .caseInsensitive) != nil)
+      guard response.status == 200 || silent || canFallbackCloudCompletion(data, allowUnavailable: false) else { return false }
+    }
+    return true
   }
 
   public func classifyCloud(takeID: String, ordinal: Int) throws -> CloudDisposition {

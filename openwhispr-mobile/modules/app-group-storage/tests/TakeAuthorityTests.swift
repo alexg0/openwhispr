@@ -208,8 +208,22 @@ struct TakeAuthorityTests {
     } catch {
       preconditionFailure("An unavailable combined endpoint did not permit a fallback")
     }
+    try journal.transaction { record, save in
+      guard let record else { preconditionFailure("Fallback journal was not stored") }
+      var state = try JSONDecoder().decode(TakeAuthority.State.self, from: record.payload)
+      guard let index = state.takes.firstIndex(where: { $0.id == "fallback-cloud" }) else {
+        preconditionFailure("Fallback take was not stored")
+      }
+      state.takes[index].attempts[0].previousFallbackTransfers = nil
+      try save(JSONEncoder().encode(state))
+    }
     let fallbackReopened = TakeAuthority(journal: TakeJournal(directory: directory))
-    let retainedFallback = try fallbackReopened.completion(takeID: "fallback-cloud", ordinal: 0, transferID: "fallback-original")
+    let retainedFallback: Data?
+    do {
+      retainedFallback = try fallbackReopened.completion(takeID: "fallback-cloud", ordinal: 0, transferID: "fallback-original")
+    } catch {
+      preconditionFailure("A previous whole fallback journal could not be reopened")
+    }
     precondition(retainedFallback == unavailable, "Fallback discarded the original transfer completion")
     do {
       try fallbackReopened.replaceManifestAfterFallback(takeID: "fallback-cloud", ordinal: 0, sourceTransferID: "fallback-original", units: ["chunk-0", "chunk-1"])
@@ -246,6 +260,50 @@ struct TakeAuthorityTests {
     try relaunched.retainCompletion(takeID: "fallback-whole", ordinal: 0, transferID: "wav", completion: cloudCompletion(200, "{\"text\":\"Hello world.\"}"))
     let wholeFallback = try relaunched.classifyCloud(takeID: "fallback-whole", ordinal: 0)
     precondition(wholeFallback == .needsProcessing, "The current whole fallback did not replace the prior rejection")
+
+    _ = try relaunched.createTake(id: "fallback-chunks")
+    try relaunched.declareUnits(takeID: "fallback-chunks", ordinal: 0, units: ["chunk-0", "chunk-1", "chunk-2"])
+    try relaunched.admit(takeID: "fallback-chunks", ordinal: 0, transferID: "chunk-rejected", unit: "chunk-0") {}
+    try relaunched.admit(takeID: "fallback-chunks", ordinal: 0, transferID: "chunk-in-flight", unit: "chunk-1") {}
+    let unsupported = try cloudCompletion(400, "{\"error\":\"Unsupported audio format\"}")
+    try relaunched.retainCompletion(takeID: "fallback-chunks", ordinal: 0, transferID: "chunk-rejected", completion: unsupported)
+    do {
+      try relaunched.replaceManifestAfterFallback(takeID: "fallback-chunks", ordinal: 0, sourceTransferID: "chunk-rejected", units: ["whole"])
+      preconditionFailure("A chunk fallback started while another chunk was in flight")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    try relaunched.retainCompletion(takeID: "fallback-chunks", ordinal: 0, transferID: "chunk-in-flight", completion: cloudCompletion(200, "{\"text\":\"Hello.\"}"))
+    do {
+      try relaunched.replaceManifestAfterFallback(takeID: "fallback-chunks", ordinal: 0, sourceTransferID: "chunk-in-flight", units: ["whole"])
+      preconditionFailure("A chunk fallback accepted the wrong source transfer")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    do {
+      try relaunched.replaceManifestAfterFallback(takeID: "fallback-chunks", ordinal: 0, sourceTransferID: "chunk-rejected", units: ["whole"])
+    } catch {
+      preconditionFailure("A completed chunk fallback was refused")
+    }
+    let chunkFallbackReopened = TakeAuthority(journal: TakeJournal(directory: directory))
+    do {
+      try chunkFallbackReopened.replaceManifestAfterFallback(takeID: "fallback-chunks", ordinal: 0, sourceTransferID: "chunk-rejected", units: ["whole"])
+    } catch {
+      preconditionFailure("A committed chunk fallback was not idempotent after reopening")
+    }
+    let retainedChunk = try chunkFallbackReopened.completion(takeID: "fallback-chunks", ordinal: 0, transferID: "chunk-rejected")
+    precondition(retainedChunk == unsupported, "The chunk fallback lost its exact rejection")
+    try chunkFallbackReopened.admit(takeID: "fallback-chunks", ordinal: 0, transferID: "chunk-fallback-whole", unit: "whole") {}
+    try chunkFallbackReopened.retainCompletion(takeID: "fallback-chunks", ordinal: 0, transferID: "chunk-fallback-whole", completion: cloudCompletion(200, "{\"text\":\"Hello world.\"}"))
+    let chunkFallbackResult = try chunkFallbackReopened.classifyCloud(takeID: "fallback-chunks", ordinal: 0)
+    precondition(chunkFallbackResult == .needsProcessing, "Chunk fallback did not classify its replacement upload")
+
+    _ = try relaunched.createTake(id: "chunk-auth-refusal")
+    try relaunched.declareUnits(takeID: "chunk-auth-refusal", ordinal: 0, units: ["chunk-0", "chunk-1"])
+    try relaunched.admit(takeID: "chunk-auth-refusal", ordinal: 0, transferID: "chunk-format", unit: "chunk-0") {}
+    try relaunched.admit(takeID: "chunk-auth-refusal", ordinal: 0, transferID: "chunk-auth", unit: "chunk-1") {}
+    try relaunched.retainCompletion(takeID: "chunk-auth-refusal", ordinal: 0, transferID: "chunk-format", completion: unsupported)
+    try relaunched.retainCompletion(takeID: "chunk-auth-refusal", ordinal: 0, transferID: "chunk-auth", completion: cloudCompletion(401, "{\"error\":\"Unauthorized\"}"))
+    do {
+      try relaunched.replaceManifestAfterFallback(takeID: "chunk-auth-refusal", ordinal: 0, sourceTransferID: "chunk-format", units: ["whole"])
+      preconditionFailure("A chunk fallback ignored another chunk's authentication refusal")
+    } catch TakeAuthority.AuthorityError.blocked {}
 
     _ = try relaunched.createTake(id: "temporary-cloud-error")
     try relaunched.declareUnits(takeID: "temporary-cloud-error", ordinal: 0, units: ["whole"])
