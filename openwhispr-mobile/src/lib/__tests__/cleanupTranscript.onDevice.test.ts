@@ -231,13 +231,14 @@ it.each([
   },
 );
 
-it('names no language and rejects a script conversion when two languages are picked and heard', async () => {
+it('lists both detected languages, names no Chinese script and keeps the raw take when a mixed take is converted', async () => {
   mockPickedLanguages = ['zh-TW', 'en-US'];
   mockNative.detectLanguages.mockResolvedValue(['Chinese', 'English']);
-  const { text, skipped, instructions } = await run('会议明天开始', '會議明天開始。', 'keyboard');
-  expect({ text, skipped }).toEqual({ text: '会议明天开始', skipped: [WORDING] });
-  expect(instructions).not.toContain('Chinese, Traditional');
-  expect(instructions).not.toContain('preferred language');
+  const raw = '会议明天开始 see you there';
+  const { text, skipped, instructions } = await run(raw, '會議明天開始 see you there.', 'keyboard');
+  expect({ text, skipped }).toEqual({ text: raw, skipped: [WORDING] });
+  expect(instructions).toContain('The transcript mixes Chinese and English.');
+  expect(instructions).not.toContain('Traditional');
 });
 
 it('sends the saved language instruction with a custom prompt and takes its rewrite', async () => {
