@@ -598,6 +598,9 @@ struct TakeAuthorityTests {
     let blockedNew = try reopenedLegacy.migrateLegacyTake(id: "legacy-found-after-clear", readContext: { legacyContext })
     precondition(blockedExisting == .blocked && blockedNew == .blocked,
                  "Legacy recovery escaped the durable Clear fence")
+    let legacyPendingErasure = try reopenedLegacy.pendingErasures()
+    precondition(legacyPendingErasure == ["legacy-take", "legacy-found-after-clear"],
+                 "Clear did not track legacy recoveries for erasure")
     let migratedAfterClear = TakeAuthority(journal: TakeJournal(directory: legacyDirectory))
     let blockedLegacyIDs = try migratedAfterClear.blockedTakeIDs()
     precondition(blockedLegacyIDs.contains("legacy-found-after-clear"), "A blocked legacy identity was lost on reopen")
@@ -639,6 +642,57 @@ struct TakeAuthorityTests {
     } catch {
       preconditionFailure("Legacy import displaced the newer copy owner before preparation")
     }
+
+    let eraseDirectory = directory.appendingPathComponent("erase")
+    try FileManager.default.createDirectory(at: eraseDirectory, withIntermediateDirectories: true)
+    let eraseAuthority = TakeAuthority(journal: TakeJournal(directory: eraseDirectory))
+    _ = try eraseAuthority.createTake(id: "old-take-for-erasure")
+    _ = try eraseAuthority.createTake(id: "active-for-erasure")
+    let audioFile = eraseDirectory.appendingPathComponent("old-audio.m4a")
+    let resultFile = eraseDirectory.appendingPathComponent("old-result.json")
+    try Data("audio".utf8).write(to: audioFile)
+    try Data("result".utf8).write(to: resultFile)
+    try eraseAuthority.clear(verifiedActiveTakeID: "active-for-erasure")
+    try TakeJournal(directory: eraseDirectory).transaction { record, save in
+      var previousState = try JSONDecoder().decode(TakeAuthority.State.self, from: record!.payload)
+      previousState.takes[0].erasurePending = nil
+      try save(JSONEncoder().encode(previousState))
+    }
+    _ = try eraseAuthority.createTake(id: "new-after-erasure")
+    do {
+      try eraseAuthority.confirmErasure(takeID: "active-for-erasure", verifyAbsent: { true })
+      preconditionFailure("An active capture's erasure was acknowledged")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    func oldFilesAbsent() -> Bool {
+      !FileManager.default.fileExists(atPath: audioFile.path) && !FileManager.default.fileExists(atPath: resultFile.path)
+    }
+    do {
+      try eraseAuthority.confirmErasure(takeID: "old-take-for-erasure", verifyAbsent: oldFilesAbsent)
+      preconditionFailure("Existing files were acknowledged as erased")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    do {
+      try eraseAuthority.confirmErasure(takeID: "old-take-for-erasure", verifyAbsent: { throw NSError(domain: "erase-check", code: 1) })
+      preconditionFailure("An unreadable erasure check was acknowledged")
+    } catch let error as NSError where error.domain == "erase-check" {}
+    let eraseReopened = TakeAuthority(journal: TakeJournal(directory: eraseDirectory))
+    let firstPending = try eraseReopened.pendingErasures()
+    precondition(firstPending == ["old-take-for-erasure"], "Clear did not retain the erasure obligation")
+    try FileManager.default.removeItem(at: audioFile)
+    do {
+      try eraseReopened.confirmErasure(takeID: "old-take-for-erasure", verifyAbsent: oldFilesAbsent)
+      preconditionFailure("A remaining result was acknowledged as erased")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    try FileManager.default.removeItem(at: resultFile)
+    try eraseReopened.confirmErasure(takeID: "old-take-for-erasure", verifyAbsent: oldFilesAbsent)
+    let confirmedPending = try TakeAuthority(journal: TakeJournal(directory: eraseDirectory)).pendingErasures()
+    precondition(confirmedPending.isEmpty, "Verified erasure was not acknowledged durably")
+    try eraseReopened.confirmErasure(takeID: "old-take-for-erasure", verifyAbsent: { false })
+    try eraseReopened.clear(verifiedActiveTakeID: "active-for-erasure")
+    let repeatedPending = try eraseReopened.pendingErasures()
+    precondition(repeatedPending == ["new-after-erasure"], "Repeated Clear rearmed a confirmed erasure or missed a newer take")
+    try eraseReopened.clear(verifiedActiveTakeID: nil)
+    let releasedPending = try eraseReopened.pendingErasures()
+    precondition(releasedPending == ["active-for-erasure", "new-after-erasure"], "A later Clear did not track the former active capture")
     print("Take authority orders attempts, fences Clear and classifies complete Cloud manifests")
   }
 }

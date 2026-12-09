@@ -51,6 +51,7 @@ public final class TakeAuthority {
     var cancelled: Bool
     var captureAdmitted: Bool? = nil
     var legacyMigrated: Bool? = nil
+    var erasurePending: Bool? = nil
     var attempts: [Attempt]
     var winnerOrdinal: Int? = nil
     var winnerVersion: String? = nil
@@ -174,7 +175,7 @@ public final class TakeAuthority {
       state.nextBirth += 1
       let blocked = state.clearThrough != nil
       state.takes.append(Take(id: id, birth: birth, context: blocked ? nil : context, cancelled: blocked,
-                              captureAdmitted: true, legacyMigrated: true,
+                              captureAdmitted: true, legacyMigrated: true, erasurePending: blocked,
                               attempts: [Attempt(ordinal: 0, state: .pending, transfers: [])]))
       return blocked ? .blocked : .imported
     }
@@ -253,8 +254,34 @@ public final class TakeAuthority {
         }
         exemption = id
       }
+      let previouslyCovered = Set(state.takes.filter { state.covers($0) }.map(\.id))
       state.clearThrough = state.nextBirth - 1
       state.clearExemption = exemption
+      for index in state.takes.indices where state.covers(state.takes[index]) && !previouslyCovered.contains(state.takes[index].id) {
+        state.takes[index].erasurePending = true
+      }
+    }
+  }
+
+  public func pendingErasures() throws -> [String] {
+    try journal.transaction { record, _ in
+      guard let record else { return [] }
+      let state: State
+      do { state = try JSONDecoder().decode(State.self, from: record.payload) }
+      catch { throw AuthorityError.invalidState }
+      try state.validate()
+      return state.takes.filter { $0.erasurePending ?? state.covers($0) }.map(\.id)
+    }
+  }
+
+  public func confirmErasure(takeID: String, verifyAbsent: () throws -> Bool) throws {
+    try change { state in
+      guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
+      let take = state.takes[index]
+      guard state.covers(take) || take.cancelled else { throw AuthorityError.blocked }
+      if take.erasurePending == false { return }
+      guard try verifyAbsent() else { throw AuthorityError.blocked }
+      state.takes[index].erasurePending = false
     }
   }
 
