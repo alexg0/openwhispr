@@ -190,11 +190,72 @@ struct TakeAuthorityTests {
       _ = try relaunched.recordVerdict(takeID: "mixed-meeting-upload", ordinal: 0, verdict: .silence)
       preconditionFailure("A mixed failure settled as silence")
     } catch TakeAuthority.AuthorityError.blocked {}
+    _ = try relaunched.createTake(id: "fallback-cloud")
+    try relaunched.declareUnits(takeID: "fallback-cloud", ordinal: 0, units: ["whole"])
+    try relaunched.admit(takeID: "fallback-cloud", ordinal: 0, transferID: "fallback-original", unit: "whole") {}
+    do {
+      try relaunched.replaceManifestAfterFallback(takeID: "fallback-cloud", ordinal: 0, sourceTransferID: "fallback-original", units: ["chunk-0", "chunk-1"])
+      preconditionFailure("A fallback replaced a manifest before its original completed")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    let unavailable = try cloudCompletion(501, "{\"error\":\"Not implemented\"}")
+    try relaunched.retainCompletion(takeID: "fallback-cloud", ordinal: 0, transferID: "fallback-original", completion: unavailable)
+    do {
+      try relaunched.replaceManifestAfterFallback(takeID: "fallback-cloud", ordinal: 0, sourceTransferID: "wrong-transfer", units: ["chunk-0", "chunk-1"])
+      preconditionFailure("A fallback accepted a different source transfer")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    do {
+      try relaunched.replaceManifestAfterFallback(takeID: "fallback-cloud", ordinal: 0, sourceTransferID: "fallback-original", units: ["chunk-0", "chunk-1"])
+    } catch {
+      preconditionFailure("An unavailable combined endpoint did not permit a fallback")
+    }
+    let fallbackReopened = TakeAuthority(journal: TakeJournal(directory: directory))
+    let retainedFallback = try fallbackReopened.completion(takeID: "fallback-cloud", ordinal: 0, transferID: "fallback-original")
+    precondition(retainedFallback == unavailable, "Fallback discarded the original transfer completion")
+    do {
+      try fallbackReopened.replaceManifestAfterFallback(takeID: "fallback-cloud", ordinal: 0, sourceTransferID: "fallback-original", units: ["chunk-0", "chunk-1"])
+    } catch {
+      preconditionFailure("An already committed fallback was not idempotent after reopening")
+    }
+    do {
+      try fallbackReopened.replaceManifestAfterFallback(takeID: "fallback-cloud", ordinal: 0, sourceTransferID: "wrong-transfer", units: ["chunk-0", "chunk-1"])
+      preconditionFailure("A fallback accepted a different source transfer")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    try fallbackReopened.admit(takeID: "fallback-cloud", ordinal: 0, transferID: "fallback-chunk-0", unit: "chunk-0") {}
+    try fallbackReopened.admit(takeID: "fallback-cloud", ordinal: 0, transferID: "fallback-chunk-1", unit: "chunk-1") {}
+    try fallbackReopened.retainCompletion(takeID: "fallback-cloud", ordinal: 0, transferID: "fallback-chunk-0", completion: cloudCompletion(422, "{\"error\":\"No speech detected\"}"))
+    let incompleteFallback = try fallbackReopened.classifyCloud(takeID: "fallback-cloud", ordinal: 0)
+    precondition(incompleteFallback == .pending, "A partial fallback manifest was classified as complete")
+    try fallbackReopened.retainCompletion(takeID: "fallback-cloud", ordinal: 0, transferID: "fallback-chunk-1", completion: cloudCompletion(422, "{\"error\":\"No speech detected\"}"))
+    let silentFallback = try fallbackReopened.classifyCloud(takeID: "fallback-cloud", ordinal: 0)
+    precondition(silentFallback == .silence, "The completed fallback manifest did not classify as silence")
+    _ = try fallbackReopened.recordVerdict(takeID: "fallback-cloud", ordinal: 0, verdict: .silence)
+
+    _ = try relaunched.createTake(id: "fallback-whole")
+    try relaunched.declareUnits(takeID: "fallback-whole", ordinal: 0, units: ["whole"])
+    try relaunched.admit(takeID: "fallback-whole", ordinal: 0, transferID: "fused", unit: "whole") {}
+    try relaunched.retainCompletion(takeID: "fallback-whole", ordinal: 0, transferID: "fused", completion: unavailable)
+    try relaunched.replaceManifestAfterFallback(takeID: "fallback-whole", ordinal: 0, sourceTransferID: "fused", units: ["whole"])
+    try relaunched.admit(takeID: "fallback-whole", ordinal: 0, transferID: "compressed", unit: "whole") {}
+    try relaunched.retainCompletion(takeID: "fallback-whole", ordinal: 0, transferID: "compressed", completion: cloudCompletion(400, "{\"error\":\"Unsupported audio format\"}"))
+    do {
+      try relaunched.replaceManifestAfterFallback(takeID: "fallback-whole", ordinal: 0, sourceTransferID: "compressed", units: ["whole"])
+    } catch {
+      preconditionFailure("An unsupported audio format did not permit a fallback")
+    }
+    try relaunched.admit(takeID: "fallback-whole", ordinal: 0, transferID: "wav", unit: "whole") {}
+    try relaunched.retainCompletion(takeID: "fallback-whole", ordinal: 0, transferID: "wav", completion: cloudCompletion(200, "{\"text\":\"Hello world.\"}"))
+    let wholeFallback = try relaunched.classifyCloud(takeID: "fallback-whole", ordinal: 0)
+    precondition(wholeFallback == .needsProcessing, "The current whole fallback did not replace the prior rejection")
+
     _ = try relaunched.createTake(id: "temporary-cloud-error")
     try relaunched.declareUnits(takeID: "temporary-cloud-error", ordinal: 0, units: ["whole"])
     try relaunched.admit(takeID: "temporary-cloud-error", ordinal: 0, transferID: "upload-first", unit: "whole") {}
     try relaunched.retainCompletion(takeID: "temporary-cloud-error", ordinal: 0, transferID: "upload-first",
       completion: cloudCompletion(503, "{\"error\":\"Service unavailable\"}"))
+    do {
+      try relaunched.replaceManifestAfterFallback(takeID: "temporary-cloud-error", ordinal: 0, sourceTransferID: "upload-first", units: ["whole"])
+      preconditionFailure("A transient server failure was treated as an approved fallback")
+    } catch TakeAuthority.AuthorityError.blocked {}
     do {
       try relaunched.declareUnits(takeID: "temporary-cloud-error", ordinal: 0, units: ["whole"])
     } catch {

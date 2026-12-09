@@ -26,6 +26,7 @@ public final class TakeAuthority {
   struct Transfer: Codable, Equatable {
     let id: String
     let unit: String
+    var manifest: Int? = nil
     var completion: Data? = nil
   }
 
@@ -35,6 +36,7 @@ public final class TakeAuthority {
     var transfers: [Transfer]
     var verdictPayload: Data? = nil
     var expectedUnits: [String]? = nil
+    var previousManifests: [[String]]? = nil
   }
 
   struct Take: Codable, Equatable {
@@ -96,23 +98,29 @@ public final class TakeAuthority {
                 (attempt.state == .success) == (attempt.verdictPayload?.isEmpty == false) else {
             throw AuthorityError.invalidState
           }
-          if let expected = attempt.expectedUnits {
-            guard !expected.isEmpty, expected.allSatisfy({ !$0.isEmpty }),
-                  Set(expected).count == expected.count,
-                  attempt.transfers.allSatisfy({ expected.contains($0.unit) }) else { throw AuthorityError.invalidState }
+          let previousManifests = attempt.previousManifests ?? []
+          guard attempt.expectedUnits != nil || (previousManifests.isEmpty && attempt.transfers.isEmpty) else {
+            throw AuthorityError.invalidState
           }
-          var latestByUnit: [String: Transfer] = [:]
+          let manifests = previousManifests + (attempt.expectedUnits.map { [$0] } ?? [])
+          guard manifests.allSatisfy({ !$0.isEmpty && $0.allSatisfy { !$0.isEmpty } && Set($0).count == $0.count }),
+                previousManifests.allSatisfy({ $0 == ["whole"] }) else { throw AuthorityError.invalidState }
+          var latestByManifest: [Int: [String: Transfer]] = [:]
           for transfer in attempt.transfers {
-            guard !transfer.id.isEmpty, !transfer.unit.isEmpty,
-                  transfer.completion?.isEmpty != true,
-                  transferIDs.insert(transfer.id).inserted else {
-              throw AuthorityError.invalidState
-            }
-            if let previous = latestByUnit[transfer.unit],
+            let manifest = transfer.manifest ?? 0
+            guard manifests.indices.contains(manifest), manifests[manifest].contains(transfer.unit),
+                  !transfer.id.isEmpty, !transfer.unit.isEmpty, transfer.completion?.isEmpty != true,
+                  transferIDs.insert(transfer.id).inserted else { throw AuthorityError.invalidState }
+            if let previous = latestByManifest[manifest]?[transfer.unit],
                !TakeAuthority.canRetryCloudCompletion(previous.completion) {
               throw AuthorityError.invalidState
             }
-            latestByUnit[transfer.unit] = transfer
+            latestByManifest[manifest, default: [:]][transfer.unit] = transfer
+          }
+          for manifest in previousManifests.indices {
+            guard TakeAuthority.canFallbackCloudCompletion(latestByManifest[manifest]?["whole"]?.completion) else {
+              throw AuthorityError.invalidState
+            }
           }
         }
       }
@@ -216,6 +224,32 @@ public final class TakeAuthority {
     }
   }
 
+  public func replaceManifestAfterFallback(takeID: String, ordinal: Int, sourceTransferID: String, units: [String]) throws {
+    try change { state in
+      guard !units.isEmpty, units.allSatisfy({ !$0.isEmpty }), Set(units).count == units.count else {
+        throw AuthorityError.invalidState
+      }
+      guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
+      let take = state.takes[index]
+      guard take.attempts.indices.contains(ordinal) else { throw AuthorityError.unknownAttempt }
+      let attempt = take.attempts[ordinal]
+      let generation = attempt.previousManifests?.count ?? 0
+      guard !take.cancelled, !state.covers(take), take.winnerOrdinal == nil,
+            attempt.state == .pending else { throw AuthorityError.blocked }
+      if generation > 0, attempt.expectedUnits == units,
+         attempt.transfers.last(where: { ($0.manifest ?? 0) == generation - 1 && $0.unit == "whole" })?.id == sourceTransferID {
+        return
+      }
+      guard attempt.expectedUnits == ["whole"],
+            let source = attempt.transfers.last(where: { ($0.manifest ?? 0) == generation && $0.unit == "whole" }),
+            source.id == sourceTransferID, Self.canFallbackCloudCompletion(source.completion) else {
+        throw AuthorityError.blocked
+      }
+      state.takes[index].attempts[ordinal].previousManifests = (attempt.previousManifests ?? []) + [["whole"]]
+      state.takes[index].attempts[ordinal].expectedUnits = units
+    }
+  }
+
   public func admit(takeID: String, ordinal: Int, transferID: String, unit: String, resume: () throws -> Void) throws {
     try change(afterCommit: { _ in try resume() }) { state in
       guard !transferID.isEmpty, !unit.isEmpty else { throw AuthorityError.invalidState }
@@ -230,11 +264,12 @@ public final class TakeAuthority {
       guard !state.takes.flatMap(\.attempts).flatMap(\.transfers).contains(where: { $0.id == transferID }) else {
         throw AuthorityError.duplicateTransfer
       }
-      if let previous = take.attempts[ordinal].transfers.last(where: { $0.unit == unit }),
+      let generation = take.attempts[ordinal].previousManifests?.count ?? 0
+      if let previous = take.attempts[ordinal].transfers.last(where: { ($0.manifest ?? 0) == generation && $0.unit == unit }),
          !Self.canRetryCloudCompletion(previous.completion) {
         throw AuthorityError.duplicateTransfer
       }
-      state.takes[index].attempts[ordinal].transfers.append(Transfer(id: transferID, unit: unit))
+      state.takes[index].attempts[ordinal].transfers.append(Transfer(id: transferID, unit: unit, manifest: generation == 0 ? nil : generation))
     }
   }
 
@@ -274,6 +309,15 @@ public final class TakeAuthority {
       (response.status >= 500 && response.status != 501)
   }
 
+  private static func canFallbackCloudCompletion(_ data: Data?) -> Bool {
+    guard let data, let response = try? JSONDecoder().decode(CloudCompletion.self, from: data),
+          response.errorDomain == nil, response.errorCode == nil else { return false }
+    if [404, 405, 501].contains(response.status) { return true }
+    guard response.status != 200, let body = String(data: response.body, encoding: .utf8) else { return false }
+    let pattern = "model\\s+does\\s+not\\s+support\\s+the\\s+format|does\\s+not\\s+support\\s+the\\s+format|unsupported\\s+(audio\\s+)?format|format\\s+(is\\s+)?not\\s+supported"
+    return body.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+  }
+
   public func classifyCloud(takeID: String, ordinal: Int) throws -> CloudDisposition {
     try journal.transaction { record, _ in
       guard let record else { throw AuthorityError.unknownTake }
@@ -295,8 +339,9 @@ public final class TakeAuthority {
     var allSilent = true
     var incomplete = false
     var unclassified = false
+    let generation = attempt.previousManifests?.count ?? 0
     for unit in expected {
-      guard let data = attempt.transfers.last(where: { $0.unit == unit })?.completion else {
+      guard let data = attempt.transfers.last(where: { ($0.manifest ?? 0) == generation && $0.unit == unit })?.completion else {
         incomplete = true
         continue
       }
