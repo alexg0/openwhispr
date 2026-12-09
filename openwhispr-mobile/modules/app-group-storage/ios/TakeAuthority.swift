@@ -50,6 +50,7 @@ public final class TakeAuthority {
     var context: Data? = nil
     var cancelled: Bool
     var captureAdmitted: Bool? = nil
+    var legacyMigrated: Bool? = nil
     var attempts: [Attempt]
     var winnerOrdinal: Int? = nil
     var winnerVersion: String? = nil
@@ -73,6 +74,10 @@ public final class TakeAuthority {
 
     func covers(_ take: Take) -> Bool {
       take.birth <= (clearThrough ?? 0) && take.id != clearExemption
+    }
+
+    func ownsLatestCopy(_ take: Take) -> Bool {
+      take.legacyMigrated != true && !takes.contains { $0.legacyMigrated != true && $0.birth > take.birth }
     }
 
     static let empty = State(version: 1, nextBirth: 1, takes: [])
@@ -169,7 +174,7 @@ public final class TakeAuthority {
       state.nextBirth += 1
       let blocked = state.clearThrough != nil
       state.takes.append(Take(id: id, birth: birth, context: blocked ? nil : context, cancelled: blocked,
-                              captureAdmitted: true,
+                              captureAdmitted: true, legacyMigrated: true,
                               attempts: [Attempt(ordinal: 0, state: .pending, transfers: [])]))
       return blocked ? .blocked : .imported
     }
@@ -593,7 +598,7 @@ public final class TakeAuthority {
       guard baseline.changeCount >= 0, !baseline.continuity.isEmpty,
             let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.invalidState }
       let take = state.takes[index]
-      guard !take.cancelled, !state.covers(take), take.birth == state.nextBirth - 1,
+      guard !take.cancelled, !state.covers(take), state.ownsLatestCopy(take),
             take.winnerVersion == version, let ordinal = take.winnerOrdinal,
             take.attempts[ordinal].state == .success, take.deferredCopy == nil else { throw AuthorityError.blocked }
       state.takes[index].deferredCopy = DeferredCopy(winnerVersion: version, changeCount: baseline.changeCount,
@@ -613,7 +618,7 @@ public final class TakeAuthority {
     }) { state -> DeferredCopy in
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
       let take = state.takes[index]
-      guard !take.cancelled, !state.covers(take), take.birth == state.nextBirth - 1,
+      guard !take.cancelled, !state.covers(take), state.ownsLatestCopy(take),
             take.winnerVersion == version, var copy = take.deferredCopy,
             copy.winnerVersion == version, !copy.claimed else { throw AuthorityError.blocked }
       copy.claimed = true

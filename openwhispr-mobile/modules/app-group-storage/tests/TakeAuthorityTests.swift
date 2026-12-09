@@ -586,6 +586,13 @@ struct TakeAuthorityTests {
       try reopenedLegacy.admitCapture(takeID: "legacy-take", ownerIsCurrent: { true }, start: { starts += 1 })
       preconditionFailure("A migrated recording started capturing again")
     } catch TakeAuthority.AuthorityError.blocked {}
+    _ = try reopenedLegacy.recordVerdict(takeID: "legacy-take", ordinal: 0, verdict: .success(Data("Recovered text".utf8)))
+    let legacyWinner = try reopenedLegacy.winner(takeID: "legacy-take")!
+    do {
+      try reopenedLegacy.prepareDeferredCopy(takeID: "legacy-take", version: legacyWinner.version,
+                                             baseline: .init(changeCount: 3, continuity: "old-pasteboard"))
+      preconditionFailure("A migrated legacy take prepared a deferred copy")
+    } catch TakeAuthority.AuthorityError.blocked {}
     try reopenedLegacy.clear(verifiedActiveTakeID: nil)
     let blockedExisting = try reopenedLegacy.migrateLegacyTake(id: "legacy-take", readContext: { legacyContext })
     let blockedNew = try reopenedLegacy.migrateLegacyTake(id: "legacy-found-after-clear", readContext: { legacyContext })
@@ -604,6 +611,34 @@ struct TakeAuthorityTests {
     try emptyClear.clear(verifiedActiveTakeID: nil)
     let blockedAfterEmptyClear = try emptyClear.migrateLegacyTake(id: "legacy-after-empty-clear", readContext: { legacyContext })
     precondition(blockedAfterEmptyClear == .blocked, "Clear of empty History did not fence later legacy discovery")
+
+    let copyOrderDirectory = directory.appendingPathComponent("legacy-copy-order")
+    try FileManager.default.createDirectory(at: copyOrderDirectory, withIntermediateDirectories: true)
+    let copyOrder = TakeAuthority(journal: TakeJournal(directory: copyOrderDirectory))
+    let orderBaseline = TakeAuthority.PasteboardBaseline(changeCount: 7, continuity: "continuous-pasteboard")
+    _ = try copyOrder.createTake(id: "new-take-before-import")
+    _ = try copyOrder.recordVerdict(takeID: "new-take-before-import", ordinal: 0, verdict: .success(Data("New text".utf8)))
+    let firstVersion = try copyOrder.winner(takeID: "new-take-before-import")!.version
+    try copyOrder.prepareDeferredCopy(takeID: "new-take-before-import", version: firstVersion, baseline: orderBaseline)
+    _ = try copyOrder.migrateLegacyTake(id: "old-take-after-preparation", readContext: { legacyContext })
+    var copies = 0
+    let claimedAfterImport: Bool
+    do {
+      claimedAfterImport = try copyOrder.claimDeferredCopy(takeID: "new-take-before-import", version: firstVersion,
+                                                           readBaseline: { orderBaseline }, write: { copies += 1 })
+    } catch {
+      preconditionFailure("Legacy import displaced a prepared copy owner")
+    }
+    precondition(claimedAfterImport && copies == 1, "Legacy import prevented the newer prepared copy")
+    _ = try copyOrder.createTake(id: "new-take-before-preparation")
+    _ = try copyOrder.recordVerdict(takeID: "new-take-before-preparation", ordinal: 0, verdict: .success(Data("Next text".utf8)))
+    let secondVersion = try copyOrder.winner(takeID: "new-take-before-preparation")!.version
+    _ = try copyOrder.migrateLegacyTake(id: "old-take-before-preparation", readContext: { legacyContext })
+    do {
+      try copyOrder.prepareDeferredCopy(takeID: "new-take-before-preparation", version: secondVersion, baseline: orderBaseline)
+    } catch {
+      preconditionFailure("Legacy import displaced the newer copy owner before preparation")
+    }
     print("Take authority orders attempts, fences Clear and classifies complete Cloud manifests")
   }
 }
