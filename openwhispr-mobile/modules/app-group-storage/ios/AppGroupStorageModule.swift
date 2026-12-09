@@ -220,6 +220,11 @@ public class AppGroupStorageModule: Module {
       try self.takeAuthority().registerRetry(takeID: id)
     }
 
+    Function("bindTakeProvider") { (id: String, ordinal: Int, provider: String) throws in
+      guard let value = TakeAuthority.AttemptProvider(rawValue: provider) else { throw TakeAuthority.AuthorityError.invalidState }
+      try self.takeAuthority().bindAttemptProvider(takeID: id, ordinal: ordinal, provider: value)
+    }
+
     Function("declareTakeUnits") { (id: String, ordinal: Int, units: [String]) throws in
       try self.takeAuthority().declareUnits(takeID: id, ordinal: ordinal, units: units)
     }

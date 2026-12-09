@@ -26,6 +26,9 @@ it('refuses guarded work when an older native build has no take authority', () =
   expect(() =>
     AppGroupStorage.takeAuthority.acknowledgeHistory('keyboard-take-42', 'version-1'),
   ).toThrow('Take authority is unavailable.');
+  expect(() => AppGroupStorage.takeAuthority.bindProvider('keyboard-take-42', 1, 'byok')).toThrow(
+    'Take authority is unavailable.',
+  );
   expect(() =>
     AppGroupStorage.takeAuthority.replaceManifestAfterFallback(
       'keyboard-take-42',

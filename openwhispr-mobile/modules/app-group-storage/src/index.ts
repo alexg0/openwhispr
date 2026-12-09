@@ -15,6 +15,7 @@ interface AppGroupStorageModule {
   readTakeContext?(id: string): string | null;
   cancelTake?(id: string): void;
   registerTakeRetry?(id: string): number;
+  bindTakeProvider?(id: string, ordinal: number, provider: TakeAttemptProvider): void;
   declareTakeUnits?(id: string, ordinal: number, units: string[]): void;
   replaceTakeManifestAfterFallback?(
     id: string,
@@ -58,6 +59,7 @@ interface AppGroupStorageModule {
   supportsKeyboardAppleCleanup?: boolean;
 }
 
+export type TakeAttemptProvider = 'local' | 'byok' | 'cloud';
 export type CloudTakeDisposition = 'pending' | 'silence' | 'needsProcessing' | 'unclassified';
 export type TakeVerdict = { kind: 'failure' | 'silence' } | { kind: 'success'; payload: string };
 
@@ -147,6 +149,10 @@ export const AppGroupStorage = {
     registerRetry(id: string): number {
       if (!NativeModule?.registerTakeRetry) throw new Error('Take authority is unavailable.');
       return NativeModule.registerTakeRetry(id);
+    },
+    bindProvider(id: string, ordinal: number, provider: TakeAttemptProvider): void {
+      if (!NativeModule?.bindTakeProvider) throw new Error('Take authority is unavailable.');
+      NativeModule.bindTakeProvider(id, ordinal, provider);
     },
     declareUnits(id: string, ordinal: number, units: string[]): void {
       if (!NativeModule?.declareTakeUnits) throw new Error('Take authority is unavailable.');
