@@ -17,6 +17,8 @@ public final class TakeAuthority {
     case silence
   }
 
+  public enum AttemptProvider: String, Codable { case local, byok, cloud }
+
   public enum Verdict: Equatable {
     case failure
     case success(Data)
@@ -35,6 +37,7 @@ public final class TakeAuthority {
     var state: AttemptState
     var transfers: [Transfer]
     var verdictPayload: Data? = nil
+    var provider: AttemptProvider? = nil
     var expectedUnits: [String]? = nil
     var previousManifests: [[String]]? = nil
     var previousFallbackTransfers: [String]? = nil
@@ -207,6 +210,23 @@ public final class TakeAuthority {
     }
   }
 
+  public func bindAttemptProvider(takeID: String, ordinal: Int, provider: AttemptProvider) throws {
+    try change { state in
+      guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
+      let take = state.takes[index]
+      guard take.attempts.indices.contains(ordinal) else { throw AuthorityError.unknownAttempt }
+      let attempt = take.attempts[ordinal]
+      guard !take.cancelled, !state.covers(take), take.winnerOrdinal == nil, attempt.state == .pending else {
+        throw AuthorityError.blocked
+      }
+      guard attempt.provider == nil || attempt.provider == provider else { throw AuthorityError.invalidState }
+      guard attempt.provider != nil || provider == .cloud || (attempt.expectedUnits == nil && attempt.transfers.isEmpty) else {
+        throw AuthorityError.invalidState
+      }
+      state.takes[index].attempts[ordinal].provider = provider
+    }
+  }
+
   public func declareUnits(takeID: String, ordinal: Int, units: [String]) throws {
     try change { state in
       guard !units.isEmpty, units.allSatisfy({ !$0.isEmpty }), Set(units).count == units.count else {
@@ -219,6 +239,8 @@ public final class TakeAuthority {
             take.attempts[ordinal].state == .pending else {
         throw AuthorityError.blocked
       }
+      guard take.attempts[ordinal].provider != .local else { throw AuthorityError.invalidState }
+      if take.attempts[ordinal].provider == nil { state.takes[index].attempts[ordinal].provider = .cloud }
       if let declared = take.attempts[ordinal].expectedUnits {
         guard declared == units else { throw AuthorityError.invalidState }
       } else {
@@ -433,8 +455,15 @@ public final class TakeAuthority {
         kind = .success; payload = text
       }
       let current = state.takes[index].attempts[ordinal]
-      if kind == .silence, current.expectedUnits != nil, Self.classifyCloud(current) != .silence {
-        throw AuthorityError.blocked
+      if kind == .silence {
+        switch current.provider {
+        case .local:
+          guard current.expectedUnits == nil else { throw AuthorityError.blocked }
+        case .byok:
+          guard current.expectedUnits == nil else { throw AuthorityError.blocked }
+        case .cloud, nil:
+          guard current.expectedUnits != nil, Self.classifyCloud(current) == .silence else { throw AuthorityError.blocked }
+        }
       }
       guard current.state == .pending || (current.state == kind && current.verdictPayload == payload) else {
         throw AuthorityError.invalidState

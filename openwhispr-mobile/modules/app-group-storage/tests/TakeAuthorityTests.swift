@@ -54,6 +54,7 @@ struct TakeAuthorityTests {
     let firstRetry = try authority.registerRetry(takeID: "meeting-note-43")
     let secondRetry = try authority.registerRetry(takeID: "meeting-note-43")
     let corrected = Data("{\"raw\":\"we met monday\",\"text\":\"We met Monday.\"}".utf8)
+    try authority.bindAttemptProvider(takeID: "meeting-note-43", ordinal: firstRetry, provider: .local)
     let later = try authority.recordVerdict(takeID: "meeting-note-43", ordinal: secondRetry, verdict: .success(corrected))
     let earlier = try authority.recordVerdict(takeID: "meeting-note-43", ordinal: firstRetry, verdict: .silence)
     precondition(later == nil && earlier == nil, "Both later results must wait for the original")
@@ -303,6 +304,46 @@ struct TakeAuthorityTests {
     do {
       try relaunched.replaceManifestAfterFallback(takeID: "chunk-auth-refusal", ordinal: 0, sourceTransferID: "chunk-format", units: ["whole"])
       preconditionFailure("A chunk fallback ignored another chunk's authentication refusal")
+    } catch TakeAuthority.AuthorityError.blocked {}
+
+    _ = try relaunched.createTake(id: "unclassified-silence")
+    do {
+      _ = try relaunched.recordVerdict(takeID: "unclassified-silence", ordinal: 0, verdict: .silence)
+      preconditionFailure("An unclassified silence settled without a provider or manifest")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    try relaunched.bindAttemptProvider(takeID: "unclassified-silence", ordinal: 0, provider: .cloud)
+    do {
+      _ = try relaunched.recordVerdict(takeID: "unclassified-silence", ordinal: 0, verdict: .silence)
+      preconditionFailure("An app-observed Cloud silence settled without a manifest")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    do {
+      try relaunched.bindAttemptProvider(takeID: "unclassified-silence", ordinal: 0, provider: .local)
+      preconditionFailure("A Cloud attempt was relabeled as local to settle silence")
+    } catch TakeAuthority.AuthorityError.invalidState {}
+    _ = try relaunched.createTake(id: "provider-silence")
+    try relaunched.bindAttemptProvider(takeID: "provider-silence", ordinal: 0, provider: .byok)
+    let providerReopened = TakeAuthority(journal: TakeJournal(directory: directory))
+    do {
+      let providerWinner = try providerReopened.recordVerdict(takeID: "provider-silence", ordinal: 0, verdict: .silence)
+      precondition(providerWinner == 0, "A non-Cloud silence did not survive provider binding and reopen")
+    } catch {
+      preconditionFailure("A non-Cloud silence did not survive provider binding and reopen")
+    }
+    _ = try relaunched.createTake(id: "local-upload-refusal")
+    try relaunched.bindAttemptProvider(takeID: "local-upload-refusal", ordinal: 0, provider: .local)
+    do {
+      try relaunched.declareUnits(takeID: "local-upload-refusal", ordinal: 0, units: ["whole"])
+      preconditionFailure("A Local attempt accepted an upload manifest")
+    } catch TakeAuthority.AuthorityError.invalidState {}
+    _ = try relaunched.createTake(id: "provider-upload")
+    try relaunched.bindAttemptProvider(takeID: "provider-upload", ordinal: 0, provider: .byok)
+    try relaunched.declareUnits(takeID: "provider-upload", ordinal: 0, units: ["whole"])
+    try relaunched.bindAttemptProvider(takeID: "provider-upload", ordinal: 0, provider: .byok)
+    try relaunched.admit(takeID: "provider-upload", ordinal: 0, transferID: "provider-whole", unit: "whole") {}
+    try relaunched.retainCompletion(takeID: "provider-upload", ordinal: 0, transferID: "provider-whole", completion: cloudCompletion(200, "{\"text\":\"Hello.\"}"))
+    do {
+      _ = try relaunched.recordVerdict(takeID: "provider-upload", ordinal: 0, verdict: .silence)
+      preconditionFailure("An unclassified provider upload settled as silence")
     } catch TakeAuthority.AuthorityError.blocked {}
 
     _ = try relaunched.createTake(id: "temporary-cloud-error")
