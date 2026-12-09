@@ -141,8 +141,8 @@ public final class TakeAuthority {
     self.journal = journal
   }
 
-  public func createTake(id: String, context: Data? = nil) throws -> Int64 {
-    try change { state in
+  public func createTake(id: String, context: Data? = nil, afterCreate: () throws -> Void = {}) throws -> Int64 {
+    try change(afterCommit: { _ in try afterCreate() }) { state in
       guard !id.isEmpty, context?.isEmpty != true, !state.takes.contains(where: { $0.id == id }),
             state.nextBirth < Int64.max else { throw AuthorityError.invalidState }
       let birth = state.nextBirth

@@ -469,6 +469,26 @@ struct TakeAuthorityTests {
     precondition(!blockedIDs.contains("active-recovery-capture"), "Recovery blocked the verified active capture")
     precondition(!blockedIDs.contains("new-take"), "Recovery blocked a take born after Clear")
 
+    var publishedStarts = 0
+    _ = try afterCancel.createTake(id: "keyboard-request", afterCreate: { publishedStarts += 1 })
+    do {
+      _ = try afterCancel.createTake(id: "keyboard-request", afterCreate: { publishedStarts += 1 })
+      preconditionFailure("A duplicate take published another start request")
+    } catch TakeAuthority.AuthorityError.invalidState {}
+    precondition(publishedStarts == 1, "A duplicate start request was published")
+    do {
+      _ = try afterCancel.createTake(id: "uncertain-keyboard-request", afterCreate: {
+        publishedStarts += 1
+        throw NSError(domain: "start-request", code: 1)
+      })
+      preconditionFailure("A failed start-request publication did not propagate")
+    } catch let error as NSError where error.domain == "start-request" {}
+    do {
+      _ = try TakeAuthority(journal: TakeJournal(directory: directory)).createTake(id: "uncertain-keyboard-request", afterCreate: { publishedStarts += 1 })
+      preconditionFailure("An uncertain start request was published again")
+    } catch TakeAuthority.AuthorityError.invalidState {}
+    precondition(publishedStarts == 2, "An uncertain start request was replayed")
+
     _ = try afterCancel.createTake(id: "capture-owned")
     var starts = 0
     var owner = "newer-take"
