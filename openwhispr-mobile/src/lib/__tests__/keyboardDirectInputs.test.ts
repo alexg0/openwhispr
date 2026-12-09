@@ -1,6 +1,7 @@
 import { gatherKeyboardDirectInputs } from '@/lib/keyboardDirectInputs';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useConfigStore } from '@/store/useConfigStore';
+import { getActiveCustomCleanupPrompt } from '@/store/useCustomPromptsStore';
 import { useDictionaryStore } from '@/store/useDictionaryStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 import { useSharedDictionaryStore } from '@/store/useSharedDictionaryStore';
@@ -79,7 +80,7 @@ jest.mock('@/lib/keyboardLocalEngine', () => ({
   subscribeKeyboardLocalEngine: jest.fn(() => jest.fn()),
 }));
 
-describe('gatherKeyboardDirectInputs — assistant gating', () => {
+describe('gatherKeyboardDirectInputs', () => {
   const baseUser = {
     id: 'user-1',
     email: 'a@example.com',
@@ -150,6 +151,21 @@ describe('gatherKeyboardDirectInputs — assistant gating', () => {
       },
     });
     expect(gatherKeyboardDirectInputs().assistant.onCloud).toBe(false);
+  });
+
+  // The keyboard sends a custom cleanup prompt with the assistant's name, as the app does.
+  it('passes the active custom cleanup prompt and the assistant name', () => {
+    expect(gatherKeyboardDirectInputs()).toMatchObject({
+      customCleanupPrompt: null,
+      agentName: 'OpenWhispr',
+    });
+
+    jest.mocked(getActiveCustomCleanupPrompt).mockReturnValueOnce('Use British spelling.');
+    useConfigStore.setState({ config: { ...baseConfig, dictationAgentName: ' Jarvis ' } });
+    expect(gatherKeyboardDirectInputs()).toMatchObject({
+      customCleanupPrompt: 'Use British spelling.',
+      agentName: 'Jarvis',
+    });
   });
 
   it('passes language only when exactly one language is configured', () => {

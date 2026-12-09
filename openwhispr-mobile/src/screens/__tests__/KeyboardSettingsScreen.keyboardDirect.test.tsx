@@ -78,7 +78,7 @@ describe('KeyboardSettingsScreen — dictate without opening the app', () => {
     fireEvent.press(screen.getByLabelText('When OpenWhispr still opens'));
     expect(alert).toHaveBeenCalledWith(
       'When OpenWhispr still opens',
-      expect.stringContaining('Bring Your Own Key, Whisper, a custom cleanup prompt'),
+      expect.stringContaining('Bring Your Own Key, Whisper, a custom cleanup prompt in Local Mode'),
     );
     expect(alert.mock.calls[0][1]).toContain(
       'dictation and the voice assistant both use OpenWhispr Cloud',
