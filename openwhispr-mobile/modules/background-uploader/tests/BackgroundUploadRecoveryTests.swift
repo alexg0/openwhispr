@@ -284,6 +284,46 @@ private struct BackgroundUploadRecoveryTests {
                  "A provider request must preserve its original before resume")
     precondition(defaults.string(forKey: "keyboard_provider_result.provider-valid") == nil,
                  "A guarded response must not bypass settlement through legacy recovery")
+
+    _ = try! authority.createTake(id: "provider-in-flight")
+    try! authority.bindAttemptProvider(takeID: "provider-in-flight", ordinal: 0, provider: .byok)
+    try! authority.declareUnits(takeID: "provider-in-flight", ordinal: 0, units: ["whole"])
+    let lateEndpoint = endpoint.replacingOccurrences(of: "/transcribe", with: "/provider-late")
+    let lateSnapshot: [String: Any] = ["version": 1, "jobId": "provider-in-flight", "requestContext": "keyboard",
+                                       "route": ["provider": "byok", "inferenceRoute": ["mode": "providers", "scope": "dictation", "providerId": "custom", "modelId": "speech-model", "endpoint": lateEndpoint]]]
+    provider.url = lateEndpoint
+    provider.routeSnapshot = String(data: try! JSONSerialization.data(withJSONObject: lateSnapshot), encoding: .utf8)!
+    provider.guardedTakeId = "provider-in-flight"
+    provider.guardedTransferId = "provider-in-flight-transfer"
+    provider.requestId = "provider-in-flight-request"
+    var lateError: String?
+    module!.startProviderRequest(request: provider, promise: Promise(resolve: { _ in
+      preconditionFailure("A provider result covered in flight reached its caller")
+    }, reject: { code, _ in DispatchQueue.main.async { lateError = code } }))
+    let readyURL = URL(string: endpoint.replacingOccurrences(of: "/transcribe", with: "/provider-ready"))!
+    let readyDeadline = Date().addingTimeInterval(5)
+    var serverStarted = false
+    while !serverStarted && Date() < readyDeadline {
+      RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+      serverStarted = (try? String(contentsOf: readyURL, encoding: .utf8)) == "1"
+    }
+    precondition(serverStarted, "The in-flight provider request must reach the server before Clear")
+    try! authority.clear(verifiedActiveTakeID: nil)
+    let releaseURL = URL(string: endpoint.replacingOccurrences(of: "/transcribe", with: "/provider-release"))!
+    precondition((try? String(contentsOf: releaseURL, encoding: .utf8)) == "released")
+    let lateDeadline = Date().addingTimeInterval(5)
+    while lateError == nil && Date() < lateDeadline {
+      RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+    }
+    precondition(lateError == "PROVIDER_ADMISSION_DENIED", "A provider response after Clear must be withheld")
+    precondition(defaults.string(forKey: "keyboard_provider_result.provider-in-flight") == nil,
+                 "A provider response after Clear must not enter legacy recovery")
+    do {
+      _ = try authority.completion(takeID: "provider-in-flight", ordinal: 0, transferID: "provider-in-flight-transfer")
+      preconditionFailure("A provider response after Clear must not be readable")
+    } catch {
+      precondition(String(describing: error) == "blocked", "Unexpected provider authority error")
+    }
     let sessionCountAfterProvider = RecoveryTestEnvironment.configurations.count
 
     // Newer dictations and agent instructions must retain their existing safeguards.

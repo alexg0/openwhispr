@@ -73,16 +73,39 @@ def main() -> None:
         ], check=True)
         class Requests(http.server.BaseHTTPRequestHandler):
             received = []
+            late_started = threading.Event()
+            late_release = threading.Event()
+
+            def do_GET(self):
+                if self.path == "/provider-ready":
+                    body = b"1" if self.late_started.is_set() else b"0"
+                elif self.path == "/provider-release":
+                    self.late_release.set()
+                    body = b"released"
+                else:
+                    self.send_error(404)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
 
             def do_POST(self):
                 self.received.append(self.path)
-                if self.path == "/provider-allowed":
+                if self.path == "/provider-late":
+                    self.late_started.set()
+                    if not self.late_release.wait(timeout=10):
+                        return
+                if self.path in ("/provider-allowed", "/provider-late"):
                     body = b'{"text":"Provider transcript"}'
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
                     self.send_header("Content-Length", str(len(body)))
                     self.end_headers()
                     self.wfile.write(body)
+                    if self.path == "/provider-late":
+                        self.late_started.clear()
+                        self.late_release.clear()
                 else:
                     self.send_response(204)
                     self.end_headers()
@@ -105,7 +128,7 @@ def main() -> None:
                     **os.environ, "BACKGROUND_RECOVERY_TEST_ID": output.name,
                     "BACKGROUND_RECOVERY_TEST_URL": endpoint,
                 })
-            if Requests.received != ["/provider-allowed", "/provider-allowed"]:
+            if Requests.received != ["/provider-allowed", "/provider-late", "/provider-allowed", "/provider-late"]:
                 raise AssertionError(f"Blocked uploads reached the server or allowed controls were missing: {Requests.received}")
         finally:
             server.shutdown()
