@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+  <include domain="sharedpref" path="." />
+  <exclude domain="sharedpref" path="SecureStore" />
+  <exclude domain="sharedpref" path="appsflyer-data" />
+  <exclude domain="sharedpref" path="appsflyer-purchase-data" />
+  <exclude domain="database" path="afpurchases.db" />
+</full-backup-content>
