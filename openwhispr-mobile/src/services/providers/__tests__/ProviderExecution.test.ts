@@ -263,6 +263,34 @@ describe('ProviderExecution text adapters', () => {
 });
 
 describe('ProviderExecution batch transcription adapters', () => {
+  test('passes the guarded take and exact transfer to the native file request', async () => {
+    const fileRequests: FileRequest[] = [];
+    const execution = createProviderExecution(
+      makeDependencies([jsonResponse({ text: 'fixture transcript' })], [], fileRequests),
+    );
+    const guardedTake = { takeId: 'take-42', attempt: 1, transferId: 'transfer-42', unit: 'whole' };
+    await execution.transcribeWithProvider({
+      route: route({ scope: 'dictation', modelId: 'whisper-1' }),
+      audioUri: 'file:///recording.m4a',
+      guardedTake,
+    });
+    expect(fileRequests[0]).toEqual(expect.objectContaining({ guardedTake }));
+  });
+
+  test('does not classify native guarded admission refusal as a retryable network failure', async () => {
+    const execution = createProviderExecution({
+      ...makeDependencies([], []),
+      requestFile: jest.fn().mockRejectedValue({ code: 'PROVIDER_ADMISSION_DENIED' }),
+    });
+    await expect(
+      execution.transcribeWithProvider({
+        route: route({ scope: 'dictation', modelId: 'whisper-1' }),
+        audioUri: 'file:///recording.m4a',
+        guardedTake: { takeId: 'take-42', attempt: 1, transferId: 'transfer-42', unit: 'whole' },
+      }),
+    ).rejects.toMatchObject({ code: 'PROVIDER_ADMISSION_DENIED', retryable: false });
+  });
+
   test.each(['openai', 'groq', 'custom'])(
     '%s uploads an OpenAI-compatible multipart request',
     async (providerId) => {

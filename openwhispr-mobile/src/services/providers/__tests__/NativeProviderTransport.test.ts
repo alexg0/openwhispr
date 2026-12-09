@@ -22,6 +22,26 @@ afterAll(() => {
   globalThis.DOMException = nodeDOMException;
 });
 beforeEach(() => jest.clearAllMocks());
+it('passes guarded provider transfer identity with the native file request', async () => {
+  mockRequest.mockResolvedValue({
+    status: 200,
+    body: '{"text":"Hello"}',
+    url: 'https://api.openai.com/v1/audio/transcriptions',
+    headers: {},
+  });
+  const guardedTake = { takeId: 'take-42', attempt: 1, transferId: 'transfer-42', unit: 'whole' };
+  await requestProviderFileNative({
+    url: 'https://api.openai.com/v1/audio/transcriptions',
+    fileUri: 'file:///recording.m4a',
+    fileFieldName: 'file',
+    fileMimeType: 'audio/mp4',
+    fileName: 'recording.m4a',
+    parameters: { model: 'whisper-1' },
+    headers: {},
+    guardedTake,
+  });
+  expect(mockRequest).toHaveBeenCalledWith(expect.objectContaining({ guardedTake }));
+});
 it.each(['json', 'file'])(
   'rejects a late successful %s response after cancellation',
   async (kind) => {

@@ -31,6 +31,7 @@ import {
   requestProviderFileNative,
   requestProviderNative,
 } from './NativeProviderTransport';
+import type { GuardedUploadIdentity } from '../../../modules/background-uploader/src';
 
 type ProviderRoute = Extract<InferenceRoute, { mode: 'providers' }>;
 
@@ -56,6 +57,7 @@ export interface ProviderTranscriptionInput {
   languages?: string[];
   keywords?: string[];
   routeSnapshot?: string;
+  guardedTake?: GuardedUploadIdentity;
   signal?: AbortSignal;
 }
 
@@ -70,6 +72,7 @@ export interface ProviderFileRequest {
   headers: Record<string, string>;
   routeSnapshot?: string;
   recoveryAudioUri?: string;
+  guardedTake?: GuardedUploadIdentity;
   signal?: AbortSignal;
 }
 
@@ -289,6 +292,7 @@ const FINAL_NATIVE_FAILURES: Record<string, string> = {
   PROVIDER_AUDIO_UNAVAILABLE: 'The recorded audio is unavailable. Record again.',
   PROVIDER_RECOVERY_UNAVAILABLE:
     'The recording could not be saved for recovery. The original audio is retained.',
+  PROVIDER_ADMISSION_DENIED: 'The recording could not be safely sent.',
   PROVIDER_TRANSPORT_UNAVAILABLE: 'Update OpenWhispr to use your own provider key.',
   PROVIDER_INVALID_RECOVERY_ROUTE:
     'The provider settings for this recording are invalid. Check AI Models, then retry from history.',
@@ -604,6 +608,7 @@ async function transcribe(
         headers,
         routeSnapshot: input.routeSnapshot,
         recoveryAudioUri: input.audioUri,
+        ...(input.guardedTake !== undefined ? { guardedTake: input.guardedTake } : {}),
         signal: input.signal,
       });
     } catch (error) {
@@ -614,6 +619,7 @@ async function transcribe(
   let response = await upload(parameters);
   let retriedWithoutPrompt = false;
   if (
+    input.guardedTake === undefined &&
     route.providerId === 'custom' &&
     promptToSend &&
     !isRedirectedResponse(url, response) &&
