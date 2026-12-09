@@ -261,6 +261,15 @@ public class AppGroupStorageModule: Module {
       }
     }
 
+    Function("classifyTakeProvider") { (id: String, ordinal: Int) throws -> String in
+      switch try self.takeAuthority().classifyProvider(takeID: id, ordinal: ordinal) {
+      case .pending: return "pending"
+      case .silence: return "silence"
+      case .needsProcessing: return "needsProcessing"
+      case .unclassified: return "unclassified"
+      }
+    }
+
     Function("recordTakeVerdict") { (id: String, ordinal: Int, kind: String, payload: String?) throws -> Int? in
       let verdict: TakeAuthority.Verdict
       switch kind {

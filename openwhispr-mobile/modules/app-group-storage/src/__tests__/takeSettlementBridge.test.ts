@@ -17,6 +17,7 @@ jest.mock('expo', () => {
     acknowledgeTakeHistory: jest.fn(),
     cancelTake: jest.fn(),
     classifyTakeCloud: jest.fn(() => 'pending'),
+    classifyTakeProvider: jest.fn(() => 'unclassified'),
     recordTakeVerdict: jest.fn(() => null),
   };
   return {
@@ -122,6 +123,24 @@ it('cancels the exact take through the native authority', () => {
 it('reads the native classification for the exact attempt', () => {
   expect(AppGroupStorage.takeAuthority.classifyCloud('take-42', 1)).toBe('pending');
   expect(native.classifyTakeCloud).toHaveBeenCalledWith('take-42', 1);
+});
+
+it('reads provider classification for the exact take and attempt', () => {
+  native.classifyTakeProvider.mockReturnValueOnce('silence');
+  expect(AppGroupStorage.takeAuthority.classifyProvider('take-42', 1)).toBe('silence');
+  expect(native.classifyTakeProvider).toHaveBeenCalledWith('take-42', 1);
+});
+
+it('fails closed when an older native build lacks provider classification', () => {
+  const classify = native.classifyTakeProvider;
+  native.classifyTakeProvider = undefined;
+  try {
+    expect(() => AppGroupStorage.takeAuthority.classifyProvider('take-42', 1)).toThrow(
+      'Take authority is unavailable.',
+    );
+  } finally {
+    native.classifyTakeProvider = classify;
+  }
 });
 
 it('submits a success with its complete payload and identity', () => {

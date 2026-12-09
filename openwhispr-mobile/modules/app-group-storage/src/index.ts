@@ -26,7 +26,8 @@ interface AppGroupStorageModule {
     sourceTransferId: string,
     units: string[],
   ): void;
-  classifyTakeCloud?(id: string, ordinal: number): CloudTakeDisposition;
+  classifyTakeCloud?(id: string, ordinal: number): TakeTransferDisposition;
+  classifyTakeProvider?(id: string, ordinal: number): TakeTransferDisposition;
   recordTakeVerdict?(
     id: string,
     ordinal: number,
@@ -63,7 +64,7 @@ interface AppGroupStorageModule {
 }
 
 export type TakeAttemptProvider = 'local' | 'byok' | 'cloud';
-export type CloudTakeDisposition = 'pending' | 'silence' | 'needsProcessing' | 'unclassified';
+export type TakeTransferDisposition = 'pending' | 'silence' | 'needsProcessing' | 'unclassified';
 export type TakeVerdict = { kind: 'failure' | 'silence' } | { kind: 'success'; payload: string };
 
 export interface TakeWinner {
@@ -184,9 +185,13 @@ export const AppGroupStorage = {
         throw new Error('Take authority is unavailable.');
       NativeModule.replaceTakeManifestAfterFallback(id, ordinal, sourceTransferId, units);
     },
-    classifyCloud(id: string, ordinal: number): CloudTakeDisposition {
+    classifyCloud(id: string, ordinal: number): TakeTransferDisposition {
       if (!NativeModule?.classifyTakeCloud) throw new Error('Take authority is unavailable.');
       return NativeModule.classifyTakeCloud(id, ordinal);
+    },
+    classifyProvider(id: string, ordinal: number): TakeTransferDisposition {
+      if (!NativeModule?.classifyTakeProvider) throw new Error('Take authority is unavailable.');
+      return NativeModule.classifyTakeProvider(id, ordinal);
     },
     recordVerdict(id: string, ordinal: number, verdict: TakeVerdict): number | null {
       if (!NativeModule?.recordTakeVerdict) throw new Error('Take authority is unavailable.');
