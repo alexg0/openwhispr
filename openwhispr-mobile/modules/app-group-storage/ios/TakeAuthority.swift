@@ -185,6 +185,23 @@ public final class TakeAuthority {
     }
   }
 
+  public func completion(takeID: String, ordinal: Int, transferID: String) throws -> Data? {
+    try journal.transaction { record, _ in
+      guard let record else { throw AuthorityError.unknownTake }
+      let state: State
+      do { state = try JSONDecoder().decode(State.self, from: record.payload) }
+      catch { throw AuthorityError.invalidState }
+      try state.validate()
+      guard let take = state.takes.first(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
+      guard !take.cancelled, !state.covers(take) else { throw AuthorityError.blocked }
+      guard take.attempts.indices.contains(ordinal) else { throw AuthorityError.unknownAttempt }
+      guard let transfer = take.attempts[ordinal].transfers.first(where: { $0.id == transferID }) else {
+        throw AuthorityError.invalidState
+      }
+      return transfer.completion
+    }
+  }
+
   public func recordVerdict(takeID: String, ordinal: Int, verdict: Verdict) throws -> Int? {
     try change { state in
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }

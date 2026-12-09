@@ -7,8 +7,13 @@ private enum RecoveryTestEnvironment {
   static var configurations: [URLSessionConfiguration] = []
   static var delegates: [URLSessionDelegate] = []
   static let bundleIdentifier = "com.openwhispr.recovery-tests.\(ProcessInfo.processInfo.environment["BACKGROUND_RECOVERY_TEST_ID"]!)"
+  static let container = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 
   static func install() {
+    try! FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
+    let containerMethod = class_getInstanceMethod(FileManager.self, NSSelectorFromString("containerURLForSecurityApplicationGroupIdentifier:"))!
+    let containerURL: @convention(block) (AnyObject, NSString) -> NSURL? = { _, _ in container as NSURL }
+    method_setImplementation(containerMethod, imp_implementationWithBlock(containerURL))
     let sessionMethod = class_getClassMethod(
       URLSession.self, NSSelectorFromString("sessionWithConfiguration:delegate:delegateQueue:")
     )!
@@ -59,6 +64,7 @@ private struct BackgroundUploadRecoveryTests {
     defer {
       defaults.removePersistentDomain(forName: "group.\(RecoveryTestEnvironment.bundleIdentifier)")
       RecoveryTestEnvironment.session.invalidateAndCancel()
+      try? FileManager.default.removeItem(at: RecoveryTestEnvironment.container)
     }
     let subscriber: UIApplicationDelegate = AppDelegate()
     let selector = #selector(UIApplicationDelegate.application(_:handleEventsForBackgroundURLSession:completionHandler:))
@@ -114,6 +120,24 @@ private struct BackgroundUploadRecoveryTests {
     RecoveryTestEnvironment.deliver("{\"text\":\"Must not be delivered\"}", jobId: "openwhispr-guarded-v1:{invalid")
     precondition(defaults.string(forKey: "keyboard_pending_transcript") == "Recovered dictation",
                  "An unreadable guarded identity must never enter legacy recovery")
+    let authority = TakeAuthority(journal: TakeJournal(directory: RecoveryTestEnvironment.container))
+    _ = try! authority.createTake(id: "guarded-recovery")
+    try! authority.admit(takeID: "guarded-recovery", ordinal: 0, transferID: "whole-upload", unit: "whole") {}
+    let identity = GuardedUploadIdentity(takeID: "guarded-recovery", ordinal: 0, transferID: "whole-upload")
+    RecoveryTestEnvironment.deliver("{\"text\":\"Recovered guarded text\"}", jobId: identity.description!)
+    let retained = try! TakeAuthority(journal: TakeJournal(directory: RecoveryTestEnvironment.container))
+      .completion(takeID: "guarded-recovery", ordinal: 0, transferID: "whole-upload")!
+    let retainedJSON = try! JSONSerialization.jsonObject(with: retained) as! [String: Any]
+    precondition(Data(base64Encoded: retainedJSON["body"] as! String) == Data("{\"text\":\"Recovered guarded text\"}".utf8))
+    precondition(defaults.string(forKey: "keyboard_pending_transcript") == "Recovered dictation",
+                 "A guarded completion must not enter legacy recovery")
+    RecoveryTestEnvironment.deliver("{\"text\":\"Recovered guarded text\"}", jobId: identity.description!)
+    let replay = try! authority.completion(takeID: "guarded-recovery", ordinal: 0, transferID: "whole-upload")
+    precondition(replay == retained, "A duplicate callback must retain the same transfer completion")
+    try! authority.clear(verifiedActiveTakeID: nil)
+    RecoveryTestEnvironment.deliver("{\"text\":\"Covered result\"}", jobId: identity.description!)
+    precondition(defaults.string(forKey: "keyboard_pending_transcript") == "Recovered dictation",
+                 "A completion covered by Clear must not reach legacy recovery")
     RecoveryTestEnvironment.finishEvents()
     precondition(completions == 1 && completionOnMainThread, "Finish the system callback once, on the main thread")
     RecoveryTestEnvironment.finishEvents()
