@@ -61,7 +61,34 @@ def main():
         assert run("exit-after-admission", "capture-interrupted") == "READY\n"
         assert "BLOCKED" in run("start", "capture-interrupted"), "A process exit after admission replayed the capture"
         assert not (journal / "started").exists(), "An uncertain capture started again"
-        print("PASS: cross-process owner change, one-shot start and interruption after admission")
+
+        run("create", "capture-cancelling")
+        (journal / "owner").write_text("capture-cancelling")
+        run("publish", "capture-cancelling")
+        cancelling = subprocess.Popen([str(binary), str(journal), "cancel-held", "capture-cancelling"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            assert cancelling.stdout.readline().strip() == "CANCEL_COMMITTED", "Cancellation did not commit before its effect"
+            assert "LOCK_UNAVAILABLE" in run("start", "capture-cancelling"), "Capture started while cancellation held the lock"
+            assert not (journal / "started").exists(), "Capture started during the cancellation effect"
+            output, error = cancelling.communicate(input="x", timeout=10)
+            assert cancelling.returncode == 0, error
+        finally:
+            if cancelling.poll() is None:
+                cancelling.kill()
+                cancelling.communicate()
+        assert (journal / "cancel-effect").read_text() == "cancelled"
+        assert "BLOCKED" in run("start", "capture-cancelling"), "A durably cancelled capture started"
+        assert not (journal / "started").exists(), "A cancelled capture reached the start effect"
+
+        run("create", "capture-cancel-process-exited")
+        (journal / "owner").write_text("capture-cancel-process-exited")
+        run("publish", "capture-cancel-process-exited")
+        (journal / "cancel-effect").unlink()
+        assert run("exit-after-cancel", "capture-cancel-process-exited") == "CANCEL_COMMITTED\n"
+        assert not (journal / "cancel-effect").exists(), "The interrupted cancellation unexpectedly ran its effect"
+        assert "BLOCKED" in run("start", "capture-cancel-process-exited"), "An interrupted cancellation lost its durable verdict"
+        assert not (journal / "started").exists(), "An interrupted cancellation allowed capture"
+        print("PASS: cross-process owner, admission, cancellation and interruption schedules")
 
 
 if __name__ == "__main__":

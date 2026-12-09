@@ -26,6 +26,19 @@ struct CaptureAdmissionProcess {
       })
       return
     }
+    if action == "cancel-held" || action == "exit-after-cancel" {
+      try authority.cancelCurrentCapture(takeID: takeID, ownerIsCurrent: {
+        (try String(contentsOf: directory.appendingPathComponent("owner"), encoding: .utf8)) == takeID
+      }, afterCommit: {
+        print("CANCEL_COMMITTED")
+        fflush(stdout)
+        if action == "exit-after-cancel" { _exit(0) }
+        var byte: UInt8 = 0
+        guard read(STDIN_FILENO, &byte, 1) == 1 else { throw POSIXError(.EIO) }
+        try Data("cancelled".utf8).write(to: directory.appendingPathComponent("cancel-effect"))
+      })
+      return
+    }
     print("READY")
     fflush(stdout)
     do {
