@@ -46,7 +46,7 @@ interface AppGroupStorageModule {
   getActiveInputModes(): string[];
   returnToPreviousApp(): Promise<unknown>;
   openHostApp(): Promise<unknown>;
-  startNativeRecording(): boolean;
+  startNativeRecording(jobId: string): boolean;
   stopNativeRecording(): void;
   endProcessingTask(): void;
   armWarmMic(): void;
@@ -318,9 +318,9 @@ export const AppGroupStorage = {
     }
   },
 
-  startNativeRecording(): boolean {
+  startNativeRecording(jobId: string): boolean {
     if (!NativeModule) return false;
-    return NativeModule.startNativeRecording();
+    return NativeModule.startNativeRecording(jobId);
   },
 
   stopNativeRecording(): void {

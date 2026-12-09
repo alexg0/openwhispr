@@ -780,7 +780,7 @@ export function useKeyboardHandoff(
       if (trimmedHost) AppGroupStorage.setItem('keyboard_return_bundle', trimmedHost);
 
       captureDictationForJob(jobId);
-      const started = AppGroupStorage.startNativeRecording();
+      const started = AppGroupStorage.startNativeRecording(jobId);
       if (!started) {
         if (__DEV__) console.log('[keyboard-handoff] startNativeRecording failed');
         setKeyboardStatus('error', 'start_native_recording_failed');

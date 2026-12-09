@@ -413,8 +413,8 @@ public class AppGroupStorageModule: Module {
       }
     }
 
-    Function("startNativeRecording") { () -> Bool in
-      return self.startRecording(trigger: "js.startNativeRecording")
+    Function("startNativeRecording") { (jobId: String) -> Bool in
+      return self.startRecording(trigger: "js.startNativeRecording", expectedJobId: jobId)
     }
 
     Function("stopNativeRecording") { () -> Void in
@@ -975,29 +975,6 @@ public class AppGroupStorageModule: Module {
     return sorted[index]
   }
 
-  private func resolveRecordingJobId(trigger: String) -> String {
-    if let defaults = UserDefaults(suiteName: appGroupId),
-       let existing = defaults.string(forKey: recordingJobIdKey),
-       !existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      // Echo the value back: if this read raced the keyboard's write and saw
-      // the previous session's id, the recording will run under that id —
-      // rewriting makes the shared key converge on the id the recording
-      // actually uses, keeping the stop event and pending-transcript
-      // staleness checks consistent.
-      defaults.set(existing, forKey: recordingJobIdKey)
-      defaults.synchronize()
-      return existing
-    }
-
-    let generated = "\(Int(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString)"
-    if let defaults = UserDefaults(suiteName: appGroupId) {
-      defaults.set(generated, forKey: recordingJobIdKey)
-      defaults.synchronize()
-    }
-    logMarker("recordingJob.generated", extra: "trigger=\(trigger)")
-    return generated
-  }
-
   private func sharedRecordingJobId() -> String? {
     guard let defaults = UserDefaults(suiteName: appGroupId),
           let jobId = defaults.string(forKey: recordingJobIdKey),
@@ -1050,12 +1027,10 @@ public class AppGroupStorageModule: Module {
 
   // MARK: - Recording Lifecycle
 
-  private func startRecording(trigger: String) -> Bool {
+  private func startRecording(trigger: String, expectedJobId: String) -> Bool {
     audioPipelineLock.lock()
     defer { audioPipelineLock.unlock() }
     logMarker("startRecording.begin", extra: "trigger=\(trigger)")
-    let jobId = resolveRecordingJobId(trigger: trigger)
-
     audioStateLock.lock()
     let alreadyRecording = isClipRecording
     audioStateLock.unlock()
@@ -1063,7 +1038,15 @@ public class AppGroupStorageModule: Module {
       logMarker("startRecording.rejectedAlreadyRecording", extra: "trigger=\(trigger)")
       return false
     }
+    guard let defaults = UserDefaults(suiteName: appGroupId), let authority = try? takeAuthority() else {
+      return false
+    }
+    return NativeCaptureAdmission.start(expectedTakeID: expectedJobId, defaults: defaults, authority: authority) { jobId in
+      self.startAdmittedRecording(trigger: trigger, jobId: jobId)
+    }
+  }
 
+  private func startAdmittedRecording(trigger: String, jobId: String) -> Bool {
     var didStart = false
     defer {
       if !didStart {
@@ -2074,8 +2057,8 @@ public class AppGroupStorageModule: Module {
     logMarker("darwinStopObserver.removed")
   }
 
-  private func startDarwinRecording() {
-    if startRecording(trigger: "darwin.startNotification") {
+  private func startDarwinRecording(jobId: String) {
+    if startRecording(trigger: "darwin.startNotification", expectedJobId: jobId) {
       logMarker("darwinStartObserver.startSucceeded")
       sendEvent("onBackgroundRecordingStarted", [:])
     } else {
@@ -2101,8 +2084,8 @@ public class AppGroupStorageModule: Module {
       currentJobId: currentJobId,
       stopRequested: defaults.string(forKey: stopRequestedKey) == "1",
       cancelled: cancelled
-    ) {
-      startDarwinRecording()
+    ), let currentJobId {
+      startDarwinRecording(jobId: currentJobId)
     } else if cancelled && hadMatchingPending {
       defaults.removeObject(forKey: cancelRequestedKey)
       defaults.synchronize()
@@ -2186,7 +2169,7 @@ public class AppGroupStorageModule: Module {
       stopRequested: defaults.string(forKey: stopRequestedKey) == "1",
       cancelled: cancelled
     ) {
-      startDarwinRecording()
+      startDarwinRecording(jobId: jobId)
     } else if cancelled {
       defaults.removeObject(forKey: cancelRequestedKey)
       defaults.synchronize()

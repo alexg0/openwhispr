@@ -479,6 +479,7 @@ it('publishes the cold keyboard take before opening native capture', async () =>
   expect(storage.startNativeRecording).toHaveBeenCalledTimes(1);
   expect(ownerAtStart).toEqual(expect.any(String));
   expect(storage.takeAuthority.createKeyboardCapture).toHaveBeenCalledWith(ownerAtStart);
+  expect(storage.startNativeRecording).toHaveBeenCalledWith(ownerAtStart);
   expect(snapshotKeyboardAgentRequest).toHaveBeenCalledWith(ownerAtStart);
 });
 

@@ -4,6 +4,7 @@ jest.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 jest.mock('expo', () => {
   const native = {
     createKeyboardCapture: jest.fn(),
+    startNativeRecording: jest.fn(),
     createTakeWithContext: jest.fn(),
     bindTakeContext: jest.fn(),
     listLiveTakes: jest.fn(),
@@ -54,6 +55,12 @@ it('propagates a refused native keyboard capture publication', () => {
   expect(() => AppGroupStorage.takeAuthority.createKeyboardCapture('keyboard-42')).toThrow(
     'owner unavailable',
   );
+});
+
+it('starts native recording for the exact published keyboard take', () => {
+  native.startNativeRecording.mockReturnValueOnce(true);
+  expect(AppGroupStorage.startNativeRecording('keyboard-42')).toBe(true);
+  expect(native.startNativeRecording).toHaveBeenCalledWith('keyboard-42');
 });
 
 it('creates a take with the captured context intact', () => {

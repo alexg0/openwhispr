@@ -1,6 +1,6 @@
 import Foundation
 #if canImport(AppGroupStorage)
-import AppGroupStorage
+internal import AppGroupStorage
 #endif
 
 enum HotkeyCapturePublisher {

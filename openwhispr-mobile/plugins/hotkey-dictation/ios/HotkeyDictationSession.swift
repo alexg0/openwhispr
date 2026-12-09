@@ -1,6 +1,6 @@
 import Foundation
 import os.log
-import AppGroupStorage
+internal import AppGroupStorage
 
 /// The App Group handshake the keyboard extension uses (KeyboardHandoffProvider
 /// requestStart/requestStop in KeyboardViewController.swift), driven from the
