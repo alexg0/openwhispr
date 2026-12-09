@@ -137,6 +137,17 @@ public final class TakeAuthority {
     }
   }
 
+  public func liveTakeIDs() throws -> [String] {
+    try journal.transaction { record, _ in
+      guard let record else { return [] }
+      let state: State
+      do { state = try JSONDecoder().decode(State.self, from: record.payload) }
+      catch { throw AuthorityError.invalidState }
+      try state.validate()
+      return state.takes.filter { !$0.cancelled && !state.covers($0) }.map(\.id)
+    }
+  }
+
   public func context(takeID: String) throws -> Data? {
     try journal.transaction { record, _ in
       guard let record else { throw AuthorityError.unknownTake }

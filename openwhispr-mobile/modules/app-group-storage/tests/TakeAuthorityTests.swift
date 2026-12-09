@@ -257,6 +257,15 @@ struct TakeAuthorityTests {
       _ = try afterCancel.context(takeID: "captured-settings")
       preconditionFailure("A Clear-covered take exposed its captured context")
     } catch TakeAuthority.AuthorityError.blocked {}
+    _ = try afterCancel.createTake(id: "active-recovery-capture")
+    _ = try afterCancel.createTake(id: "old-finished-take")
+    try afterCancel.clear(verifiedActiveTakeID: "active-recovery-capture")
+    _ = try afterCancel.createTake(id: "new-take")
+    _ = try afterCancel.createTake(id: "cancelled-later-take")
+    try afterCancel.cancel(takeID: "cancelled-later-take")
+    let liveIDs = try TakeAuthority(journal: TakeJournal(directory: directory)).liveTakeIDs()
+    precondition(liveIDs == ["active-recovery-capture", "new-take"],
+                 "Recovery must list the exempt active capture and new take, but not cleared or cancelled takes")
     print("Take authority orders attempts, fences Clear and classifies complete Cloud manifests")
   }
 }
