@@ -55,11 +55,13 @@ let fusedCleanupEndpointUnavailable = false;
 
 export class FusedCleanupUnavailableError extends Error {
   readonly status?: number;
+  readonly guardedTransferId?: string;
 
-  constructor(message: string, status?: number) {
+  constructor(message: string, status?: number, guardedTransferId?: string) {
     super(message);
     this.name = 'FusedCleanupUnavailableError';
     this.status = status;
+    this.guardedTransferId = guardedTransferId;
   }
 }
 
@@ -67,13 +69,15 @@ export class TranscriptionApiError extends Error {
   readonly status: number;
   readonly body: string;
   readonly endpointLabel: string;
+  readonly guardedTransferId?: string;
 
-  constructor(endpointLabel: string, status: number, body: string) {
+  constructor(endpointLabel: string, status: number, body: string, guardedTransferId?: string) {
     super(`Transcription error: ${body}`);
     this.name = 'TranscriptionApiError';
     this.status = status;
     this.body = body;
     this.endpointLabel = endpointLabel;
+    this.guardedTransferId = guardedTransferId;
   }
 }
 
@@ -261,6 +265,28 @@ type UploadHttpResponse = {
   body: string;
   uploadMs?: number;
   bodyBuildMs?: number;
+  guardedTransferId?: string;
+};
+
+const declareGuardedManifest = (
+  guardedTake: NonNullable<TranscriptionRequest['guardedTake']>,
+  units: string[],
+): void => {
+  if (guardedTake.fallbackSourceTransferId !== undefined) {
+    if (!guardedTake.fallbackSourceTransferId) {
+      throw Object.assign(new Error('Guarded fallback has no rejected transfer identity.'), {
+        retryable: false,
+      });
+    }
+    AppGroupStorage.takeAuthority.replaceManifestAfterFallback(
+      guardedTake.takeId,
+      guardedTake.attempt,
+      guardedTake.fallbackSourceTransferId,
+      units,
+    );
+  } else {
+    AppGroupStorage.takeAuthority.declareUnits(guardedTake.takeId, guardedTake.attempt, units);
+  }
 };
 
 const UPLOAD_MAX_RETRIES = 2;
@@ -285,13 +311,19 @@ const uploadWithRetry = async (
       async () => {
         const response = await upload();
         if (isTransientUploadStatus(response.status)) {
-          throw new TranscriptionApiError(label, response.status, response.body);
+          throw new TranscriptionApiError(
+            label,
+            response.status,
+            response.body,
+            response.guardedTransferId,
+          );
         }
         return response;
       },
       {
         maxRetries: UPLOAD_MAX_RETRIES,
         initialDelay: UPLOAD_INITIAL_RETRY_DELAY_MS,
+        shouldRetry: (error) => (error as { retryable?: boolean } | null)?.retryable !== false,
         onRetry: (attempt, error, delayMs) => {
           if (__DEV__) {
             console.warn(
@@ -306,7 +338,7 @@ const uploadWithRetry = async (
     // Retries exhausted on a 5xx: hand the response back so callers keep
     // their existing status handling. Network rejections keep propagating.
     if (error instanceof TranscriptionApiError) {
-      return { status: error.status, body: error.body };
+      return { status: error.status, body: error.body, guardedTransferId: error.guardedTransferId };
     }
     throw error;
   }
@@ -353,10 +385,9 @@ const parseCloudSegments = (rawSegments: unknown): WhisperSegment[] | undefined 
 // transcribe endpoint and only need the raw text (and optional timed segments)
 // back (no fused cleanup or server-timing parsing — those are single-shot concerns).
 // Null when the chunk heard no speech.
-const parseChunkTranscription = (response: {
-  status: number;
-  body: string;
-}): { text: string; segments?: WhisperSegment[] } | null => {
+const parseChunkTranscription = (
+  response: UploadHttpResponse,
+): { text: string; segments?: WhisperSegment[] } | null => {
   // One silent stretch of a long recording is no words, not a failed transcription;
   // throwing here would discard every other chunk's text.
   if (
@@ -383,7 +414,12 @@ const parseChunkTranscription = (response: {
   }
   if (response.status !== 200) {
     console.error('API transcription error:', response.body);
-    throw new TranscriptionApiError('transcribe', response.status, response.body);
+    throw new TranscriptionApiError(
+      'transcribe',
+      response.status,
+      response.body,
+      response.guardedTransferId,
+    );
   }
   const body = parseJsonBody(response.body);
   const segments = parseCloudSegments(body.segments);
@@ -484,6 +520,25 @@ export class TranscriptionService {
     );
   }
 
+  static withGuardedFallbackSource(
+    request: TranscriptionRequest,
+    error: unknown,
+  ): TranscriptionRequest {
+    if (!request.guardedTake) return request;
+    const transferId =
+      error instanceof TranscriptionApiError || error instanceof FusedCleanupUnavailableError
+        ? error.guardedTransferId
+        : undefined;
+    if (!transferId)
+      throw Object.assign(new Error('Guarded fallback has no rejected transfer identity.'), {
+        retryable: false,
+      });
+    return {
+      ...request,
+      guardedTake: { ...request.guardedTake, fallbackSourceTransferId: transferId },
+    };
+  }
+
   private static async retryKeyboardAudioAsWav<T>(
     request: TranscriptionRequest,
     error: unknown,
@@ -493,6 +548,7 @@ export class TranscriptionService {
       throw error;
     }
 
+    const fallbackRequest = this.withGuardedFallbackSource(request, error);
     const converted = await AppGroupStorage.convertRecordingToWav(request.audioUri);
     if (!converted) {
       throw error;
@@ -511,7 +567,7 @@ export class TranscriptionService {
 
     try {
       return await retry({
-        ...request,
+        ...fallbackRequest,
         audioUri: converted.fileUri,
         fileName: converted.fileName,
         mimeType: converted.mimeType,
@@ -697,30 +753,40 @@ export class TranscriptionService {
     const useBackgroundSession =
       BackgroundUploader.isAvailable() && (!preferInProcessUpload || !!options.guardedTake);
     if (options.guardedTake) {
-      AppGroupStorage.takeAuthority.declareUnits(
-        options.guardedTake.takeId,
-        options.guardedTake.attempt,
-        ['whole'],
-      );
+      declareGuardedManifest(options.guardedTake, ['whole']);
     }
 
     const uploadStartedAt = Date.now();
     const response = await uploadWithRetry(
       () =>
         useBackgroundSession
-          ? BackgroundUploader.upload({
-              url: `${API_ENDPOINTS.OPENWHISPR_API}${endpointPath}`,
-              fileUri: audioUri,
-              fileFieldName: 'file',
-              fileMimeType: finalMimeType,
-              fileName: uploadFileName,
-              parameters,
-              timeoutSeconds,
-              headers,
-              guardedTake: options.guardedTake
-                ? { ...options.guardedTake, transferId: randomUUID(), unit: 'whole' }
-                : undefined,
-            })
+          ? (() => {
+              const guarded = options.guardedTake;
+              const transferId = guarded ? randomUUID() : undefined;
+              if (guarded && !transferId)
+                throw Object.assign(new Error('Guarded transfer identity is unavailable.'), {
+                  retryable: false,
+                });
+              return BackgroundUploader.upload({
+                url: `${API_ENDPOINTS.OPENWHISPR_API}${endpointPath}`,
+                fileUri: audioUri,
+                fileFieldName: 'file',
+                fileMimeType: finalMimeType,
+                fileName: uploadFileName,
+                parameters,
+                timeoutSeconds,
+                headers,
+                guardedTake:
+                  guarded && transferId
+                    ? {
+                        takeId: guarded.takeId,
+                        attempt: guarded.attempt,
+                        transferId,
+                        unit: 'whole',
+                      }
+                    : undefined,
+              }).then((result) => ({ ...result, guardedTransferId: transferId }));
+            })()
           : FileSystem.uploadAsync(`${API_ENDPOINTS.OPENWHISPR_API}${endpointPath}`, audioUri, {
               httpMethod: 'POST',
               uploadType: FileSystem.FileSystemUploadType.MULTIPART,
@@ -774,13 +840,19 @@ export class TranscriptionService {
         throw new FusedCleanupUnavailableError(
           `Fused cleanup endpoint unavailable: HTTP ${response.status} ${response.body}`,
           response.status,
+          response.guardedTransferId,
         );
       }
       console.error(
         `[transcription] ${endpointLabel} API error status=${response.status} file=${uploadFileName} mime=${finalMimeType}:`,
         response.body,
       );
-      throw new TranscriptionApiError(endpointLabel, response.status, response.body);
+      throw new TranscriptionApiError(
+        endpointLabel,
+        response.status,
+        response.body,
+        response.guardedTransferId,
+      );
     }
 
     const data = parseJsonBody(response.body);
@@ -902,9 +974,8 @@ export class TranscriptionService {
   ): Promise<TranscriptionResponse> {
     try {
       if (guardedTake) {
-        AppGroupStorage.takeAuthority.declareUnits(
-          guardedTake.takeId,
-          guardedTake.attempt,
+        declareGuardedManifest(
+          guardedTake,
           chunkUris.map((_, index) => `chunk-${index}`),
         );
       }
@@ -996,14 +1067,24 @@ export class TranscriptionService {
     sessionCookie: string,
     guardedTake?: TranscriptionRequest['guardedTake'],
     unit?: string,
-  ): Promise<{ status: number; body: string }> {
+  ): Promise<UploadHttpResponse> {
     const url = `${API_ENDPOINTS.OPENWHISPR_API}${TRANSCRIBE_ENDPOINT}`;
     // Keyboard chunks take the in-process transport for the same reason small
     // inline uploads do: the system schedules background-session transfers
     // lazily while the app is backgrounded, which is exactly when keyboard
     // dictations run.
     const preferInProcessUpload = parameters.requestContext === 'keyboard';
+    if (guardedTake && (!unit || !BackgroundUploader.isAvailable())) {
+      throw Object.assign(new Error('Guarded uploads require the native uploader'), {
+        code: 'BG_UPLOAD_GUARD_UNAVAILABLE',
+      });
+    }
     if (BackgroundUploader.isAvailable() && (!preferInProcessUpload || guardedTake)) {
+      const transferId = guardedTake ? randomUUID() : undefined;
+      if (guardedTake && !transferId)
+        throw Object.assign(new Error('Guarded transfer identity is unavailable.'), {
+          retryable: false,
+        });
       return BackgroundUploader.upload({
         url,
         fileUri: audioUri,
@@ -1011,9 +1092,11 @@ export class TranscriptionService {
         fileMimeType: mimeType,
         parameters,
         guardedTake:
-          guardedTake && unit ? { ...guardedTake, transferId: randomUUID(), unit } : undefined,
+          guardedTake && unit && transferId
+            ? { takeId: guardedTake.takeId, attempt: guardedTake.attempt, transferId, unit }
+            : undefined,
         headers: { Cookie: sessionCookie, ...getClientVersionHeader() },
-      });
+      }).then((result) => ({ ...result, guardedTransferId: transferId }));
     }
     return FileSystem.uploadAsync(url, audioUri, {
       httpMethod: 'POST',
@@ -1084,7 +1167,7 @@ export class TranscriptionService {
     return !fusedCleanupEndpointUnavailable;
   }
 
-  static isFusedCleanupUnavailableError(error: unknown): boolean {
+  static isFusedCleanupUnavailableError(error: unknown): error is FusedCleanupUnavailableError {
     return error instanceof FusedCleanupUnavailableError;
   }
 

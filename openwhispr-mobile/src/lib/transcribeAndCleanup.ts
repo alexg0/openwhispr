@@ -305,6 +305,7 @@ async function runTranscribeAndCleanup(
   lifecycle: DictationProcessingLifecycle,
   run: RunRecord,
 ): Promise<DictationProcessingResult> {
+  let serialRequest = request;
   if (await shouldAttemptFusedCloudCleanup(request)) {
     lifecycle.onStage?.('transcribing', { fusedCleanup: true });
     try {
@@ -373,12 +374,15 @@ async function runTranscribeAndCleanup(
       if (!TranscriptionService.isFusedCleanupUnavailableError(error)) {
         throw error;
       }
+      if (error.status !== undefined && request.guardedTake) {
+        serialRequest = TranscriptionService.withGuardedFallbackSource(request, error);
+      }
       addFallback(run, 'transcription', 'Combined transcription and cleanup was unavailable.');
       lifecycle.onFusedCleanupFallback?.(error);
     }
   }
 
-  return runSerialTranscribeAndCleanup(request, lifecycle, run);
+  return runSerialTranscribeAndCleanup(serialRequest, lifecycle, run);
 }
 
 // Single chokepoint for snippet expansion: every dictation path (fused, serial,

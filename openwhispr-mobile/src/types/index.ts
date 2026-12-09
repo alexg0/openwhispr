@@ -266,7 +266,7 @@ export interface TranscriptionRequest extends CleanupInferenceSnapshot {
   mimeType?: string;
   jobId?: string;
   clientTranscriptionId?: string;
-  guardedTake?: { takeId: string; attempt: number };
+  guardedTake?: { takeId: string; attempt: number; fallbackSourceTransferId?: string };
   requestContext?: 'keyboard' | 'recording' | 'file';
   purpose?: AudioPurpose;
   // Per-job snapshot of the keyboard tone taken at record-start. Threaded to
