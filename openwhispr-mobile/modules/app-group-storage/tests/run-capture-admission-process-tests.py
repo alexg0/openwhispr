@@ -24,6 +24,8 @@ def main():
 
         run("create", "capture-owned")
         (journal / "owner").write_text("capture-owned")
+        assert "BLOCKED" in run("start", "capture-owned"), "An unpublished capture started"
+        run("publish", "capture-owned")
         with (journal / "take-handoff.lock").open("r+") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             waiting = subprocess.Popen([str(binary), str(journal), "start", "capture-owned"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -51,6 +53,7 @@ def main():
 
         run("create", "capture-interrupted")
         (journal / "owner").write_text("capture-interrupted")
+        run("publish", "capture-interrupted")
         assert run("exit-after-admission", "capture-interrupted") == "READY\n"
         assert "BLOCKED" in run("start", "capture-interrupted"), "A process exit after admission replayed the capture"
         assert not (journal / "started").exists(), "An uncertain capture started again"

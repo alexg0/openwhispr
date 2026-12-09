@@ -488,10 +488,21 @@ struct TakeAuthorityTests {
       preconditionFailure("An uncertain start request was published again")
     } catch TakeAuthority.AuthorityError.invalidState {}
     precondition(publishedStarts == 2, "An uncertain start request was replayed")
+    var starts = 0
+    do {
+      try afterCancel.admitCapture(takeID: "uncertain-keyboard-request", ownerIsCurrent: { true }, start: { starts += 1 })
+      preconditionFailure("A capture whose owner publication failed was admitted")
+    } catch TakeAuthority.AuthorityError.blocked {}
 
     _ = try afterCancel.createTake(id: "capture-owned")
-    var starts = 0
     var owner = "newer-take"
+    do {
+      try afterCancel.markCapturePublished(takeID: "capture-owned", ownerIsCurrent: { owner == "capture-owned" })
+      preconditionFailure("A stale capture owner was marked published")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    owner = "capture-owned"
+    try afterCancel.markCapturePublished(takeID: "capture-owned", ownerIsCurrent: { owner == "capture-owned" })
+    owner = "newer-take"
     do {
       try afterCancel.admitCapture(takeID: "capture-owned", ownerIsCurrent: { owner == "capture-owned" }, start: { starts += 1 })
       preconditionFailure("A stale capture owner was admitted")
@@ -505,46 +516,81 @@ struct TakeAuthorityTests {
       preconditionFailure("An admitted capture started again after reopen")
     } catch TakeAuthority.AuthorityError.blocked {}
     precondition(starts == 1, "A capture started more than once")
+    do {
+      try afterCancel.markCapturePublished(takeID: "capture-owned", ownerIsCurrent: { true })
+      preconditionFailure("An admitted capture was published again")
+    } catch TakeAuthority.AuthorityError.blocked {}
     _ = try afterCancel.createTake(id: "capture-cleared")
+    try afterCancel.markCapturePublished(takeID: "capture-cleared", ownerIsCurrent: { true })
     try afterCancel.clear(verifiedActiveTakeID: "active-recovery-capture")
+    do {
+      try afterCancel.markCapturePublished(takeID: "capture-cleared", ownerIsCurrent: { true })
+      preconditionFailure("A Clear-covered capture was published")
+    } catch TakeAuthority.AuthorityError.blocked {}
     do {
       try afterCancel.admitCapture(takeID: "capture-cleared", ownerIsCurrent: { true }, start: { starts += 1 })
       preconditionFailure("A Clear-covered capture started")
     } catch TakeAuthority.AuthorityError.blocked {}
     _ = try afterCancel.createTake(id: "capture-cancelled")
+    try afterCancel.markCapturePublished(takeID: "capture-cancelled", ownerIsCurrent: { true })
     try afterCancel.cancel(takeID: "capture-cancelled")
+    do {
+      try afterCancel.markCapturePublished(takeID: "capture-cancelled", ownerIsCurrent: { true })
+      preconditionFailure("A cancelled capture was published")
+    } catch TakeAuthority.AuthorityError.blocked {}
     do {
       try afterCancel.admitCapture(takeID: "capture-cancelled", ownerIsCurrent: { true }, start: { starts += 1 })
       preconditionFailure("A cancelled capture started")
     } catch TakeAuthority.AuthorityError.blocked {}
     precondition(starts == 1, "A covered capture started recording")
     _ = try afterCancel.createTake(id: "capture-after-retry")
+    try afterCancel.markCapturePublished(takeID: "capture-after-retry", ownerIsCurrent: { true })
     _ = try afterCancel.registerRetry(takeID: "capture-after-retry")
+    do {
+      try afterCancel.markCapturePublished(takeID: "capture-after-retry", ownerIsCurrent: { true })
+      preconditionFailure("A capture was published after a Retry")
+    } catch TakeAuthority.AuthorityError.blocked {}
     do {
       try afterCancel.admitCapture(takeID: "capture-after-retry", ownerIsCurrent: { true }, start: { starts += 1 })
       preconditionFailure("A capture started after a Retry was registered")
     } catch TakeAuthority.AuthorityError.blocked {}
     _ = try afterCancel.createTake(id: "capture-after-upload")
+    try afterCancel.markCapturePublished(takeID: "capture-after-upload", ownerIsCurrent: { true })
     try afterCancel.declareUnits(takeID: "capture-after-upload", ordinal: 0, units: ["whole"])
     try afterCancel.admit(takeID: "capture-after-upload", ordinal: 0, transferID: "already-sent", unit: "whole") {}
+    do {
+      try afterCancel.markCapturePublished(takeID: "capture-after-upload", ownerIsCurrent: { true })
+      preconditionFailure("A capture was published after an upload")
+    } catch TakeAuthority.AuthorityError.blocked {}
     do {
       try afterCancel.admitCapture(takeID: "capture-after-upload", ownerIsCurrent: { true }, start: { starts += 1 })
       preconditionFailure("A capture started after an upload was admitted")
     } catch TakeAuthority.AuthorityError.blocked {}
     precondition(starts == 1, "A capture started after processing began")
     _ = try afterCancel.createTake(id: "capture-failed")
+    try afterCancel.markCapturePublished(takeID: "capture-failed", ownerIsCurrent: { true })
     _ = try afterCancel.recordVerdict(takeID: "capture-failed", ordinal: 0, verdict: .failure)
+    do {
+      try afterCancel.markCapturePublished(takeID: "capture-failed", ownerIsCurrent: { true })
+      preconditionFailure("A failed capture was published")
+    } catch TakeAuthority.AuthorityError.blocked {}
     do {
       try afterCancel.admitCapture(takeID: "capture-failed", ownerIsCurrent: { true }, start: { starts += 1 })
       preconditionFailure("A failed original capture started")
     } catch TakeAuthority.AuthorityError.blocked {}
     _ = try afterCancel.createTake(id: "capture-settled")
+    try afterCancel.markCapturePublished(takeID: "capture-settled", ownerIsCurrent: { true })
     _ = try afterCancel.recordVerdict(takeID: "capture-settled", ordinal: 0, verdict: .success(Data("Done".utf8)))
+    do {
+      try afterCancel.markCapturePublished(takeID: "capture-settled", ownerIsCurrent: { true })
+      preconditionFailure("A settled capture was published")
+    } catch TakeAuthority.AuthorityError.blocked {}
     do {
       try afterCancel.admitCapture(takeID: "capture-settled", ownerIsCurrent: { true }, start: { starts += 1 })
       preconditionFailure("A settled take started capturing")
     } catch TakeAuthority.AuthorityError.blocked {}
     _ = try afterCancel.createTake(id: "capture-uncertain-start")
+    try afterCancel.markCapturePublished(takeID: "capture-uncertain-start", ownerIsCurrent: { true })
     do {
       try afterCancel.admitCapture(takeID: "capture-uncertain-start", ownerIsCurrent: { true }, start: {
         starts += 1
@@ -582,6 +628,10 @@ struct TakeAuthorityTests {
       _ = try reopenedLegacy.migrateLegacyTake(id: "legacy-take", readContext: { Data("another recording".utf8) })
       preconditionFailure("A different legacy take replaced a known identity")
     } catch TakeAuthority.AuthorityError.invalidState {}
+    do {
+      try reopenedLegacy.markCapturePublished(takeID: "legacy-take", ownerIsCurrent: { true })
+      preconditionFailure("A migrated capture was published")
+    } catch TakeAuthority.AuthorityError.blocked {}
     do {
       try reopenedLegacy.admitCapture(takeID: "legacy-take", ownerIsCurrent: { true }, start: { starts += 1 })
       preconditionFailure("A migrated recording started capturing again")

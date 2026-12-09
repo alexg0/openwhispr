@@ -50,6 +50,7 @@ public final class TakeAuthority {
     var context: Data? = nil
     var cancelled: Bool
     var captureAdmitted: Bool? = nil
+    var capturePublished: Bool? = nil
     var legacyMigrated: Bool? = nil
     var erasurePending: Bool? = nil
     var attempts: [Attempt]
@@ -182,12 +183,24 @@ public final class TakeAuthority {
     }
   }
 
+  public func markCapturePublished(takeID: String, ownerIsCurrent: () throws -> Bool) throws {
+    try change { state in
+      guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
+      let take = state.takes[index]
+      guard !take.cancelled, !state.covers(take), take.winnerOrdinal == nil,
+            take.legacyMigrated != true, take.captureAdmitted != true, take.attempts.count == 1,
+            take.attempts[0].state == .pending, take.attempts[0].transfers.isEmpty,
+            try ownerIsCurrent() else { throw AuthorityError.blocked }
+      state.takes[index].capturePublished = true
+    }
+  }
+
   public func admitCapture(takeID: String, ownerIsCurrent: () throws -> Bool, start: () throws -> Void) throws {
     try change(afterCommit: { _ in try start() }) { state in
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
       let take = state.takes[index]
       guard !take.cancelled, !state.covers(take), take.winnerOrdinal == nil,
-            take.captureAdmitted != true, take.attempts.count == 1,
+            take.capturePublished == true, take.captureAdmitted != true, take.attempts.count == 1,
             take.attempts[0].state == .pending, take.attempts[0].transfers.isEmpty,
             try ownerIsCurrent() else { throw AuthorityError.blocked }
       state.takes[index].captureAdmitted = true
