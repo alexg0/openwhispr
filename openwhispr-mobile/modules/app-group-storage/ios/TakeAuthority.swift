@@ -17,6 +17,12 @@ public final class TakeAuthority {
     case silence
   }
 
+  public enum Verdict: Equatable {
+    case failure
+    case success(Data)
+    case silence
+  }
+
   struct Transfer: Codable, Equatable {
     let id: String
     let unit: String
@@ -26,6 +32,7 @@ public final class TakeAuthority {
     let ordinal: Int
     var state: AttemptState
     var transfers: [Transfer]
+    var verdictPayload: Data? = nil
   }
 
   struct Take: Codable, Equatable {
@@ -33,6 +40,7 @@ public final class TakeAuthority {
     let birth: Int64
     var cancelled: Bool
     var attempts: [Attempt]
+    var winnerOrdinal: Int? = nil
   }
 
   struct State: Codable, Equatable {
@@ -50,8 +58,18 @@ public final class TakeAuthority {
       for take in takes {
         guard !take.id.isEmpty, take.birth > 0, take.birth < nextBirth,
               !take.attempts.isEmpty else { throw AuthorityError.invalidState }
+        if let winner = take.winnerOrdinal {
+          guard take.attempts.indices.contains(winner),
+                take.attempts.prefix(winner).allSatisfy({ $0.state == .failed }),
+                [.success, .silence].contains(take.attempts[winner].state) else {
+            throw AuthorityError.invalidState
+          }
+        }
         for (index, attempt) in take.attempts.enumerated() {
-          guard attempt.ordinal == index else { throw AuthorityError.invalidState }
+          guard attempt.ordinal == index,
+                (attempt.state == .success) == (attempt.verdictPayload?.isEmpty == false) else {
+            throw AuthorityError.invalidState
+          }
           var units = Set<String>()
           for transfer in attempt.transfers {
             guard !transfer.id.isEmpty, !transfer.unit.isEmpty,
@@ -110,6 +128,38 @@ public final class TakeAuthority {
         throw AuthorityError.duplicateTransfer
       }
       state.takes[index].attempts[ordinal].transfers.append(Transfer(id: transferID, unit: unit))
+    }
+  }
+
+  public func recordVerdict(takeID: String, ordinal: Int, verdict: Verdict) throws -> Int? {
+    try change { state in
+      guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
+      guard state.takes[index].attempts.indices.contains(ordinal) else { throw AuthorityError.unknownAttempt }
+      guard !state.takes[index].cancelled else { throw AuthorityError.blocked }
+      if let winner = state.takes[index].winnerOrdinal { return winner }
+      let kind: AttemptState
+      let payload: Data?
+      switch verdict {
+      case .failure: kind = .failed; payload = nil
+      case .silence: kind = .silence; payload = nil
+      case .success(let text):
+        guard !text.isEmpty else { throw AuthorityError.invalidState }
+        kind = .success; payload = text
+      }
+      let current = state.takes[index].attempts[ordinal]
+      guard current.state == .pending || (current.state == kind && current.verdictPayload == payload) else {
+        throw AuthorityError.invalidState
+      }
+      state.takes[index].attempts[ordinal].state = kind
+      state.takes[index].attempts[ordinal].verdictPayload = payload
+      for attempt in state.takes[index].attempts {
+        if attempt.state == .pending { break }
+        if attempt.state == .success || attempt.state == .silence {
+          state.takes[index].winnerOrdinal = attempt.ordinal
+          break
+        }
+      }
+      return state.takes[index].winnerOrdinal
     }
   }
 

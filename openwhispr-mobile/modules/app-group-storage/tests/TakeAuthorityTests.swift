@@ -33,6 +33,28 @@ struct TakeAuthorityTests {
     }
     try authority.admit(takeID: "keyboard-take-42", ordinal: 1, transferID: "retry-1-whole", unit: "whole") { sends += 1 }
     precondition(sends == 3)
-    print("Take authority orders attempts and admits each transfer unit once")
+
+    _ = try authority.createTake(id: "meeting-note-43")
+    let firstRetry = try authority.registerRetry(takeID: "meeting-note-43")
+    let secondRetry = try authority.registerRetry(takeID: "meeting-note-43")
+    let corrected = Data("{\"raw\":\"we met monday\",\"text\":\"We met Monday.\"}".utf8)
+    let later = try authority.recordVerdict(takeID: "meeting-note-43", ordinal: secondRetry, verdict: .success(corrected))
+    let earlier = try authority.recordVerdict(takeID: "meeting-note-43", ordinal: firstRetry, verdict: .silence)
+    precondition(later == nil && earlier == nil, "Both later results must wait for the original")
+    let winner = try authority.recordVerdict(takeID: "meeting-note-43", ordinal: 0, verdict: .failure)
+    precondition(winner == firstRetry, "The earlier silence must win over a later success")
+    try journal.transaction { record, _ in
+      let state = try JSONDecoder().decode(TakeAuthority.State.self, from: record!.payload)
+      let take = state.takes.first(where: { $0.id == "meeting-note-43" })!
+      precondition(take.winnerOrdinal == firstRetry)
+      precondition(take.attempts[secondRetry].verdictPayload == corrected)
+    }
+
+    _ = try authority.createTake(id: "keyboard-take-44")
+    let retry44 = try authority.registerRetry(takeID: "keyboard-take-44")
+    let held = try authority.recordVerdict(takeID: "keyboard-take-44", ordinal: retry44, verdict: .success(corrected))
+    let released = try authority.recordVerdict(takeID: "keyboard-take-44", ordinal: 0, verdict: .failure)
+    precondition(held == nil && released == retry44, "Original failure must release the provisional success")
+    print("Take authority orders attempts, admits unique units and retains provisional verdicts")
   }
 }
