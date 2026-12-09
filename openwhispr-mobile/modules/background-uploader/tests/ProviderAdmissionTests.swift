@@ -1,0 +1,79 @@
+import Foundation
+
+@main
+struct ProviderAdmissionTests {
+  static func main() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let authority = TakeAuthority(journal: TakeJournal(directory: directory))
+    let transport = ProviderRequestTransport()
+    let baseURL = ProcessInfo.processInfo.environment["PROVIDER_ADMISSION_TEST_URL"]!
+
+    func request(_ path: String, admit: (_ resume: () -> Void) throws -> Void) -> Result<ProviderTransportResponse, ProviderTransportError> {
+      let completed = DispatchSemaphore(value: 0)
+      var outcome: Result<ProviderTransportResponse, ProviderTransportError>?
+      transport.request(requestId: path, url: URL(string: "\(baseURL)/\(path)")!, method: "POST",
+                        headers: [:], body: Data("recording".utf8), bodyFileURL: nil, timeout: 5,
+                        admit: admit) { result in outcome = result; completed.signal() }
+      precondition(completed.wait(timeout: .now() + 10) == .success, "Provider admission did not settle")
+      return outcome!
+    }
+    func denied(_ outcome: Result<ProviderTransportResponse, ProviderTransportError>, _ message: String) {
+      if case .failure(.admissionDenied) = outcome { return }
+      preconditionFailure(message)
+    }
+    _ = try authority.createTake(id: "provider-unmanifested")
+    try authority.bindAttemptProvider(takeID: "provider-unmanifested", ordinal: 0, provider: .byok)
+    denied(request("unmanifested", admit: { resume in
+      try authority.admit(takeID: "provider-unmanifested", ordinal: 0, transferID: "provider-unmanifested-transfer", unit: "whole", resume: resume)
+    }), "An unmanifested provider request was admitted")
+
+    _ = try authority.createTake(id: "provider-cleared")
+    try authority.bindAttemptProvider(takeID: "provider-cleared", ordinal: 0, provider: .byok)
+    try authority.declareUnits(takeID: "provider-cleared", ordinal: 0, units: ["whole"])
+    try authority.clear(verifiedActiveTakeID: nil)
+    denied(request("cleared", admit: { resume in
+      try authority.admit(takeID: "provider-cleared", ordinal: 0, transferID: "provider-cleared-transfer", unit: "whole", resume: resume)
+    }), "A cleared provider request was admitted")
+
+    _ = try authority.createTake(id: "provider-live")
+    try authority.bindAttemptProvider(takeID: "provider-live", ordinal: 0, provider: .byok)
+    try authority.declareUnits(takeID: "provider-live", ordinal: 0, units: ["whole"])
+    let success = request("allowed", admit: { resume in
+      try authority.admit(takeID: "provider-live", ordinal: 0, transferID: "provider-live-transfer", unit: "whole", resume: resume)
+    })
+    guard case .success(let response) = success, response.status == 200 else { preconditionFailure("A valid provider request did not run") }
+    denied(request("duplicate", admit: { resume in
+      try authority.admit(takeID: "provider-live", ordinal: 0, transferID: "provider-live-transfer", unit: "whole", resume: resume)
+    }), "A duplicate provider transfer was admitted")
+    denied(request("no-resume", admit: { _ in }), "A gate that omitted resume did not fail closed")
+    let bodyFile = directory.appendingPathComponent("provider-body")
+    try Data("recording".utf8).write(to: bodyFile)
+    let fileDone = DispatchSemaphore(value: 0)
+    var fileResult: Result<ProviderTransportResponse, ProviderTransportError>?
+    transport.request(requestId: "blocked-file", url: URL(string: "\(baseURL)/blocked-file")!, method: "POST",
+                      headers: [:], body: nil, bodyFileURL: bodyFile, timeout: 5,
+                      admit: { _ in throw ProviderTransportError.admissionDenied }) { result in
+      fileResult = result
+      fileDone.signal()
+    }
+    precondition(fileDone.wait(timeout: .now() + 10) == .success, "Blocked provider file did not settle")
+    denied(fileResult!, "A blocked provider file request was admitted")
+    precondition(!FileManager.default.fileExists(atPath: bodyFile.path), "Blocked provider body was not removed")
+    let uncertainDone = DispatchSemaphore(value: 0)
+    var uncertain: Result<ProviderTransportResponse, ProviderTransportError>?
+    transport.request(requestId: "started-before-error", url: URL(string: "\(baseURL)/started-before-error")!,
+                      method: "POST", headers: [:], body: Data("recording".utf8), bodyFileURL: nil, timeout: 5,
+                      admit: { resume in
+      resume()
+      throw NSError(domain: "test-gate", code: 1)
+    }) { result in uncertain = result; uncertainDone.signal() }
+    _ = request("release", admit: { resume in resume() })
+    precondition(uncertainDone.wait(timeout: .now() + 10) == .success, "Started provider request did not settle")
+    guard case .success(let delivered) = uncertain, delivered.status == 200 else {
+      preconditionFailure("A started request was falsely reported as not admitted")
+    }
+    print("PASS: provider admission refuses blocked resumes and permits a valid request")
+  }
+}

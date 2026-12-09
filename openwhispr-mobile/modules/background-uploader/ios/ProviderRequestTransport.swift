@@ -21,6 +21,7 @@ enum ProviderTransportError: Error {
   case audioUnavailable
   case audioTooLarge
   case invalidRecoveryRoute
+  case admissionDenied
 
   var code: String {
     switch self {
@@ -36,6 +37,7 @@ enum ProviderTransportError: Error {
     case .audioUnavailable: return "PROVIDER_AUDIO_UNAVAILABLE"
     case .audioTooLarge: return "PROVIDER_AUDIO_TOO_LARGE"
     case .invalidRecoveryRoute: return "PROVIDER_INVALID_RECOVERY_ROUTE"
+    case .admissionDenied: return "PROVIDER_ADMISSION_DENIED"
     }
   }
 
@@ -53,6 +55,7 @@ enum ProviderTransportError: Error {
     case .audioUnavailable: return "The recorded audio file is unavailable."
     case .audioTooLarge: return "The recorded audio is larger than the 25 MB provider limit."
     case .invalidRecoveryRoute: return "The provider route for this recording is invalid."
+    case .admissionDenied: return "The recorded take is no longer available for this request."
     }
   }
 }
@@ -240,6 +243,7 @@ final class ProviderRequestTransport: NSObject, URLSessionTaskDelegate {
     body: Data?,
     bodyFileURL: URL?,
     timeout: TimeInterval,
+    admit: (_ resume: () -> Void) throws -> Void = { resume in resume() },
     completion: @escaping (Result<ProviderTransportResponse, ProviderTransportError>) -> Void
   ) {
     func reject(_ error: ProviderTransportError) {
@@ -306,7 +310,22 @@ final class ProviderRequestTransport: NSObject, URLSessionTaskDelegate {
     else { task = session.dataTask(with: request, completionHandler: completed) }
     tasks[requestId] = task
     lock.unlock()
-    task.resume()
+    var didResume = false
+    do {
+      try admit {
+        didResume = true
+        task.resume()
+      }
+      if !didResume { throw ProviderTransportError.admissionDenied }
+    } catch {
+      if didResume { return }
+      lock.lock()
+      if tasks[requestId] === task && stopReasons[requestId] == nil {
+        stopReasons[requestId] = .admissionDenied
+      }
+      lock.unlock()
+      task.cancel()
+    }
   }
 
   func cancel(requestId: String) {

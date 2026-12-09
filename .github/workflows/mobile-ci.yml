@@ -119,6 +119,8 @@ jobs:
         run: python3 openwhispr-mobile/modules/background-uploader/tests/run-background-recovery-tests.py
       - name: Run native provider transport tests
         run: python3 openwhispr-mobile/modules/background-uploader/tests/run-provider-transport-tests.py
+      - name: Run guarded provider admission tests
+        run: python3 openwhispr-mobile/modules/background-uploader/tests/run-provider-admission-tests.py
       - name: Run keyboard return resolver tests
         run: bash openwhispr-mobile/modules/app-group-storage/tests/run-return-target-tests.sh
       - name: Run keyboard recording startup tests
