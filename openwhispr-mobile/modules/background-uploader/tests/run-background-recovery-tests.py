@@ -1,11 +1,14 @@
 """Exercise the production uploader's background relaunch path without React Native."""
 
+import http.server
 import json
 import os
 from pathlib import Path
 import platform
 import subprocess
 import tempfile
+import threading
+import urllib.request
 
 
 def main() -> None:
@@ -67,11 +70,38 @@ def main() -> None:
             str(module / "ios/ProviderRecoveryStore.swift"),
             "-o", str(executable),
         ], check=True)
-        # Each ordering starts with fresh process-wide session state.
-        for scenario in ("background-first", "foreground-first"):
-            subprocess.run([str(executable), scenario], check=True, timeout=30, env={
-                **os.environ, "BACKGROUND_RECOVERY_TEST_ID": output.name,
-            })
+        class Requests(http.server.BaseHTTPRequestHandler):
+            received = []
+
+            def do_POST(self):
+                self.received.append(self.path)
+                self.send_response(204)
+                self.end_headers()
+
+            def log_message(self, *_args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Requests)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            endpoint = f"http://127.0.0.1:{server.server_port}/transcribe"
+            with urllib.request.urlopen(endpoint, data=b"control", timeout=5) as response:
+                assert response.status == 204
+            assert Requests.received == ["/transcribe"]
+            Requests.received.clear()
+            # Each ordering starts with fresh process-wide session state.
+            for scenario in ("background-first", "foreground-first"):
+                subprocess.run([str(executable), scenario], check=True, timeout=30, env={
+                    **os.environ, "BACKGROUND_RECOVERY_TEST_ID": output.name,
+                    "BACKGROUND_RECOVERY_TEST_URL": endpoint,
+                })
+            if Requests.received:
+                raise AssertionError(f"Blocked uploads reached the server: {Requests.received}")
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
 
 
 if __name__ == "__main__":

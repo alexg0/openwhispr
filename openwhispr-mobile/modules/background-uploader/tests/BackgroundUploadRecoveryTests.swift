@@ -166,6 +166,32 @@ private struct BackgroundUploadRecoveryTests {
       preconditionFailure("An incomplete guard sent an upload")
     }, reject: { code, _ in rejection = code }))
     precondition(rejection == "BG_UPLOAD_GUARD_UNAVAILABLE", "An incomplete guard must reject before resume")
+    let endpoint = ProcessInfo.processInfo.environment["BACKGROUND_RECOVERY_TEST_URL"]!
+    _ = try! authority.createTake(id: "no-manifest")
+    var unmanifested = UploadRequest()
+    unmanifested.url = endpoint
+    unmanifested.fileUri = audio.path
+    unmanifested.guardedTakeId = "no-manifest"
+    unmanifested.guardedAttempt = 0
+    unmanifested.guardedTransferId = "unmanifested-transfer"
+    unmanifested.guardedUnit = "whole"
+    var blockedByManifest: String?
+    module!.startUpload(request: unmanifested, promise: Promise(resolve: { _ in
+      preconditionFailure("An unmanifested upload was sent")
+    }, reject: { code, _ in blockedByManifest = code }))
+    precondition(blockedByManifest == "BG_UPLOAD_GUARD_UNAVAILABLE")
+
+    _ = try! authority.createTake(id: "covered-upload")
+    try! authority.declareUnits(takeID: "covered-upload", ordinal: 0, units: ["whole"])
+    try! authority.clear(verifiedActiveTakeID: nil)
+    var covered = unmanifested
+    covered.guardedTakeId = "covered-upload"
+    covered.guardedTransferId = "covered-transfer"
+    var blockedByClear: String?
+    module!.startUpload(request: covered, promise: Promise(resolve: { _ in
+      preconditionFailure("A cleared upload was sent")
+    }, reject: { code, _ in blockedByClear = code }))
+    precondition(blockedByClear == "BG_UPLOAD_GUARD_UNAVAILABLE")
 
     // Newer dictations and agent instructions must retain their existing safeguards.
     defaults.set("new-job", forKey: "keyboard_recording_job_id")
