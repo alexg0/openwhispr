@@ -43,7 +43,15 @@ export interface ProviderRequestOptions {
   /** Array fields, sent as one `name[]` part per value. */
   listParameters?: Record<string, string[]>;
   timeoutSeconds?: number;
+  guardedTake?: GuardedUploadIdentity;
 }
+
+type NativeProviderRequestOptions = Omit<ProviderRequestOptions, 'guardedTake'> & {
+  guardedTakeId?: string;
+  guardedAttempt?: number;
+  guardedTransferId?: string;
+  guardedUnit?: string;
+};
 
 export interface ProviderRequestResult {
   status: number;
@@ -55,9 +63,10 @@ export interface ProviderRequestResult {
 
 interface NativeBackgroundUploader {
   supportsGuardedTake?(): boolean;
+  supportsGuardedProvider?(): boolean;
   listProviderRecoveryJobIds?(): string[];
   clearProviderRecovery?(jobId: string): void;
-  requestProvider(options: ProviderRequestOptions): Promise<ProviderRequestResult>;
+  requestProvider(options: NativeProviderRequestOptions): Promise<ProviderRequestResult>;
   cancelProviderRequest(requestId: string): void;
   upload(options: {
     url: string;
@@ -94,7 +103,28 @@ export const BackgroundUploader = {
       throw Object.assign(new Error('Provider requests require an updated iOS native build'), {
         code: 'PROVIDER_TRANSPORT_UNAVAILABLE',
       });
-    return NativeModule.requestProvider(options);
+    const { guardedTake, ...request } = options;
+    if (guardedTake === undefined) return NativeModule.requestProvider(request);
+    if (
+      !guardedTake ||
+      !guardedTake.takeId ||
+      !Number.isSafeInteger(guardedTake.attempt) ||
+      guardedTake.attempt < 0 ||
+      !guardedTake.transferId ||
+      !guardedTake.unit ||
+      NativeModule.supportsGuardedProvider?.() !== true
+    ) {
+      throw Object.assign(new Error('Guarded provider identity or native support is unavailable'), {
+        code: 'PROVIDER_ADMISSION_DENIED',
+      });
+    }
+    return NativeModule.requestProvider({
+      ...request,
+      guardedTakeId: guardedTake.takeId,
+      guardedAttempt: guardedTake.attempt,
+      guardedTransferId: guardedTake.transferId,
+      guardedUnit: guardedTake.unit,
+    });
   },
 
   cancelProviderRequest(requestId: string): void {

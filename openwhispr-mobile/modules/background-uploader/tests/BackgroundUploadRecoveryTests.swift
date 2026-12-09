@@ -151,7 +151,11 @@ private struct BackgroundUploadRecoveryTests {
       module!.definition().forEach { $0.onCreate?() }
     }
     let reloadedModule = BackgroundUploaderModule()
-    reloadedModule.definition().forEach { $0.onCreate?() }
+    let reloadedDefinition = reloadedModule.definition()
+    let capabilities = reloadedDefinition.filter { $0.name == "supportsGuardedProvider" }
+    let providerGuardEnabled = try? capabilities.first?.invoke?() as? Bool
+    precondition(capabilities.count == 1 && providerGuardEnabled == true, "Guarded provider capability is unavailable")
+    reloadedDefinition.forEach { $0.onCreate?() }
     precondition(RecoveryTestEnvironment.configurations.count == 1, "Foreground startup and module reload must reuse the recovery session")
 
     let audio = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
