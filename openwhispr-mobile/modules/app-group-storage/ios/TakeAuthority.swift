@@ -1,0 +1,132 @@
+import Foundation
+
+/// Owns the ordered identities used by the iOS take journal.
+final class TakeAuthority {
+  enum AuthorityError: Error {
+    case invalidState
+    case unknownTake
+    case unknownAttempt
+    case blocked
+    case duplicateTransfer
+  }
+
+  enum AttemptState: String, Codable {
+    case pending
+    case failed
+    case success
+    case silence
+  }
+
+  struct Transfer: Codable, Equatable {
+    let id: String
+    let unit: String
+  }
+
+  struct Attempt: Codable, Equatable {
+    let ordinal: Int
+    var state: AttemptState
+    var transfers: [Transfer]
+  }
+
+  struct Take: Codable, Equatable {
+    let id: String
+    let birth: Int64
+    var cancelled: Bool
+    var attempts: [Attempt]
+  }
+
+  struct State: Codable, Equatable {
+    let version: Int
+    var nextBirth: Int64
+    var takes: [Take]
+
+    static let empty = State(version: 1, nextBirth: 1, takes: [])
+
+    func validate() throws {
+      guard version == 1, nextBirth > 0,
+            Set(takes.map(\.id)).count == takes.count,
+            Set(takes.map(\.birth)).count == takes.count else { throw AuthorityError.invalidState }
+      var transferIDs = Set<String>()
+      for take in takes {
+        guard !take.id.isEmpty, take.birth > 0, take.birth < nextBirth,
+              !take.attempts.isEmpty else { throw AuthorityError.invalidState }
+        for (index, attempt) in take.attempts.enumerated() {
+          guard attempt.ordinal == index else { throw AuthorityError.invalidState }
+          var units = Set<String>()
+          for transfer in attempt.transfers {
+            guard !transfer.id.isEmpty, !transfer.unit.isEmpty,
+                  transferIDs.insert(transfer.id).inserted, units.insert(transfer.unit).inserted else {
+              throw AuthorityError.invalidState
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private let journal: TakeJournal
+
+  init(journal: TakeJournal) {
+    self.journal = journal
+  }
+
+  func createTake(id: String) throws -> Int64 {
+    try change { state in
+      guard !id.isEmpty, !state.takes.contains(where: { $0.id == id }),
+            state.nextBirth < Int64.max else { throw AuthorityError.invalidState }
+      let birth = state.nextBirth
+      state.nextBirth += 1
+      state.takes.append(Take(id: id, birth: birth, cancelled: false,
+                              attempts: [Attempt(ordinal: 0, state: .pending, transfers: [])]))
+      return birth
+    }
+  }
+
+  func registerRetry(takeID: String) throws -> Int {
+    try change { state in
+      guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
+      guard !state.takes[index].cancelled,
+            !state.takes[index].attempts.contains(where: { $0.state == .success || $0.state == .silence }) else {
+        throw AuthorityError.blocked
+      }
+      let ordinal = state.takes[index].attempts.count
+      state.takes[index].attempts.append(Attempt(ordinal: ordinal, state: .pending, transfers: []))
+      return ordinal
+    }
+  }
+
+  func admit(takeID: String, ordinal: Int, transferID: String, unit: String, resume: () throws -> Void) throws {
+    try change(afterCommit: { _ in try resume() }) { state in
+      guard !transferID.isEmpty, !unit.isEmpty else { throw AuthorityError.invalidState }
+      guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
+      let take = state.takes[index]
+      guard take.attempts.indices.contains(ordinal) else { throw AuthorityError.unknownAttempt }
+      guard !take.cancelled, take.attempts[ordinal].state == .pending,
+            take.attempts.prefix(ordinal).allSatisfy({ $0.state == .failed }) else {
+        throw AuthorityError.blocked
+      }
+      guard !state.takes.flatMap(\.attempts).flatMap(\.transfers).contains(where: { $0.id == transferID }),
+            !take.attempts[ordinal].transfers.contains(where: { $0.unit == unit }) else {
+        throw AuthorityError.duplicateTransfer
+      }
+      state.takes[index].attempts[ordinal].transfers.append(Transfer(id: transferID, unit: unit))
+    }
+  }
+
+  private func change<T>(afterCommit: (T) throws -> Void = { _ in }, _ body: (inout State) throws -> T) throws -> T {
+    try journal.transaction(afterCommit: afterCommit) { record, save in
+      var state: State
+      if let record {
+        do { state = try JSONDecoder().decode(State.self, from: record.payload) }
+        catch { throw AuthorityError.invalidState }
+      } else {
+        state = .empty
+      }
+      try state.validate()
+      let result = try body(&state)
+      try state.validate()
+      try save(JSONEncoder().encode(state))
+      return result
+    }
+  }
+}
