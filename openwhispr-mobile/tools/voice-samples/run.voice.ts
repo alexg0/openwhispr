@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import { TranscriptionService } from '@/services/transcription/TranscriptionService';
 import { tokenTimingsToWhisperSegments } from '@/services/transcription/parakeetSegments';
 import { cleanupTranscript } from '@/lib/cleanupTranscript';
+import { getLocalReasoningReadiness } from '@/lib/localReasoning';
 import type { LocalModelKey } from '@/lib/localModelCatalog';
 import { Engine } from './engine';
 import { assertOutsideCheckout, createRunFolder } from './folders';
@@ -315,10 +316,15 @@ it(
         info.unheard = heard[0].unheard.filter((w) => heard.every((r) => r.unheard.includes(w)));
       }
       const reads = clips.map((c) => c.info);
-      const summary = summarize(scored, reads, memos, {
-        version: whisperVersion,
-        package: whisperRn,
-      });
+      // Cached by the app, so this is the answer its size check used for every row.
+      const { contextSize } = await getLocalReasoningReadiness();
+      const summary = summarize(
+        scored,
+        reads,
+        memos,
+        { version: whisperVersion, package: whisperRn },
+        contextSize,
+      );
       writeFileSync(join(out, 'summary.md'), summary);
       process.stdout.write(`\n${join(out, 'summary.md')}\n`);
 

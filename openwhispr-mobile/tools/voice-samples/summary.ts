@@ -80,6 +80,7 @@ export function summarize(
   reads: ReadInfo[],
   memos: MemoInfo[],
   whisper: { version: string; package: string },
+  contextSize: number | undefined,
 ): string {
   const pick = (want: Partial<Row>, scripts?: number[]) =>
     rows.filter(
@@ -240,6 +241,8 @@ ${table(['Memo', 'Model', 'WER against the script', 'Names, numbers and "not" lo
 ## With cleanup, empty dictionary
 
 All three WER columns compare with the expected cleaned text, over the reads Apple's model answered. "Model reply" is what it wrote. "App result" is what the app would give you: it keeps the transcript when the reply changes a word. The last two columns cover every read.
+
+Apple's model reported a context of ${contextSize ?? 'unknown'} tokens. The app refuses on-device cleanup for text that does not fit in it.
 ${cleanupGaps(rows)
   .map((gap) => `\nCleanup incomplete: Apple's model gave no reply for ${gap}.\n`)
   .join('')}
