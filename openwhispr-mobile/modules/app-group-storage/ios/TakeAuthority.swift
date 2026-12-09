@@ -58,6 +58,7 @@ public final class TakeAuthority {
     var winnerVersion: String? = nil
     var historyAcknowledged: Bool = false
     var initialDeliveryClaimed: Bool? = nil
+    var initialCopyClaimed: Bool? = nil
     var deferredCopy: DeferredCopy? = nil
   }
 
@@ -785,14 +786,31 @@ public final class TakeAuthority {
     }
   }
 
+  public func claimInitialCopy(takeID: String, version: String,
+                               ownerIsCurrent: () throws -> Bool,
+                               write: (Data) throws -> Void) throws {
+    _ = try change(afterCommit: { payload in try write(payload) }) { state -> Data in
+      guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
+      let take = state.takes[index]
+      guard !take.cancelled, !state.covers(take), state.ownsLatestCopy(take),
+            take.winnerVersion == version, take.winnerOrdinal == 0,
+            take.attempts[0].state == .success, let payload = take.attempts[0].verdictPayload,
+            take.initialCopyClaimed != true, take.deferredCopy == nil,
+            try ownerIsCurrent() else { throw AuthorityError.blocked }
+      state.takes[index].initialCopyClaimed = true
+      return payload
+    }
+  }
+
   public func prepareDeferredCopy(takeID: String, version: String, baseline: PasteboardBaseline) throws {
     try change { state in
       guard baseline.changeCount >= 0, !baseline.continuity.isEmpty,
             let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.invalidState }
       let take = state.takes[index]
       guard !take.cancelled, !state.covers(take), state.ownsLatestCopy(take),
-            take.winnerVersion == version, let ordinal = take.winnerOrdinal,
-            take.attempts[ordinal].state == .success, take.deferredCopy == nil else { throw AuthorityError.blocked }
+            take.winnerVersion == version, take.winnerOrdinal == 0,
+            take.attempts[0].state == .success, take.initialCopyClaimed != true,
+            take.deferredCopy == nil else { throw AuthorityError.blocked }
       state.takes[index].deferredCopy = DeferredCopy(winnerVersion: version, changeCount: baseline.changeCount,
                                                     continuity: baseline.continuity, claimed: false)
     }
@@ -811,7 +829,7 @@ public final class TakeAuthority {
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
       let take = state.takes[index]
       guard !take.cancelled, !state.covers(take), state.ownsLatestCopy(take),
-            take.winnerVersion == version, var copy = take.deferredCopy,
+            take.winnerVersion == version, take.winnerOrdinal == 0, var copy = take.deferredCopy,
             copy.winnerVersion == version, !copy.claimed else { throw AuthorityError.blocked }
       copy.claimed = true
       state.takes[index].deferredCopy = copy
