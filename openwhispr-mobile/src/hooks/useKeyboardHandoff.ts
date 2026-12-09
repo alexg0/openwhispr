@@ -1236,6 +1236,7 @@ export function useKeyboardHandoff(
             id: transcriptId,
             text: finalText,
             originalText: processed.originalText,
+            run: processed.transcription.run,
             audioUrl: retainedAudioUrl,
             audioFileName: fileName,
             audioMimeType: mimeType,

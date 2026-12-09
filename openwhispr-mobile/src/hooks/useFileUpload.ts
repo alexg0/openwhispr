@@ -287,6 +287,7 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
             id: transcriptId,
             text: finalText,
             originalText: processedResult.originalText,
+            run: processedResult.transcription.run,
             audioUrl: retainedAudioUrl,
             audioFileName: file.name,
             audioMimeType: file.mimeType,

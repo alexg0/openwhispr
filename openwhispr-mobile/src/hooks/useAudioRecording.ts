@@ -604,6 +604,7 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
       id: retained.id,
       text: finalText,
       originalText: processedResult.originalText,
+      run: processedResult.transcription.run,
       audioUrl: retained.audioUrl,
       audioFileName: retained.audioFileName,
       audioMimeType: retained.audioMimeType,

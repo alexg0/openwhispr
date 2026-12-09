@@ -678,6 +678,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           ...current,
           text: processed.text,
           originalText: processed.originalText,
+          run: processed.transcription.run,
           duration: processed.transcription.duration,
           ...(spokenDurationMs !== undefined ? { spokenDurationMs } : {}),
           provider: processed.transcription.provider,

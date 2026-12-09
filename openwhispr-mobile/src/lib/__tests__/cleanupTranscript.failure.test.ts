@@ -103,6 +103,15 @@ describe('cleanupTranscript keeps the raw transcript', () => {
   });
 });
 
+it('records the model and elapsed time of the cleanup that ran for History', async () => {
+  const clock = jest.spyOn(Date, 'now').mockReturnValueOnce(1000).mockReturnValueOnce(1450);
+  mockProcessText.mockResolvedValue({ text: 'Hello there.', model: 'gpt-4.1-mini' });
+  const onAttempt = jest.fn();
+  await expect(cleanupTranscript('um hello there', { onAttempt })).resolves.toBe('Hello there.');
+  expect(onAttempt).toHaveBeenCalledWith('gpt-4.1-mini', 450);
+  clock.mockRestore();
+});
+
 it('still uses OpenWhispr Cloud by default for a user who never chose a provider', async () => {
   mockProcessText.mockResolvedValue({ text: 'Hello there.', model: 'm' });
   await expect(cleanupTranscript('um hello there')).resolves.toBe('Hello there.');

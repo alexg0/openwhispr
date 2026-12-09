@@ -22,7 +22,13 @@ import { withRetry, type RetryOptions } from './retry';
 import { expandSnippets } from './snippets';
 import { translateTranscript } from './translateTranscript';
 import { isUsageLimitError } from './usageLimitError';
-import type { KeyboardTone, TranscriptionRequest, TranscriptionResponse } from '@/types';
+import type {
+  KeyboardTone,
+  RunRecord,
+  RunStage,
+  TranscriptionRequest,
+  TranscriptionResponse,
+} from '@/types';
 
 type ProcessingStage = 'transcribing' | 'cleaning' | 'translating';
 
@@ -205,15 +211,37 @@ async function shouldAttemptFusedCloudCleanup(request: TranscriptionRequest): Pr
   return true;
 }
 
+function validTime(value: number | undefined): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function knownModel(model: string | undefined): string | undefined {
+  return model && model !== 'unknown' ? model : undefined;
+}
+
+function speechModel(transcription: TranscriptionResponse): string | undefined {
+  if (transcription.provider === 'byok') return knownModel(transcription.inferenceRoute?.modelId);
+  if (transcription.provider === 'local') return knownModel(transcription.endpoint);
+  return undefined;
+}
+
+function addFallback(run: RunRecord, stage: RunStage, reason: string): void {
+  (run.fallbacks ??= []).push({ stage, reason });
+}
+
 async function runSerialTranscribeAndCleanup(
   request: TranscriptionRequest,
   lifecycle: DictationProcessingLifecycle,
+  run: RunRecord,
 ): Promise<DictationProcessingResult> {
   lifecycle.onStage?.('transcribing', { fusedCleanup: false });
+  const startedAt = Date.now();
   const transcription = await withRetry(
     () => TranscriptionService.transcribe(request),
     transcriptionRetry(lifecycle),
   );
+  run.transcribeMs = validTime(transcription.processingMs) ?? Date.now() - startedAt;
+  run.speechModel = speechModel(transcription);
   lifecycle.onTranscribeDone?.(transcription);
 
   const originalText = transcription.text;
@@ -242,6 +270,11 @@ async function runSerialTranscribeAndCleanup(
     requireProvider: transcription.provider === 'byok',
     onSkipped: (message) => {
       cleanupWarning = message;
+      addFallback(run, 'cleanup', message);
+    },
+    onAttempt: (model, elapsedMs) => {
+      run.textModel = knownModel(model);
+      run.cleanupMs = elapsedMs;
     },
     tone: cleanupToneForRequest(request),
     includeSnippetTriggers: isDictationContext(request.requestContext),
@@ -269,7 +302,8 @@ async function runSerialTranscribeAndCleanup(
 
 async function runTranscribeAndCleanup(
   request: TranscriptionRequest,
-  lifecycle: DictationProcessingLifecycle = {},
+  lifecycle: DictationProcessingLifecycle,
+  run: RunRecord,
 ): Promise<DictationProcessingResult> {
   if (await shouldAttemptFusedCloudCleanup(request)) {
     lifecycle.onStage?.('transcribing', { fusedCleanup: true });
@@ -278,6 +312,9 @@ async function runTranscribeAndCleanup(
         () => TranscriptionService.transcribeWithCloudCleanup(request),
         transcriptionRetry(lifecycle),
       );
+      run.speechModel = speechModel(transcription);
+      run.transcribeMs = validTime(transcription.processingMs);
+      run.cleanupMs = validTime(transcription.cleanupMs);
       lifecycle.onTranscribeDone?.(transcription);
 
       const originalText = transcription.originalText || transcription.text;
@@ -305,6 +342,11 @@ async function runTranscribeAndCleanup(
       const finalText = await cleanupTranscript(originalText, {
         onSkipped: (reason): void => {
           cleanupWarning = reason;
+          addFallback(run, 'cleanup', reason);
+        },
+        onAttempt: (model, elapsedMs) => {
+          run.textModel = knownModel(model);
+          run.cleanupMs = elapsedMs;
         },
         inferenceRoute: request.cleanupRoute,
         tone: cleanupToneForRequest(request),
@@ -331,11 +373,12 @@ async function runTranscribeAndCleanup(
       if (!TranscriptionService.isFusedCleanupUnavailableError(error)) {
         throw error;
       }
+      addFallback(run, 'transcription', 'Combined transcription and cleanup was unavailable.');
       lifecycle.onFusedCleanupFallback?.(error);
     }
   }
 
-  return runSerialTranscribeAndCleanup(request, lifecycle);
+  return runSerialTranscribeAndCleanup(request, lifecycle, run);
 }
 
 // Single chokepoint for snippet expansion: every dictation path (fused, serial,
@@ -345,7 +388,8 @@ async function runTranscribeAndCleanup(
 // stays the raw, unexpanded transcript.
 async function processTranscriptionJob(
   request: TranscriptionRequest,
-  lifecycle: DictationProcessingLifecycle = {},
+  lifecycle: DictationProcessingLifecycle,
+  run: RunRecord,
 ): Promise<DictationProcessingResult> {
   const captured = snapshotTextInference(request.provider);
   const pinnedRequest: TranscriptionRequest = {
@@ -358,7 +402,7 @@ async function processTranscriptionJob(
   if (request.provider === 'byok' && !request.inferenceRoute) {
     throw new Error('The original provider route is unavailable. Start a new transcription.');
   }
-  const result = await runTranscribeAndCleanup(pinnedRequest, lifecycle);
+  const result = await runTranscribeAndCleanup(pinnedRequest, lifecycle, run);
   result.transcription = {
     ...result.transcription,
     cleanupRoute: pinnedRequest.cleanupRoute,
@@ -386,6 +430,7 @@ async function applyTranslation(
   result: DictationProcessingResult,
   request: TranscriptionRequest,
   lifecycle: DictationProcessingLifecycle,
+  run: RunRecord,
 ): Promise<DictationProcessingResult> {
   const target = request.translationTarget;
   if (request.requestContext !== 'keyboard' || !target) return result;
@@ -400,6 +445,11 @@ async function applyTranslation(
     cleanupUnavailable: result.transcription.cleanupUnavailable,
     onSkipped: (reason): void => {
       skipReason = reason;
+      addFallback(run, 'translation', reason);
+    },
+    onAttempt: (model, elapsedMs) => {
+      run.translationModel = knownModel(model);
+      run.translateMs = elapsedMs;
     },
     shouldCancel: lifecycle.shouldCancel,
   });
@@ -427,7 +477,15 @@ export async function transcribeAndCleanup(
 ): Promise<DictationProcessingResult> {
   return withActiveProviderJob(
     request.provider === 'byok' ? (request.jobId ?? request.clientTranscriptionId) : undefined,
-    async () =>
-      applyTranslation(await processTranscriptionJob(request, lifecycle), request, lifecycle),
+    async () => {
+      const run: RunRecord = {};
+      const result = await applyTranslation(
+        await processTranscriptionJob(request, lifecycle, run),
+        request,
+        lifecycle,
+        run,
+      );
+      return { ...result, transcription: { ...result.transcription, run } };
+    },
   );
 }

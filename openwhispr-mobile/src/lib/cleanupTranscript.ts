@@ -52,6 +52,7 @@ interface CleanupOptions
   inferenceRoute?: ReasoningRequest['inferenceRoute'];
   requireProvider?: boolean;
   onSkipped?: (reason: string) => void;
+  onAttempt?: (model: string | undefined, elapsedMs: number) => void;
   tone?: KeyboardTone;
   includeSnippetTriggers?: boolean;
   context?: CleanupContext;
@@ -318,8 +319,8 @@ export async function cleanupTranscript(
     finalRequest.language,
   );
 
+  const startedAt = Date.now();
   try {
-    const startedAt = Date.now();
     let retryCount = 0;
     const retryStrategy = createApiRetryStrategy();
     const result = await withRetry(
@@ -364,6 +365,7 @@ export async function cleanupTranscript(
         },
       },
     );
+    options.onAttempt?.(result.model, Date.now() - startedAt);
     if (__DEV__) {
       console.log(`[cleanup] elapsedMs=${Date.now() - startedAt} retries=${retryCount}`);
     }
@@ -385,6 +387,7 @@ export async function cleanupTranscript(
     }
     return result.text;
   } catch (err) {
+    options.onAttempt?.(undefined, Date.now() - startedAt);
     options.onSkipped?.(
       `${cleanupFailureReason(err, inferenceRoute.mode === 'local')} Your raw transcript is saved.`,
     );

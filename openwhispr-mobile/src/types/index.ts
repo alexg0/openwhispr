@@ -278,6 +278,7 @@ export interface TranscriptionRequest extends CleanupInferenceSnapshot {
 }
 
 export interface TranscriptionResponse extends CleanupInferenceSnapshot {
+  run?: RunRecord;
   cleanupWarning?: string;
   inferenceRoute?: Extract<InferenceRoute, { mode: 'providers' }>;
   text: string;
