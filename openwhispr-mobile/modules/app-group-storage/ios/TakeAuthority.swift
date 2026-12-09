@@ -26,6 +26,7 @@ public final class TakeAuthority {
   struct Transfer: Codable, Equatable {
     let id: String
     let unit: String
+    var completion: Data? = nil
   }
 
   struct Attempt: Codable, Equatable {
@@ -58,13 +59,11 @@ public final class TakeAuthority {
       for take in takes {
         guard !take.id.isEmpty, take.birth > 0, take.birth < nextBirth,
               !take.attempts.isEmpty else { throw AuthorityError.invalidState }
-        if let winner = take.winnerOrdinal {
-          guard take.attempts.indices.contains(winner),
-                take.attempts.prefix(winner).allSatisfy({ $0.state == .failed }),
-                [.success, .silence].contains(take.attempts[winner].state) else {
-            throw AuthorityError.invalidState
-          }
+        let eligible = take.attempts.firstIndex(where: { $0.state != .failed })
+        let expectedWinner = eligible.flatMap { index in
+          [.success, .silence].contains(take.attempts[index].state) ? index : nil
         }
+        guard take.winnerOrdinal == expectedWinner else { throw AuthorityError.invalidState }
         for (index, attempt) in take.attempts.enumerated() {
           guard attempt.ordinal == index,
                 (attempt.state == .success) == (attempt.verdictPayload?.isEmpty == false) else {
@@ -73,6 +72,7 @@ public final class TakeAuthority {
           var units = Set<String>()
           for transfer in attempt.transfers {
             guard !transfer.id.isEmpty, !transfer.unit.isEmpty,
+                  transfer.completion?.isEmpty != true,
                   transferIDs.insert(transfer.id).inserted, units.insert(transfer.unit).inserted else {
               throw AuthorityError.invalidState
             }
@@ -128,6 +128,21 @@ public final class TakeAuthority {
         throw AuthorityError.duplicateTransfer
       }
       state.takes[index].attempts[ordinal].transfers.append(Transfer(id: transferID, unit: unit))
+    }
+  }
+
+  public func retainCompletion(takeID: String, ordinal: Int, transferID: String, completion: Data) throws {
+    try change { state in
+      guard !completion.isEmpty else { throw AuthorityError.invalidState }
+      guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
+      guard state.takes[index].attempts.indices.contains(ordinal) else { throw AuthorityError.unknownAttempt }
+      guard !state.takes[index].cancelled else { throw AuthorityError.blocked }
+      guard let transfer = state.takes[index].attempts[ordinal].transfers.firstIndex(where: { $0.id == transferID }) else {
+        throw AuthorityError.invalidState
+      }
+      let prior = state.takes[index].attempts[ordinal].transfers[transfer].completion
+      guard prior == nil || prior == completion else { throw AuthorityError.invalidState }
+      state.takes[index].attempts[ordinal].transfers[transfer].completion = completion
     }
   }
 

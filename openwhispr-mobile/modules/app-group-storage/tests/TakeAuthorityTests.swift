@@ -24,10 +24,20 @@ struct TakeAuthorityTests {
       preconditionFailure("A duplicate chunk was admitted")
     } catch TakeAuthority.AuthorityError.duplicateTransfer {}
     precondition(sends == 2)
+    let completion = Data("{\"text\":\"we met monday\"}".utf8)
+    try authority.retainCompletion(takeID: "keyboard-take-42", ordinal: 0, transferID: "original-chunk-0", completion: completion)
+    try TakeAuthority(journal: TakeJournal(directory: directory)).retainCompletion(
+      takeID: "keyboard-take-42", ordinal: 0, transferID: "original-chunk-0", completion: completion
+    )
+    do {
+      try authority.retainCompletion(takeID: "keyboard-take-42", ordinal: 0, transferID: "original-chunk-0", completion: Data("different".utf8))
+      preconditionFailure("A duplicate completion replaced its original")
+    } catch TakeAuthority.AuthorityError.invalidState {}
     try journal.transaction { record, save in
       guard let record else { preconditionFailure("Take was not stored") }
       var state = try JSONDecoder().decode(TakeAuthority.State.self, from: record.payload)
       precondition(state.takes[0].attempts[0].transfers.map(\.id) == ["original-chunk-0", "original-chunk-1"])
+      precondition(state.takes[0].attempts[0].transfers[0].completion == completion)
       state.takes[0].attempts[0].state = .failed
       try save(JSONEncoder().encode(state))
     }
