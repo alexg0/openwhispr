@@ -196,6 +196,15 @@ struct TakeAuthorityTests {
     try relaunched.retainCompletion(takeID: "temporary-cloud-error", ordinal: 0, transferID: "upload-first",
       completion: cloudCompletion(503, "{\"error\":\"Service unavailable\"}"))
     do {
+      try relaunched.declareUnits(takeID: "temporary-cloud-error", ordinal: 0, units: ["whole"])
+    } catch {
+      preconditionFailure("An identical manifest could not be declared after a transient failure")
+    }
+    do {
+      try relaunched.declareUnits(takeID: "temporary-cloud-error", ordinal: 0, units: ["other"])
+      preconditionFailure("A retry replaced its existing manifest")
+    } catch TakeAuthority.AuthorityError.invalidState {}
+    do {
       try relaunched.admit(takeID: "temporary-cloud-error", ordinal: 0, transferID: "upload-second", unit: "whole") {}
     } catch {
       preconditionFailure("A confirmed transient failure could not retry its upload")

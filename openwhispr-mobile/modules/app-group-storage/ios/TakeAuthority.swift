@@ -204,12 +204,13 @@ public final class TakeAuthority {
       let take = state.takes[index]
       guard take.attempts.indices.contains(ordinal) else { throw AuthorityError.unknownAttempt }
       guard !take.cancelled, !state.covers(take), take.winnerOrdinal == nil,
-            take.attempts[ordinal].state == .pending, take.attempts[ordinal].transfers.isEmpty else {
+            take.attempts[ordinal].state == .pending else {
         throw AuthorityError.blocked
       }
       if let declared = take.attempts[ordinal].expectedUnits {
         guard declared == units else { throw AuthorityError.invalidState }
       } else {
+        guard take.attempts[ordinal].transfers.isEmpty else { throw AuthorityError.invalidState }
         state.takes[index].attempts[ordinal].expectedUnits = units
       }
     }
