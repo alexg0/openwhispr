@@ -57,6 +57,7 @@ public final class TakeAuthority {
     var winnerOrdinal: Int? = nil
     var winnerVersion: String? = nil
     var historyAcknowledged: Bool = false
+    var initialDeliveryClaimed: Bool? = nil
     var deferredCopy: DeferredCopy? = nil
   }
 
@@ -102,6 +103,10 @@ public final class TakeAuthority {
         guard take.winnerOrdinal == expectedWinner,
               (take.winnerOrdinal != nil) == (take.winnerVersion?.isEmpty == false),
               !take.historyAcknowledged || take.winnerOrdinal != nil else { throw AuthorityError.invalidState }
+        if take.initialDeliveryClaimed == true {
+          guard take.legacyMigrated != true, take.winnerOrdinal == 0,
+                take.attempts[0].state == .success else { throw AuthorityError.invalidState }
+        }
         if let copy = take.deferredCopy {
           guard copy.winnerVersion == take.winnerVersion, copy.changeCount >= 0,
                 !copy.continuity.isEmpty, take.winnerOrdinal != nil,
@@ -747,6 +752,21 @@ public final class TakeAuthority {
     public init(changeCount: Int, continuity: String) {
       self.changeCount = changeCount
       self.continuity = continuity
+    }
+  }
+
+  public func claimInitialDelivery(takeID: String, version: String,
+                                   ownerIsCurrent: () throws -> Bool,
+                                   deliver: (Data) throws -> Void) throws {
+    _ = try change(afterCommit: { payload in try deliver(payload) }) { state -> Data in
+      guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
+      let take = state.takes[index]
+      guard !take.cancelled, !state.covers(take), state.ownsLatestCopy(take),
+            take.winnerVersion == version, take.winnerOrdinal == 0,
+            take.attempts[0].state == .success, let payload = take.attempts[0].verdictPayload,
+            take.initialDeliveryClaimed != true, try ownerIsCurrent() else { throw AuthorityError.blocked }
+      state.takes[index].initialDeliveryClaimed = true
+      return payload
     }
   }
 
