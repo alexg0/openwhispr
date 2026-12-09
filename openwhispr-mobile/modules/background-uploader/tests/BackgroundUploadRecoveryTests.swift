@@ -124,6 +124,19 @@ private struct BackgroundUploadRecoveryTests {
     reloadedModule.definition().forEach { $0.onCreate?() }
     precondition(RecoveryTestEnvironment.configurations.count == 1, "Foreground startup and module reload must reuse the recovery session")
 
+    let audio = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
+    try! Data("recording".utf8).write(to: audio)
+    defer { try? FileManager.default.removeItem(at: audio) }
+    var guarded = UploadRequest()
+    guarded.url = "http://127.0.0.1:9/transcribe"
+    guarded.fileUri = audio.path
+    guarded.guardedTakeId = "keyboard-take-42"
+    var rejection: String?
+    module!.startUpload(request: guarded, promise: Promise(resolve: { _ in
+      preconditionFailure("An incomplete guard sent an upload")
+    }, reject: { code, _ in rejection = code }))
+    precondition(rejection == "BG_UPLOAD_GUARD_UNAVAILABLE", "An incomplete guard must reject before resume")
+
     // Newer dictations and agent instructions must retain their existing safeguards.
     defaults.set("new-job", forKey: "keyboard_recording_job_id")
     defaults.set("recording", forKey: "keyboard_transcription_status")

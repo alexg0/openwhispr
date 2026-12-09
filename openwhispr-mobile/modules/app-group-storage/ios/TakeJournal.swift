@@ -3,7 +3,7 @@ import SQLite3
 import Darwin
 
 /// Serializes native take decisions and their effects across App Group processes.
-final class TakeJournal {
+public final class TakeJournal {
   enum JournalError: Error {
     case lockUnavailable
     case database(Int32)
@@ -17,7 +17,7 @@ final class TakeJournal {
 
   private let directory: URL
 
-  init(directory: URL) {
+  public init(directory: URL) {
     self.directory = directory
   }
 

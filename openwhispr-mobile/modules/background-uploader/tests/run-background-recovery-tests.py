@@ -32,6 +32,14 @@ def main() -> None:
             "-o", str(output / "libExpoModulesCore.dylib"),
         ], check=True)
 
+        app_group = module.parent / "app-group-storage/ios"
+        subprocess.run([
+            *compiler, "-emit-library", "-emit-module", "-module-name", "AppGroupStorage",
+            str(app_group / "TakeJournal.swift"), str(app_group / "TakeAuthority.swift"),
+            "-emit-module-path", str(output / "AppGroupStorage.swiftmodule"),
+            "-o", str(output / "libAppGroupStorage.dylib"),
+        ], check=True)
+
         # As in the keyboard UIKit tests, append tests so private implementation
         # details remain private in production. No uploader source is rewritten.
         source = output / "BackgroundUploaderWithTests.swift"
@@ -52,7 +60,7 @@ def main() -> None:
         executable = output / "background-recovery-tests"
         subprocess.run([
             *compiler, "-parse-as-library", "-I", str(output), "-L", str(output),
-            "-lExpoModulesCore", "-Xlinker", "-rpath", "-Xlinker", str(output),
+            "-lExpoModulesCore", "-lAppGroupStorage", "-Xlinker", "-rpath", "-Xlinker", str(output),
             str(source),
             str(module / "ios/ProviderRequestTransport.swift"),
             str(module / "ios/ProviderJobMetadata.swift"),

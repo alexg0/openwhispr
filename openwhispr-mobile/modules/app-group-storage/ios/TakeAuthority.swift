@@ -1,7 +1,7 @@
 import Foundation
 
 /// Owns the ordered identities used by the iOS take journal.
-final class TakeAuthority {
+public final class TakeAuthority {
   enum AuthorityError: Error {
     case invalidState
     case unknownTake
@@ -66,11 +66,11 @@ final class TakeAuthority {
 
   private let journal: TakeJournal
 
-  init(journal: TakeJournal) {
+  public init(journal: TakeJournal) {
     self.journal = journal
   }
 
-  func createTake(id: String) throws -> Int64 {
+  public func createTake(id: String) throws -> Int64 {
     try change { state in
       guard !id.isEmpty, !state.takes.contains(where: { $0.id == id }),
             state.nextBirth < Int64.max else { throw AuthorityError.invalidState }
@@ -82,7 +82,7 @@ final class TakeAuthority {
     }
   }
 
-  func registerRetry(takeID: String) throws -> Int {
+  public func registerRetry(takeID: String) throws -> Int {
     try change { state in
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
       guard !state.takes[index].cancelled,
@@ -95,7 +95,7 @@ final class TakeAuthority {
     }
   }
 
-  func admit(takeID: String, ordinal: Int, transferID: String, unit: String, resume: () throws -> Void) throws {
+  public func admit(takeID: String, ordinal: Int, transferID: String, unit: String, resume: () throws -> Void) throws {
     try change(afterCommit: { _ in try resume() }) { state in
       guard !transferID.isEmpty, !unit.isEmpty else { throw AuthorityError.invalidState }
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }

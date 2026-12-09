@@ -1,4 +1,5 @@
 import ExpoModulesCore
+import AppGroupStorage
 import Foundation
 import UIKit
 
@@ -11,6 +12,10 @@ private struct UploadRequest: Record {
   @Field var parameters: [String: String] = [:]
   @Field var headers: [String: String] = [:]
   @Field var timeoutSeconds: Double?
+  @Field var guardedTakeId: String?
+  @Field var guardedAttempt: Int?
+  @Field var guardedTransferId: String?
+  @Field var guardedUnit: String?
 }
 
 private struct ProviderRequest: Record {
@@ -430,7 +435,7 @@ public class BackgroundUploaderModule: Module {
     }
   }
 
-  private func startUpload(request: UploadRequest, promise: Promise) {
+  fileprivate func startUpload(request: UploadRequest, promise: Promise) {
     guard let url = URL(string: request.url) else {
       promise.reject("BG_UPLOAD_BAD_URL", "Invalid URL: \(request.url)")
       return
@@ -485,6 +490,31 @@ public class BackgroundUploaderModule: Module {
     let pending = PendingUpload(promise: promise)
     pending.bodyFileUrl = bodyFileUrl
     pending.bodyBuildMs = bodyBuildMs
+    let guardFieldsPresent = request.guardedTakeId != nil || request.guardedAttempt != nil ||
+      request.guardedTransferId != nil || request.guardedUnit != nil
+    if guardFieldsPresent {
+      guard let takeID = request.guardedTakeId, let ordinal = request.guardedAttempt,
+            let transferID = request.guardedTransferId, let unit = request.guardedUnit,
+            let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: BackgroundUploaderConstants.appGroupId) else {
+        task.cancel()
+        try? FileManager.default.removeItem(at: bodyFileUrl)
+        promise.reject("BG_UPLOAD_GUARD_UNAVAILABLE", "The upload could not be safely admitted.")
+        return
+      }
+      do {
+        try TakeAuthority(journal: TakeJournal(directory: container)).admit(
+          takeID: takeID, ordinal: ordinal, transferID: transferID, unit: unit
+        ) {
+          UploadDelegate.shared.track(taskIdentifier: task.taskIdentifier, upload: pending)
+          task.resume()
+        }
+      } catch {
+        task.cancel()
+        try? FileManager.default.removeItem(at: bodyFileUrl)
+        promise.reject("BG_UPLOAD_GUARD_UNAVAILABLE", "The upload could not be safely admitted.")
+      }
+      return
+    }
     UploadDelegate.shared.track(taskIdentifier: task.taskIdentifier, upload: pending)
     #if DEBUG
     NSLog(
