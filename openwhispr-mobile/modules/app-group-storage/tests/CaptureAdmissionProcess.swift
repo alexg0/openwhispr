@@ -1,0 +1,32 @@
+import Foundation
+import Darwin
+
+@main
+struct CaptureAdmissionProcess {
+  static func main() throws {
+    let arguments = CommandLine.arguments
+    let directory = URL(fileURLWithPath: arguments[1], isDirectory: true)
+    let action = arguments[2]
+    let takeID = arguments[3]
+    let authority = TakeAuthority(journal: TakeJournal(directory: directory))
+    if action == "create" {
+      _ = try authority.createTake(id: takeID)
+      return
+    }
+    print("READY")
+    fflush(stdout)
+    do {
+      try authority.admitCapture(takeID: takeID, ownerIsCurrent: {
+        (try String(contentsOf: directory.appendingPathComponent("owner"), encoding: .utf8)) == takeID
+      }, start: {
+        if action == "exit-after-admission" { _exit(0) }
+        try Data("started".utf8).write(to: directory.appendingPathComponent("started"))
+      })
+      print("STARTED")
+    } catch TakeAuthority.AuthorityError.blocked {
+      print("BLOCKED")
+    } catch TakeJournal.JournalError.lockUnavailable {
+      print("LOCK_UNAVAILABLE")
+    }
+  }
+}
