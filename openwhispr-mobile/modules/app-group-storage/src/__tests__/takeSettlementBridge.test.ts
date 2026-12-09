@@ -3,6 +3,7 @@ import { AppGroupStorage } from '../index';
 jest.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 jest.mock('expo', () => {
   const native = {
+    cancelTake: jest.fn(),
     classifyTakeCloud: jest.fn(() => 'pending'),
     recordTakeVerdict: jest.fn(() => null),
   };
@@ -16,6 +17,11 @@ jest.mock('expo', () => {
 const { __native: native } = jest.requireMock('expo');
 
 beforeEach(() => jest.clearAllMocks());
+
+it('cancels the exact take through the native authority', () => {
+  AppGroupStorage.takeAuthority.cancel('take-42');
+  expect(native.cancelTake).toHaveBeenCalledWith('take-42');
+});
 
 it('reads the native classification for the exact attempt', () => {
   expect(AppGroupStorage.takeAuthority.classifyCloud('take-42', 1)).toBe('pending');

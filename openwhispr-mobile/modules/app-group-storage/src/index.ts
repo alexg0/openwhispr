@@ -10,6 +10,7 @@ type EventSubscription = {
 
 interface AppGroupStorageModule {
   createTakeRecord?(id: string): number;
+  cancelTake?(id: string): void;
   registerTakeRetry?(id: string): number;
   declareTakeUnits?(id: string, ordinal: number, units: string[]): void;
   classifyTakeCloud?(id: string, ordinal: number): CloudTakeDisposition;
@@ -116,6 +117,10 @@ export const AppGroupStorage = {
     create(id: string): number {
       if (!NativeModule?.createTakeRecord) throw new Error('Take authority is unavailable.');
       return NativeModule.createTakeRecord(id);
+    },
+    cancel(id: string): void {
+      if (!NativeModule?.cancelTake) throw new Error('Take authority is unavailable.');
+      NativeModule.cancelTake(id);
     },
     registerRetry(id: string): number {
       if (!NativeModule?.registerTakeRetry) throw new Error('Take authority is unavailable.');

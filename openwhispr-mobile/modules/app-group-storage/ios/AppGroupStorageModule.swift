@@ -194,6 +194,10 @@ public class AppGroupStorageModule: Module {
       Double(try self.takeAuthority().createTake(id: id))
     }
 
+    Function("cancelTake") { (id: String) throws in
+      try self.takeAuthority().cancel(takeID: id)
+    }
+
     Function("registerTakeRetry") { (id: String) throws -> Int in
       try self.takeAuthority().registerRetry(takeID: id)
     }

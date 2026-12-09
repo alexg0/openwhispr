@@ -13,6 +13,9 @@ it('refuses guarded work when an older native build has no take authority', () =
   expect(() => AppGroupStorage.takeAuthority.registerRetry('keyboard-take-42')).toThrow(
     'Take authority is unavailable.',
   );
+  expect(() => AppGroupStorage.takeAuthority.cancel('keyboard-take-42')).toThrow(
+    'Take authority is unavailable.',
+  );
 });
 
 it('leaves the original keyboard handoff usable on native builds predating direct dictation', () => {
