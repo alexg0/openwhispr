@@ -1013,6 +1013,29 @@ describe('ProviderExecution batch transcription adapters', () => {
     expect(credentialRequests).toHaveLength(1);
   });
 
+  // Goal: gpt-transcribe takes its languages and keywords as array fields.
+  test('sends languages and keywords as list fields, and no singular language', async () => {
+    const fileRequests: FileRequest[] = [];
+    const execution = createProviderExecution(
+      makeDependencies([jsonResponse({ text: 'a' })], [], fileRequests),
+    );
+    await execution.transcribeWithProvider({
+      route: route({ scope: 'dictation', modelId: 'gpt-transcribe' }),
+      audioUri: 'file:///audio.m4a',
+      prompt: 'Sailing notes.',
+      languages: ['ru', 'en'],
+      keywords: ['halyard', 'Biscuit'],
+    });
+    expect(fileRequests[0]?.parameters).toEqual({
+      model: 'gpt-transcribe',
+      prompt: 'Sailing notes.',
+    });
+    expect(fileRequests[0]?.listParameters).toEqual({
+      languages: ['ru', 'en'],
+      keywords: ['halyard', 'Biscuit'],
+    });
+  });
+
   test('a redirect returned by the native transport is reported as blocked', async () => {
     const execution = createProviderExecution(
       makeDependencies(

@@ -91,6 +91,12 @@ extension DirectDictationTests {
     expect(DirectDictationConfig.decode(openAIConfig)?.isOpenAI, true, "BYOK engine")
     expect(DirectDictationConfig.decode(openAIConfig)?.openAICleanup?.model, "gpt-5-mini", "BYOK cleanup")
     expect(DirectDictationConfig.decode(openAIConfig.replacingOccurrences(of: "gpt-4o-transcribe", with: "")), nil, "BYOK model required")
+
+    // Goal: the keyboard's snapshot carries the speech prompt; older snapshots have none.
+    let prompted = validConfig.replacingOccurrences(
+      of: #","futureField":1"#, with: #","speechPrompt":"Sailing notes.","futureField":1"#)
+    expect(DirectDictationConfig.decode(prompted)?.speechPrompt, "Sailing notes.", "speech prompt decoded")
+    expect(config?.speechPrompt, "", "speech prompt missing decodes as empty")
     testDecodesLocalConfig()
     testDecodesCustomPrompt()
     testDecodesOlderSnapshot()

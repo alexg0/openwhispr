@@ -49,8 +49,8 @@ import {
   type PrivateWorkspace,
 } from '@/lib/privateWorkspaces';
 import {
-  getPreferredTranscriptionLanguage,
   getPreferredTranscriptionLanguages,
+  getUploadAndMeetingLanguage,
 } from '@/lib/transcriptionLanguage';
 import { localWhisperPrompt } from '@/lib/transcriptionPromptCap';
 import type { TranscriptionStatus } from '@/types';
@@ -640,12 +640,12 @@ const backfillCloudMeeting = async (
   stopped: boolean;
 }> => {
   try {
-    const preferredLanguage = getPreferredTranscriptionLanguage();
+    const meetingLanguage = getUploadAndMeetingLanguage();
     const { segments, failed, failedWindows, stopped } = await backfillDroppedAudio(
       recordingUri,
       droppedWindows,
-      createCloudPostPassDeps(preferredLanguage),
-      { shouldStop, language: preferredLanguage, languages: getPreferredTranscriptionLanguages() },
+      createCloudPostPassDeps(meetingLanguage),
+      { shouldStop, language: meetingLanguage, languages: getPreferredTranscriptionLanguages() },
     );
     const eligiblePieces = splitWindows(droppedWindows, BACKFILL_CHUNK_MS, BACKFILL_MIN_MS);
     const eligibleMs = windowsMs(eligiblePieces);
@@ -1769,13 +1769,13 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
         // Whisper's initial prompt; the facade drops it for Parakeet, which takes none.
         const dictionaryPrompt = localWhisperPrompt(buildDictationHintTiers(false));
         const result = await processMeeting(
-          // The facade picks the engine + best downloaded model from the user's language
-          // selection, same routing as the dictation path.
+          // The facade picks the engine + best downloaded model from the single language
+          // preference, else the onboarding list. The dictation language set doesn't apply here.
           {
             noteId,
             wavUri,
             expectedSpeakerCount,
-            language: getPreferredTranscriptionLanguage(),
+            language: getUploadAndMeetingLanguage(),
             languages: getPreferredTranscriptionLanguages(),
             ...(options.skipDiarization ? { skipDiarization: true } : {}),
             ...(options.abortIfDeleted ? { shouldAbort: () => !isLiveNote(noteId) } : {}),
@@ -2138,7 +2138,7 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
           segments,
           utteranceTimed,
           measuredSpeech = [],
-        } = await transcribeRecordingToSegments(recordingUri, getPreferredTranscriptionLanguage(), {
+        } = await transcribeRecordingToSegments(recordingUri, getUploadAndMeetingLanguage(), {
           languages: getPreferredTranscriptionLanguages(),
         }));
       } catch (error) {

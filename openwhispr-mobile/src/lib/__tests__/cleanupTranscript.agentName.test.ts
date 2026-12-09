@@ -105,3 +105,20 @@ describe('a dictation that addresses the assistant by name', () => {
     expect(req.agentName).toBe('OpenWhispr');
   });
 });
+
+// Approved scope: a second dictation language leaves uploads and meetings as they were.
+it('still tells upload cleanup the preferred language with a second one picked', async () => {
+  mockConfig = {
+    cleanupEnabled: true,
+    defaultMode: 'cloud',
+    ...{ dictationLanguages: ['ru', 'en'], preferredLanguage: 'ru' },
+  };
+
+  await cleanupTranscript('privet', {});
+  await cleanupTranscript('privet', { context: 'keyboard' });
+
+  expect(mockProcessText.mock.calls.map(([request]) => request.language)).toEqual([
+    'ru',
+    undefined,
+  ]);
+});

@@ -83,6 +83,7 @@ export async function requestProviderFileNative(input: {
   fileMimeType: string;
   fileName: string;
   parameters: Record<string, string>;
+  listParameters?: Record<string, string[]>;
   headers: Record<string, string>;
   routeSnapshot?: string;
   recoveryAudioUri?: string;
@@ -106,6 +107,7 @@ export async function requestProviderFileNative(input: {
       fileMimeType: input.fileMimeType,
       fileName: input.fileName,
       parameters: input.parameters,
+      ...(input.listParameters ? { listParameters: input.listParameters } : {}),
       routeSnapshot: input.routeSnapshot,
       recoveryAudioUri: input.recoveryAudioUri,
       timeoutSeconds: PROVIDER_REQUEST_TIMEOUT_SECONDS,

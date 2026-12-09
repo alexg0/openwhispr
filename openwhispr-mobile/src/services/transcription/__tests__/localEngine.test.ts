@@ -283,3 +283,18 @@ describe('Parakeet 110M', () => {
     });
   });
 });
+
+// Goal: the picker and local routing use the same coverage data (Maltese is Parakeet-only).
+describe('a language Whisper lacks', () => {
+  it('is not covered by Whisper base', () => {
+    expect(localModelCoversLanguages('whisper-base', ['mt'])).toBe(false);
+    expect(selectLocalEngine(['mt'], all(), 'whisper-base')).toEqual({
+      engine: 'parakeet',
+      version: 'ribbon-1',
+    });
+  });
+
+  it('still runs Whisper when no model covers every picked language', () => {
+    expect(selectLocalEngine(['mt', 'he'], all())).toEqual({ engine: 'whisper' });
+  });
+});

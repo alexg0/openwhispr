@@ -45,6 +45,7 @@ function inputs(overrides: Partial<KeyboardDirectInputs> = {}): KeyboardDirectIn
       shared: ['Gizmo'],
       prompt: 'Kubernetes, Gizmo',
     },
+    speechPrompt: 'Meeting notes about a Kubernetes migration.',
     snippets: [{ trigger: 'my email', replacement: 'a@b.co' }],
     localEngine: null,
     localLanguageHint: null,
@@ -240,6 +241,8 @@ describe('buildKeyboardDirectConfig', () => {
         shared: ['Gizmo'],
         prompt: 'Kubernetes, Gizmo',
       },
+      // Goal: the keyboard's Cloud snapshot carries the speech prompt.
+      speechPrompt: 'Meeting notes about a Kubernetes migration.',
       snippets: [{ trigger: 'my email', replacement: 'a@b.co' }],
       translation: { enabled: false, prompt: '' },
       assistant: null,
@@ -508,6 +511,7 @@ describe('buildKeyboardDirectConfig', () => {
     expect(config.cleanup).toMatchObject({ customPrompt: null, agentName: null });
     expect(config.userId).toBeNull();
     expect(config.dictionary).toEqual({ personal: [], shared: [], prompt: '' });
+    expect(config.speechPrompt).toBe('');
     expect(config.snippets).toEqual([]);
   });
 
@@ -574,7 +578,7 @@ describe('buildKeyboardDirectConfig in Local Mode', () => {
       }),
     );
     expect(config).toMatchObject({
-      version: 2,
+      version: 3,
       enabled: true,
       disabledReason: null,
       engine: 'local',

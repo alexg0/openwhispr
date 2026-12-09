@@ -53,6 +53,8 @@ export interface ProviderTranscriptionInput {
   mimeType?: string;
   language?: string;
   prompt?: string;
+  languages?: string[];
+  keywords?: string[];
   routeSnapshot?: string;
   signal?: AbortSignal;
 }
@@ -64,6 +66,7 @@ export interface ProviderFileRequest {
   fileMimeType: string;
   fileName: string;
   parameters: Record<string, string>;
+  listParameters?: Record<string, string[]>;
   headers: Record<string, string>;
   routeSnapshot?: string;
   recoveryAudioUri?: string;
@@ -580,6 +583,9 @@ async function transcribe(
   const parameters: Record<string, string> = promptToSend
     ? { ...baseParameters, prompt: promptToSend }
     : baseParameters;
+  const listParameters: Record<string, string[]> = {};
+  if (input.languages?.length) listParameters.languages = input.languages;
+  if (input.keywords?.length) listParameters.keywords = input.keywords;
   // The native multipart writer refuses quotes, backslashes and line breaks here.
   const fileName = (input.fileName || input.audioUri.split('/').pop() || 'recording.m4a').replace(
     /["\\\r\n]/g,
@@ -595,6 +601,7 @@ async function transcribe(
         fileMimeType: input.mimeType || 'audio/m4a',
         fileName,
         parameters: requestParameters,
+        ...(Object.keys(listParameters).length ? { listParameters } : {}),
         headers,
         routeSnapshot: input.routeSnapshot,
         recoveryAudioUri: input.audioUri,

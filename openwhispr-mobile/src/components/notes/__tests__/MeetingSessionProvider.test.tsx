@@ -99,13 +99,16 @@ const mockCloud = {
 let mockCloudEnabled = false;
 let mockCloudRetained: boolean | undefined;
 let mockOnPlanLimitReached: (() => void) | undefined;
+let mockCloudLanguage: string | undefined;
 
 jest.mock('@/hooks/useCloudMeeting', () => ({
   useCloudMeeting: (options: {
     enabled: boolean;
     retained?: boolean;
+    language?: string;
     onPlanLimitReached?: () => void;
   }) => {
+    mockCloudLanguage = options.language;
     mockOnPlanLimitReached = options.onPlanLimitReached;
     mockCloudEnabled = options.enabled;
     mockCloudRetained = options.retained;
@@ -183,6 +186,7 @@ jest.mock('@/lib/sentry', () => ({
 jest.mock('@/lib/transcriptionLanguage', () => ({
   getPreferredTranscriptionLanguage: () => 'en',
   getPreferredTranscriptionLanguages: () => ['en'],
+  getUploadAndMeetingLanguage: () => 'ru',
 }));
 
 const mockAccountLinks = new Set<string>();
@@ -338,6 +342,12 @@ describe('MeetingSessionProvider', () => {
     act(() => mockOnPlanLimitReached?.());
 
     expect(mockAlertMeetingLimitReached).not.toHaveBeenCalled();
+  });
+
+  // Approved scope: a second dictation language leaves uploads and meetings as they were.
+  it('gives the live cloud meeting the preferred language with a second one picked', () => {
+    renderProvider();
+    expect(mockCloudLanguage).toBe('ru');
   });
 
   it('startCloud creates the note and enters cloud-recording', () => {
