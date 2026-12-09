@@ -40,6 +40,7 @@ import { AudioTools } from '../../../modules/audio-tools/src';
 import { AppGroupStorage, APP_GROUP_KEYS } from '../../../modules/app-group-storage/src';
 import { CLEANUP_TIMEOUT_MS } from '../../lib/cleanupTranscript';
 import { withRetry } from '../../lib/retry';
+import { randomUUID } from '../../lib/uuid';
 import { wordLimitErrorFromBody } from './wordLimit';
 import { transcriptionPolicyErrorFromResponse } from './policyErrors';
 
@@ -539,6 +540,7 @@ export class TranscriptionService {
       requestContext?: TranscriptionRequest['requestContext'];
       purpose?: AudioPurpose;
       clientTranscriptionId?: string;
+      guardedTake?: TranscriptionRequest['guardedTake'];
       fusedCleanup?: boolean;
     } = {},
   ): Promise<TranscriptionResponse> {
@@ -625,6 +627,11 @@ export class TranscriptionService {
     };
 
     const fileSizeBytes = await getFileSizeBytes(audioUri);
+    if (options.guardedTake && !BackgroundUploader.isAvailable()) {
+      throw Object.assign(new Error('Guarded uploads require the native uploader'), {
+        code: 'BG_UPLOAD_GUARD_UNAVAILABLE',
+      });
+    }
 
     // The gateway rejects bodies over ~4.5MB and the cloud only detects certain
     // container formats, so large or undecodable audio is split and uploaded as
@@ -645,7 +652,7 @@ export class TranscriptionService {
         try {
           const { chunks } = await AudioTools.splitOggOpus(audioUri, CLOUD_INLINE_LIMIT);
           // Ogg chunks are cut by size, so their lengths in time are unknown.
-          return this.transcribeChunked(chunks, 'audio/ogg', parameters, sessionCookie, null);
+          return this.transcribeChunked(chunks, 'audio/ogg', parameters, sessionCookie, null, options.guardedTake);
         } catch (oggSplitError) {
           // Chained, multiplexed, or oversized-header Ogg-Opus files cannot be container-split;
           // fall back to streaming WAV chunking via OggOpusDecoder unless disk is full.
@@ -660,6 +667,7 @@ export class TranscriptionService {
             parameters,
             sessionCookie,
             CLOUD_CHUNK_SECONDS,
+            options.guardedTake,
           );
         }
       }
@@ -671,6 +679,7 @@ export class TranscriptionService {
           parameters,
           sessionCookie,
           CLOUD_CHUNK_SECONDS,
+          options.guardedTake,
         );
       }
     }
@@ -685,7 +694,15 @@ export class TranscriptionService {
       options.requestContext === 'keyboard' &&
       fileSizeBytes !== undefined &&
       fileSizeBytes <= CLOUD_INPROCESS_UPLOAD_LIMIT;
-    const useBackgroundSession = BackgroundUploader.isAvailable() && !preferInProcessUpload;
+    const useBackgroundSession =
+      BackgroundUploader.isAvailable() && (!preferInProcessUpload || !!options.guardedTake);
+    if (options.guardedTake) {
+      AppGroupStorage.takeAuthority.declareUnits(
+        options.guardedTake.takeId,
+        options.guardedTake.attempt,
+        ['whole'],
+      );
+    }
 
     const uploadStartedAt = Date.now();
     const response = await uploadWithRetry(
@@ -700,6 +717,9 @@ export class TranscriptionService {
               parameters,
               timeoutSeconds,
               headers,
+              guardedTake: options.guardedTake
+                ? { ...options.guardedTake, transferId: randomUUID(), unit: 'whole' }
+                : undefined,
             })
           : FileSystem.uploadAsync(`${API_ENDPOINTS.OPENWHISPR_API}${endpointPath}`, audioUri, {
               httpMethod: 'POST',
@@ -878,8 +898,16 @@ export class TranscriptionService {
     parameters: Record<string, string>,
     sessionCookie: string,
     chunkSeconds: number | null,
+    guardedTake?: TranscriptionRequest['guardedTake'],
   ): Promise<TranscriptionResponse> {
     try {
+      if (guardedTake) {
+        AppGroupStorage.takeAuthority.declareUnits(
+          guardedTake.takeId,
+          guardedTake.attempt,
+          chunkUris.map((_, index) => `chunk-${index}`),
+        );
+      }
       const texts: string[] = new Array(chunkUris.length);
       const chunkSegments: Array<WhisperSegment[] | undefined> = new Array(chunkUris.length);
       let nextIndex = 0;
@@ -908,6 +936,8 @@ export class TranscriptionService {
                   chunkMimeType,
                   chunkParameters,
                   sessionCookie,
+                  guardedTake,
+                  `chunk-${index}`,
                 ),
               'transcribe',
             );
@@ -964,6 +994,8 @@ export class TranscriptionService {
     mimeType: string,
     parameters: Record<string, string>,
     sessionCookie: string,
+    guardedTake?: TranscriptionRequest['guardedTake'],
+    unit?: string,
   ): Promise<{ status: number; body: string }> {
     const url = `${API_ENDPOINTS.OPENWHISPR_API}${TRANSCRIBE_ENDPOINT}`;
     // Keyboard chunks take the in-process transport for the same reason small
@@ -971,13 +1003,15 @@ export class TranscriptionService {
     // lazily while the app is backgrounded, which is exactly when keyboard
     // dictations run.
     const preferInProcessUpload = parameters.requestContext === 'keyboard';
-    if (BackgroundUploader.isAvailable() && !preferInProcessUpload) {
+    if (BackgroundUploader.isAvailable() && (!preferInProcessUpload || guardedTake)) {
       return BackgroundUploader.upload({
         url,
         fileUri: audioUri,
         fileFieldName: 'file',
         fileMimeType: mimeType,
         parameters,
+        guardedTake:
+          guardedTake && unit ? { ...guardedTake, transferId: randomUUID(), unit } : undefined,
         headers: { Cookie: sessionCookie, ...getClientVersionHeader() },
       });
     }
@@ -1103,6 +1137,7 @@ export class TranscriptionService {
           requestContext: candidate.requestContext,
           purpose: candidate.purpose,
           clientTranscriptionId: candidate.clientTranscriptionId,
+          guardedTake: candidate.guardedTake,
           fusedCleanup: true,
           extraHeaders: {
             'X-OpenWhispr-Cleanup-Timeout-Ms': String(CLEANUP_TIMEOUT_MS),
@@ -1132,6 +1167,14 @@ export class TranscriptionService {
 
   static async transcribe(request: TranscriptionRequest): Promise<TranscriptionResponse> {
     const { audioUri, provider, language } = request;
+    if (request.guardedTake && provider !== 'cloud') {
+      throw Object.assign(
+        new Error('This transcription route does not support guarded transfers'),
+        {
+          code: 'BG_UPLOAD_GUARD_UNAVAILABLE',
+        },
+      );
+    }
 
     const runCloud = (candidate: TranscriptionRequest) =>
       this.transcribeWithApi(
@@ -1144,6 +1187,7 @@ export class TranscriptionService {
           requestContext: candidate.requestContext,
           purpose: candidate.purpose,
           clientTranscriptionId: candidate.clientTranscriptionId,
+          guardedTake: candidate.guardedTake,
           timeoutSeconds: candidate.timeoutSeconds,
         },
       );
