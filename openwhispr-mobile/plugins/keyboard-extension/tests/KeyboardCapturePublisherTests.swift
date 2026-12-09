@@ -102,6 +102,39 @@ struct KeyboardCapturePublisherTests {
       _ = try TakeAuthority(journal: TakeJournal(directory: directory)).registerRetry(takeID: "keyboard-45")
       preconditionFailure("A signalled cancellation allowed Retry after reopening")
     } catch TakeAuthority.AuthorityError.blocked {}
+    precondition(KeyboardCapturePublisher.start(defaults: defaults, authority: authority,
+      jobID: "keyboard-46", startedAt: 1700000000005) {}, "The next take did not start")
+    defaults.set("transcript", forKey: "keyboard_pending_transcript")
+    defaults.set("keyboard-46", forKey: "keyboard_pending_transcript_job_id")
+    defaults.set("older raw text", forKey: "keyboard_orphaned_raw_transcript")
+    defaults.set("keyboard-42", forKey: "keyboard_orphaned_raw_transcript_job_id")
+    precondition(!KeyboardCapturePublisher.cancelProcessing(defaults: defaults, authority: authority, jobID: "keyboard-45"),
+      "A stale processing cancel changed the new take")
+    precondition(defaults.string(forKey: "keyboard_pending_transcript") == "transcript", "A stale processing cancel removed the current transcript")
+    precondition(KeyboardCapturePublisher.cancelProcessing(defaults: defaults, authority: authority, jobID: "keyboard-46"),
+      "The current processing take was not cancelled")
+    precondition(defaults.string(forKey: "keyboard_pending_transcript") == nil &&
+      defaults.string(forKey: "keyboard_pending_transcript_job_id") == nil &&
+      defaults.string(forKey: "keyboard_cancel_requested") == "1" &&
+      defaults.string(forKey: "keyboard_transcription_status") == "idle", "The cancelled processing take remained deliverable")
+    precondition(defaults.string(forKey: "keyboard_orphaned_raw_transcript") == "older raw text" &&
+      defaults.string(forKey: "keyboard_orphaned_raw_transcript_job_id") == "keyboard-42", "Processing cancel removed another take's raw text")
+    do {
+      _ = try TakeAuthority(journal: TakeJournal(directory: directory)).registerRetry(takeID: "keyboard-46")
+      preconditionFailure("A processing cancellation allowed Retry after reopening")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    precondition(KeyboardCapturePublisher.start(defaults: defaults, authority: authority,
+      jobID: "keyboard-47", startedAt: 1700000000006) {}, "The next take did not start")
+    defaults.set("older transcript", forKey: "keyboard_pending_transcript")
+    defaults.set("keyboard-42", forKey: "keyboard_pending_transcript_job_id")
+    defaults.set("raw text", forKey: "keyboard_orphaned_raw_transcript")
+    defaults.set("keyboard-47", forKey: "keyboard_orphaned_raw_transcript_job_id")
+    precondition(KeyboardCapturePublisher.cancelProcessing(defaults: defaults, authority: authority, jobID: "keyboard-47"),
+      "The next processing take was not cancelled")
+    precondition(defaults.string(forKey: "keyboard_orphaned_raw_transcript") == nil &&
+      defaults.string(forKey: "keyboard_orphaned_raw_transcript_job_id") == nil, "The cancelled take's raw text remained")
+    precondition(defaults.string(forKey: "keyboard_pending_transcript") == "older transcript" &&
+      defaults.string(forKey: "keyboard_pending_transcript_job_id") == "keyboard-42", "Processing cancel removed another take's transcript")
     print("PASS: keyboard publication and exact-owner cancellation use the durable journal")
   }
 }

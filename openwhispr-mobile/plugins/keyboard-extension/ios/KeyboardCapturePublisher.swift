@@ -46,6 +46,26 @@ enum KeyboardCapturePublisher {
     }
   }
 
+  static func cancelProcessing(defaults: UserDefaults, authority: TakeAuthority, jobID: String) -> Bool {
+    cancel(defaults: defaults, authority: authority, jobID: jobID) {
+      defaults.removeObject(forKey: "keyboard_start_requested_at_ms")
+      defaults.set("1", forKey: "keyboard_cancel_requested")
+      if defaults.string(forKey: "keyboard_pending_transcript_job_id") == jobID {
+        defaults.removeObject(forKey: "keyboard_pending_transcript")
+        defaults.removeObject(forKey: "keyboard_pending_transcript_job_id")
+      }
+      if defaults.string(forKey: "keyboard_orphaned_raw_transcript_job_id") == jobID {
+        defaults.removeObject(forKey: "keyboard_orphaned_raw_transcript")
+        defaults.removeObject(forKey: "keyboard_orphaned_raw_transcript_job_id")
+      }
+      defaults.set("idle", forKey: "keyboard_transcription_status")
+      defaults.removeObject(forKey: "keyboard_transcription_error")
+      guard defaults.synchronize(), defaults.string(forKey: "keyboard_cancel_requested") == "1" else {
+        throw CancellationError.handshakeUnavailable
+      }
+    }
+  }
+
   static func publish(defaults: UserDefaults, authority: TakeAuthority, jobID: String, startedAt: Int64) throws {
     _ = try authority.createPublishedKeyboardCapture(takeID: jobID, defaults: defaults) {
       defaults.set("0", forKey: "keyboard_stop_requested")
