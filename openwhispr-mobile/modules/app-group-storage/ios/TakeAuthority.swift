@@ -163,6 +163,23 @@ public final class TakeAuthority {
     }
   }
 
+  public func bindContext(takeID: String, context: Data) throws {
+    guard !context.isEmpty else { throw AuthorityError.invalidState }
+    try change { state in
+      guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
+      let take = state.takes[index]
+      guard !take.cancelled, !state.covers(take), take.winnerOrdinal == nil else { throw AuthorityError.blocked }
+      if let captured = take.context {
+        guard captured == context else { throw AuthorityError.invalidState }
+      } else {
+        guard take.attempts.allSatisfy({ $0.transfers.isEmpty && $0.state == .pending }) else {
+          throw AuthorityError.blocked
+        }
+        state.takes[index].context = context
+      }
+    }
+  }
+
   public func context(takeID: String) throws -> Data? {
     try journal.transaction { record, _ in
       guard let record else { throw AuthorityError.unknownTake }

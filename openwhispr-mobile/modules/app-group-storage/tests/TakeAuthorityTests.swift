@@ -421,7 +421,35 @@ struct TakeAuthorityTests {
     _ = try afterCancel.createTake(id: "captured-settings", context: capturedContext)
     let restoredContext = try TakeAuthority(journal: TakeJournal(directory: directory)).context(takeID: "captured-settings")
     precondition(restoredContext == capturedContext, "A relaunched take lost its captured context")
+    _ = try afterCancel.createTake(id: "native-capture-context")
+    do {
+      try afterCancel.bindContext(takeID: "native-capture-context", context: Data())
+      preconditionFailure("An empty capture context was accepted")
+    } catch TakeAuthority.AuthorityError.invalidState {}
+    try afterCancel.bindContext(takeID: "native-capture-context", context: capturedContext)
+    do {
+      try TakeAuthority(journal: TakeJournal(directory: directory)).bindContext(takeID: "native-capture-context", context: capturedContext)
+    } catch {
+      preconditionFailure("The same capture settings could not be rebound after reopen")
+    }
+    let lateContext = try afterCancel.context(takeID: "native-capture-context")
+    precondition(lateContext == capturedContext, "A native capture lost its bound settings on reopen")
+    do {
+      try afterCancel.bindContext(takeID: "native-capture-context", context: Data("{\"provider\":\"local\"}".utf8))
+      preconditionFailure("A later route replaced the native capture's settings")
+    } catch TakeAuthority.AuthorityError.invalidState {}
+    _ = try afterCancel.createTake(id: "already-uploading-context")
+    try afterCancel.declareUnits(takeID: "already-uploading-context", ordinal: 0, units: ["whole"])
+    try afterCancel.admit(takeID: "already-uploading-context", ordinal: 0, transferID: "already-uploading-transfer", unit: "whole") {}
+    do {
+      try afterCancel.bindContext(takeID: "already-uploading-context", context: capturedContext)
+      preconditionFailure("Settings were bound after the first upload")
+    } catch TakeAuthority.AuthorityError.blocked {}
     try afterCancel.clear(verifiedActiveTakeID: nil)
+    do {
+      try afterCancel.bindContext(takeID: "native-capture-context", context: capturedContext)
+      preconditionFailure("A Clear-covered capture accepted its settings")
+    } catch TakeAuthority.AuthorityError.blocked {}
     do {
       _ = try afterCancel.context(takeID: "captured-settings")
       preconditionFailure("A Clear-covered take exposed its captured context")
