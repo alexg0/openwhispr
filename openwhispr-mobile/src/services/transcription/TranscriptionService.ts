@@ -1250,7 +1250,7 @@ export class TranscriptionService {
 
   static async transcribe(request: TranscriptionRequest): Promise<TranscriptionResponse> {
     const { audioUri, provider, language } = request;
-    if (request.guardedTake && provider !== 'cloud') {
+    if (request.guardedTake && provider !== 'cloud' && provider !== 'byok') {
       throw Object.assign(
         new Error('This transcription route does not support guarded transfers'),
         {
@@ -1290,7 +1290,13 @@ export class TranscriptionService {
           false,
           scope === 'upload',
         );
-        const recoveryJobId = request.jobId ?? request.clientTranscriptionId;
+        if (request.guardedTake && request.jobId && request.jobId !== request.guardedTake.takeId) {
+          throw Object.assign(new Error('Guarded provider take identity does not match its job.'), {
+            retryable: false,
+          });
+        }
+        const recoveryJobId =
+          request.guardedTake?.takeId ?? request.jobId ?? request.clientTranscriptionId;
         const routeSnapshot = recoveryJobId
           ? JSON.stringify({
               version: 1,
@@ -1316,6 +1322,26 @@ export class TranscriptionService {
               tiers,
             })
           : uploadHints({ route, language, tiers });
+        const guarded = request.guardedTake;
+        let guardedTransfer:
+          | { takeId: string; attempt: number; transferId: string; unit: string }
+          | undefined;
+        if (guarded) {
+          if (guarded.fallbackSourceTransferId !== undefined) {
+            throw Object.assign(new Error('Guarded provider fallback is unavailable.'), {
+              code: 'BG_UPLOAD_GUARD_UNAVAILABLE',
+            });
+          }
+          const transferId = randomUUID();
+          if (!transferId) {
+            throw Object.assign(new Error('Guarded transfer identity is unavailable.'), {
+              retryable: false,
+            });
+          }
+          AppGroupStorage.takeAuthority.bindProvider(guarded.takeId, guarded.attempt, 'byok');
+          AppGroupStorage.takeAuthority.declareUnits(guarded.takeId, guarded.attempt, ['whole']);
+          guardedTransfer = { ...guarded, transferId, unit: 'whole' };
+        }
         const result = await transcribeWithProvider({
           route,
           audioUri,
@@ -1323,8 +1349,19 @@ export class TranscriptionService {
           mimeType: request.mimeType,
           ...hints,
           routeSnapshot,
+          ...(guardedTransfer ? { guardedTake: guardedTransfer } : {}),
         }).catch((error: unknown) => {
-          // Silence leaves nothing to recover, and every caller discards the audio.
+          if (guarded && (error as { code?: unknown })?.code === 'NO_SPEECH') {
+            const disposition = AppGroupStorage.takeAuthority.classifyProvider(
+              guarded.takeId,
+              guarded.attempt,
+            );
+            throw Object.assign(new Error('Guarded provider completion requires settlement.'), {
+              code: 'GUARDED_PROVIDER_COMPLETION',
+              disposition,
+            });
+          }
+          // Silence leaves nothing to recover, and every unguarded caller discards the audio.
           if (recoveryJobId && (error as { code?: unknown })?.code === 'NO_SPEECH') {
             const { clearKeyboardProviderRecovery } =
               require('@/lib/keyboardInferenceRoute') as typeof import('@/lib/keyboardInferenceRoute');

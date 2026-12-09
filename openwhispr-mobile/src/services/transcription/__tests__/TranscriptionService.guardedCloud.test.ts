@@ -36,7 +36,17 @@ jest.mock('@/lib/cleanupTranscript', () => ({
   CLEANUP_TIMEOUT_MS: 30000,
   cleanupTranscript: jest.fn(async (text: string) => text),
 }));
-jest.mock('@/lib/inferenceRouting', () => ({ snapshotTextInference: () => ({}) }));
+jest.mock('@/lib/inferenceRouting', () => ({
+  snapshotTextInference: () => ({}),
+  resolveMobileProviderRoute: jest.fn(async () => ({ providerId: 'openai', modelId: 'whisper-1' })),
+}));
+jest.mock('@/lib/speechHints', () => ({
+  getSpeechPrompt: () => '',
+  providerSpeechHints: () => ({}),
+  uploadHints: () => ({}),
+}));
+jest.mock('@/services/providers/ProviderExecution', () => ({ transcribeWithProvider: jest.fn() }));
+jest.mock('@/lib/keyboardInferenceRoute', () => ({ clearKeyboardProviderRecovery: jest.fn() }));
 jest.mock('@/lib/providerJobActivity', () => ({
   withActiveProviderJob: (_: unknown, run: () => unknown) => run(),
 }));
@@ -67,7 +77,12 @@ jest.mock('../../../../modules/audio-tools/src', () => ({
 }));
 jest.mock('../../../../modules/app-group-storage/src', () => ({
   AppGroupStorage: {
-    takeAuthority: { declareUnits: jest.fn(), replaceManifestAfterFallback: jest.fn() },
+    takeAuthority: {
+      declareUnits: jest.fn(),
+      replaceManifestAfterFallback: jest.fn(),
+      bindProvider: jest.fn(),
+      classifyProvider: jest.fn(),
+    },
     convertRecordingToWav: jest.fn(),
     setItem: jest.fn(),
   },
@@ -75,6 +90,8 @@ jest.mock('../../../../modules/app-group-storage/src', () => ({
 }));
 
 const { randomUUID } = jest.requireMock('@/lib/uuid');
+const { transcribeWithProvider } = jest.requireMock('@/services/providers/ProviderExecution');
+const { clearKeyboardProviderRecovery } = jest.requireMock('@/lib/keyboardInferenceRoute');
 const guardedTake = { takeId: 'keyboard-take-42', attempt: 1 };
 const request = {
   audioUri: 'file:///recording.wav',
@@ -97,6 +114,93 @@ beforeEach(() => {
     size: 1024,
     modificationTime: 0,
   });
+});
+
+it('routes a guarded own-key recording through the declared native transfer', async () => {
+  transcribeWithProvider.mockResolvedValueOnce({ text: 'Hello world.', duration: 1 });
+  const result = await TranscriptionService.transcribe({ ...request, provider: 'byok' });
+  expect(result.text).toBe('Hello world.');
+  expect(AppGroupStorage.takeAuthority.bindProvider).toHaveBeenCalledWith(
+    'keyboard-take-42',
+    1,
+    'byok',
+  );
+  expect(AppGroupStorage.takeAuthority.declareUnits).toHaveBeenCalledWith('keyboard-take-42', 1, [
+    'whole',
+  ]);
+  expect(transcribeWithProvider).toHaveBeenCalledWith(
+    expect.objectContaining({
+      guardedTake: { ...guardedTake, transferId: 'transfer-0', unit: 'whole' },
+      audioUri: request.audioUri,
+      routeSnapshot: expect.stringContaining('keyboard-take-42'),
+    }),
+  );
+  expect(
+    jest.mocked(AppGroupStorage.takeAuthority.bindProvider).mock.invocationCallOrder[0],
+  ).toBeLessThan(transcribeWithProvider.mock.invocationCallOrder[0]);
+  expect(
+    jest.mocked(AppGroupStorage.takeAuthority.declareUnits).mock.invocationCallOrder[0],
+  ).toBeLessThan(transcribeWithProvider.mock.invocationCallOrder[0]);
+});
+
+it('refuses a guarded provider job whose identity differs from its take', async () => {
+  await expect(
+    TranscriptionService.transcribe({ ...request, provider: 'byok', jobId: 'another-take' }),
+  ).rejects.toThrow('Guarded provider take identity does not match its job.');
+  expect(transcribeWithProvider).not.toHaveBeenCalled();
+  expect(AppGroupStorage.takeAuthority.declareUnits).not.toHaveBeenCalled();
+});
+
+it('does not send a guarded provider fallback without a declared provider fallback route', async () => {
+  await expect(
+    TranscriptionService.transcribe({
+      ...request,
+      provider: 'byok',
+      guardedTake: { ...guardedTake, fallbackSourceTransferId: 'transfer-previous' },
+    }),
+  ).rejects.toMatchObject({ code: 'BG_UPLOAD_GUARD_UNAVAILABLE' });
+  expect(transcribeWithProvider).not.toHaveBeenCalled();
+});
+
+it('keeps guarded provider silence for native settlement rather than erasing recovery', async () => {
+  transcribeWithProvider.mockRejectedValueOnce(
+    Object.assign(new Error('No speech'), { code: 'NO_SPEECH' }),
+  );
+  jest.mocked(AppGroupStorage.takeAuthority.classifyProvider).mockReturnValueOnce('silence');
+  await expect(
+    TranscriptionService.transcribe({ ...request, provider: 'byok' }),
+  ).rejects.toMatchObject({
+    code: 'GUARDED_PROVIDER_COMPLETION',
+    disposition: 'silence',
+  });
+  expect(AppGroupStorage.takeAuthority.classifyProvider).toHaveBeenCalledWith(
+    'keyboard-take-42',
+    1,
+  );
+  expect(clearKeyboardProviderRecovery).not.toHaveBeenCalled();
+});
+
+it('keeps an unclassified guarded provider completion without declaring it silent', async () => {
+  transcribeWithProvider.mockRejectedValueOnce(
+    Object.assign(new Error('No speech'), { code: 'NO_SPEECH' }),
+  );
+  jest.mocked(AppGroupStorage.takeAuthority.classifyProvider).mockReturnValueOnce('unclassified');
+  await expect(
+    TranscriptionService.transcribe({ ...request, provider: 'byok' }),
+  ).rejects.toMatchObject({
+    code: 'GUARDED_PROVIDER_COMPLETION',
+    disposition: 'unclassified',
+  });
+  expect(clearKeyboardProviderRecovery).not.toHaveBeenCalled();
+});
+
+it('does not send a guarded provider recording without a transfer identity', async () => {
+  randomUUID.mockReset().mockReturnValueOnce(null);
+  await expect(TranscriptionService.transcribe({ ...request, provider: 'byok' })).rejects.toThrow(
+    'Guarded transfer identity is unavailable.',
+  );
+  expect(transcribeWithProvider).not.toHaveBeenCalled();
+  expect(AppGroupStorage.takeAuthority.declareUnits).not.toHaveBeenCalled();
 });
 
 it('declares the whole take before routing a small keyboard upload through native admission', async () => {
@@ -316,13 +420,18 @@ it('refuses chunk uploads when it cannot create a guarded transfer identity', as
   expect(FileSystem.uploadAsync).not.toHaveBeenCalled();
 });
 
-it('does not use an unguarded provider route when a guarded take is requested', async () => {
+it('does not bypass a refused own-key provider admission', async () => {
+  transcribeWithProvider.mockRejectedValueOnce(
+    Object.assign(new Error('Admission denied'), { code: 'PROVIDER_ADMISSION_DENIED' }),
+  );
   await expect(
     TranscriptionService.transcribe({ ...request, provider: 'byok' }),
-  ).rejects.toMatchObject({
-    code: 'BG_UPLOAD_GUARD_UNAVAILABLE',
-  });
-  expect(BackgroundUploader.upload).not.toHaveBeenCalled();
+  ).rejects.toMatchObject({ code: 'PROVIDER_ADMISSION_DENIED' });
+  expect(transcribeWithProvider).toHaveBeenCalledWith(
+    expect.objectContaining({
+      guardedTake: expect.objectContaining({ takeId: 'keyboard-take-42' }),
+    }),
+  );
   expect(FileSystem.uploadAsync).not.toHaveBeenCalled();
 });
 
