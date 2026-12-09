@@ -44,6 +44,27 @@ struct ProviderAdmissionTests {
       try authority.admit(takeID: "provider-live", ordinal: 0, transferID: "provider-live-transfer", unit: "whole", resume: resume)
     })
     guard case .success(let response) = success, response.status == 200 else { preconditionFailure("A valid provider request did not run") }
+    do {
+      try GuardedProviderCompletion.retain(success, authority: authority, takeID: "provider-live", ordinal: 0, transferID: "missing-transfer")
+      preconditionFailure("A provider completion attached to a different transfer")
+    } catch TakeAuthority.AuthorityError.invalidState {}
+    do {
+      try GuardedProviderCompletion.retain(success, authority: authority, takeID: "provider-live", ordinal: 0, transferID: "provider-live-transfer")
+      try GuardedProviderCompletion.retain(success, authority: authority, takeID: "provider-live", ordinal: 0, transferID: "provider-live-transfer")
+    } catch {
+      preconditionFailure("Provider completion did not survive under its exact transfer")
+    }
+    let reopened = TakeAuthority(journal: TakeJournal(directory: directory))
+    guard let stored = try reopened.completion(takeID: "provider-live", ordinal: 0, transferID: "provider-live-transfer") else {
+      preconditionFailure("Provider completion did not survive under its exact transfer")
+    }
+    let decoded = try JSONDecoder().decode(GuardedProviderCompletion.self, from: stored)
+    precondition(decoded.version == 1 && decoded.status == 200 && decoded.body == "{\"text\":\"hello\"}" && decoded.errorCode == nil,
+                 "Provider completion did not survive under its exact transfer")
+    do {
+      try GuardedProviderCompletion.retain(.failure(.network), authority: reopened, takeID: "provider-live", ordinal: 0, transferID: "provider-live-transfer")
+      preconditionFailure("A conflicting provider completion replaced the original")
+    } catch TakeAuthority.AuthorityError.invalidState {}
     denied(request("duplicate", admit: { resume in
       try authority.admit(takeID: "provider-live", ordinal: 0, transferID: "provider-live-transfer", unit: "whole", resume: resume)
     }), "A duplicate provider transfer was admitted")
@@ -74,6 +95,23 @@ struct ProviderAdmissionTests {
     guard case .success(let delivered) = uncertain, delivered.status == 200 else {
       preconditionFailure("A started request was falsely reported as not admitted")
     }
+    _ = try authority.createTake(id: "provider-failed")
+    try authority.bindAttemptProvider(takeID: "provider-failed", ordinal: 0, provider: .byok)
+    try authority.declareUnits(takeID: "provider-failed", ordinal: 0, units: ["whole"])
+    try authority.admit(takeID: "provider-failed", ordinal: 0, transferID: "provider-failed-transfer", unit: "whole") {}
+    try GuardedProviderCompletion.retain(.failure(.network), authority: authority, takeID: "provider-failed", ordinal: 0, transferID: "provider-failed-transfer")
+    let failureData = try reopened.completion(takeID: "provider-failed", ordinal: 0, transferID: "provider-failed-transfer")!
+    let failure = try JSONDecoder().decode(GuardedProviderCompletion.self, from: failureData)
+    precondition(failure.errorCode == "PROVIDER_NETWORK_ERROR" && failure.body == nil, "Provider transport failure was not retained safely")
+    _ = try authority.createTake(id: "provider-late")
+    try authority.bindAttemptProvider(takeID: "provider-late", ordinal: 0, provider: .byok)
+    try authority.declareUnits(takeID: "provider-late", ordinal: 0, units: ["whole"])
+    try authority.admit(takeID: "provider-late", ordinal: 0, transferID: "provider-late-transfer", unit: "whole") {}
+    try authority.clear(verifiedActiveTakeID: nil)
+    do {
+      try GuardedProviderCompletion.retain(.success(response), authority: authority, takeID: "provider-late", ordinal: 0, transferID: "provider-late-transfer")
+      preconditionFailure("A Clear-covered provider completion was retained")
+    } catch TakeAuthority.AuthorityError.blocked {}
     print("PASS: provider admission refuses blocked resumes and permits a valid request")
   }
 }

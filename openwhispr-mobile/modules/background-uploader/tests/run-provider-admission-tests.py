@@ -35,6 +35,7 @@ def main():
             str(app_group / "ios/TakeJournal.swift"),
             str(app_group / "ios/TakeAuthority.swift"),
             str(module / "ios/ProviderRequestTransport.swift"),
+            str(module / "ios/GuardedProviderCompletion.swift"),
             str(module / "ios/ProviderJobMetadata.swift"),
             str(module / "tests/ProviderAdmissionTests.swift"), "-lsqlite3",
         ], check=True)
