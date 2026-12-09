@@ -44,6 +44,14 @@ public final class TakeAuthority {
     var winnerOrdinal: Int? = nil
     var winnerVersion: String? = nil
     var historyAcknowledged: Bool = false
+    var deferredCopy: DeferredCopy? = nil
+  }
+
+  struct DeferredCopy: Codable, Equatable {
+    let winnerVersion: String
+    let changeCount: Int
+    let continuity: String
+    var claimed: Bool
   }
 
   struct State: Codable, Equatable {
@@ -76,6 +84,11 @@ public final class TakeAuthority {
         guard take.winnerOrdinal == expectedWinner,
               (take.winnerOrdinal != nil) == (take.winnerVersion?.isEmpty == false),
               !take.historyAcknowledged || take.winnerOrdinal != nil else { throw AuthorityError.invalidState }
+        if let copy = take.deferredCopy {
+          guard copy.winnerVersion == take.winnerVersion, copy.changeCount >= 0,
+                !copy.continuity.isEmpty, take.winnerOrdinal != nil,
+                take.attempts[take.winnerOrdinal!].state == .success else { throw AuthorityError.invalidState }
+        }
         for (index, attempt) in take.attempts.enumerated() {
           guard attempt.ordinal == index,
                 (attempt.state == .success) == (attempt.verdictPayload?.isEmpty == false) else {
@@ -236,6 +249,51 @@ public final class TakeAuthority {
             state.takes[index].winnerOrdinal != nil else { throw AuthorityError.blocked }
       state.takes[index].historyAcknowledged = true
     }
+  }
+
+  public struct PasteboardBaseline {
+    public let changeCount: Int
+    public let continuity: String
+
+    public init(changeCount: Int, continuity: String) {
+      self.changeCount = changeCount
+      self.continuity = continuity
+    }
+  }
+
+  public func prepareDeferredCopy(takeID: String, version: String, baseline: PasteboardBaseline) throws {
+    try change { state in
+      guard baseline.changeCount >= 0, !baseline.continuity.isEmpty,
+            let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.invalidState }
+      let take = state.takes[index]
+      guard !take.cancelled, !state.covers(take), take.birth == state.nextBirth - 1,
+            take.winnerVersion == version, let ordinal = take.winnerOrdinal,
+            take.attempts[ordinal].state == .success, take.deferredCopy == nil else { throw AuthorityError.blocked }
+      state.takes[index].deferredCopy = DeferredCopy(winnerVersion: version, changeCount: baseline.changeCount,
+                                                    continuity: baseline.continuity, claimed: false)
+    }
+  }
+
+  public func claimDeferredCopy(takeID: String, version: String,
+                                readBaseline: () throws -> PasteboardBaseline,
+                                write: () throws -> Void) throws -> Bool {
+    var wrote = false
+    _ = try change(afterCommit: { expected in
+      let current = try readBaseline()
+      guard current.changeCount == expected.changeCount, current.continuity == expected.continuity else { return }
+      try write()
+      wrote = true
+    }) { state -> DeferredCopy in
+      guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
+      let take = state.takes[index]
+      guard !take.cancelled, !state.covers(take), take.birth == state.nextBirth - 1,
+            take.winnerVersion == version, var copy = take.deferredCopy,
+            copy.winnerVersion == version, !copy.claimed else { throw AuthorityError.blocked }
+      copy.claimed = true
+      state.takes[index].deferredCopy = copy
+      return copy
+    }
+    return wrote
   }
 
   private func change<T>(afterCommit: (T) throws -> Void = { _ in }, _ body: (inout State) throws -> T) throws -> T {

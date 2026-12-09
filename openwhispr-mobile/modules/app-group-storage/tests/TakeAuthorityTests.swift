@@ -107,6 +107,33 @@ struct TakeAuthorityTests {
       try relaunched.clear(verifiedActiveTakeID: "keyboard-take-44")
       preconditionFailure("A later Clear resurrected a covered take")
     } catch TakeAuthority.AuthorityError.invalidState {}
-    print("Take authority orders attempts, retains verdicts and keeps a monotone Clear fence")
+    _ = try relaunched.createTake(id: "keyboard-copy-take")
+    _ = try relaunched.recordVerdict(takeID: "keyboard-copy-take", ordinal: 0, verdict: .success(corrected))
+    let copyWinner = try relaunched.winner(takeID: "keyboard-copy-take")!
+    let baseline = TakeAuthority.PasteboardBaseline(changeCount: 42, continuity: "current-pasteboard-session")
+    try relaunched.prepareDeferredCopy(takeID: "keyboard-copy-take", version: copyWinner.version, baseline: baseline)
+    var copyWrites = 0
+    let mismatched = try relaunched.claimDeferredCopy(takeID: "keyboard-copy-take", version: copyWinner.version,
+      readBaseline: { TakeAuthority.PasteboardBaseline(changeCount: 43, continuity: "current-pasteboard-session") },
+      write: { copyWrites += 1 })
+    precondition(!mismatched && copyWrites == 0, "A changed pasteboard must not be overwritten")
+    do {
+      _ = try relaunched.claimDeferredCopy(takeID: "keyboard-copy-take", version: copyWinner.version,
+        readBaseline: { baseline }, write: { copyWrites += 1 })
+      preconditionFailure("A consumed copy claim replayed")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    _ = try relaunched.createTake(id: "new-copy-take")
+    _ = try relaunched.recordVerdict(takeID: "new-copy-take", ordinal: 0, verdict: .success(corrected))
+    let nextWinner = try relaunched.winner(takeID: "new-copy-take")!
+    do {
+      try relaunched.prepareDeferredCopy(takeID: "new-copy-take", version: nextWinner.version,
+        baseline: TakeAuthority.PasteboardBaseline(changeCount: -1, continuity: ""))
+      preconditionFailure("An invalid baseline created a copy obligation")
+    } catch TakeAuthority.AuthorityError.invalidState {}
+    try relaunched.prepareDeferredCopy(takeID: "new-copy-take", version: nextWinner.version, baseline: baseline)
+    let copied = try relaunched.claimDeferredCopy(takeID: "new-copy-take", version: nextWinner.version,
+      readBaseline: { baseline }, write: { copyWrites += 1 })
+    precondition(copied && copyWrites == 1, "An unchanged continuous baseline permits one copy")
+    print("Take authority orders attempts, fences Clear and claims deferred copy once")
   }
 }
