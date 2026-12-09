@@ -18,6 +18,7 @@ public class AppGroupStorageModule: Module {
     }
     return TakeAuthority(journal: TakeJournal(directory: container))
   }
+  private let clipboardDelivery = NativeClipboardDelivery()
   private let stopRequestedKey = "keyboard_stop_requested"
   private let stopRequestedAtMsKey = "keyboard_stop_requested_at_ms"
   private let cancelRequestedKey = "keyboard_cancel_requested"
@@ -250,6 +251,30 @@ public class AppGroupStorageModule: Module {
 
     Function("replaceTakeManifestAfterFallback") { (id: String, ordinal: Int, sourceTransferID: String, units: [String]) throws in
       try self.takeAuthority().replaceManifestAfterFallback(takeID: id, ordinal: ordinal, sourceTransferID: sourceTransferID, units: units)
+    }
+
+    AsyncFunction("copyInitialTake") { (id: String, version: String, promise: Promise) in
+      DispatchQueue.main.async {
+        do {
+          guard let defaults = UserDefaults(suiteName: self.appGroupId) else { throw TakeAuthority.AuthorityError.invalidState }
+          try self.clipboardDelivery.copyInitial(authority: self.takeAuthority(), defaults: defaults, takeID: id, version: version, readChangeCount: {
+            UIPasteboard.general.changeCount
+          }) { text in UIPasteboard.general.string = text }
+          promise.resolve(nil)
+        } catch { promise.reject("TAKE_COPY_FAILED", error.localizedDescription) }
+      }
+    }
+
+    AsyncFunction("copyDeferredTake") { (id: String, version: String, promise: Promise) in
+      DispatchQueue.main.async {
+        do {
+          guard let defaults = UserDefaults(suiteName: self.appGroupId) else { throw TakeAuthority.AuthorityError.invalidState }
+          let copied = try self.clipboardDelivery.copyDeferred(authority: self.takeAuthority(), defaults: defaults, takeID: id, version: version, readChangeCount: {
+            UIPasteboard.general.changeCount
+          }) { text in UIPasteboard.general.string = text }
+          promise.resolve(copied)
+        } catch { promise.reject("TAKE_COPY_FAILED", error.localizedDescription) }
+      }
     }
 
     Function("stageKeyboardTake") { (id: String, version: String) throws in

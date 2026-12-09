@@ -30,6 +30,8 @@ interface AppGroupStorageModule {
   classifyTakeProvider?(id: string, ordinal: number): TakeTransferDisposition;
   clearTakeRecords?(): void;
   stageKeyboardTake?(id: string, version: string): void;
+  copyInitialTake?(id: string, version: string): Promise<void>;
+  copyDeferredTake?(id: string, version: string): Promise<boolean>;
   recordTakeVerdict?(
     id: string,
     ordinal: number,
@@ -202,6 +204,14 @@ export const AppGroupStorage = {
     stageKeyboardDelivery(id: string, version: string): void {
       if (!NativeModule?.stageKeyboardTake) throw new Error('Take authority is unavailable.');
       NativeModule.stageKeyboardTake(id, version);
+    },
+    async copyInitial(id: string, version: string): Promise<void> {
+      if (!NativeModule?.copyInitialTake) throw new Error('Take authority is unavailable.');
+      await NativeModule.copyInitialTake(id, version);
+    },
+    async copyDeferred(id: string, version: string): Promise<boolean> {
+      if (!NativeModule?.copyDeferredTake) throw new Error('Take authority is unavailable.');
+      return NativeModule.copyDeferredTake(id, version);
     },
     recordVerdict(id: string, ordinal: number, verdict: TakeVerdict): number | null {
       if (!NativeModule?.recordTakeVerdict) throw new Error('Take authority is unavailable.');

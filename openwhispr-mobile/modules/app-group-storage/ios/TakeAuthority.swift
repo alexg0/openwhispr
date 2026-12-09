@@ -108,10 +108,14 @@ public final class TakeAuthority {
           guard take.legacyMigrated != true, take.winnerOrdinal == 0,
                 take.attempts[0].state == .success else { throw AuthorityError.invalidState }
         }
+        if take.initialCopyClaimed == true {
+          guard take.legacyMigrated != true, take.winnerOrdinal == 0, take.deferredCopy == nil,
+                take.attempts[0].state == .success else { throw AuthorityError.invalidState }
+        }
         if let copy = take.deferredCopy {
-          guard copy.winnerVersion == take.winnerVersion, copy.changeCount >= 0,
-                !copy.continuity.isEmpty, take.winnerOrdinal != nil,
-                take.attempts[take.winnerOrdinal!].state == .success else { throw AuthorityError.invalidState }
+          guard take.legacyMigrated != true, copy.winnerVersion == take.winnerVersion, copy.changeCount >= 0,
+                !copy.continuity.isEmpty, take.winnerOrdinal == 0,
+                take.attempts[0].state == .success else { throw AuthorityError.invalidState }
         }
         for (index, attempt) in take.attempts.enumerated() {
           guard attempt.ordinal == index,
@@ -802,7 +806,8 @@ public final class TakeAuthority {
     }
   }
 
-  public func prepareDeferredCopy(takeID: String, version: String, baseline: PasteboardBaseline) throws {
+  public func prepareDeferredCopy(takeID: String, version: String, baseline: PasteboardBaseline,
+                                  ownerIsCurrent: () throws -> Bool = { true }) throws {
     try change { state in
       guard baseline.changeCount >= 0, !baseline.continuity.isEmpty,
             let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.invalidState }
@@ -810,7 +815,7 @@ public final class TakeAuthority {
       guard !take.cancelled, !state.covers(take), state.ownsLatestCopy(take),
             take.winnerVersion == version, take.winnerOrdinal == 0,
             take.attempts[0].state == .success, take.initialCopyClaimed != true,
-            take.deferredCopy == nil else { throw AuthorityError.blocked }
+            take.deferredCopy == nil, try ownerIsCurrent() else { throw AuthorityError.blocked }
       state.takes[index].deferredCopy = DeferredCopy(winnerVersion: version, changeCount: baseline.changeCount,
                                                     continuity: baseline.continuity, claimed: false)
     }

@@ -20,6 +20,8 @@ jest.mock('expo', () => {
     classifyTakeProvider: jest.fn(() => 'unclassified'),
     clearTakeRecords: jest.fn(),
     stageKeyboardTake: jest.fn(),
+    copyInitialTake: jest.fn().mockResolvedValue(undefined),
+    copyDeferredTake: jest.fn().mockResolvedValue(false),
     recordTakeVerdict: jest.fn(() => null),
   };
   return {
@@ -166,6 +168,33 @@ it('holds keyboard delivery when native staging is unavailable or refused', () =
   expect(() =>
     AppGroupStorage.takeAuthority.stageKeyboardDelivery('keyboard-take-42', 'winner-version-1'),
   ).toThrow('owner changed');
+});
+
+it('uses separate native copy commands for the exact take and winner', async () => {
+  await AppGroupStorage.takeAuthority.copyInitial('keyboard-take-42', 'winner-version-1');
+  await expect(
+    AppGroupStorage.takeAuthority.copyDeferred('keyboard-take-42', 'winner-version-1'),
+  ).resolves.toBe(false);
+  expect(native.copyInitialTake).toHaveBeenCalledWith('keyboard-take-42', 'winner-version-1');
+  expect(native.copyDeferredTake).toHaveBeenCalledWith('keyboard-take-42', 'winner-version-1');
+});
+
+it('fails closed when a native copy command is unavailable', async () => {
+  const initial = native.copyInitialTake;
+  const deferred = native.copyDeferredTake;
+  native.copyInitialTake = undefined;
+  native.copyDeferredTake = undefined;
+  try {
+    await expect(AppGroupStorage.takeAuthority.copyInitial('take', 'winner')).rejects.toThrow(
+      'Take authority is unavailable.',
+    );
+    await expect(AppGroupStorage.takeAuthority.copyDeferred('take', 'winner')).rejects.toThrow(
+      'Take authority is unavailable.',
+    );
+  } finally {
+    native.copyInitialTake = initial;
+    native.copyDeferredTake = deferred;
+  }
 });
 
 it('commits Clear through the native authority', () => {
