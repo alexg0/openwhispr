@@ -12,18 +12,15 @@ struct TakeAuthorityTests {
     let retry = try authority.registerRetry(takeID: "keyboard-take-42")
     precondition(birth == 1 && retry == 1)
     var sends = 0
-    do {
-      try authority.admit(takeID: "keyboard-take-42", ordinal: 1, transferID: "retry-1-whole", unit: "whole") { sends += 1 }
-      preconditionFailure("Retry passed the pending original")
-    } catch TakeAuthority.AuthorityError.blocked {}
-    precondition(sends == 0)
+    try authority.admit(takeID: "keyboard-take-42", ordinal: 1, transferID: "retry-1-whole", unit: "whole") { sends += 1 }
+    precondition(sends == 1, "The approved ordering permits Retry to run while the original is unresolved")
     try authority.admit(takeID: "keyboard-take-42", ordinal: 0, transferID: "original-chunk-0", unit: "chunk-0") { sends += 1 }
     try authority.admit(takeID: "keyboard-take-42", ordinal: 0, transferID: "original-chunk-1", unit: "chunk-1") { sends += 1 }
     do {
       try authority.admit(takeID: "keyboard-take-42", ordinal: 0, transferID: "duplicate-chunk-0", unit: "chunk-0") { sends += 1 }
       preconditionFailure("A duplicate chunk was admitted")
     } catch TakeAuthority.AuthorityError.duplicateTransfer {}
-    precondition(sends == 2)
+    precondition(sends == 3)
     let completion = Data("{\"text\":\"we met monday\"}".utf8)
     try authority.retainCompletion(takeID: "keyboard-take-42", ordinal: 0, transferID: "original-chunk-0", completion: completion)
     try TakeAuthority(journal: TakeJournal(directory: directory)).retainCompletion(
@@ -41,7 +38,10 @@ struct TakeAuthorityTests {
       state.takes[0].attempts[0].state = .failed
       try save(JSONEncoder().encode(state))
     }
-    try authority.admit(takeID: "keyboard-take-42", ordinal: 1, transferID: "retry-1-whole", unit: "whole") { sends += 1 }
+    do {
+      try authority.admit(takeID: "keyboard-take-42", ordinal: 1, transferID: "retry-1-repeat", unit: "whole") { sends += 1 }
+      preconditionFailure("An admitted Retry was sent twice")
+    } catch TakeAuthority.AuthorityError.duplicateTransfer {}
     precondition(sends == 3)
 
     _ = try authority.createTake(id: "meeting-note-43")

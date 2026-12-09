@@ -123,8 +123,8 @@ public final class TakeAuthority {
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
       let take = state.takes[index]
       guard take.attempts.indices.contains(ordinal) else { throw AuthorityError.unknownAttempt }
-      guard !take.cancelled, take.attempts[ordinal].state == .pending,
-            take.attempts.prefix(ordinal).allSatisfy({ $0.state == .failed }) else {
+      guard !take.cancelled, take.winnerOrdinal == nil, take.attempts[ordinal].state == .pending,
+            !take.attempts.prefix(ordinal).contains(where: { $0.state == .success || $0.state == .silence }) else {
         throw AuthorityError.blocked
       }
       guard !state.takes.flatMap(\.attempts).flatMap(\.transfers).contains(where: { $0.id == transferID }),
