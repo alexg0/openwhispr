@@ -1,6 +1,7 @@
 import { initWhisper, type WhisperContext } from 'whisper.rn';
 import * as FileSystem from 'expo-file-system/legacy';
 import { TranscriptionResponse } from '../../types';
+import { whisperTakesLanguage } from '../../lib/whisperLanguages';
 import { refreshKeyboardEngine } from './keyboardEngineRefresh';
 
 // whisper.rn skips an empty language and whisper.cpp then decodes as English; 'auto' is the
@@ -13,6 +14,10 @@ export interface LocalModelInfo {
   downloaded: boolean;
   path?: string;
 }
+
+// A language the registry says Whisper lacks is left to auto-detect.
+const whisperLanguage = (code: string): string =>
+  whisperTakesLanguage(code) ? code : WHISPER_AUTO_LANGUAGE;
 
 export class LocalWhisperService {
   private static whisperContext: WhisperContext | null = null;
@@ -113,20 +118,38 @@ export class LocalWhisperService {
 
   static async transcribe(
     audioUri: string,
-    options: {
-      modelName?: string;
-      language?: string;
-      wordTimestamps?: boolean;
-      prompt?: string;
-    } = {},
+    options:
+      | {
+          modelName?: string;
+          language?: string;
+          /** The picked languages, preferred first; checked against what auto-detect hears. */
+          pickedLanguages?: string[];
+          wordTimestamps?: boolean;
+          prompt?: string;
+        }
+      | string = {},
+    language: string = 'en',
   ): Promise<TranscriptionResponse> {
-    const modelName = options.modelName ?? 'base';
-    const opts = {
-      // An English-only model has no language tokens, so detection would only add an encoder pass.
-      language: options.language ?? (modelName.endsWith('.en') ? 'en' : WHISPER_AUTO_LANGUAGE),
-      wordTimestamps: options.wordTimestamps ?? false,
-      prompt: options.prompt,
-    };
+    // Back-compat: existing callers pass (uri, modelName, language) positionally.
+    const modelName = typeof options === 'string' ? options : (options.modelName ?? 'base');
+    const opts =
+      typeof options === 'string'
+        ? {
+            modelName,
+            language,
+            wordTimestamps: false,
+            prompt: undefined as string | undefined,
+            pickedLanguages: [] as string[],
+          }
+        : {
+            modelName,
+            // An English-only model has no language tokens, so detection would only add an encoder pass.
+            language:
+              options.language ?? (modelName.endsWith('.en') ? 'en' : WHISPER_AUTO_LANGUAGE),
+            pickedLanguages: options.pickedLanguages ?? [],
+            wordTimestamps: options.wordTimestamps ?? false,
+            prompt: options.prompt,
+          };
 
     if (!this.isAvailable()) {
       throw new Error(
@@ -164,15 +187,30 @@ export class LocalWhisperService {
 
       const startTime = Date.now();
 
-      const { promise } = this.whisperContext.transcribe(audioUri, {
-        language: opts.language,
-        maxThreads: this.maxThreads,
-        maxLen: opts.wordTimestamps ? 1 : 0,
-        tokenTimestamps: opts.wordTimestamps,
-        translate: false,
-        ...(opts.prompt ? { prompt: opts.prompt } : {}),
-      });
-      const result = await promise;
+      const context = this.whisperContext;
+      const run = (spoken: string) =>
+        context.transcribe(audioUri, {
+          language: spoken,
+          maxThreads: this.maxThreads,
+          maxLen: opts.wordTimestamps ? 1 : 0,
+          tokenTimestamps: opts.wordTimestamps,
+          translate: false,
+          ...(opts.prompt ? { prompt: opts.prompt } : {}),
+        }).promise;
+      const spokenHint = whisperLanguage(opts.language);
+      let result = await run(spokenHint);
+      const preferred = opts.pickedLanguages[0];
+      // Auto-detect can hear a language nobody picked; the take is then redone in the preferred one.
+      if (
+        spokenHint === WHISPER_AUTO_LANGUAGE &&
+        preferred &&
+        whisperTakesLanguage(preferred) &&
+        result.language &&
+        !result.isAborted &&
+        !opts.pickedLanguages.includes(result.language)
+      ) {
+        result = await run(preferred);
+      }
 
       const duration = (Date.now() - startTime) / 1000;
 

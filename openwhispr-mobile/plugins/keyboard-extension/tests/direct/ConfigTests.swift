@@ -66,6 +66,12 @@ extension DirectDictationTests {
     expect(DirectDictationConfig.decode(translatedConfig)?.translation,
            .init(enabled: true, prompt: "Translate the text into {{targetLanguage}}."), "translation decoded")
 
+    // Goal: the keyboard's snapshot carries the speech prompt; older snapshots have none.
+    let prompted = validConfig.replacingOccurrences(
+      of: #","futureField":1"#, with: #","speechPrompt":"Sailing notes.","futureField":1"#)
+    expect(DirectDictationConfig.decode(prompted)?.speechPrompt, "Sailing notes.", "speech prompt decoded")
+    expect(config?.speechPrompt, "", "speech prompt missing decodes as empty")
+
     testDecodesLocalConfig()
     testDecodesCustomPrompt()
     testDecodesOlderSnapshot()

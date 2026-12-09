@@ -7,11 +7,41 @@ export const GROQ_PROMPT_BYTES = 890;
 export const WHISPER_PROMPT_CHARS = 900;
 // What that 223-token window is worth in characters for a comma-separated list
 // of names and terms (~2.3-2.9 chars/token). Same value as desktop's
-// WHISPER_DECODER_PROMPT_CHARS.
+// WHISPER_DECODER_PROMPT_CHARS. An estimate: only the model's tokenizer knows the real count.
 export const WHISPER_DECODER_PROMPT_CHARS = 550;
+// A text's length in the characters that budget is counted in. Past Latin, Greek and Cyrillic a
+// character can cost a whole token or more (Chinese, Hindi), so it counts for 3. So do digits, and
+// commas: short entries, such as language codes, cost about two tokens for every four characters.
+export function decoderLength(text: string): number {
+  const dense = text.match(/[^\u0000-\u002B\u002D-\u002F\u003A-\u052F\u1E00-\u206F]/g)?.length ?? 0;
+  return text.length + dense * 2;
+}
+// The longest opening of `text` costing at most `max`. Priced character by character: a dense
+// opening costs more than the text's average. `for of` keeps a surrogate pair whole.
+export function cutToLength(text: string, max: number, measure: (part: string) => number): string {
+  let head = '';
+  let cost = 0;
+  for (const character of text) {
+    cost += measure(character);
+    if (cost > max) break;
+    head += character;
+  }
+  return head;
+}
 // gpt-4o-transcribe models are LLMs with a 16k context; this guards against an
 // absurd list crowding out a long dictation, not a limit anyone should hit.
 export const TRANSCRIBE_PROMPT_CHARS = 8000;
+
+// OpenAI states no number for gpt-transcribe's prompt, only that an over-long one rejects the
+// request. It reads far past Whisper's 224 tokens, so it gets the 4o transcribe budget; the same
+// budget bounds its keywords' total length, which OpenAI doesn't limit either.
+export const GPT_TRANSCRIBE_PROMPT_CHARS = 8000;
+// OpenAI rejects a multipart form of more than about 1,000 parts; the same ceiling as desktop's
+// MAX_TRANSCRIPTION_KEYWORDS.
+export const MAX_GPT_TRANSCRIBE_KEYWORDS = 900;
+// The written speech prompt as typed and saved. A Whisper request can carry less of it:
+// its window is smaller for dense scripts.
+export const SPEECH_PROMPT_MAX_CHARS = 500;
 
 interface PromptRoute {
   providerId: string;
@@ -42,23 +72,10 @@ export function dictionaryPromptLength(route: PromptRoute): (str: string) => num
   return isGroqRoute(route) ? utf8ByteLength : charLength;
 }
 
-// Cuts between code points, so a character the budget can't hold is left out
-// whole rather than sent as half a surrogate pair.
-function sliceToLength(str: string, maxLength: number, measure: (str: string) => number): string {
-  let used = 0;
-  let end = 0;
-  for (const ch of str) {
-    const size = measure(ch);
-    if (used + size > maxLength) break;
-    used += size;
-    end += ch.length;
-  }
-  return str.slice(0, end);
-}
-
 export function dictionaryPromptLimit(input: PromptRoute & { modelId: string }): number {
   if (isGroqRoute(input)) return GROQ_PROMPT_BYTES;
-  if (input.modelId.toLowerCase().startsWith('gpt-4o')) return TRANSCRIBE_PROMPT_CHARS;
+  const model = input.modelId.toLowerCase();
+  if (model.startsWith('gpt-4o')) return TRANSCRIBE_PROMPT_CHARS;
   return WHISPER_PROMPT_CHARS;
 }
 
@@ -120,7 +137,7 @@ export function formatDictionaryPrompt(
   let full = false;
   for (let tier = 0; tier < tiers.length && !full; tier++) {
     for (const word of tiers[tier]) {
-      const next = length + measure(word) + (count > 0 ? 2 : 0);
+      const next = length + measure(word) + (count > 0 ? measure(', ') : 0);
       const nextTerms = terms + termCount(word);
       // Strict priority: the first word that doesn't fit ends the fill.
       full =
@@ -140,7 +157,7 @@ export function formatDictionaryPrompt(
     // its last comma, between code points), as the trim this replaced did,
     // rather than dropping the prompt; nothing joins it. Shared words are never
     // cut. Same rule as desktop's selectDictionaryPromptTiers.
-    const head = sliceToLength(first, maxLength, measure);
+    const head = cutToLength(first, maxLength, measure);
     const lastComma = head.lastIndexOf(',');
     const cut = lastComma > 0 ? head.slice(0, lastComma) : head;
     if (cut) kept[0].push(cut);

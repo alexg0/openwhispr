@@ -1,7 +1,10 @@
 import type { ParakeetVersion } from '../../../modules/parakeet-asr/src';
 import type { TranscriptionResponse } from '../../types';
 import { LOCAL_MODEL_TITLES, type LocalModelKey } from '../../lib/localModelCatalog';
-import { getPreferredTranscriptionLanguages } from '../../lib/transcriptionLanguage';
+import {
+  getPreferredTranscriptionLanguages,
+  getUploadAndMeetingLanguages,
+} from '../../lib/transcriptionLanguage';
 import { LocalParakeetService } from './LocalParakeetService';
 import { LocalWhisperService } from './LocalWhisperService';
 import {
@@ -19,11 +22,13 @@ export interface LocalEngineDescriptor {
 }
 
 export interface LocalTranscribeOptions {
-  /** Single-language hint for the Whisper branch. */
+  /** Language of this take for the Whisper branch; without one it follows the picked languages. */
   language?: string;
   wordTimestamps?: boolean;
   /** Whisper initial prompt (dictionary/snippet hints). Parakeet/Ribbon drop this. */
   prompt?: string;
+  /** A dictation take: Whisper redoes one it hears in a language nobody picked. */
+  dictation?: boolean;
   /** The model picked for this workflow; unset or unusable means the automatic choice. */
   model?: LocalModelKey;
 }
@@ -86,11 +91,16 @@ export class LocalTranscriptionService {
     };
   }
 
-  private static async resolveEngine(model?: LocalModelKey): Promise<{
+  private static async resolveEngine(
+    model?: LocalModelKey,
+    dictation = true,
+  ): Promise<{
     languages: string[];
     choice: LocalEngineChoice;
   }> {
-    const languages = getPreferredTranscriptionLanguages();
+    const languages = dictation
+      ? getPreferredTranscriptionLanguages()
+      : getUploadAndMeetingLanguages();
     const availability = await this.getAvailability();
     return { languages, choice: selectLocalEngine(languages, availability, model) };
   }
@@ -99,7 +109,7 @@ export class LocalTranscriptionService {
     audioUri: string,
     options: LocalTranscribeOptions = {},
   ): Promise<TranscriptionResponse> {
-    const { languages, choice } = await this.resolveEngine(options.model);
+    const { languages, choice } = await this.resolveEngine(options.model, !!options.dictation);
 
     if (choice.engine === 'parakeet') {
       // Don't keep both runtimes' weights resident (~600 MB + ~500 MB) — release the idle one.
@@ -115,10 +125,12 @@ export class LocalTranscriptionService {
 
     if (choice.engine === 'whisper') {
       await LocalParakeetService.cleanup();
-      const modelName = await LocalWhisperService.getRecommendedModelForLanguage(options.language);
+      const language = options.language ?? (languages.length === 1 ? languages[0] : undefined);
+      const modelName = await LocalWhisperService.getRecommendedModelForLanguage(language);
       const response = await LocalWhisperService.transcribe(audioUri, {
         modelName,
-        language: options.language,
+        language,
+        ...(options.dictation && languages.length > 1 ? { pickedLanguages: languages } : {}),
         wordTimestamps: options.wordTimestamps,
         prompt: options.prompt,
       });

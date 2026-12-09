@@ -98,8 +98,8 @@ describe('formatDictionaryPrompt', () => {
     expect(formatDictionaryPrompt([[], [], []], 900)).toBe('');
   });
 
-  // BYOK caps its prompt at dictionaryPromptLimit(route). Unlike the
-  // trimDictionaryPrompt it replaced, a word ending exactly on the budget is kept.
+  // A BYOK upload sends formatDictionaryPrompt(tiers, dictionaryPromptLimit(route)) as is. Unlike
+  // the trimDictionaryPrompt it replaced, a word ending exactly on the budget is kept.
   it('keeps a word that ends exactly on the budget', (): void => {
     expect(formatDictionaryPrompt([['P1', 'S1', 'W1'], [], []], 6)).toBe('P1, S1');
   });

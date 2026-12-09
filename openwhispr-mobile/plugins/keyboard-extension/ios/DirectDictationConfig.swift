@@ -67,6 +67,9 @@ struct DirectDictationConfig: Equatable {
   /// The user chose to dictate here while other audio plays: the take pauses it, and the
   /// keyboard asks iOS to resume it afterwards. False keeps the handoff, which mixes with it.
   var pausesOtherAudio = false
+  /// The user's written speech prompt, empty in snapshots written before it. The Cloud request
+  /// doesn't send it: that sends `dictionary.prompt` only, as the app does.
+  var speechPrompt: String = ""
 
   /// nil unless the JSON parses, `version` is supported, `enabled == true` and `userId` is non-empty.
   /// A Cloud snapshot also needs `apiBaseUrl` to be https (or http on localhost / 127.0.0.1);
@@ -103,7 +106,8 @@ struct DirectDictationConfig: Equatable {
         prompt: raw.translation?.prompt ?? ""
       ),
       assistant: decodeAssistant(raw, engine: engine),
-      pausesOtherAudio: raw.pauseOtherAudio ?? false
+      pausesOtherAudio: raw.pauseOtherAudio ?? false,
+      speechPrompt: raw.speechPrompt ?? ""
     )
   }
 
@@ -199,5 +203,6 @@ struct DirectDictationConfig: Equatable {
     let translation: RawTranslation?
     let assistant: RawAssistant?
     let pauseOtherAudio: Bool?
+    let speechPrompt: String?
   }
 }

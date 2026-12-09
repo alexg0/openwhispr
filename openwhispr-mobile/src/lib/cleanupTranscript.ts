@@ -1,3 +1,4 @@
+import { getPreferredTranscriptionLanguages } from '@/lib/transcriptionLanguage';
 import { resolveMobileInferenceRoute } from '@/lib/mobileProviders';
 import { ReasoningService } from '@/services/reasoning/ReasoningService';
 import {
@@ -200,7 +201,13 @@ export async function cleanupTranscript(
   if (!rawText.trim()) return rawText;
 
   const preferred = cfg?.preferredLanguage;
-  const lang = preferred && preferred !== 'auto' ? preferred : undefined;
+  // A dictation with several languages picked may be in any of them, so cleanup isn't told one.
+  const severalSpoken =
+    isDictationCleanupContext(options.context) && getPreferredTranscriptionLanguages().length > 1;
+  const lang = preferred && preferred !== 'auto' && !severalSpoken ? preferred : undefined;
+  // Stock on-device cleanup uses the language only to pick Chinese characters, and only once
+  // detection hears Chinese alone, so the saved script survives several picked languages.
+  const chineseScriptPick = preferred === 'zh-TW' || preferred === 'zh-CN' ? preferred : undefined;
   const hintTiers = buildDictationHintTiers(options.includeSnippetTriggers ?? false);
   let dictionary = splitLlmDictionary(hintTiers);
 
@@ -242,6 +249,7 @@ export async function cleanupTranscript(
     return rawText;
   }
   const inferenceRoute = resolved.route;
+  const stockOnDevice = inferenceRoute.mode === 'local' && !getActiveCustomCleanupPrompt();
   // A cleanup provider route only ever comes from the provider the user saved for cleanup, so it is
   // sent there even in On-Device mode. An on-device route takes the privacy hint. A Cloud route is
   // either the user's choice or a Cloud fallback they just consented to while still in private
@@ -260,7 +268,7 @@ export async function cleanupTranscript(
     ...(routing ? { routing } : {}),
     // Pass spoken language only; omit locale (UI language, not dictation language)
     // so openwhispr-api uses the default English base prompt.
-    language: lang,
+    language: lang ?? (severalSpoken && stockOnDevice ? chineseScriptPick : undefined),
     tone: options.tone,
     agentName,
     customPrompt: getActiveCustomCleanupPrompt(),
@@ -303,7 +311,10 @@ export async function cleanupTranscript(
     }
   }
   const finalRequest = withDictionary(dictionary);
-  const chineseScript = corroboratedChineseScript(finalRequest.spokenLanguages, lang);
+  const chineseScript = corroboratedChineseScript(
+    finalRequest.spokenLanguages,
+    finalRequest.language,
+  );
 
   try {
     const startedAt = Date.now();

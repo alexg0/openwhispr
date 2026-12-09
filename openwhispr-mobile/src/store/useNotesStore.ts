@@ -39,7 +39,7 @@ import {
   pickPrivateMeetingsFolder,
   type PrivateWorkspace,
 } from '@/lib/privateWorkspaces';
-import { getPreferredTranscriptionLanguage } from '@/lib/transcriptionLanguage';
+import { getUploadAndMeetingLanguage } from '@/lib/transcriptionLanguage';
 import type { TranscriptionStatus } from '@/types';
 import type { RealtimeUtterance } from '@/services/transcription/realtimeEvents';
 import type { CloudMeetingResult } from '@/hooks/useCloudMeeting';
@@ -580,12 +580,12 @@ const backfillCloudMeeting = async (
   stopped: boolean;
 }> => {
   try {
-    const preferredLanguage = getPreferredTranscriptionLanguage();
+    const meetingLanguage = getUploadAndMeetingLanguage();
     const { segments, failed, failedWindows, stopped } = await backfillDroppedAudio(
       recordingUri,
       droppedWindows,
-      createCloudPostPassDeps(preferredLanguage),
-      { shouldStop, language: preferredLanguage },
+      createCloudPostPassDeps(meetingLanguage),
+      { shouldStop, language: meetingLanguage },
     );
     const eligiblePieces = splitWindows(droppedWindows, BACKFILL_CHUNK_MS, BACKFILL_MIN_MS);
     const eligibleMs = windowsMs(eligiblePieces);
@@ -1332,9 +1332,9 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
     notesRepository.updateNoteMeta(noteId, { sourceFile: wavUri });
     try {
       const result = await processMeeting(
-        // The facade picks the engine + best downloaded model from the user's language
-        // selection, same routing as the dictation path.
-        { noteId, wavUri, expectedSpeakerCount, language: getPreferredTranscriptionLanguage() },
+        // The facade picks the engine + best downloaded model from the single language
+        // preference, else the onboarding list. The dictation language set doesn't apply here.
+        { noteId, wavUri, expectedSpeakerCount, language: getUploadAndMeetingLanguage() },
         {
           transcribe: (uri, opts) =>
             LocalTranscriptionService.transcribe(uri, {
@@ -1642,10 +1642,7 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
       let segments: CloudMeetingSegment[];
       try {
         if (!fence.isCurrent()) throw new Error('The account changed before the upload.');
-        segments = await transcribeRecordingToSegments(
-          recordingUri,
-          getPreferredTranscriptionLanguage(),
-        );
+        segments = await transcribeRecordingToSegments(recordingUri, getUploadAndMeetingLanguage());
       } catch (error) {
         Sentry.captureMessage('meeting-post-pass-whole-file-failed', {
           level: 'warning',

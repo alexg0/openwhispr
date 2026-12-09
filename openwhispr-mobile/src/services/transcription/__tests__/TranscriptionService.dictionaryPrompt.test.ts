@@ -8,6 +8,7 @@ import { BackgroundUploader } from '../../../../modules/background-uploader/src'
 import { transcribeWithProvider } from '@/services/providers/ProviderExecution';
 import { resolveMobileProviderRoute } from '@/lib/inferenceRouting';
 import { TranscriptionService } from '../TranscriptionService';
+import { useConfigStore } from '@/store/useConfigStore';
 import type { TranscriptionRequest } from '../../../types';
 
 jest.mock('expo-constants', () => ({
@@ -94,6 +95,7 @@ beforeEach((): void => {
   jest.clearAllMocks();
   mockSharedWorkspace = WORKSPACE;
   mockPersonal = PERSONAL;
+  useConfigStore.setState({ config: null });
   // The service logs each upload; keep the test output quiet.
   logSpy = jest.spyOn(console, 'log').mockImplementation(() => undefined);
   jest.mocked(FileSystem.getInfoAsync).mockResolvedValue({
@@ -270,4 +272,152 @@ test('a non-Groq BYOK prompt still counts characters', async (): Promise<void> =
   // 60 words of 11-12 characters fit the 900-character budget whole.
   expect(prompt).toBe(UKRAINIAN.join(', '));
   expect(utf8Bytes(prompt)).toBeGreaterThan(890);
+});
+
+// Goal: let the user write a speech prompt, pick several languages with a preferred one, and send
+// each speech model what its API allows.
+const SPEECH_PROMPT = 'Notes from a sailing trip.';
+const pickEnglishAndRussian = (): void =>
+  useConfigStore.setState({
+    config: {
+      dictationLanguages: ['ru', 'en'],
+      preferredLanguage: 'ru',
+      speechPrompt: SPEECH_PROMPT,
+    } as never,
+  });
+
+test('a BYOK take sends the written prompt, the picked languages and then the dictionary', async (): Promise<void> => {
+  mockSharedWorkspace = [];
+  pickEnglishAndRussian();
+  await TranscriptionService.transcribe(recording('byok'));
+  const [input] = jest.mocked(transcribeWithProvider).mock.calls[0];
+  expect(input.prompt).toBe(
+    `${SPEECH_PROMPT}\nLanguages spoken: Russian (preferred), English.\nPiha, Biscuit`,
+  );
+  expect(input.language).toBeUndefined();
+});
+
+test('a language named for one take stands alone over the picked set', async (): Promise<void> => {
+  mockSharedWorkspace = [];
+  pickEnglishAndRussian();
+  await TranscriptionService.transcribe({ ...recording('byok'), language: 'de' });
+  const [input] = jest.mocked(transcribeWithProvider).mock.calls[0];
+  expect(input.language).toBe('de');
+  expect(input.prompt).toBe(`${SPEECH_PROMPT}\nPiha, Biscuit`);
+});
+
+test('the on-device initial prompt is the written prompt, then the dictionary', async (): Promise<void> => {
+  mockSharedWorkspace = [];
+  pickEnglishAndRussian();
+  await TranscriptionService.transcribe(recording('local'));
+  const [, options] = mockLocalTranscribe.mock.calls[0] as unknown as [string, { prompt: string }];
+  expect(options.prompt).toBe(`${SPEECH_PROMPT}\nPiha, Biscuit`);
+});
+
+test('the Cloud request is not sent the written prompt', async (): Promise<void> => {
+  mockSharedWorkspace = [];
+  pickEnglishAndRussian();
+  await TranscriptionService.transcribe(recording('cloud'));
+  expect(uploadedParameters().prompt).toBe(PERSONAL.join(', '));
+});
+
+// Goal: the written prompt and the picked set are dictation hints; an uploaded file keeps its
+// dictionary-only prompt and only the language its caller named.
+test('an uploaded file is sent no dictation steering, by BYOK or on the device', async (): Promise<void> => {
+  mockSharedWorkspace = [];
+  pickEnglishAndRussian();
+  await TranscriptionService.transcribe({ ...recording('byok'), requestContext: 'file' });
+  await TranscriptionService.transcribe({ ...recording('local'), requestContext: 'file' });
+  const [input] = jest.mocked(transcribeWithProvider).mock.calls[0];
+  const [, options] = mockLocalTranscribe.mock.calls[0] as unknown as [string, object];
+  expect(input.prompt).toBe(PERSONAL.join(', '));
+  expect(input.language).toBeUndefined();
+  expect(input.languages).toBeUndefined();
+  expect(options).toMatchObject({ prompt: PERSONAL.join(', '), dictation: false });
+});
+
+// The same goal: a fresh upload and its history retry keep the request they had, on both families.
+test.each([
+  ['Groq', mockProviderRoute],
+  [
+    'OpenAI gpt-transcribe',
+    {
+      ...mockProviderRoute,
+      providerId: 'openai',
+      modelId: 'gpt-transcribe',
+      endpoint: 'https://api.openai.com/v1',
+    },
+  ],
+])('a %s upload sends only a dictionary prompt and the named language', async (_, route) => {
+  mockSharedWorkspace = [];
+  // Far past the 900 characters an upload keeps, on gpt-transcribe too.
+  mockPersonal = Array.from({ length: 300 }, (_, i) => `mine${i}`);
+  pickEnglishAndRussian();
+  jest.mocked(resolveMobileProviderRoute).mockResolvedValueOnce(route);
+  await TranscriptionService.transcribe({
+    ...recording('byok'),
+    requestContext: 'file',
+    language: 'de',
+  });
+  const [input] = jest.mocked(transcribeWithProvider).mock.calls[0];
+  expect(input.language).toBe('de');
+  expect(input.prompt).toMatch(/^mine0, mine1, /);
+  expect(input.prompt!.length).toBeLessThanOrEqual(900);
+  expect(input).not.toHaveProperty('languages');
+  expect(input).not.toHaveProperty('keywords');
+});
+
+test('an on-device dictation take is marked as one', async (): Promise<void> => {
+  await TranscriptionService.transcribe(recording('local'));
+  const [, options] = mockLocalTranscribe.mock.calls[0] as unknown as [string, object];
+  expect(options).toMatchObject({ dictation: true });
+});
+
+// Intent: beside a written prompt, even personal words are trimmed to
+// what the decoder reads.
+test('the on-device prompt fits the decoder window beside a written prompt', async (): Promise<void> => {
+  mockPersonal = Array.from({ length: 100 }, (_, i) => `mine${i}`);
+  useConfigStore.setState({ config: { speechPrompt: 'x'.repeat(500) } as never });
+  await TranscriptionService.transcribe(recording('local'));
+  const [, options] = mockLocalTranscribe.mock.calls[0] as unknown as [string, { prompt: string }];
+  expect(options.prompt.startsWith(`${'x'.repeat(500)}\n`)).toBe(true);
+  expect(options.prompt.length).toBeLessThanOrEqual(DECODER_WINDOW);
+  expect(options.prompt).toContain('mine0, mine1');
+  expect(options.prompt).not.toContain('mine99');
+});
+
+// A Chinese character costs a token or more, so a dense written prompt leaves less room than its
+// length suggests.
+test('a dense written prompt leaves the dictionary only what the decoder can still read', async (): Promise<void> => {
+  mockPersonal = Array.from({ length: 100 }, (_, i) => `mine${i}`);
+  useConfigStore.setState({ config: { speechPrompt: '海'.repeat(150) } as never });
+  await TranscriptionService.transcribe(recording('local'));
+  const [, options] = mockLocalTranscribe.mock.calls[0] as unknown as [string, { prompt: string }];
+  const [written, words] = options.prompt.split('\n');
+  expect(written).toBe('海'.repeat(150));
+  // 150 characters at 3 each leave 99 of the 550.
+  expect(words.length).toBeLessThanOrEqual(99);
+  expect(words).toContain('mine0');
+});
+
+// A first entry that opens dense and ends in Latin is cut by what its kept characters cost.
+test('a long mixed-script first word is cut to what is left beside the written prompt', async (): Promise<void> => {
+  mockSharedWorkspace = [];
+  mockPersonal = ['海'.repeat(40) + 'a'.repeat(600)];
+  useConfigStore.setState({ config: { speechPrompt: 'x'.repeat(500) } as never });
+  await TranscriptionService.transcribe(recording('local'));
+  const [, options] = mockLocalTranscribe.mock.calls[0] as unknown as [string, { prompt: string }];
+  // 49 units are left: 16 dense characters at 3 each.
+  expect(options.prompt).toBe(`${'x'.repeat(500)}\n${'海'.repeat(16)}`);
+});
+
+// Intent: the written prompt comes first. On the device too, the app's estimate (3 of its 550 for
+// each Chinese character) cuts a dense one at its end, keeping the first 183.
+test('a dense written prompt too long for the decoder is cut at its end on the device', async (): Promise<void> => {
+  useConfigStore.setState({
+    config: { speechPrompt: '海'.repeat(110) + '山'.repeat(110) } as never,
+  });
+  await TranscriptionService.transcribe(recording('local'));
+  const [, options] = mockLocalTranscribe.mock.calls[0] as unknown as [string, { prompt: string }];
+  expect(options.prompt).toBe('海'.repeat(110) + '山'.repeat(73));
 });

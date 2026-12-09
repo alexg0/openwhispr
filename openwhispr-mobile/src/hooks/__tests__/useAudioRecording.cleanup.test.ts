@@ -55,6 +55,7 @@ jest.mock('@/lib/transcriptAudio', () => ({
 }));
 jest.mock('@/lib/transcriptionLanguage', () => ({
   getPreferredTranscriptionLanguage: jest.fn(() => 'en'),
+  getPreferredTranscriptionLanguages: jest.fn(() => ['en']),
 }));
 
 let mockActiveMode: 'cloud' | 'private' = 'cloud';
