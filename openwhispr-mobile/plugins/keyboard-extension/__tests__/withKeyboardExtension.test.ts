@@ -361,6 +361,7 @@ const KEYBOARD_SOURCES = [
   'KeyGeometry.swift',
   'KeyboardAppleCleanupRunner.swift',
   'KeyboardCapitalization.swift',
+  'KeyboardCapturePublisher.swift',
   'KeyboardCredentialStore.swift',
   'KeyboardInteractions.swift',
   'KeyboardOptionsMenu.swift',

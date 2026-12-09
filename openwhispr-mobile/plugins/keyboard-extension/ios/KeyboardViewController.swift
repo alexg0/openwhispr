@@ -5687,7 +5687,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     cancelledProcessingJobId = nil
     isRemoteRecordingActive = false
     didRequestStopForCurrentSession = false
-    KeyboardHandoffProvider.shared.requestStart()
+    guard KeyboardHandoffProvider.shared.requestStart() else {
+      isAgentRecordingActive = false
+      showIssueState(title: "Try again")
+      return
+    }
     isDarwinStartPending = true
     darwinStartPendingTicks = 0
     darwinStartActiveTicks = 0
@@ -6429,7 +6433,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     isRemoteRecordingActive = false
     didRequestStopForCurrentSession = false
     logRecordMarker("handleDarwinRecordTapped.beforeRequest")
-    provider.requestStart()
+    guard provider.requestStart() else {
+      showIssueState(title: "Try again")
+      return
+    }
     isDarwinStartPending = true
     darwinStartPendingTicks = 0
     darwinStartActiveTicks = 0
@@ -7749,43 +7756,25 @@ private struct KeyboardHandoffProvider {
     return ageMs <= 5_000
   }
 
-  func requestStart() {
-    if let defaults = UserDefaults(suiteName: appGroupId) {
-      let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-      let nowMsString = String(nowMs)
-      let jobId = "\(nowMs)-\(UUID().uuidString)"
-      defaults.set("0", forKey: stopRequestedKey)
-      defaults.removeObject(forKey: cancelRequestedKey)
-      defaults.removeObject(forKey: stopRequestedAtMsKey)
-      defaults.set("0", forKey: recordingActiveKey)
-      defaults.removeObject(forKey: audioLevelKey)
-      defaults.removeObject(forKey: pendingTranscriptKey)
-      defaults.removeObject(forKey: pendingTranscriptJobIdKey)
-      defaults.removeObject(forKey: orphanedRawTranscriptKey)
-      defaults.removeObject(forKey: orphanedRawTranscriptJobIdKey)
-      defaults.set(jobId, forKey: recordingJobIdKey)
-      // The app starts on the Darwin post only for this stamp: any app can
-      // post the name, only our own targets can write the App Group.
-      defaults.set(nowMsString, forKey: startRequestedAtMsKey)
-      defaults.set("recording", forKey: transcriptionStatusKey)
-      defaults.set(nowMsString, forKey: transcriptionStatusUpdatedAtMsKey)
-      defaults.removeObject(forKey: transcriptionErrorKey)
-      // Flush before the Darwin post: the app's start handler records under
-      // whatever job id it reads, and a stale snapshot here is how recordings
-      // end up keyed to the previous session's id (see resolveRecordingJobId's
-      // echo-write for the other half of this handshake).
-      defaults.synchronize()
-      let state = recordingStateSnapshot()
-      KeyboardLog.echo(
-        "MARKER provider.requestStart.reset jobId=\(jobId) sharedActive=\(state.active) sharedReady=\(state.ready) sharedWarm=\(state.warmMic) stopReq=\(state.stopRequested)"
-      )
+  @discardableResult
+  func requestStart() -> Bool {
+    guard let defaults = UserDefaults(suiteName: appGroupId),
+          let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) else {
+      return false
     }
-
-    postDarwinNotification(Self.darwinStartNotificationName)
+    let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+    let jobId = "\(nowMs)-\(UUID().uuidString)"
+    guard KeyboardCapturePublisher.start(defaults: defaults,
+      authority: TakeAuthority(journal: TakeJournal(directory: container)), jobID: jobId, startedAt: nowMs,
+      notify: { postDarwinNotification(Self.darwinStartNotificationName) }) else {
+      KeyboardLog.echo("MARKER provider.requestStart.publicationFailed")
+      return false
+    }
     let state = recordingStateSnapshot()
     KeyboardLog.echo(
       "MARKER provider.requestStart.posted sharedActive=\(state.active) sharedReady=\(state.ready) sharedWarm=\(state.warmMic) stopReq=\(state.stopRequested)"
     )
+    return true
   }
 
   func recordingStateSnapshot() -> (active: String, ready: String, stopRequested: String, warmMic: String) {

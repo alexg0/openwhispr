@@ -130,6 +130,7 @@ jobs:
           bash openwhispr-mobile/modules/app-group-storage/tests/run-take-journal-tests.sh
           bash openwhispr-mobile/modules/app-group-storage/tests/run-take-authority-tests.sh
           python3 openwhispr-mobile/modules/app-group-storage/tests/run-capture-admission-process-tests.py
+          bash openwhispr-mobile/plugins/keyboard-extension/tests/run-keyboard-capture-publisher-tests.sh
       - name: Run hotkey dictation logic tests
         run: python3 openwhispr-mobile/plugins/hotkey-dictation/tests/run-hotkey-logic-tests.py
       - name: Run Live Activity resolver tests
