@@ -39,6 +39,7 @@ let mockBackgroundStartedListener: (() => void) | undefined;
 jest.mock('../../../modules/app-group-storage/src', () => ({
   AppGroupStorage: {
     getItem: jest.fn(() => null),
+    takeAuthority: { createKeyboardCapture: jest.fn(), cancel: jest.fn() },
     setItem: jest.fn(),
     removeItem: jest.fn(),
     setKeyboardStatus: jest.fn(),
@@ -192,6 +193,7 @@ jest.mock('expo-crypto', () => ({
 import { AppGroupStorage } from '../../../modules/app-group-storage/src';
 const storage = AppGroupStorage as unknown as {
   getItem: jest.Mock;
+  takeAuthority: { createKeyboardCapture: jest.Mock; cancel: jest.Mock };
   setItem: jest.Mock;
   removeItem: jest.Mock;
   setKeyboardStatus: jest.Mock;
@@ -407,6 +409,10 @@ beforeEach(async () => {
     return true;
   });
   storage.removeItem.mockImplementation((key: string) => items.delete(key));
+  storage.takeAuthority.createKeyboardCapture.mockImplementation((jobId: string) => {
+    items.set('keyboard_recording_job_id', jobId);
+    return 1;
+  });
   storage.startNativeRecording.mockReturnValue(true);
   storage.markHotkeyJsReady.mockReset();
   storage.returnToPreviousApp.mockResolvedValue({ status: 'opened', hostName: 'Slack' });
@@ -436,6 +442,8 @@ it.each(['url', 'fallback'])(
     await settle();
     await restoreLocal();
     expect(storage.startNativeRecording).not.toHaveBeenCalled();
+    const [takeId] = storage.takeAuthority.createKeyboardCapture.mock.calls[0];
+    expect(storage.takeAuthority.cancel).toHaveBeenCalledWith(takeId);
     expect(storage.setKeyboardStatus).toHaveBeenCalledWith('agent_error', 'request_expired');
   },
 );
@@ -454,6 +462,42 @@ it.each(['compose', 'follow_up'])(
     expect(storage.startNativeRecording).toHaveBeenCalledTimes(1);
   },
 );
+
+it('publishes the cold keyboard take before opening native capture', async () => {
+  jest
+    .mocked(Linking.getInitialURL)
+    .mockResolvedValue('openwhispr://keyboard-dictation?intent=agent-recording');
+  (snapshotKeyboardAgentRequest as jest.Mock).mockReturnValueOnce({ kind: 'compose' });
+  let ownerAtStart: string | undefined;
+  storage.startNativeRecording.mockImplementation(() => {
+    ownerAtStart = items.get('keyboard_recording_job_id');
+    return true;
+  });
+  render(<RootLayout />);
+  await settle();
+  await restoreLocal();
+  expect(storage.startNativeRecording).toHaveBeenCalledTimes(1);
+  expect(ownerAtStart).toEqual(expect.any(String));
+  expect(storage.takeAuthority.createKeyboardCapture).toHaveBeenCalledWith(ownerAtStart);
+  expect(snapshotKeyboardAgentRequest).toHaveBeenCalledWith(ownerAtStart);
+});
+
+it('does not start or consume an assistant request when native publication is refused', async () => {
+  items.set('keyboard_recording_job_id', 'previous-take');
+  storage.takeAuthority.createKeyboardCapture.mockImplementationOnce(() => {
+    throw new Error('capture authority unavailable');
+  });
+  jest
+    .mocked(Linking.getInitialURL)
+    .mockResolvedValue('openwhispr://keyboard-dictation?intent=agent-recording');
+  render(<RootLayout />);
+  await settle();
+  await restoreLocal();
+  expect(storage.startNativeRecording).not.toHaveBeenCalled();
+  expect(snapshotKeyboardAgentRequest).not.toHaveBeenCalled();
+  expect(items.get('keyboard_recording_job_id')).toBe('previous-take');
+  expect(storage.returnToPreviousApp).toHaveBeenCalled();
+});
 
 it('does not claim an abandoned assistant request for an explicit mic tap', async () => {
   jest

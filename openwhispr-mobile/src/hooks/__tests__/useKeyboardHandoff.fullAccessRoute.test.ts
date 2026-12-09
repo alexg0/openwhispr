@@ -45,6 +45,7 @@ let mockBackgroundStartedListener: (() => void) | undefined;
 jest.mock('../../../modules/app-group-storage/src', () => ({
   AppGroupStorage: {
     getItem: jest.fn(() => null),
+    takeAuthority: { createKeyboardCapture: jest.fn(), cancel: jest.fn() },
     setItem: jest.fn(),
     removeItem: jest.fn(),
     setKeyboardStatus: jest.fn(),
@@ -212,6 +213,7 @@ import {
 
 const storage = AppGroupStorage as unknown as {
   getItem: jest.Mock;
+  takeAuthority: { createKeyboardCapture: jest.Mock; cancel: jest.Mock };
   setItem: jest.Mock;
   removeItem: jest.Mock;
   setKeyboardStatus: jest.Mock;
@@ -245,6 +247,10 @@ beforeEach(() => {
   (readKeyboardAgentJob as jest.Mock).mockReturnValue(null);
   storage.getItem.mockReturnValue(null);
   storage.setItem.mockReset().mockReturnValue(true);
+  storage.takeAuthority.createKeyboardCapture.mockReset().mockImplementation((jobId: string) => {
+    storage.setItem('keyboard_recording_job_id', jobId);
+    return 1;
+  });
   storage.startNativeRecording.mockReturnValue(true);
   storage.returnToPreviousApp.mockResolvedValue({ status: 'opened', hostName: 'Slack' });
   mockCleanupTranscript.mockResolvedValue('clean transcript');

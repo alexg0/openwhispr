@@ -724,13 +724,24 @@ export function useKeyboardHandoff(
       const recordingFormat = resolveKeyboardRecordingFormat(activeMode);
 
       const jobId = createKeyboardJobId();
+      try {
+        AppGroupStorage.takeAuthority.createKeyboardCapture(jobId);
+      } catch {
+        if (!selfHosted) void returnToHost();
+        return;
+      }
       const agentJob = intent === 'dictation' ? null : snapshotKeyboardAgentRequest(jobId);
       if (intent === 'agent-recording' && !agentJob) {
+        try {
+          AppGroupStorage.takeAuthority.cancel(jobId);
+        } catch (error) {
+          console.warn('[keyboard-handoff] Could not cancel an unstarted take:', error);
+        }
         setKeyboardStatus('agent_error', 'request_expired');
         if (!selfHosted) void returnToHost();
         return;
       }
-      setCurrentJobId(jobId);
+      currentJobIdRef.current = jobId;
       begin(jobId);
       snapshotKeyboardTone(jobId);
       snapshotKeyboardTranslation(jobId, accountForJob());
