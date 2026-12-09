@@ -29,6 +29,7 @@ interface AppGroupStorageModule {
   classifyTakeCloud?(id: string, ordinal: number): TakeTransferDisposition;
   classifyTakeProvider?(id: string, ordinal: number): TakeTransferDisposition;
   clearTakeRecords?(): void;
+  stageKeyboardTake?(id: string, version: string): void;
   recordTakeVerdict?(
     id: string,
     ordinal: number,
@@ -197,6 +198,10 @@ export const AppGroupStorage = {
     clear(): void {
       if (!NativeModule?.clearTakeRecords) throw new Error('Take authority is unavailable.');
       NativeModule.clearTakeRecords();
+    },
+    stageKeyboardDelivery(id: string, version: string): void {
+      if (!NativeModule?.stageKeyboardTake) throw new Error('Take authority is unavailable.');
+      NativeModule.stageKeyboardTake(id, version);
     },
     recordVerdict(id: string, ordinal: number, verdict: TakeVerdict): number | null {
       if (!NativeModule?.recordTakeVerdict) throw new Error('Take authority is unavailable.');

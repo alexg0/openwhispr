@@ -252,6 +252,13 @@ public class AppGroupStorageModule: Module {
       try self.takeAuthority().replaceManifestAfterFallback(takeID: id, ordinal: ordinal, sourceTransferID: sourceTransferID, units: units)
     }
 
+    Function("stageKeyboardTake") { (id: String, version: String) throws in
+      guard let defaults = UserDefaults(suiteName: self.appGroupId) else {
+        throw NSError(domain: "TakeAuthority", code: 1, userInfo: [NSLocalizedDescriptionKey: "Take storage is unavailable."])
+      }
+      try NativeKeyboardDelivery.stage(authority: self.takeAuthority(), defaults: defaults, takeID: id, version: version)
+    }
+
     Function("clearTakeRecords") { () throws in
       try NativeClearFence.clear(authority: self.takeAuthority(), pipelineLock: self.audioPipelineLock) {
         self.audioStateLock.lock()

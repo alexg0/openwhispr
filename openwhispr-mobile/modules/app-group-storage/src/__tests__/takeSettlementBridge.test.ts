@@ -19,6 +19,7 @@ jest.mock('expo', () => {
     classifyTakeCloud: jest.fn(() => 'pending'),
     classifyTakeProvider: jest.fn(() => 'unclassified'),
     clearTakeRecords: jest.fn(),
+    stageKeyboardTake: jest.fn(),
     recordTakeVerdict: jest.fn(() => null),
   };
   return {
@@ -142,6 +143,29 @@ it('fails closed when an older native build lacks provider classification', () =
   } finally {
     native.classifyTakeProvider = classify;
   }
+});
+
+it('stages the exact keyboard take and winner through native authority', () => {
+  AppGroupStorage.takeAuthority.stageKeyboardDelivery('keyboard-take-42', 'winner-version-1');
+  expect(native.stageKeyboardTake).toHaveBeenCalledWith('keyboard-take-42', 'winner-version-1');
+});
+
+it('holds keyboard delivery when native staging is unavailable or refused', () => {
+  const stage = native.stageKeyboardTake;
+  native.stageKeyboardTake = undefined;
+  try {
+    expect(() =>
+      AppGroupStorage.takeAuthority.stageKeyboardDelivery('keyboard-take-42', 'winner-version-1'),
+    ).toThrow('Take authority is unavailable.');
+  } finally {
+    native.stageKeyboardTake = stage;
+  }
+  native.stageKeyboardTake.mockImplementationOnce(() => {
+    throw new Error('owner changed');
+  });
+  expect(() =>
+    AppGroupStorage.takeAuthority.stageKeyboardDelivery('keyboard-take-42', 'winner-version-1'),
+  ).toThrow('owner changed');
 });
 
 it('commits Clear through the native authority', () => {
