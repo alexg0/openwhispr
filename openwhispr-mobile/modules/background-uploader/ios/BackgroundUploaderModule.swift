@@ -26,6 +26,7 @@ private struct ProviderRequest: Record {
   @Field var fileMimeType: String = "application/octet-stream"
   @Field var fileName: String?
   @Field var parameters: [String: String] = [:]
+  @Field var listParameters: [String: [String]] = [:]
   @Field var timeoutSeconds: Double = 60
 }
 
@@ -376,14 +377,14 @@ public class BackgroundUploaderModule: Module {
         return
       }
       let fileName = request.fileName ?? fileURL.lastPathComponent
-      let headerValues = [request.fileFieldName, request.fileMimeType, fileName] + Array(request.parameters.keys)
+      let headerValues = [request.fileFieldName, request.fileMimeType, fileName] + Array(request.parameters.keys) + Array(request.listParameters.keys)
       guard headerValues.allSatisfy({ !$0.contains("\r") && !$0.contains("\n") && !$0.contains("\"") && !$0.contains("\\") }) else {
         promise.reject(ProviderTransportError.invalidRequest.code, ProviderTransportError.invalidRequest.message)
         return
       }
       let boundary = "----OpenWhisprProviderBoundary\(UUID().uuidString)"
       do {
-        bodyFileURL = try buildMultipartBodyFile(boundary: boundary, parameters: request.parameters, fileFieldName: request.fileFieldName, fileName: fileName, fileMimeType: request.fileMimeType, fileUrl: fileURL)
+        bodyFileURL = try ProviderRequestTransport.multipartBodyFile(boundary: boundary, parameters: request.parameters, listParameters: request.listParameters, fileFieldName: request.fileFieldName, fileName: fileName, fileMimeType: request.fileMimeType, fileUrl: fileURL)
       } catch {
         promise.reject("PROVIDER_AUDIO_UNAVAILABLE", "Unable to prepare the recorded audio for upload.")
         return
@@ -451,7 +452,7 @@ public class BackgroundUploaderModule: Module {
     let bodyFileUrl: URL
     let bodyBuildStartedAt = Int(Date().timeIntervalSince1970 * 1000)
     do {
-      bodyFileUrl = try buildMultipartBodyFile(
+      bodyFileUrl = try ProviderRequestTransport.multipartBodyFile(
         boundary: boundary,
         parameters: request.parameters,
         fileFieldName: request.fileFieldName,
@@ -488,51 +489,5 @@ public class BackgroundUploaderModule: Module {
     )
     #endif
     task.resume()
-  }
-
-  private func buildMultipartBodyFile(
-    boundary: String,
-    parameters: [String: String],
-    fileFieldName: String,
-    fileName: String,
-    fileMimeType: String,
-    fileUrl: URL
-  ) throws -> URL {
-    let tmpUrl = FileManager.default.temporaryDirectory
-      .appendingPathComponent("bg-upload-\(UUID().uuidString).tmp")
-    FileManager.default.createFile(atPath: tmpUrl.path, contents: nil)
-    var completed = false
-    defer { if !completed { try? FileManager.default.removeItem(at: tmpUrl) } }
-
-    let handle = try FileHandle(forWritingTo: tmpUrl)
-    defer { try? handle.close() }
-
-    let crlf = "\r\n"
-    for (key, value) in parameters {
-      var part = "--\(boundary)\(crlf)"
-      part += "Content-Disposition: form-data; name=\"\(key)\"\(crlf)\(crlf)"
-      part += "\(value)\(crlf)"
-      handle.write(Data(part.utf8))
-    }
-
-    var fileHeader = "--\(boundary)\(crlf)"
-    fileHeader += "Content-Disposition: form-data; name=\"\(fileFieldName)\"; filename=\"\(fileName)\"\(crlf)"
-    fileHeader += "Content-Type: \(fileMimeType)\(crlf)\(crlf)"
-    handle.write(Data(fileHeader.utf8))
-
-    let inputHandle = try FileHandle(forReadingFrom: fileUrl)
-    defer { try? inputHandle.close() }
-    while autoreleasepool(invoking: {
-      let chunk = inputHandle.readData(ofLength: 64 * 1024)
-      if chunk.isEmpty { return false }
-      handle.write(chunk)
-      return true
-    }) {}
-
-    let trailer = "\(crlf)--\(boundary)--\(crlf)"
-    handle.write(Data(trailer.utf8))
-
-    completed = true
-    return tmpUrl
   }
 }

@@ -37,6 +37,7 @@ jest.mock('@/store/useDictionaryStore', () => ({
 }));
 let mockCustomPrompt: string | undefined;
 let mockPreferredLanguage = 'zh-TW';
+let mockPickedLanguages: string[] | undefined;
 jest.mock('@/store/useCustomPromptsStore', () => ({
   getActiveCustomCleanupPrompt: () => mockCustomPrompt,
 }));
@@ -47,6 +48,7 @@ jest.mock('@/store/useConfigStore', () => ({
         cleanupEnabled: true,
         defaultMode: 'private',
         preferredLanguage: mockPreferredLanguage,
+        dictationLanguages: mockPickedLanguages,
       },
     }),
   },
@@ -65,6 +67,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockCustomPrompt = undefined;
   mockPreferredLanguage = 'zh-TW';
+  mockPickedLanguages = undefined;
   jest.useFakeTimers();
   mockNative.getAvailability.mockResolvedValue({
     status: 'available',
@@ -144,11 +147,13 @@ describe('a long transcript', () => {
 async function run(
   raw: string,
   reply: string,
+  context?: 'keyboard',
 ): Promise<{ text: string; skipped: string[]; instructions: string }> {
   mockNative.generateText.mockResolvedValue({ text: reply, model: 'apple-foundation-models' });
   const skipped: string[] = [];
   const text = await cleanupTranscript(raw, {
     inferenceRoute: onDeviceRoute,
+    context,
     onSkipped: (reason) => skipped.push(reason),
   });
   const { instructions } = mockNative.generateText.mock.calls[0][0] as { instructions: string };
@@ -207,6 +212,33 @@ it('does not name the saved script or accept a conversion when Chinese is detect
   const { text, skipped, instructions } = await run('会议明天开始', '會議明天開始。');
   expect({ text, skipped }).toEqual({ text: '会议明天开始', skipped: [WORDING] });
   expect(instructions).not.toContain('Chinese, Traditional');
+});
+
+// Several dictation languages picked, the first a Chinese script: detection decides whether the
+// take is Chinese alone (naming and accepting the saved script) or mixed (naming no language).
+it.each([
+  ['zh-TW', ['zh-TW', 'en-US'], '会议明天开始', '會議明天開始。', 'Chinese, Traditional'],
+  ['zh-CN', ['zh-CN', 'en-US'], '會議明天開始', '会议明天开始。', 'Chinese, Simplified'],
+])(
+  'keeps the saved %s script when English is also picked and detection hears only Chinese',
+  async (preferred, picked, raw, reply, named) => {
+    mockPreferredLanguage = preferred;
+    mockPickedLanguages = picked;
+    mockNative.detectLanguages.mockResolvedValue(['Chinese']);
+    const { text, skipped, instructions } = await run(raw, reply, 'keyboard');
+    expect({ text, skipped }).toEqual({ text: reply, skipped: [] });
+    expect(instructions).toContain(named);
+  },
+);
+
+it('lists both detected languages, names no Chinese script and keeps the raw take when a mixed take is converted', async () => {
+  mockPickedLanguages = ['zh-TW', 'en-US'];
+  mockNative.detectLanguages.mockResolvedValue(['Chinese', 'English']);
+  const raw = '会议明天开始 see you there';
+  const { text, skipped, instructions } = await run(raw, '會議明天開始 see you there.', 'keyboard');
+  expect({ text, skipped }).toEqual({ text: raw, skipped: [WORDING] });
+  expect(instructions).toContain('The transcript mixes Chinese and English.');
+  expect(instructions).not.toContain('Traditional');
 });
 
 it('sends the saved language instruction with a custom prompt and takes its rewrite', async () => {

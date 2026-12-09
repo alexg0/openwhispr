@@ -50,6 +50,8 @@ const mockConfigState: {
   config: {
     autoGenerateNoteTitle: boolean;
     appleLocalIntelligenceEnabled?: boolean;
+    preferredLanguage?: string;
+    dictationLanguages?: string[];
     inference?: { notes?: { mode: 'local' | 'providers' } };
   };
 } = {
@@ -221,6 +223,8 @@ beforeEach(() => {
   mockConfigState.config.autoGenerateNoteTitle = false;
   delete mockConfigState.config.appleLocalIntelligenceEnabled;
   delete mockConfigState.config.inference;
+  delete mockConfigState.config.preferredLanguage;
+  delete mockConfigState.config.dictationLanguages;
   mockProcessingModeState.activeMode = 'cloud';
   mockProcessMeeting.mockResolvedValue({ speakerEmbeddingsByLabel: { speaker_0: [1, 0] } });
   mockGenerateNoteTitle.mockResolvedValue('Generated meeting title');
@@ -807,6 +811,27 @@ describe('meeting post-pass', () => {
       ['Retired leg.', 0],
       ['New leg.', 1],
     ]);
+  });
+
+  // Approved scope: a second dictation language leaves uploads and meetings as they were.
+  it.each([
+    [
+      'a dropped gap',
+      {
+        utterances: [utterance('Heard.', 0, 1000)],
+        droppedWindows: [{ startMs: 100_000, endMs: 190_000 }],
+      },
+    ],
+    ['the whole recording', { utterances: [] }],
+  ])('transcribes %s in the preferred language with a second one picked', async (_what, result) => {
+    Object.assign(mockConfigState.config, {
+      dictationLanguages: ['ru', 'en'],
+      preferredLanguage: 'ru',
+    });
+
+    await finalize(result);
+
+    expect(mockCloudTranscribe).toHaveBeenCalledWith(expect.objectContaining({ language: 'ru' }));
   });
 
   it('does not backfill or touch the file when nothing was dropped', async () => {
@@ -2511,6 +2536,21 @@ describe('runMeetingPipeline', () => {
     await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
 
     expect(useNotesStore.getState().transcriptRevision).toBe(0);
+  });
+
+  // Approved scope: a second dictation language leaves uploads and meetings as they were.
+  it('decodes a meeting in the preferred language with a second one picked', async () => {
+    Object.assign(mockConfigState.config, {
+      dictationLanguages: ['ru', 'en'],
+      preferredLanguage: 'ru',
+    });
+
+    await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+
+    expect(mockProcessMeeting).toHaveBeenCalledWith(
+      expect.objectContaining({ language: 'ru' }),
+      expect.anything(),
+    );
   });
 
   it('retries a failed meeting from its retained source file', async () => {

@@ -1,5 +1,6 @@
 import type { ParakeetVersion } from '../../../modules/parakeet-asr/src';
 import type { LocalModelKey } from '@/lib/localModelCatalog';
+import { whisperTakesLanguage } from '@/lib/whisperLanguages';
 
 /**
  * Pure routing policy for on-device transcription: which local engine handles the user's
@@ -93,8 +94,8 @@ export function localModelCoversLanguages(
   model: LocalModelKey,
   languages: readonly string[],
 ): boolean {
-  if (model === 'whisper-base') return true;
   const normalized = normalizeLanguages(languages);
+  if (model === 'whisper-base') return normalized.every(whisperTakesLanguage);
   if (normalized.length === 0) return false;
   if (model === 'parakeet-v2') return normalized.every((code) => code === 'en');
   return normalized.every((code) => PARAKEET_V3_LANGUAGES.has(code));
@@ -124,8 +125,13 @@ function isInstalled(model: LocalModelKey, availability: LocalEngineAvailability
 // Whisper base covers the rest.
 const AUTOMATIC_ORDER: readonly LocalModelKey[] = ['parakeet-v2', 'parakeet-v3', 'whisper-base'];
 // With nothing downloaded that covers the languages, a model that misses some still beats no
-// transcription; v3 covers more of them than v2. Whisper base never gets here, it covers all.
-const UNCOVERED_FALLBACK_ORDER: readonly LocalModelKey[] = ['parakeet-v3', 'parakeet-v2'];
+// transcription. Whisper base comes first, as it detects far more than it is hinted for; v3
+// covers more languages than v2.
+const UNCOVERED_FALLBACK_ORDER: readonly LocalModelKey[] = [
+  'whisper-base',
+  'parakeet-v3',
+  'parakeet-v2',
+];
 
 function choiceFor(model: LocalModelKey): Exclude<LocalEngineChoice, { engine: 'none' }> {
   return model === 'whisper-base'

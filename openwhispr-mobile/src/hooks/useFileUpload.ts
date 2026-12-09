@@ -9,7 +9,7 @@ import {
 import { createTranscriptId, useTranscriptStore } from '../store/useTranscriptStore';
 import { snapshotTextInference, snapshotTranscriptionJob } from '../lib/inferenceRouting';
 import { transcribeAndCleanup } from '../lib/transcribeAndCleanup';
-import { getPreferredTranscriptionLanguage } from '../lib/transcriptionLanguage';
+import { getUploadAndMeetingLanguage } from '../lib/transcriptionLanguage';
 import { toFriendlyTranscriptionErrorMessage } from '../lib/transcriptionErrors';
 import { isNoSpeechError } from '../lib/permissions';
 import { deleteManagedTranscriptAudio, retainTranscriptAudio } from '../lib/transcriptAudio';
@@ -209,7 +209,7 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
               cleanupUnavailable: jobRoute.cleanupUnavailable,
               fileName: file.name,
               mimeType: file.mimeType,
-              language: getPreferredTranscriptionLanguage(),
+              language: getUploadAndMeetingLanguage(),
               requestContext: 'file',
               purpose: 'upload',
               jobId: transcriptId,

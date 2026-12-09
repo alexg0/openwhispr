@@ -1,4 +1,6 @@
 """Run Foundation transport regressions against local servers with synthetic data."""
+import email.parser
+import email.policy
 import http.server
 import os
 from pathlib import Path
@@ -38,6 +40,7 @@ def main():
 
         class Origin(http.server.BaseHTTPRequestHandler):
             cancelled_requests = 0
+            parts = []
             same_origin_forwarded = 0
 
             def do_GET(self):
@@ -75,7 +78,19 @@ def main():
                     self.end_headers()
                     self.wfile.write(b'{"text":"ok"}')
 
-            do_POST = do_GET
+            def do_POST(self):
+                if self.path != "/multipart":
+                    return self.do_GET()
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                head = f"Content-Type: {self.headers['Content-Type']}\r\n\r\n".encode()
+                message = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(head + body)
+                type(self).parts = [
+                    (part.get_param("name", header="content-disposition"),
+                     part.get_payload(decode=True).decode())
+                    for part in message.iter_parts()
+                ]
+                self.send_response(200)
+                self.end_headers()
 
             def log_message(self, *args):
                 pass
@@ -98,6 +113,14 @@ def main():
                 "PROVIDER_TEST_BASE_URL": f"http://127.0.0.1:{origin.server_port}",
                 "PROVIDER_TEST_TLS_URL": f"https://127.0.0.1:{untrusted.server_port}",
             }, timeout=60, check=True)
+            assert sorted(Origin.parts) == sorted([
+                ("model", "gpt-transcribe"),
+                ("prompt", "Sailing notes.\nLanguage spoken: Russian."),
+                ("languages[]", "ru"), ("languages[]", "en"),
+                ("keywords[]", "halyard"), ("keywords[]", "R&D, Inc."),
+                ("file", "synthetic audio"),
+            ]), f"Unexpected multipart fields: {Origin.parts}"
+            assert [v for n, v in Origin.parts if n == "languages[]"] == ["ru", "en"], "Preferred language first"
             assert RedirectReceiver.forwarded == 0, "Redirect forwarded credentials to another origin"
             assert Origin.same_origin_forwarded == 0, "Redirect was followed within the same origin"
             assert Origin.cancelled_requests == 0, "A request cancelled before registration reached the server"

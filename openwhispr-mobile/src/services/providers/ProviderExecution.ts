@@ -45,6 +45,8 @@ export interface ProviderTranscriptionInput {
   mimeType?: string;
   language?: string;
   prompt?: string;
+  languages?: string[];
+  keywords?: string[];
   routeSnapshot?: string;
   signal?: AbortSignal;
 }
@@ -56,6 +58,7 @@ export interface ProviderFileRequest {
   fileMimeType: string;
   fileName: string;
   parameters: Record<string, string>;
+  listParameters?: Record<string, string[]>;
   headers: Record<string, string>;
   routeSnapshot?: string;
   recoveryAudioUri?: string;
@@ -542,6 +545,9 @@ async function transcribe(
   const parameters: Record<string, string> = { model: route.modelId };
   if (input.language && input.language !== 'auto') parameters.language = input.language;
   if (input.prompt) parameters.prompt = input.prompt;
+  const listParameters: Record<string, string[]> = {};
+  if (input.languages?.length) listParameters.languages = input.languages;
+  if (input.keywords?.length) listParameters.keywords = input.keywords;
   const url = buildApiUrl(endpoint, '/audio/transcriptions');
   let response: Response;
   try {
@@ -556,6 +562,7 @@ async function transcribe(
         '_',
       ),
       parameters,
+      ...(Object.keys(listParameters).length ? { listParameters } : {}),
       headers: authHeaders(apiKey),
       routeSnapshot: input.routeSnapshot,
       recoveryAudioUri: input.audioUri,
