@@ -214,6 +214,10 @@ public class AppGroupStorageModule: Module {
       try self.takeAuthority().liveTakeIDs()
     }
 
+    Function("listBlockedTakes") { () throws -> [String] in
+      try self.takeAuthority().blockedTakeIDs()
+    }
+
     Function("readTakeContext") { (id: String) throws -> String? in
       guard let data = try self.takeAuthority().context(takeID: id) else { return nil }
       guard let text = String(data: data, encoding: .utf8) else { throw TakeAuthority.AuthorityError.invalidState }

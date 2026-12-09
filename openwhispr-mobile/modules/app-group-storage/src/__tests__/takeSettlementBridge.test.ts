@@ -6,6 +6,7 @@ jest.mock('expo', () => {
     createTakeWithContext: jest.fn(),
     bindTakeContext: jest.fn(),
     listLiveTakes: jest.fn(),
+    listBlockedTakes: jest.fn(() => ['cleared-take-42']),
     readTakeContext: jest.fn(),
     replaceTakeManifestAfterFallback: jest.fn(),
     bindTakeProvider: jest.fn(),
@@ -44,6 +45,11 @@ it('uses the native authority to enumerate live takes and read each context', ()
   AppGroupStorage.takeAuthority.readContext('take-42');
   expect(native.listLiveTakes).toHaveBeenCalledTimes(1);
   expect(native.readTakeContext).toHaveBeenCalledWith('take-42');
+});
+
+it('reads blocked take identities through the native authority', () => {
+  expect(AppGroupStorage.takeAuthority.listBlocked()).toEqual(['cleared-take-42']);
+  expect(native.listBlockedTakes).toHaveBeenCalledTimes(1);
 });
 
 it('binds the exact attempt to the provider that ran', () => {

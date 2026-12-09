@@ -23,18 +23,21 @@ jest.mock('../../../modules/audio-tools/src', () => ({ AudioTools: {} }));
 const mockReadWinner = jest.fn();
 const mockAcknowledgeHistory = jest.fn();
 const mockListLive = jest.fn((): string[] => []);
+const mockListBlocked = jest.fn((): string[] => []);
 jest.mock('../../../modules/app-group-storage/src', () => ({
   APP_GROUP_KEYS: {},
   AppGroupStorage: {
     getItem: () => null,
     takeAuthority: {
       listLive: () => mockListLive(),
+      listBlocked: () => mockListBlocked(),
       readWinner: (...args: unknown[]) => mockReadWinner(...args),
       acknowledgeHistory: (...args: unknown[]) => mockAcknowledgeHistory(...args),
     },
   },
 }));
 
+import { Platform } from 'react-native';
 import { StorageService } from '@/services/storage/StorageService';
 import type { Transcript } from '@/types';
 import { useTranscriptStore } from '../useTranscriptStore';
@@ -70,7 +73,8 @@ beforeEach(() => {
     },
   });
   mockReadWinner.mockReturnValue(winner);
-  mockListLive.mockReturnValue(['take-42']);
+  mockListLive.mockReset().mockReturnValue(['take-42']);
+  mockListBlocked.mockReset().mockReturnValue([]);
   mockListPendingProviderRecoveryJobs.mockReturnValue([]);
   useTranscriptStore.setState({
     transcripts: [],
@@ -158,6 +162,55 @@ it('hides a fenced winner and its leftover recovery while keeping live and legac
   ]);
 });
 
+it('does not recover a fenced take whose History row was already erased', async () => {
+  const legacy = { ...row, id: 'take-44', text: 'Older take.' };
+  await StorageService.saveTranscripts([legacy]);
+  mockListBlocked.mockReturnValue(['take-42']);
+  mockListPendingProviderRecoveryJobs.mockReturnValue([
+    { jobId: 'take-42', route: { provider: 'cloud' }, result: { text: 'Old recovered text.' } },
+    { jobId: 'take-42-retry-123', route: { provider: 'cloud' }, result: { text: 'Old retry.' } },
+  ]);
+  useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+  await useTranscriptStore.getState().loadTranscripts();
+  expect(useTranscriptStore.getState().transcripts.map(({ id }) => id)).toEqual(['take-44']);
+  expect(mockListBlocked).toHaveBeenCalledTimes(1);
+});
+
+it('does not recover old uploads while the blocked-take list is unreadable', async () => {
+  const legacy = { ...row, id: 'take-44', text: 'Older take.' };
+  await StorageService.saveTranscripts([legacy]);
+  mockListBlocked.mockImplementationOnce(() => {
+    throw new Error('Authority unavailable');
+  });
+  mockListPendingProviderRecoveryJobs.mockReturnValue([
+    { jobId: 'take-42', route: { provider: 'cloud' }, result: { text: 'Old recovered text.' } },
+  ]);
+  useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+  await useTranscriptStore.getState().loadTranscripts();
+  expect(useTranscriptStore.getState().isLoaded).toBe(false);
+  expect(useTranscriptStore.getState().error).toBe('Authority unavailable');
+  expect(await StorageService.getTranscripts()).toEqual([legacy]);
+});
+
+it('keeps provider recovery available on Android without the iOS authority', async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(Platform, 'OS');
+  Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+  mockListBlocked.mockImplementationOnce(() => {
+    throw new Error('iOS authority unavailable');
+  });
+  mockListPendingProviderRecoveryJobs.mockReturnValue([
+    { jobId: 'take-42', route: { provider: 'cloud' }, result: { text: 'Recovered text.' } },
+  ]);
+  useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+  try {
+    await useTranscriptStore.getState().loadTranscripts();
+    expect(useTranscriptStore.getState().transcripts.map(({ id }) => id)).toEqual(['take-42']);
+    expect(mockListBlocked).not.toHaveBeenCalled();
+  } finally {
+    if (descriptor) Object.defineProperty(Platform, 'OS', descriptor);
+  }
+});
+
 it('loads untagged legacy History without requiring the new authority', async () => {
   const legacy = { ...row, id: 'take-44', text: 'Older take.' };
   await StorageService.saveTranscripts([legacy]);
@@ -168,6 +221,7 @@ it('loads untagged legacy History without requiring the new authority', async ()
   await useTranscriptStore.getState().loadTranscripts();
   expect(useTranscriptStore.getState().transcripts.map(({ id }) => id)).toEqual(['take-44']);
   expect(mockListLive).not.toHaveBeenCalled();
+  expect(mockListBlocked).not.toHaveBeenCalled();
 });
 
 it('keeps stored History untouched when the native fence cannot be read', async () => {

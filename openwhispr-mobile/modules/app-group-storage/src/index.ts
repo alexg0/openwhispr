@@ -13,6 +13,7 @@ interface AppGroupStorageModule {
   createTakeWithContext?(id: string, context: string): number;
   bindTakeContext?(id: string, context: string): void;
   listLiveTakes?(): string[];
+  listBlockedTakes?(): string[];
   readTakeContext?(id: string): string | null;
   cancelTake?(id: string): void;
   registerTakeRetry?(id: string): number;
@@ -142,6 +143,10 @@ export const AppGroupStorage = {
     listLive(): string[] {
       if (!NativeModule?.listLiveTakes) throw new Error('Take authority is unavailable.');
       return NativeModule.listLiveTakes();
+    },
+    listBlocked(): string[] {
+      if (!NativeModule?.listBlockedTakes) throw new Error('Take authority is unavailable.');
+      return NativeModule.listBlockedTakes();
     },
     readContext(id: string): string | null {
       if (!NativeModule?.readTakeContext) throw new Error('Take authority is unavailable.');

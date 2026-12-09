@@ -163,6 +163,17 @@ public final class TakeAuthority {
     }
   }
 
+  public func blockedTakeIDs() throws -> [String] {
+    try journal.transaction { record, _ in
+      guard let record else { return [] }
+      let state: State
+      do { state = try JSONDecoder().decode(State.self, from: record.payload) }
+      catch { throw AuthorityError.invalidState }
+      try state.validate()
+      return state.takes.filter { $0.cancelled || state.covers($0) }.map(\.id)
+    }
+  }
+
   public func bindContext(takeID: String, context: Data) throws {
     guard !context.isEmpty else { throw AuthorityError.invalidState }
     try change { state in

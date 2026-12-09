@@ -463,6 +463,11 @@ struct TakeAuthorityTests {
     let liveIDs = try TakeAuthority(journal: TakeJournal(directory: directory)).liveTakeIDs()
     precondition(liveIDs == ["active-recovery-capture", "new-take"],
                  "Recovery must list the exempt active capture and new take, but not cleared or cancelled takes")
+    let blockedIDs = Set(try TakeAuthority(journal: TakeJournal(directory: directory)).blockedTakeIDs())
+    precondition(blockedIDs.contains("old-finished-take"), "Recovery omitted a cleared take without a History row")
+    precondition(blockedIDs.contains("cancelled-later-take"), "Recovery omitted a cancelled take without a History row")
+    precondition(!blockedIDs.contains("active-recovery-capture"), "Recovery blocked the verified active capture")
+    precondition(!blockedIDs.contains("new-take"), "Recovery blocked a take born after Clear")
     print("Take authority orders attempts, fences Clear and classifies complete Cloud manifests")
   }
 }

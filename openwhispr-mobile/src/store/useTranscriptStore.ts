@@ -1,6 +1,7 @@
 import { isProviderJobActive } from '@/lib/providerJobActivity';
 import { APP_GROUP_KEYS, AppGroupStorage } from '../../modules/app-group-storage/src';
 import { create } from 'zustand';
+import { Platform } from 'react-native';
 import {
   listPendingProviderRecoveryJobs,
   clearKeyboardProviderRecovery,
@@ -325,6 +326,13 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         .filter((row) => row.takeWinnerVersion === undefined || live?.has(row.id))
         .map(normalizeTranscript);
       const pendingJobs = listPendingProviderRecoveryJobs();
+      if (
+        pendingJobs.length &&
+        Platform.OS === 'ios' &&
+        AppGroupStorage.takeAuthority?.listBlocked
+      ) {
+        for (const id of AppGroupStorage.takeAuthority.listBlocked()) covered.add(id);
+      }
       const activeKeyboardJobId = AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_RECORDING_JOB_ID);
       const recoveredJobIds: string[] = [];
       for (const job of pendingJobs) {
