@@ -86,7 +86,7 @@
       "expo-image",
       "expo-video",
       "expo-router",
-      "expo-secure-store",
+      ["expo-secure-store", { "configureAndroidBackup": false }],
       "expo-sqlite",
       "expo-sharing",
       "expo-asset",
@@ -104,7 +104,8 @@
         }
       ],
       "react-native-appsflyer",
-      "./plugins/app-delegate-links/withAppDelegateLinks"
+      "./plugins/app-delegate-links/withAppDelegateLinks",
+      "./plugins/android-appsflyer/withAndroidAppsFlyer"
     ],
     "experiments": {
       "reactCompiler": true
