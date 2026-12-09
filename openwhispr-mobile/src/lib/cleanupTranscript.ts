@@ -151,6 +151,9 @@ export async function cleanupTranscript(
   const severalSpoken =
     isDictationCleanupContext(options.context) && getPreferredTranscriptionLanguages().length > 1;
   const lang = preferred && preferred !== 'auto' && !severalSpoken ? preferred : undefined;
+  // Stock on-device cleanup uses the language only to pick Chinese characters, and only once
+  // detection hears Chinese alone, so the saved script survives several picked languages.
+  const chineseScriptPick = preferred === 'zh-TW' || preferred === 'zh-CN' ? preferred : undefined;
   const hintTiers = buildDictationHintTiers(options.includeSnippetTriggers ?? false);
   let dictionary = splitLlmDictionary(hintTiers);
 
@@ -192,6 +195,7 @@ export async function cleanupTranscript(
     return rawText;
   }
   const inferenceRoute = resolved.route;
+  const stockOnDevice = inferenceRoute.mode === 'local' && !getActiveCustomCleanupPrompt();
   // A cleanup provider route only ever comes from the provider the user saved for cleanup, so it is
   // sent there even in On-Device mode. An on-device route takes the privacy hint. A Cloud route is
   // either the user's choice or a Cloud fallback they just consented to while still in private
@@ -208,7 +212,7 @@ export async function cleanupTranscript(
     inferenceRoute,
     inferenceScope: 'cleanup',
     ...(routing ? { routing } : {}),
-    language: lang,
+    language: lang ?? (severalSpoken && stockOnDevice ? chineseScriptPick : undefined),
     locale: lang,
     // Tones are a Cloud option, and one can translate on Apple's model. A recovered keyboard job
     // brings its saved tone here whatever the route.
@@ -241,7 +245,10 @@ export async function cleanupTranscript(
     );
   }
   const finalRequest = withDictionary(dictionary);
-  const chineseScript = corroboratedChineseScript(finalRequest.spokenLanguages, lang);
+  const chineseScript = corroboratedChineseScript(
+    finalRequest.spokenLanguages,
+    finalRequest.language,
+  );
 
   try {
     const startedAt = Date.now();
