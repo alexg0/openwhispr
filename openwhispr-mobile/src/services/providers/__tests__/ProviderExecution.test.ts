@@ -1402,6 +1402,7 @@ test('credential reset during a key read prevents a later HTTP request', async (
   finishCredential({ apiKey: 'deleted-key' });
   await expect(result).rejects.toMatchObject({ name: 'AbortError' });
   expect(request).not.toHaveBeenCalled();
+
 });
 
 test.each(['provider.openai', 'custom.another-endpoint'])(
@@ -1429,3 +1430,27 @@ test.each(['provider.openai', 'custom.another-endpoint'])(
     expect(request).not.toHaveBeenCalled();
   },
 );
+
+describe('ProviderExecution list fields', () => {
+  test('sends languages and keywords as list fields, and no singular language', async () => {
+    const fileRequests: FileRequest[] = [];
+    const execution = createProviderExecution(
+      makeDependencies([jsonResponse({ text: 'a' })], [], fileRequests),
+    );
+    await execution.transcribeWithProvider({
+      route: route({ scope: 'dictation', modelId: 'gpt-transcribe' }),
+      audioUri: 'file:///audio.m4a',
+      prompt: 'Sailing notes.',
+      languages: ['ru', 'en'],
+      keywords: ['halyard', 'Biscuit'],
+    });
+    expect(fileRequests[0]?.parameters).toEqual({
+      model: 'gpt-transcribe',
+      prompt: 'Sailing notes.',
+    });
+    expect(fileRequests[0]?.listParameters).toEqual({
+      languages: ['ru', 'en'],
+      keywords: ['halyard', 'Biscuit'],
+    });
+  });
+});

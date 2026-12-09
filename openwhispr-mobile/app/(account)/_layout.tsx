@@ -95,7 +95,11 @@ export default function AccountLayout() {
       />
       <Stack.Screen
         name="transcription-language"
-        options={{ title: 'Transcription Language', headerLargeTitle: false }}
+        options={{ title: 'Transcription Languages', headerLargeTitle: false }}
+      />
+      <Stack.Screen
+        name="speech-prompt"
+        options={{ title: 'Speech Prompt', headerLargeTitle: false }}
       />
       <Stack.Screen name="privacy" options={{ title: 'Privacy & Data', headerLargeTitle: false }} />
       <Stack.Screen

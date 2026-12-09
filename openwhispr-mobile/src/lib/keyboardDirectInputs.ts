@@ -17,6 +17,7 @@ import {
   keyboardDirectDictationEnabled,
   keyboardDirectPauseAudioEnabled,
 } from '@/lib/keyboardDirectSetting';
+import { getSpeechPrompt } from '@/lib/speechHints';
 import { isToneApplicable } from '@/lib/keyboardTone';
 import { isTranslationApplicable } from '@/lib/keyboardTranslation';
 import { getPreferredTranscriptionLanguage } from '@/lib/transcriptionLanguage';
@@ -122,6 +123,7 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
       shared: llm.shared,
       prompt: cloudDictationPrompt(buildDictationHintTiers(INCLUDE_SNIPPET_TRIGGERS)),
     },
+    speechPrompt: getSpeechPrompt(),
     snippets: snippetState.isLoaded
       ? snippetState.entries.map(({ trigger, replacement }) => ({ trigger, replacement }))
       : [],

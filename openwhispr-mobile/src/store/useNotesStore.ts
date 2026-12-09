@@ -47,7 +47,7 @@ import {
   pickPrivateMeetingsFolder,
   type PrivateWorkspace,
 } from '@/lib/privateWorkspaces';
-import { getPreferredTranscriptionLanguage } from '@/lib/transcriptionLanguage';
+import { getUploadAndMeetingLanguage } from '@/lib/transcriptionLanguage';
 import type { TranscriptionStatus } from '@/types';
 import type { RealtimeUtterance } from '@/services/transcription/realtimeEvents';
 import type { CloudMeetingResult } from '@/hooks/useCloudMeeting';
@@ -618,12 +618,12 @@ const backfillCloudMeeting = async (
   stopped: boolean;
 }> => {
   try {
-    const preferredLanguage = getPreferredTranscriptionLanguage();
+    const meetingLanguage = getUploadAndMeetingLanguage();
     const { segments, failed, failedWindows, stopped } = await backfillDroppedAudio(
       recordingUri,
       droppedWindows,
-      createCloudPostPassDeps(preferredLanguage),
-      { shouldStop, language: preferredLanguage },
+      createCloudPostPassDeps(meetingLanguage),
+      { shouldStop, language: meetingLanguage },
     );
     const eligiblePieces = splitWindows(droppedWindows, BACKFILL_CHUNK_MS, BACKFILL_MIN_MS);
     const eligibleMs = windowsMs(eligiblePieces);
@@ -1643,7 +1643,8 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
             noteId,
             wavUri,
             expectedSpeakerCount,
-            language: getPreferredTranscriptionLanguage(),
+            // The dictation language set steers dictation only; a meeting takes the preferred one.
+            language: getUploadAndMeetingLanguage(),
             ...(options.skipDiarization ? { skipDiarization: true } : {}),
             ...(options.abortIfDeleted ? { shouldAbort: () => !isLiveNote(noteId) } : {}),
           },
@@ -1997,10 +1998,7 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
       let segments: CloudMeetingSegment[];
       try {
         if (!fence.isCurrent()) throw new Error('The account changed before the upload.');
-        segments = await transcribeRecordingToSegments(
-          recordingUri,
-          getPreferredTranscriptionLanguage(),
-        );
+        segments = await transcribeRecordingToSegments(recordingUri, getUploadAndMeetingLanguage());
       } catch (error) {
         Sentry.captureMessage('meeting-post-pass-whole-file-failed', {
           level: 'warning',

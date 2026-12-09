@@ -7,12 +7,20 @@ import { SoonBadge } from '@/components/ui/SoonBadge';
 import { useConfigStore } from '@/store/useConfigStore';
 import { useConfigToggle } from '@/hooks/useConfigToggle';
 import { hasOpenWhisprKeyboard } from '@/lib/keyboardPlatform';
-import { DEFAULT_LANGUAGE, getLanguage } from '@/lib/languages';
+import { languageByCode } from '@/lib/localModelCatalog';
+import { getPickedTranscriptionLanguages } from '@/lib/transcriptionLanguage';
 
 export default function PreferencesScreen() {
   const config = useConfigStore((state) => state.config);
   const autoLearn = config?.autoLearnCorrections ?? true;
-  const language = getLanguage(config?.preferredLanguage ?? DEFAULT_LANGUAGE);
+  const [preferred, ...others] = getPickedTranscriptionLanguages(config).map(
+    (code) => languageByCode(code).label,
+  );
+  const languages = !preferred
+    ? 'Auto-detect'
+    : others.length > 1
+      ? `${preferred} +${others.length}`
+      : [preferred, ...others].join(', ');
   const handleToggleAutoLearn = useConfigToggle('autoLearnCorrections');
 
   return (
@@ -30,9 +38,17 @@ export default function PreferencesScreen() {
           iconStyle="line"
           icon="globe"
           mdIcon="Globe"
-          title="Transcription Language"
-          subtitle={language.label}
+          title="Languages"
+          subtitle={languages}
           onPress={() => router.push('/(account)/transcription-language')}
+        />
+        <SettingsRow
+          iconStyle="line"
+          icon="text.quote"
+          mdIcon="Quote"
+          title="Speech Prompt"
+          subtitle={config?.speechPrompt ? 'On' : 'None'}
+          onPress={() => router.push('/(account)/speech-prompt')}
         />
         <SettingsRow
           iconStyle="line"

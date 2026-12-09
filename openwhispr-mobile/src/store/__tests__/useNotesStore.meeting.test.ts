@@ -3900,4 +3900,19 @@ describe('meeting account fence', () => {
 
     expectNoAccountUse();
   });
+
+  // Approved scope: a second dictation language leaves uploads and meetings as they were.
+  it('decodes a meeting in the preferred language with a second one picked', async () => {
+    Object.assign(mockConfigState.config, {
+      dictationLanguages: ['ru', 'en'],
+      preferredLanguage: 'ru',
+    });
+
+    await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+
+    expect(mockProcessMeeting).toHaveBeenCalledWith(
+      expect.objectContaining({ language: 'ru' }),
+      expect.anything(),
+    );
+  });
 });

@@ -42,7 +42,7 @@ it('skips keyboard-only options on Android', () => {
   jest.replaceProperty(Platform, 'OS', 'android');
   try {
     render(<PreferencesScreen />);
-    expect(screen.getByText('Transcription Language')).toBeTruthy();
+    expect(screen.getByText('Languages')).toBeTruthy();
     expect(screen.queryByText('Keyboard')).toBeNull();
   } finally {
     jest.restoreAllMocks();

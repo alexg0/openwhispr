@@ -37,6 +37,29 @@ struct ProviderRequestTransportTests {
     precondition(uploadRedirectStatus == 307, "File uploads must also refuse redirects")
     precondition(!FileManager.default.fileExists(atPath: bodyFile.path), "Temporary body file should be removed")
 
+    // Goal: gpt-transcribe takes `languages` and `keywords` as arrays. The server checks the parts.
+    let audio = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try Data("synthetic audio".utf8).write(to: audio)
+    defer { try? FileManager.default.removeItem(at: audio) }
+    let boundary = "Boundary-synthetic"
+    let multipart = try ProviderRequestTransport.multipartBodyFile(
+      boundary: boundary,
+      parameters: ["model": "gpt-transcribe", "prompt": "Sailing notes.\nLanguage spoken: Russian."],
+      listParameters: ["languages": ["ru", "en"], "keywords": ["halyard", "R&D, Inc."]],
+      fileFieldName: "file", fileName: "take.wav", fileMimeType: "audio/wav", fileUrl: audio
+    )
+    var multipartStatus: Int?
+    transport.request(
+      requestId: "multipart-check", url: URL(string: "\(baseURL)/multipart")!, method: "POST",
+      headers: ["Content-Type": "multipart/form-data; boundary=\(boundary)"], body: nil,
+      bodyFileURL: multipart, timeout: 5
+    ) { result in
+      if case .success(let response) = result { multipartStatus = response.status }
+      semaphore.signal()
+    }
+    precondition(semaphore.wait(timeout: .now() + 10) == .success, "Multipart upload timed out")
+    precondition(multipartStatus == 200, "Multipart upload failed")
+
     var cancelled = false
     transport.request(
       requestId: "cancel-check", url: URL(string: "\(baseURL)/slow")!, method: "GET",

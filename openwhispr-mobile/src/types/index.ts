@@ -36,6 +36,12 @@ export interface UserConfig {
   autoLearnCorrections?: boolean;
   preferredLanguage?: string;
   languages?: string[];
+  // The dictation languages the language screen saved, preferred first; once set it overrides
+  // `preferredLanguage` and `languages` for dictation only; uploads and meetings still go by those
+  // two. `languages` stays the onboarding answer.
+  dictationLanguages?: string[];
+  // The user's own words to the speech model, sent where its API takes a prompt.
+  speechPrompt?: string;
   cloudBackupEnabled?: boolean;
   usageAnalyticsEnabled?: boolean;
   // Its own key, so dismissing the old notes-list voice card doesn't also hide this.

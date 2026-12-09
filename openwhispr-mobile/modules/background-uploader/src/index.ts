@@ -32,6 +32,8 @@ export interface ProviderRequestOptions {
   fileMimeType?: string;
   fileName?: string;
   parameters?: Record<string, string>;
+  /** Array fields, sent as one `name[]` part per value. */
+  listParameters?: Record<string, string[]>;
   timeoutSeconds?: number;
 }
 

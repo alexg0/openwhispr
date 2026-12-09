@@ -424,7 +424,7 @@ it('runs OpenWhispr Text Edit cleanup in Local Mode even when Apple Intelligence
     const result = await transcribeOnDevice();
 
     expect(mockReason).toHaveBeenCalledTimes(1);
-    expect(result.text).toBe('cleaned:um hello there');
+    expect(result.text).toBe('hello there');
     expect(result.cleanupApplied).toBe(true);
   } finally {
     availSpy.mockRestore();

@@ -21,7 +21,7 @@ export interface ModelLanguage {
   flag: string;
 }
 
-// The languages the app offers in Transcription Language that a model can transcribe.
+// The languages the app offers in Transcription Languages that a model can transcribe.
 export function localModelLanguages(model: LocalModelKey): ModelLanguage[] {
   return (registry.languages as (ModelLanguage & { whisper?: boolean })[])
     .filter(({ code, whisper }) => {
