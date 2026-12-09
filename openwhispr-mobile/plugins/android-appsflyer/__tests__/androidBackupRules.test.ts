@@ -50,13 +50,13 @@ test('repairing the AppsFlyer manifest clash keeps both SDKs out of Android back
       modern['data-extraction-rules']['cloud-backup'][0],
       modern['data-extraction-rules']['device-transfer'][0],
     ]) {
+      // The preference-only allowlist also keeps the AppsFlyer purchase database out.
       expect(rules.include).toEqual([{ $: { domain: 'sharedpref', path: '.' } }]);
       expect(rules.exclude).toEqual(
         expect.arrayContaining([
           { $: { domain: 'sharedpref', path: 'SecureStore' } },
           { $: { domain: 'sharedpref', path: 'appsflyer-data' } },
           { $: { domain: 'sharedpref', path: 'appsflyer-purchase-data' } },
-          { $: { domain: 'database', path: 'afpurchases.db' } },
         ]),
       );
     }

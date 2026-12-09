@@ -110,7 +110,7 @@ Maintainers shipping a separate fork must also replace the organization-specific
 
 - `expo-router` → `@testing-library/react-native`: `expo-router` 58 declares `@testing-library/react-native >= 14.0.0` as a peer dependency while the test suite uses `13.3.3`. Drop this once the test suite upgrades to `@testing-library/react-native` 14.
 
-On Android, `plugins/android-appsflyer/withAndroidAppsFlyer.js` makes AppsFlyer use the Kotlin standard library version chosen by Expo's Gradle tooling. Recheck this override when upgrading `react-native-appsflyer`. The same plugin installs app-owned Android backup rules because Android accepts only one resource for each manifest attribute. The rules retain Expo SecureStore's preference allowlist and keep both SecureStore and AppsFlyer data out of backup and device transfer. Recheck the exclusions if either SDK changes its rules.
+On Android, `plugins/android-appsflyer/withAndroidAppsFlyer.js` makes AppsFlyer use the Kotlin standard library version chosen by Expo's Gradle tooling. Recheck this override when upgrading `react-native-appsflyer`. The same plugin installs app-owned Android backup rules because Android accepts only one resource for each manifest attribute. The rules retain Expo SecureStore's preference allowlist and keep both SecureStore and AppsFlyer data out of backup and device transfer. The preference-only allowlist already excludes the AppsFlyer purchase database; Android lint rejects an explicit exclusion outside the allowlist. Recheck the rules if either SDK changes its backup configuration.
 
 ## Pull Request Checklist
 
