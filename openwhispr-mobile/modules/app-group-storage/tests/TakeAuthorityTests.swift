@@ -1,5 +1,32 @@
 import Foundation
 
+private final class RefusedCaptureSyncDefaults: UserDefaults {
+  var reads = 0
+  override func synchronize() -> Bool {
+    reads += 1
+    return reads == 1 ? false : super.synchronize()
+  }
+}
+
+private final class RefusedCaptureOwnerDefaults: UserDefaults {
+  override func set(_ value: Any?, forKey key: String) {
+    if key != "keyboard_recording_job_id" { super.set(value, forKey: key) }
+  }
+}
+
+private final class ChangedCaptureDefaults: UserDefaults {
+  var reads = 0
+  var refuseSecondSync = false
+  override func synchronize() -> Bool {
+    reads += 1
+    if reads == 2 {
+      if refuseSecondSync { return false }
+      super.set("newer-keyboard-capture", forKey: "keyboard_recording_job_id")
+    }
+    return super.synchronize()
+  }
+}
+
 @main
 struct TakeAuthorityTests {
   static func main() throws {
@@ -647,6 +674,68 @@ struct TakeAuthorityTests {
       preconditionFailure("An unconfirmed replaced owner permitted recording")
     } catch TakeAuthority.AuthorityError.blocked {}
     precondition(publishedCaptureStarts == 1, "A failed or replaced publication started recording")
+
+    let suite = ProcessInfo.processInfo.environment["TAKE_AUTHORITY_TEST_SUITE"]!
+    let realDefaults = UserDefaults(suiteName: "\(suite).real")!
+    let keyboardDirectory = directory.appendingPathComponent("keyboard-publication")
+    try FileManager.default.createDirectory(at: keyboardDirectory, withIntermediateDirectories: true)
+    let keyboardAuthority = TakeAuthority(journal: TakeJournal(directory: keyboardDirectory))
+    do {
+      _ = try keyboardAuthority.createPublishedKeyboardCapture(takeID: "keyboard-capture-42", defaults: realDefaults) {
+        realDefaults.set("recording", forKey: "keyboard_transcription_status")
+      }
+    } catch {
+      preconditionFailure("Keyboard capture owner was not published")
+    }
+    precondition(realDefaults.string(forKey: "keyboard_recording_job_id") == "keyboard-capture-42" &&
+                 realDefaults.string(forKey: "keyboard_transcription_status") == "recording", "Keyboard capture owner was not published")
+    var keyboardStarts = 0
+    try keyboardAuthority.admitCapture(takeID: "keyboard-capture-42", ownerIsCurrent: {
+      realDefaults.synchronize() && realDefaults.string(forKey: "keyboard_recording_job_id") == "keyboard-capture-42"
+    }, start: { keyboardStarts += 1 })
+    precondition(keyboardStarts == 1, "A published keyboard capture did not start")
+    let refusedSync = RefusedCaptureSyncDefaults(suiteName: "\(suite).sync")!
+    do {
+      _ = try keyboardAuthority.createPublishedKeyboardCapture(takeID: "keyboard-sync-refused", defaults: refusedSync)
+      preconditionFailure("Keyboard capture ignored a refused owner synchronization")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    do {
+      try keyboardAuthority.admitCapture(takeID: "keyboard-sync-refused", ownerIsCurrent: { true }, start: { keyboardStarts += 1 })
+      preconditionFailure("A keyboard capture started after owner synchronization failed")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    let refusedOwner = RefusedCaptureOwnerDefaults(suiteName: "\(suite).write")!
+    do {
+      _ = try keyboardAuthority.createPublishedKeyboardCapture(takeID: "keyboard-owner-refused", defaults: refusedOwner)
+      preconditionFailure("Keyboard capture ignored a refused owner write")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    do {
+      try keyboardAuthority.admitCapture(takeID: "keyboard-owner-refused", ownerIsCurrent: { true }, start: { keyboardStarts += 1 })
+      preconditionFailure("A keyboard capture started after its owner write failed")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    let refusedConfirmation = ChangedCaptureDefaults(suiteName: "\(suite).second")!
+    refusedConfirmation.refuseSecondSync = true
+    do {
+      _ = try keyboardAuthority.createPublishedKeyboardCapture(takeID: "keyboard-confirmation-refused", defaults: refusedConfirmation)
+      preconditionFailure("Keyboard capture ignored a refused owner confirmation")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    let movedOwner = ChangedCaptureDefaults(suiteName: "\(suite).moved")!
+    do {
+      _ = try keyboardAuthority.createPublishedKeyboardCapture(takeID: "keyboard-owner-moved", defaults: movedOwner)
+      preconditionFailure("Keyboard capture confirmed an owner that moved")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    do {
+      _ = try keyboardAuthority.createPublishedKeyboardCapture(takeID: "keyboard-preparation-failed", defaults: realDefaults) {
+        throw NSError(domain: "preparation", code: 1)
+      }
+      preconditionFailure("Keyboard capture ignored a failed preparation")
+    } catch let error as NSError where error.domain == "preparation" {}
+    for takeID in ["keyboard-confirmation-refused", "keyboard-owner-moved", "keyboard-preparation-failed"] {
+      do {
+        try keyboardAuthority.admitCapture(takeID: takeID, ownerIsCurrent: { true }, start: { keyboardStarts += 1 })
+        preconditionFailure("An unconfirmed keyboard capture started")
+      } catch TakeAuthority.AuthorityError.blocked {}
+    }
+    precondition(keyboardStarts == 1, "A keyboard capture with an unconfirmed owner started")
 
     let legacyDirectory = directory.appendingPathComponent("legacy")
     try FileManager.default.createDirectory(at: legacyDirectory, withIntermediateDirectories: true)

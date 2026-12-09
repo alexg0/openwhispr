@@ -190,6 +190,20 @@ public final class TakeAuthority {
     return birth
   }
 
+  public func createPublishedKeyboardCapture(takeID: String, defaults: UserDefaults,
+                                             prepare: () throws -> Void = {}) throws -> Int64 {
+    let ownerKey = "keyboard_recording_job_id"
+    return try createPublishedCapture(takeID: takeID, publish: {
+      try prepare()
+      defaults.set(takeID, forKey: ownerKey)
+      guard defaults.synchronize(), defaults.string(forKey: ownerKey) == takeID else {
+        throw AuthorityError.blocked
+      }
+    }, ownerIsCurrent: {
+      defaults.synchronize() && defaults.string(forKey: ownerKey) == takeID
+    })
+  }
+
   public func markCapturePublished(takeID: String, ownerIsCurrent: () throws -> Bool) throws {
     try change { state in
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
