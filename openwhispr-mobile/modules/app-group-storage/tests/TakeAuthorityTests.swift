@@ -220,6 +220,34 @@ struct TakeAuthorityTests {
       try relaunched.admit(takeID: "unsupported-cloud-endpoint", ordinal: 0, transferID: "endpoint-second", unit: "whole") {}
       preconditionFailure("A deterministic 501 response was retried")
     } catch TakeAuthority.AuthorityError.duplicateTransfer {}
+    _ = try relaunched.createTake(id: "cancelled-dictation")
+    try relaunched.declareUnits(takeID: "cancelled-dictation", ordinal: 0, units: ["whole"])
+    try relaunched.cancel(takeID: "cancelled-dictation")
+    let afterCancel = TakeAuthority(journal: TakeJournal(directory: directory))
+    do {
+      try afterCancel.admit(takeID: "cancelled-dictation", ordinal: 0, transferID: "cancelled-upload", unit: "whole") {}
+      preconditionFailure("A cancelled take admitted an upload after restart")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    do {
+      _ = try afterCancel.recordVerdict(takeID: "cancelled-dictation", ordinal: 0, verdict: .success(corrected))
+      preconditionFailure("A cancelled take accepted a verdict after restart")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    do {
+      _ = try afterCancel.registerRetry(takeID: "cancelled-dictation")
+      preconditionFailure("A cancelled take accepted Retry after restart")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    try afterCancel.cancel(takeID: "cancelled-dictation")
+    _ = try afterCancel.createTake(id: "cancelled-copy")
+    _ = try afterCancel.recordVerdict(takeID: "cancelled-copy", ordinal: 0, verdict: .success(corrected))
+    guard let copyWinner = try afterCancel.winner(takeID: "cancelled-copy") else { preconditionFailure() }
+    try afterCancel.prepareDeferredCopy(takeID: "cancelled-copy", version: copyWinner.version, baseline: baseline)
+    try afterCancel.cancel(takeID: "cancelled-copy")
+    do {
+      _ = try TakeAuthority(journal: TakeJournal(directory: directory)).claimDeferredCopy(
+        takeID: "cancelled-copy", version: copyWinner.version, readBaseline: { baseline },
+        write: { preconditionFailure("A cancelled copy was written") })
+      preconditionFailure("A cancelled copy was claimed after restart")
+    } catch TakeAuthority.AuthorityError.blocked {}
     print("Take authority orders attempts, fences Clear and classifies complete Cloud manifests")
   }
 }
