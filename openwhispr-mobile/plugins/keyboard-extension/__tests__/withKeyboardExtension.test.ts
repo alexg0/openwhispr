@@ -339,6 +339,8 @@ function phaseCount(project: Project, targetUuid: string, isa: string) {
     [targetUuid].buildPhases.filter((ref: { value: string }) => phases[ref.value]).length;
 }
 
+const SHARED_AUTHORITY_SOURCES = ['TakeAuthority.swift', 'TakeJournal.swift'];
+
 // Sorted, as phaseFiles returns them.
 const KEYBOARD_SOURCES = [
   'Autocorrector.swift',
@@ -368,6 +370,7 @@ const KEYBOARD_SOURCES = [
   'SnippetExpander.swift',
   'SuggestionBarView.swift',
   'SwipeDecoder.swift',
+  ...SHARED_AUTHORITY_SOURCES,
   'TrackpadModel.swift',
   'TypingEngine.swift',
   'TypingLexicon.swift',
@@ -510,6 +513,11 @@ describe('withKeyboardExtension helpers', () => {
     const swiftFiles = fs
       .readdirSync(path.join(__dirname, '..', 'ios'))
       .filter((name) => name.endsWith('.swift'));
+    const shared = path.join(__dirname, '../../../modules/app-group-storage/ios');
+    for (const name of SHARED_AUTHORITY_SOURCES) {
+      expect(fs.existsSync(path.join(shared, name))).toBe(true);
+    }
+    swiftFiles.push(...SHARED_AUTHORITY_SOURCES);
 
     expect(
       EXTENSION_FILES.filter((file: { phase: string }) => file.phase === 'Sources')

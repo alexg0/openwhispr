@@ -42,6 +42,18 @@ const EXTENSION_FILES = [
   { name: 'KeyboardViewController.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'KeyboardCapitalization.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'KeyboardOptionsMenu.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
+  {
+    name: 'TakeJournal.swift',
+    source: '../../../modules/app-group-storage/ios/TakeJournal.swift',
+    fileType: 'sourcecode.swift',
+    phase: 'Sources',
+  },
+  {
+    name: 'TakeAuthority.swift',
+    source: '../../../modules/app-group-storage/ios/TakeAuthority.swift',
+    fileType: 'sourcecode.swift',
+    phase: 'Sources',
+  },
   { name: 'DirectAudioRoute.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'WebAudioCapture.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'DirectDictationRuntime.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
