@@ -1,6 +1,8 @@
 import Foundation
 
 enum KeyboardCapturePublisher {
+  private enum CancellationError: Error { case handshakeUnavailable }
+
   static func start(defaults: UserDefaults, authority: TakeAuthority, jobID: String, startedAt: Int64,
                     notify: () -> Void) -> Bool {
     do {
@@ -21,6 +23,26 @@ enum KeyboardCapturePublisher {
       return true
     } catch {
       return false
+    }
+  }
+
+  static func cancelRecording(defaults: UserDefaults, authority: TakeAuthority, jobID: String,
+                              stoppedAt: Int64, notify: () -> Void) -> Bool {
+    cancel(defaults: defaults, authority: authority, jobID: jobID) {
+      let timestamp = String(stoppedAt)
+      defaults.removeObject(forKey: "keyboard_start_requested_at_ms")
+      defaults.set("1", forKey: "keyboard_cancel_requested")
+      defaults.set("1", forKey: "keyboard_stop_requested")
+      defaults.set(timestamp, forKey: "keyboard_stop_requested_at_ms")
+      defaults.set("transcribing", forKey: "keyboard_transcription_status")
+      defaults.set(timestamp, forKey: "keyboard_transcription_status_updated_at_ms")
+      defaults.set("0", forKey: "keyboard_recording_active")
+      guard defaults.synchronize(), defaults.string(forKey: "keyboard_cancel_requested") == "1",
+            defaults.string(forKey: "keyboard_stop_requested") == "1",
+            defaults.string(forKey: "keyboard_stop_requested_at_ms") == timestamp else {
+        throw CancellationError.handshakeUnavailable
+      }
+      notify()
     }
   }
 

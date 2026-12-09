@@ -77,6 +77,31 @@ struct KeyboardCapturePublisherTests {
       _ = try TakeAuthority(journal: TakeJournal(directory: directory)).registerRetry(takeID: "keyboard-44")
       preconditionFailure("A failed cancellation effect rolled back its durable verdict")
     } catch TakeAuthority.AuthorityError.blocked {}
+    precondition(KeyboardCapturePublisher.start(defaults: defaults, authority: authority,
+      jobID: "keyboard-45", startedAt: 1700000000003) {}, "The next take did not start")
+    defaults.set("1", forKey: "keyboard_recording_active")
+    var stopNotifications = 0
+    let staleStop = KeyboardCapturePublisher.cancelRecording(defaults: defaults, authority: authority,
+      jobID: "keyboard-44", stoppedAt: 1700000000004) { stopNotifications += 1 }
+    precondition(!staleStop && stopNotifications == 0 && defaults.string(forKey: "keyboard_stop_requested") == "0",
+      "A stale cancel signalled a newer capture")
+    let stopped = KeyboardCapturePublisher.cancelRecording(defaults: defaults, authority: authority,
+      jobID: "keyboard-45", stoppedAt: 1700000000004) {
+      stopNotifications += 1
+      precondition(defaults.string(forKey: "keyboard_cancel_requested") == "1" &&
+        defaults.string(forKey: "keyboard_stop_requested") == "1" &&
+        defaults.string(forKey: "keyboard_stop_requested_at_ms") == "1700000000004" &&
+        defaults.string(forKey: "keyboard_recording_active") == "0", "Cancel notified before its handshake")
+      do {
+        _ = try TakeAuthority(journal: TakeJournal(directory: directory)).registerRetry(takeID: "keyboard-45")
+        preconditionFailure("Cancel notification ran outside the authority lock")
+      } catch TakeJournal.JournalError.lockUnavailable {} catch { preconditionFailure("Unexpected authority error: \(error)") }
+    }
+    precondition(stopped && stopNotifications == 1, "The current take did not signal cancellation")
+    do {
+      _ = try TakeAuthority(journal: TakeJournal(directory: directory)).registerRetry(takeID: "keyboard-45")
+      preconditionFailure("A signalled cancellation allowed Retry after reopening")
+    } catch TakeAuthority.AuthorityError.blocked {}
     print("PASS: keyboard publication and exact-owner cancellation use the durable journal")
   }
 }

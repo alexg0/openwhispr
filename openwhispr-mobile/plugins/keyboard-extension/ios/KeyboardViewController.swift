@@ -1300,6 +1300,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     return nil
   }
   private var didRequestCancelForCurrentSession = false
+  private var displayedRecordingJobId: String?
 
   private var layoutMode: KeyboardLayoutMode = .letters
   /// Something was typed on the 123/#+= pages since leaving letters; space then returns to
@@ -5885,6 +5886,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     darwinStartActiveTicks = 0
     didRequestStopForCurrentSession = false
     didRequestCancelForCurrentSession = false
+    displayedRecordingJobId = KeyboardHandoffProvider.shared.currentRecordingJobId()
 
     // The pill's targets go, so a press in progress would never report its end.
     clearRecordButtonTargets()
@@ -5901,6 +5903,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     let wasCancel = didRequestCancelForCurrentSession
     didRequestCancelForCurrentSession = false
+    displayedRecordingJobId = nil
 
     recordButton.removeTarget(self, action: #selector(handleDarwinRecordTapped), for: .touchUpInside)
     recordButton.removeTarget(self, action: #selector(handleStopRecordingTapped), for: .touchUpInside)
@@ -6018,19 +6021,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       loadedDirectDictation?.cancel()
       return
     }
+    let provider = KeyboardHandoffProvider.shared
+    guard let jobID = displayedRecordingJobId, provider.requestCancel(jobID: jobID) else {
+      recordingCaptionLabel.text = "Try again"
+      return
+    }
     didRequestStopForCurrentSession = true
     didRequestCancelForCurrentSession = true
-    // Remember the job so the app's follow-up writes for it (the shared
-    // "transcribing" status from its stopRecording, or a late transcript)
-    // can't resurrect UI for a dictation the user just abandoned.
-    cancelledProcessingJobId = KeyboardHandoffProvider.shared.currentRecordingJobId()
+    // Suppress late UI for the exact take whose cancellation committed.
+    cancelledProcessingJobId = jobID
     logRecordMarker("handleCancelRecordingTapped")
-    KeyboardHandoffProvider.shared.requestCancel()
-    // Defensively flip the active flag locally — if the host app isn't
-    // actually recording (e.g., a stale flag put us in the canvas), the
-    // metering tick won't observe stop_requested, so nothing else would
-    // clear this. Without this we'd be stuck on the canvas.
-    KeyboardHandoffProvider.shared.forceClearActiveFlag()
     recordButton.removeTarget(self, action: #selector(handleStopRecordingTapped), for: .touchUpInside)
 
     setCanvasActionButtonsEnabled(false)
@@ -7568,12 +7568,6 @@ private struct KeyboardHandoffProvider {
     return false
   }
 
-  func forceClearActiveFlag() {
-    guard let defaults = sharedDefaults() else { return }
-    defaults.set("0", forKey: recordingActiveKey)
-    defaults.synchronize()
-  }
-
   func clearBackgroundSessionReady() {
     guard let defaults = sharedDefaults() else { return }
     defaults.set("0", forKey: backgroundSessionReadyKey)
@@ -7603,16 +7597,17 @@ private struct KeyboardHandoffProvider {
     )
   }
 
-  func requestCancel() {
-    guard let defaults = sharedDefaults() else { return }
-    let stoppedAt = String(Int64(Date().timeIntervalSince1970 * 1000))
-    defaults.removeObject(forKey: startRequestedAtMsKey)
-    defaults.set("1", forKey: cancelRequestedKey)
-    defaults.set(stoppedAt, forKey: stopRequestedAtMsKey)
-    defaults.set("1", forKey: stopRequestedKey)
-    defaults.synchronize()
-    postDarwinNotification(Self.darwinStopNotificationName)
-    KeyboardLog.echo("MARKER provider.requestCancel")
+  func requestCancel(jobID: String) -> Bool {
+    guard let defaults = sharedDefaults(),
+          let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) else {
+      return false
+    }
+    let cancelled = KeyboardCapturePublisher.cancelRecording(defaults: defaults,
+      authority: TakeAuthority(journal: TakeJournal(directory: container)), jobID: jobID,
+      stoppedAt: Int64(Date().timeIntervalSince1970 * 1000),
+      notify: { postDarwinNotification(Self.darwinStopNotificationName) })
+    if cancelled { KeyboardLog.echo("MARKER provider.requestCancel") }
+    return cancelled
   }
 
   func currentRecordingJobId() -> String? {
