@@ -39,7 +39,7 @@ export interface KeyboardAppleCleanupConfig {
  * `version` in step with that file.
  */
 export interface KeyboardDirectConfig {
-  version: 2;
+  version: 3;
   enabled: boolean;
   disabledReason: KeyboardDirectDisabledReason | null;
   engine: 'cloud' | 'local';
@@ -49,7 +49,15 @@ export interface KeyboardDirectConfig {
   apiBaseUrl: string;
   appVersion: string | null;
   language: string | null;
-  cleanup: { enabled: boolean; language: string | null; toneApplies: boolean };
+  cleanup: {
+    enabled: boolean;
+    language: string | null;
+    toneApplies: boolean;
+    /** The user's cleanup prompt as a template; with one the keyboard cleans up in a request of its own. */
+    customPrompt: string | null;
+    /** Fills `{{agentName}}` in `customPrompt`, so set only beside one. */
+    agentName: string | null;
+  };
   /**
    * Set when the keyboard may run Apple Intelligence (`FoundationModels`) cleanup on device.
    * `required: false` for Local Mode default prompt (falls back to raw if unavailable on device);
@@ -218,15 +226,6 @@ function disabledReason(inputs: KeyboardDirectInputs): KeyboardDirectDisabledRea
   if (isLocal(inputs)) return localDisabledReason(inputs);
   if (!inputs.userId || !inputs.hasSessionCookie) return 'signed_out';
   if (!sendsLikeTheApp(inputs)) return 'not_cloud';
-  // The fused /api/transcribe request can't carry a custom prompt; on-device Apple Intelligence
-  // cleanup applies it directly in the keyboard, and with cleanup off there's nothing to carry.
-  if (
-    inputs.cleanupEnabled &&
-    inputs.customCleanupPrompt &&
-    !canRequireKeyboardAppleCleanup(inputs)
-  ) {
-    return 'custom_prompt';
-  }
   if (!inputs.cloudTranscriptionAllowed) return 'policy';
   if (inputs.overWordLimit) return 'word_limit';
   return null;
@@ -254,8 +253,11 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
     inputs.cleanupEnabled &&
     inputs.route?.cleanupMode === 'openwhispr' &&
     !inputs.route.cleanupUnavailable;
+  // OpenWhispr Cloud cleanup runs a custom prompt in a request of its own, so the keyboard sends
+  // it there; the Apple Intelligence path above keeps the on-device one.
+  const customPrompt = enabled && serverCleanupEnabled ? resolveCustomCleanupPrompt(inputs) ?? null : null;
   return {
-    version: 2,
+    version: 3,
     enabled,
     disabledReason: reason,
     engine: local ? 'local' : 'cloud',
@@ -276,7 +278,9 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
     cleanup: {
       enabled: serverCleanupEnabled,
       language: inputs.language,
-      toneApplies: local || appleCleanup ? false : inputs.toneApplies,
+      toneApplies: local || appleCleanup || customPrompt !== null ? false : inputs.toneApplies,
+      customPrompt,
+      agentName: customPrompt === null ? null : (inputs.cleanupAgentName ?? null),
     },
     appleCleanup,
     dictionary: enabled ? inputs.dictionary : { personal: [], shared: [], prompt: '' },

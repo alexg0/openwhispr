@@ -74,7 +74,7 @@ describe('buildKeyboardDirectConfig', () => {
 
   it('enables the path when every condition holds', () => {
     expect(buildKeyboardDirectConfig(inputs())).toEqual({
-      version: 2,
+      version: 3,
       enabled: true,
       disabledReason: null,
       engine: 'cloud',
@@ -83,7 +83,13 @@ describe('buildKeyboardDirectConfig', () => {
       apiBaseUrl: 'https://api.openwhispr.com',
       appVersion: '1.2.6',
       language: 'en',
-      cleanup: { enabled: true, language: 'en', toneApplies: true },
+      cleanup: {
+        enabled: true,
+        language: 'en',
+        toneApplies: true,
+        customPrompt: null,
+        agentName: null,
+      },
       appleCleanup: null,
       dictionary: {
         personal: ['Kubernetes', 'my email'],
@@ -268,7 +274,6 @@ describe('buildKeyboardDirectConfig', () => {
       'not_cloud',
       { route: { provider: 'cloud', cleanupMode: 'openwhispr', cleanupUnavailable: true } },
     ],
-    ['custom_prompt', { customCleanupPrompt: true }],
     ['policy', { cloudTranscriptionAllowed: false }],
     ['word_limit', { overWordLimit: true }],
   ])('disables with %s', (reason, overrides) => {
@@ -282,31 +287,53 @@ describe('buildKeyboardDirectConfig', () => {
       buildKeyboardDirectConfig(inputs({ settingEnabled: false, userId: null })).disabledReason,
     ).toBe('setting_off');
     expect(
-      buildKeyboardDirectConfig(
-        inputs({ route: null, customCleanupPrompt: true, overWordLimit: true }),
-      ).disabledReason,
+      buildKeyboardDirectConfig(inputs({ route: null, overWordLimit: true })).disabledReason,
     ).toBe('not_cloud');
     expect(
-      buildKeyboardDirectConfig(
-        inputs({ customCleanupPrompt: true, cloudTranscriptionAllowed: false }),
-      ).disabledReason,
-    ).toBe('custom_prompt');
+      buildKeyboardDirectConfig(inputs({ cloudTranscriptionAllowed: false, overWordLimit: true }))
+        .disabledReason,
+    ).toBe('policy');
+  });
+
+  // Dictate in place takes a Cloud dictation that has a custom cleanup prompt.
+  it('carries a custom cleanup prompt, and the name that fills it, for Cloud', () => {
+    const config = buildKeyboardDirectConfig(
+      inputs({
+        customCleanupPrompt: true,
+        customCleanupPromptText: 'Write as {{agentName}} would.',
+        cleanupAgentName: 'Jarvis',
+      }),
+    );
+    expect(config).toMatchObject({ enabled: true, disabledReason: null, engine: 'cloud' });
+    expect(config.cleanup).toMatchObject({
+      customPrompt: 'Write as {{agentName}} would.',
+      agentName: 'Jarvis',
+    });
   });
 
   it('keeps Cloud dictation with cleanup off eligible, whatever cleanup is routed to', () => {
     const config = buildKeyboardDirectConfig(
       inputs({
         cleanupEnabled: false,
-        customCleanupPrompt: true,
+        customCleanupPrompt: true, customCleanupPromptText: 'Use British spelling.',
         route: { provider: 'cloud', cleanupMode: 'local', cleanupUnavailable: true },
       }),
     );
     expect(config.enabled).toBe(true);
-    expect(config.cleanup).toEqual({ enabled: false, language: 'en', toneApplies: true });
+    expect(config.cleanup).toEqual({
+      enabled: false,
+      language: 'en',
+      toneApplies: true,
+      customPrompt: null,
+      agentName: null,
+    });
   });
 
   it('carries nothing personal when the path is off', () => {
-    const config = buildKeyboardDirectConfig(inputs({ route: null }));
+    const config = buildKeyboardDirectConfig(
+      inputs({ route: null, customCleanupPrompt: true, customCleanupPromptText: 'Use British spelling.' }),
+    );
+    expect(config.cleanup).toMatchObject({ customPrompt: null, agentName: null });
     expect(config.userId).toBeNull();
     expect(config.dictionary).toEqual({ personal: [], shared: [], prompt: '' });
     expect(config.snippets).toEqual([]);
@@ -335,7 +362,7 @@ describe('buildKeyboardDirectConfig in Local Mode', () => {
       }),
     );
     expect(config).toMatchObject({
-      version: 2,
+      version: 3,
       enabled: true,
       disabledReason: null,
       engine: 'local',
@@ -368,7 +395,7 @@ describe('buildKeyboardDirectConfig in Local Mode', () => {
       }),
     );
     expect(config).toMatchObject({
-      version: 2,
+      version: 3,
       enabled: true,
       disabledReason: null,
       engine: 'local',
@@ -381,7 +408,13 @@ describe('buildKeyboardDirectConfig in Local Mode', () => {
     const config = buildKeyboardDirectConfig(
       inputs({ route: localRoute, localEngine: { engine: 'parakeet', version: 'v2' } }),
     );
-    expect(config.cleanup).toEqual({ enabled: false, language: 'en', toneApplies: false });
+    expect(config.cleanup).toEqual({
+      enabled: false,
+      language: 'en',
+      toneApplies: false,
+      customPrompt: null,
+      agentName: null,
+    });
   });
 
   it('never lets the keyboard translate a local take, even with Cloud cleanup', () => {
@@ -470,16 +503,17 @@ describe('buildKeyboardDirectConfig in Local Mode', () => {
       localEngine: { engine: 'parakeet', version: 'v2' },
     } as const;
     expect(
-      buildKeyboardDirectConfig(inputs({ ...local, customCleanupPrompt: true })),
+      buildKeyboardDirectConfig(inputs({ ...local, customCleanupPrompt: true, customCleanupPromptText: 'Use British spelling.' })),
     ).toMatchObject({
       enabled: false,
       disabledReason: 'custom_prompt',
       local: null,
     });
     const cleanupOff = buildKeyboardDirectConfig(
-      inputs({ ...local, customCleanupPrompt: true, cleanupEnabled: false }),
+      inputs({ ...local, customCleanupPrompt: true, customCleanupPromptText: 'Use British spelling.', cleanupEnabled: false }),
     );
     expect(cleanupOff).toMatchObject({ enabled: true, disabledReason: null });
+    expect(cleanupOff.cleanup).toMatchObject({ customPrompt: null, agentName: null });
   });
 
   it('BYOK keeps the handoff', () => {
@@ -605,7 +639,13 @@ describe('Apple Intelligence cleanup in the keyboard', () => {
     );
     expect(config.enabled).toBe(true);
     expect(config.engine).toBe('cloud');
-    expect(config.cleanup).toEqual({ enabled: false, language: 'en', toneApplies: false });
+    expect(config.cleanup).toEqual({
+      enabled: false,
+      language: 'en',
+      toneApplies: false,
+      customPrompt: null,
+      agentName: null,
+    });
     expect(config.appleCleanup?.required).toBe(true);
     expect(config.appleCleanup?.tones).toBeUndefined();
     expect(config.appleCleanup?.instructions).toBe(
@@ -774,7 +814,7 @@ describe('startKeyboardDirectSync', () => {
   it('writes the snapshot on start', () => {
     const sync = harness(inputs());
     expect(sync.written).toHaveLength(1);
-    expect(JSON.parse(sync.written[0])).toMatchObject({ version: 2, enabled: true, userId: 'u1' });
+    expect(JSON.parse(sync.written[0])).toMatchObject({ version: 3, enabled: true, userId: 'u1' });
     sync.stop();
   });
 
