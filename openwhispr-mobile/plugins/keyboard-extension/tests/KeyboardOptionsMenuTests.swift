@@ -15,8 +15,32 @@ enum KeyboardOptionsMenuTests {
     testEffectiveTarget()
     testSection()
     testRecentsAndBadge()
+    testRawSwap()
     print(failures == 0 ? "PASS" : "\(failures) failure(s)")
     exit(failures == 0 ? 0 : 1)
+  }
+
+  static func testRawSwap() {
+    let id = UUID()
+    let take = InsertedTake(documentID: id, lead: " ", corrected: "We met Monday.",
+      raw: "we met monday", tone: "formal", contextBefore: "Notes: We met Monday.", contextAfter: " next")
+    let raw = KeyboardOptionsMenu.rawSwap(choosing: "raw", take: take, documentID: id,
+      contextBefore: "Notes: We met Monday.", contextAfter: " next", hasSelection: false)
+    expect(raw?.insert, " we met monday", "Raw replaces the exact inserted take")
+    expect(raw?.deleteCount, 15, "Raw deletes only the inserted take and its lead")
+    let restored = KeyboardOptionsMenu.rawSwap(choosing: "formal", take: raw?.take, documentID: id,
+      contextBefore: "Notes: we met monday", contextAfter: " next", hasSelection: false)
+    expect(restored?.insert, " We met Monday.", "The captured tone restores the corrected text")
+    expect(KeyboardOptionsMenu.rawSwap(choosing: "raw", take: take, documentID: UUID(),
+      contextBefore: "Notes: We met Monday.", contextAfter: " next", hasSelection: false), nil, "Another document stays untouched")
+    expect(KeyboardOptionsMenu.rawSwap(choosing: "raw", take: take, documentID: id,
+      contextBefore: "Other: We met Monday.", contextAfter: " next", hasSelection: false), nil, "Matching words elsewhere stay untouched")
+    expect(KeyboardOptionsMenu.rawSwap(choosing: "raw", take: take, documentID: id,
+      contextBefore: "Notes: We met Monday.", contextAfter: " next", hasSelection: true), nil, "A selection prevents replacement")
+    let joined = InsertedTake(documentID: id, lead: "", corrected: "e", raw: "a",
+      tone: "formal", contextBefore: "e", contextAfter: "\u{301}")
+    expect(KeyboardOptionsMenu.rawSwap(choosing: "raw", take: joined, documentID: id,
+      contextBefore: "e", contextAfter: "\u{301}", hasSelection: false), nil, "A shared grapheme stays intact")
   }
 
   private static let langs = [

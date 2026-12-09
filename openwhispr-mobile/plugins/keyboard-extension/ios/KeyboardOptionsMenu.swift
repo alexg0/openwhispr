@@ -6,6 +6,31 @@ struct TranslationLanguage: Equatable, Decodable {
   let label: String
 }
 
+struct InsertedTake: Equatable {
+  let documentID: UUID
+  let lead: String
+  let corrected: String
+  let raw: String
+  let tone: String
+  var contextBefore: String
+  let contextAfter: String
+  var showsRaw = false
+
+  func isAtCaret(documentID: UUID?, contextBefore: String?, contextAfter: String?) -> Bool {
+    documentID == self.documentID
+      && (contextBefore ?? "").unicodeScalars.elementsEqual(self.contextBefore.unicodeScalars)
+      && (contextAfter ?? "").unicodeScalars.elementsEqual(self.contextAfter.unicodeScalars)
+  }
+
+  var inField: String { lead + (showsRaw ? raw : corrected) }
+}
+
+struct TakeSwap: Equatable {
+  let deleteCount: Int
+  let insert: String
+  let take: InsertedTake
+}
+
 /// What the keyboard's options menu shows, kept UIKit-free so it can be tested with plain swiftc.
 enum KeyboardOptionsMenu {
   static let maxRecents = 3
@@ -16,6 +41,29 @@ enum KeyboardOptionsMenu {
     let recents: [TranslationLanguage]
     let all: [TranslationLanguage]
     let locked: Bool
+  }
+
+  static func rawSwap(
+    choosing tone: String, take: InsertedTake?, documentID: UUID?, contextBefore: String?,
+    contextAfter: String?, hasSelection: Bool
+  ) -> TakeSwap? {
+    guard let take, !hasSelection, let contextBefore,
+          take.isAtCaret(documentID: documentID, contextBefore: contextBefore, contextAfter: contextAfter) else { return nil }
+    let wantsRaw = tone == "raw"
+    guard wantsRaw != take.showsRaw, wantsRaw || tone == take.tone else { return nil }
+    let current = take.inField
+    guard contextBefore.unicodeScalars.reversed().starts(with: current.unicodeScalars.reversed()) else { return nil }
+    var swapped = take
+    swapped.showsRaw = wantsRaw
+    let head = String(String.UnicodeScalarView(contextBefore.unicodeScalars.dropLast(current.unicodeScalars.count)))
+    // Backspace removes grapheme clusters, so a boundary shared with adjacent text is unsafe.
+    func standsAlone(_ text: String) -> Bool {
+      let after = contextAfter ?? ""
+      return Array(head + text + after) == Array(head) + Array(text) + Array(after)
+    }
+    guard standsAlone(current), standsAlone(swapped.inField) else { return nil }
+    swapped.contextBefore = head + swapped.inField
+    return TakeSwap(deleteCount: current.count, insert: swapped.inField, take: swapped)
   }
 
   static func decodeLanguages(_ json: String?) -> [TranslationLanguage] {
