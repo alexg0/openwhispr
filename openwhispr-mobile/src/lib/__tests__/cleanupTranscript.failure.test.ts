@@ -53,6 +53,17 @@ afterEach(() => {
 });
 
 describe('cleanupTranscript keeps the raw transcript', () => {
+  it('honors a captured cleanup switch when the current switch changed', async () => {
+    mockConfig = { cleanupEnabled: false, defaultMode: 'cloud' };
+    mockProcessText.mockResolvedValue({ text: 'Hello there.', model: 'gpt-4.1-mini' });
+    await expect(
+      cleanupTranscript('um hello there', {
+        inferenceRoute: providerCleanupRoute,
+        cleanupEnabled: true,
+      }),
+    ).resolves.toBe('Hello there.');
+    expect(mockProcessText).toHaveBeenCalledTimes(1);
+  });
   it('when the cleanup request fails', async () => {
     mockProcessText.mockRejectedValue(new Error('provider down'));
     const onSkipped = jest.fn();

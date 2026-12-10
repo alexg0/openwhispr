@@ -82,6 +82,34 @@ beforeEach(() => {
 });
 
 describe('transcribeAndCleanup tone', () => {
+  it('uses the keyboard take’s cleanup setting instead of the current switch', async () => {
+    const disabled = await transcribeAndCleanup({
+      audioUri: 'file://a.wav',
+      provider: 'cloud',
+      requestContext: 'keyboard',
+      keyboardTone: 'default',
+      cleanupEnabled: false,
+    });
+    expect(disabled.text).toBe('hello world');
+    expect(mockFused).not.toHaveBeenCalled();
+    expect(mockCleanup).not.toHaveBeenCalled();
+
+    mockConfig = { cleanupEnabled: false };
+    await transcribeAndCleanup({
+      audioUri: 'file://a.wav',
+      provider: 'cloud',
+      requestContext: 'keyboard',
+      keyboardTone: 'formal',
+      cleanupEnabled: true,
+    });
+    expect(mockCleanup).toHaveBeenCalledWith(
+      'hello world',
+      expect.objectContaining({
+        cleanupEnabled: true,
+        tone: 'formal',
+      }),
+    );
+  });
   it('forces the serial path and passes tone for a non-default keyboard tone', async () => {
     const result = await transcribeAndCleanup({
       audioUri: 'file://a.wav',

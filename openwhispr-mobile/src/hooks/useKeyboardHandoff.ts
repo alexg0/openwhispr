@@ -1022,7 +1022,10 @@ export function useKeyboardHandoff(
               ...jobRoute,
               audioUri: fileUri,
               provider,
-              language: getPreferredTranscriptionLanguage(),
+              language: nativeContext
+                ? (nativeContext.language ?? undefined)
+                : getPreferredTranscriptionLanguage(),
+              localModel: nativeContext?.localModel,
               fileName,
               mimeType,
               // A provider jobId saves the result for relaunch recovery, which
@@ -1184,6 +1187,8 @@ export function useKeyboardHandoff(
               jobId,
               requestContext: 'keyboard',
               purpose: 'dictation',
+              localModel: nativeContext?.localModel,
+              cleanupEnabled: nativeContext?.cleanupEnabled,
               keyboardTone,
               translationTarget,
             },

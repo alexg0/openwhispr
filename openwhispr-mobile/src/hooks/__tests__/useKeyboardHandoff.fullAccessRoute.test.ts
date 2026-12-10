@@ -985,6 +985,8 @@ describe('native keyboard capture context', () => {
         keyboardTone: 'raw',
         language: 'fr',
         translationTarget: 'es',
+        localModel: null,
+        cleanupEnabled: false,
       }),
       expect.anything(),
     );

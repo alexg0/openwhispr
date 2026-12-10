@@ -51,6 +51,7 @@ interface CleanupOptions
   extends Pick<TextInferenceSnapshot, 'cleanupRoute' | 'cleanupUnavailable'> {
   inferenceRoute?: ReasoningRequest['inferenceRoute'];
   requireProvider?: boolean;
+  cleanupEnabled?: boolean;
   onSkipped?: (reason: string) => void;
   onAttempt?: (model: string | undefined, elapsedMs: number) => void;
   tone?: KeyboardTone;
@@ -191,7 +192,7 @@ export async function cleanupTranscript(
   options: CleanupOptions = {},
 ): Promise<string> {
   const cfg = useConfigStore.getState().config;
-  if (!(cfg?.cleanupEnabled ?? true)) return rawText;
+  if (!(options.cleanupEnabled ?? cfg?.cleanupEnabled ?? true)) return rawText;
   // The serial pass goes through /api/reason, which refuses an anonymous
   // onboarding session (the fused pass inside /api/transcribe does not). Skip
   // the doomed round trip and hand the transcript back as is — exactly what

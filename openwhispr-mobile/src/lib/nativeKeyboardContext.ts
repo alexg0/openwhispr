@@ -2,7 +2,7 @@ import type { TranscriptionJobRoute } from '@/lib/inferenceRouting';
 import type { KeyboardTone } from '@/types';
 import { decodeKeyboardInferenceRoute } from '@/lib/keyboardInferenceRoute';
 import { KEYBOARD_TONES } from '@/lib/keyboardTone';
-import { isLocalModelKey } from '@/lib/localModelCatalog';
+import { isLocalModelKey, type LocalModelKey } from '@/lib/localModelCatalog';
 
 export interface NativeKeyboardContext {
   version: 1;
@@ -11,7 +11,7 @@ export interface NativeKeyboardContext {
   tone: KeyboardTone;
   translationTarget: string | null;
   language: string | null;
-  localModel: string | null;
+  localModel: LocalModelKey | null;
   cleanupEnabled: boolean;
   usageIdentity: { userId: string; isAnonymous: boolean } | null;
 }
@@ -50,7 +50,7 @@ export function decodeNativeKeyboardContext(raw: string): NativeKeyboardContext 
       tone: value.tone as KeyboardTone,
       translationTarget: value.translationTarget as string | null,
       language: value.language as string | null,
-      localModel: value.localModel as string | null,
+      localModel: value.localModel as LocalModelKey | null,
       cleanupEnabled: value.cleanupEnabled,
       usageIdentity: owner && { userId: owner.userId, isAnonymous: owner.isAnonymous },
     };

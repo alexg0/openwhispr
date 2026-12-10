@@ -4,6 +4,7 @@ import type {
   InferenceRoute,
   MobileInferenceScope,
 } from '@/lib/mobileProviders';
+import type { LocalModelKey } from '@/lib/localModelCatalog';
 
 export type ProcessingMode = 'cloud' | 'private' | 'providers';
 export type TranscriptionProvider = 'local' | 'cloud' | 'byok';
@@ -268,6 +269,8 @@ export interface TranscriptionRequest extends CleanupInferenceSnapshot {
   jobId?: string;
   clientTranscriptionId?: string;
   guardedTake?: { takeId: string; attempt: number; fallbackSourceTransferId?: string };
+  localModel?: LocalModelKey | null;
+  cleanupEnabled?: boolean;
   requestContext?: 'keyboard' | 'recording' | 'file';
   purpose?: AudioPurpose;
   // Per-job snapshot of the keyboard tone taken at record-start. Threaded to

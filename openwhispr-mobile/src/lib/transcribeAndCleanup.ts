@@ -69,8 +69,8 @@ function rawTranscriptResult(transcription: TranscriptionResponse): DictationPro
 
 // The pinned route decides where cleanup runs: a local job pins a local one unless the mode saved
 // for cleanup, or Local Mode's Cloud default, sends it off this iPhone (snapshotTextInference).
-// Whether a pinned On-Device cleanup still runs is read live, like cleanupEnabled. Apart from a
-// saved On-Device cleanup, the local route is pinned only without an account, so it is read as one.
+// Whether a pinned On-Device cleanup still runs is read live. Apart from a saved On-Device
+// cleanup, the local route is pinned only without an account, so it is read as one.
 function cleansLocalTranscript(request: TranscriptionRequest): boolean {
   if (!request.cleanupRoute) return false;
   if (request.cleanupRoute.mode !== 'local') return true;
@@ -109,7 +109,12 @@ function cleanupToneForRequest(request: TranscriptionRequest): KeyboardTone | un
   if (!request.keyboardTone || request.keyboardTone === 'default') return undefined;
   if (request.cleanupRoute?.mode === 'local') return undefined;
   const { activeMode } = useProcessingModeStore.getState();
-  if (!isToneApplicable(activeMode, useConfigStore.getState().config?.cleanupEnabled)) {
+  if (
+    !isToneApplicable(
+      activeMode,
+      request.cleanupEnabled ?? useConfigStore.getState().config?.cleanupEnabled,
+    )
+  ) {
     return undefined;
   }
   return request.keyboardTone;
@@ -196,7 +201,7 @@ async function shouldAttemptFusedCloudCleanup(request: TranscriptionRequest): Pr
   }
 
   const cfg = useConfigStore.getState().config;
-  const cleanupEnabled = cfg?.cleanupEnabled ?? true;
+  const cleanupEnabled = request.cleanupEnabled ?? cfg?.cleanupEnabled ?? true;
   if (!cleanupEnabled) {
     return false;
   }
@@ -259,7 +264,10 @@ async function runSerialTranscribeAndCleanup(
   if (lifecycle.shouldCancel?.()) {
     return rawTranscriptResult(transcription);
   }
-  if (request.requestContext === 'keyboard' && request.keyboardTone === 'raw') {
+  if (
+    request.cleanupEnabled === false ||
+    (request.requestContext === 'keyboard' && request.keyboardTone === 'raw')
+  ) {
     return rawTranscriptResult(transcription);
   }
   if (await skipsLocalModeCleanup(request)) return rawTranscriptResult(transcription);
@@ -272,6 +280,7 @@ async function runSerialTranscribeAndCleanup(
     inferenceRoute: request.cleanupRoute,
     cleanupUnavailable: request.cleanupUnavailable,
     requireProvider: transcription.provider === 'byok',
+    cleanupEnabled: request.cleanupEnabled,
     onSkipped: (message) => {
       cleanupWarning = message;
       addFallback(run, 'cleanup', message);

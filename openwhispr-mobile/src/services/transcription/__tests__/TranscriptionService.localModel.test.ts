@@ -73,6 +73,29 @@ test('on-device files use the Uploads model and recordings use the Dictation mod
   );
 });
 
+test('a keyboard take keeps its captured local model, including Automatic', async () => {
+  await TranscriptionService.transcribe({
+    audioUri: 'file:///dictation.wav',
+    provider: 'local',
+    requestContext: 'keyboard',
+    localModel: 'whisper-base',
+  });
+  expect(mockLocalTranscribe).toHaveBeenLastCalledWith(
+    'file:///dictation.wav',
+    expect.objectContaining({ model: 'whisper-base' }),
+  );
+  await TranscriptionService.transcribe({
+    audioUri: 'file:///dictation.wav',
+    provider: 'local',
+    requestContext: 'keyboard',
+    localModel: null,
+  });
+  expect(mockLocalTranscribe).toHaveBeenLastCalledWith(
+    'file:///dictation.wav',
+    expect.objectContaining({ model: undefined }),
+  );
+});
+
 test('pre-warming loads the Dictation model', async () => {
   await TranscriptionService.prepareLocal('en');
   expect(mockPrepare).toHaveBeenCalledWith('en', 'parakeet-v3');
