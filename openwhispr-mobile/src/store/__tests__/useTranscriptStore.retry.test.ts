@@ -273,11 +273,13 @@ describe('useTranscriptStore retry support', () => {
   });
 
   it('removes the failed row only after native settlement confirms silence', async () => {
-    useTranscriptStore.setState({ transcripts: [failedTranscript({ takeTracked: true })] });
+    const failed = failedTranscript({ takeTracked: true });
+    useTranscriptStore.setState({ transcripts: [failed], currentTranscript: failed });
     mockRetryNativeKeyboardTake.mockResolvedValueOnce('silent');
     mockTakeReadWinner.mockReturnValueOnce({ silent: true });
     await expect(useTranscriptStore.getState().retryTranscript('t1')).rejects.toThrow('No speech');
     expect(useTranscriptStore.getState().transcripts).toEqual([]);
+    expect(useTranscriptStore.getState().currentTranscript).toBeNull();
     expect(mockSaveTranscripts).toHaveBeenCalledWith([]);
   });
 

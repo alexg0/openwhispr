@@ -117,7 +117,16 @@ it('retries retained audio release when an acknowledged winner is loaded again',
   expect(useTranscriptStore.getState().transcripts.map(({ id }) => id)).toEqual(['take-42']);
 });
 
-it('releases a settled silent take after restart without inventing a History row', async () => {
+it('removes a failed row for a settled silent take after restart', async () => {
+  const failed = {
+    ...row,
+    takeTracked: true,
+    status: 'failed' as const,
+    text: '',
+    audioUrl: 'file:///take-42.m4a',
+  };
+  const other = { ...row, id: 'take-43', retryCount: 0 };
+  await StorageService.saveTranscripts([failed, other]);
   mockListLive.mockReturnValue(['take-42']);
   mockReadWinner.mockReturnValue({
     ...winner,
@@ -125,10 +134,16 @@ it('releases a settled silent take after restart without inventing a History row
     historyAcknowledged: false,
     payload: null,
   });
-  useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+  useTranscriptStore.setState({
+    transcripts: [failed, other],
+    currentTranscript: failed,
+    isLoaded: false,
+  });
   await useTranscriptStore.getState().loadTranscripts();
   expect(mockReleaseAudio).toHaveBeenCalledWith('take-42', 'winner-42');
-  expect(useTranscriptStore.getState().transcripts).toEqual([]);
+  expect(useTranscriptStore.getState().currentTranscript).toBeNull();
+  expect(useTranscriptStore.getState().transcripts).toEqual([other]);
+  expect(await StorageService.getTranscripts()).toEqual([other]);
 });
 
 it('leaves the visible History unchanged when readback refuses the winner', async () => {

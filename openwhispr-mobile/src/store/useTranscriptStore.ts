@@ -11,7 +11,6 @@ import { transcribeAndCleanup } from '@/lib/transcribeAndCleanup';
 import { saveHistoryWinner } from '@/lib/historyWinner';
 import { retryNativeKeyboardTake } from '@/lib/retryNativeKeyboardTake';
 import { decodeNativeKeyboardContext } from '@/lib/nativeKeyboardContext';
-import { useAuthStore } from '@/store/useAuthStore';
 import {
   getPreferredTranscriptionLanguage,
   getUploadAndMeetingLanguage,
@@ -352,12 +351,21 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         )
         .map(normalizeTranscript);
       let hasUnsettledTake = Platform.OS === 'ios' && live === null;
+      let removedSilentTake = false;
       for (const id of live ?? []) {
         try {
           const winner = AppGroupStorage.takeAuthority.readWinner(id);
           if (!winner) {
             hasUnsettledTake = true;
-          } else if (!winner.silent && !winner.historyAcknowledged) {
+          } else if (winner.silent) {
+            const index = loaded.findIndex(
+              (row) => row.id === id && row.takeTracked && row.status === 'failed',
+            );
+            if (index >= 0) {
+              loaded.splice(index, 1);
+              removedSilentTake = true;
+            }
+          } else if (!winner.historyAcknowledged) {
             const recovered = await saveHistoryWinner(AppGroupStorage.takeAuthority, id, loaded);
             if (recovered) loaded.splice(0, loaded.length, ...recovered);
           }
@@ -438,7 +446,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
 
       // Expire retained audio for failed rows past the retention window: drop the
       // uri so the row becomes non-retryable, and let the GC below delete the file.
-      let mutated = recoveredJobIds.length > 0;
+      let mutated = removedSilentTake || recoveredJobIds.length > 0;
       const transcripts = loaded.map((transcript) => {
         if (
           transcript.status === 'failed' &&
@@ -458,7 +466,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         transcripts,
         currentTranscript:
           (current?.takeTracked || current?.takeWinnerVersion !== undefined) &&
-          !live?.has(current.id)
+          (!live?.has(current.id) || !transcripts.some((row) => row.id === current.id))
             ? null
             : current,
         isLoading: false,
@@ -672,6 +680,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       const current = get().transcripts.find((t) => t.id === id);
       if (!current) throw new Error('Transcript not found');
       if (current.takeTracked) {
+        const { useAuthStore } =
+          require('@/store/useAuthStore') as typeof import('@/store/useAuthStore');
         const auth = useAuthStore.getState();
         const identity = auth.user
           ? { userId: auth.user.id, isAnonymous: auth.user.isAnonymous }
@@ -695,7 +705,11 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
               if (!winner?.silent) throw new Error('The winning take is no longer available.');
               const transcripts = get().transcripts.filter((row) => row.id !== id);
               await StorageService.saveTranscripts(transcripts);
-              set({ transcripts });
+              set({
+                transcripts,
+                currentTranscript:
+                  get().currentTranscript?.id === id ? null : get().currentTranscript,
+              });
             });
             throw new Error('No speech detected.');
           }
