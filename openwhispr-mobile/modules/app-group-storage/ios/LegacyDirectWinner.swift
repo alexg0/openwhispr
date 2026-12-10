@@ -29,6 +29,11 @@ enum LegacyDirectWinner {
           let record = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
       throw ImportError.unreadable
     }
+    if let tracked = record["takeTracked"], !(tracked is NSNull) {
+      guard let flag = tracked as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID(), !flag.boolValue else {
+        throw ImportError.invalidRecord
+      }
+    }
     guard record["jobId"] as? String == id, record["userId"] as? String == userID,
           record["status"] as? String == "completed", let text = record["text"] as? String,
           !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

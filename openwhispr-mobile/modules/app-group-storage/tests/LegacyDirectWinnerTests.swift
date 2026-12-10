@@ -37,6 +37,13 @@ struct LegacyDirectWinnerTests {
     let noRawRow = try JSONSerialization.jsonObject(with: noRawSource.payload) as! [String: Any]
     precondition(noRawRow["originalText"] as? String == "", "Missing original text was invented")
     precondition((noRawRow["run"] as? [String: Any])?["speechModel"] as? String == "parakeet-v2")
+    let trackedID = "1700000010004-tracked"
+    let tracked = #"{"jobId":"1700000010004-tracked","status":"completed","userId":"account-1","startedAtMs":1700000010000,"tone":"raw","text":"A note.","engine":"cloud","takeTracked":true}"#
+    try Data(tracked.utf8).write(to: outbox.appendingPathComponent("\(trackedID).json"))
+    do {
+      _ = try authority.migrateLegacyWinner(id: trackedID) { try LegacyDirectWinner.read(directory: outbox, id: trackedID, userID: "account-1") }
+      preconditionFailure("A tracked Cloud result bypassed transfer settlement")
+    } catch LegacyDirectWinner.ImportError.invalidRecord {}
     let badID = "1700000010003-bad"
     let malformed = #"{"jobId":"1700000010003-bad","status":"completed","userId":"account-1","startedAtMs":1700000010000,"tone":"raw","text":"A note.","engine":42}"#
     try Data(malformed.utf8).write(to: outbox.appendingPathComponent("\(badID).json"))
