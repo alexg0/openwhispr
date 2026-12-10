@@ -1242,7 +1242,9 @@ export function useKeyboardHandoff(
               purpose: 'dictation',
               localModel: nativeContext?.localModel,
               cleanupEnabled: nativeContext?.cleanupEnabled,
-              guardedTake: nativeContext ? { takeId: jobId, attempt: 0 } : undefined,
+              guardedTake: nativeContext
+                ? { takeId: jobId, attempt: 0, usageIdentity: nativeContext.usageIdentity }
+                : undefined,
               keyboardTone,
               translationTarget,
             },

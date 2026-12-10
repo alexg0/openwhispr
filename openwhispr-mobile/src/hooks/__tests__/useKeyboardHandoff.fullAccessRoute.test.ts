@@ -1080,7 +1080,13 @@ describe('native keyboard capture context', () => {
       mockTranscribeAndCleanup.mock.invocationCallOrder[0],
     );
     expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
-      expect.objectContaining({ guardedTake: { takeId: '100-job', attempt: 0 } }),
+      expect.objectContaining({
+        guardedTake: {
+          takeId: '100-job',
+          attempt: 0,
+          usageIdentity: { userId: 'capture-account', isAnonymous: false },
+        },
+      }),
       expect.anything(),
     );
     expect(storage.takeAuthority.recordVerdict).toHaveBeenCalledWith(
@@ -1165,7 +1171,13 @@ describe('native keyboard capture context', () => {
       await mockRecordingStoppedListener?.(stopEvent('100-job'));
     });
     expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
-      expect.objectContaining({ guardedTake: { takeId: '100-job', attempt: 0 } }),
+      expect.objectContaining({
+        guardedTake: {
+          takeId: '100-job',
+          attempt: 0,
+          usageIdentity: { userId: 'capture-account', isAnonymous: false },
+        },
+      }),
       expect.anything(),
     );
     expect(storage.takeAuthority.recordVerdict).toHaveBeenCalledWith(
