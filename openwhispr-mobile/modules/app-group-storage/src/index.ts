@@ -44,6 +44,12 @@ interface AppGroupStorageModule {
   ): number | null;
   listTakeRecoveryAttempts?(id: string): TakeRecoveryAttempt[];
   readTakeCompletion?(id: string, ordinal: number, transferId: string): string | null;
+  recordRecoveredTakeSuccess?(
+    id: string,
+    ordinal: number,
+    transferIds: string[],
+    payload: string,
+  ): number | null;
   readTakeWinner?(id: string): TakeWinner | null;
   acknowledgeTakeHistory?(id: string, version: string): void;
   setItem(key: string, value: string): boolean;
@@ -249,6 +255,16 @@ export const AppGroupStorage = {
     async copyDeferred(id: string, version: string): Promise<boolean> {
       if (!NativeModule?.copyDeferredTake) throw new Error('Take authority is unavailable.');
       return NativeModule.copyDeferredTake(id, version);
+    },
+    recordRecoveredSuccess(
+      id: string,
+      ordinal: number,
+      transferIds: string[],
+      payload: string,
+    ): number | null {
+      if (!NativeModule?.recordRecoveredTakeSuccess)
+        throw new Error('Take authority is unavailable.');
+      return NativeModule.recordRecoveredTakeSuccess(id, ordinal, transferIds, payload);
     },
     recordVerdict(id: string, ordinal: number, verdict: TakeVerdict): number | null {
       if (!NativeModule?.recordTakeVerdict) throw new Error('Take authority is unavailable.');

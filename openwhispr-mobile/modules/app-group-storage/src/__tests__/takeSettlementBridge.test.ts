@@ -28,6 +28,7 @@ jest.mock('expo', () => {
     copyInitialTake: jest.fn().mockResolvedValue(undefined),
     copyDeferredTake: jest.fn().mockResolvedValue(false),
     recordTakeVerdict: jest.fn(() => null),
+    recordRecoveredTakeSuccess: jest.fn(() => null),
   };
   return {
     EventEmitter: class {},
@@ -39,6 +40,32 @@ jest.mock('expo', () => {
 const { __native: native } = jest.requireMock('expo');
 
 beforeEach(() => jest.clearAllMocks());
+
+it('passes the exact decoded transfer identities to native recovery settlement', () => {
+  expect(
+    AppGroupStorage.takeAuthority.recordRecoveredSuccess(
+      'take-42',
+      1,
+      ['first', 'second'],
+      '{"text":"hello"}',
+    ),
+  ).toBeNull();
+  expect(native.recordRecoveredTakeSuccess).toHaveBeenCalledWith(
+    'take-42',
+    1,
+    ['first', 'second'],
+    '{"text":"hello"}',
+  );
+  const record = native.recordRecoveredTakeSuccess;
+  native.recordRecoveredTakeSuccess = undefined;
+  try {
+    expect(() =>
+      AppGroupStorage.takeAuthority.recordRecoveredSuccess('take-42', 1, ['first'], '{}'),
+    ).toThrow('Take authority is unavailable.');
+  } finally {
+    native.recordRecoveredTakeSuccess = record;
+  }
+});
 
 it('publishes the exact keyboard capture through native authority', () => {
   native.createKeyboardCapture.mockReturnValueOnce(42);

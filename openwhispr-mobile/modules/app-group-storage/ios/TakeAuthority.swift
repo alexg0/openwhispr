@@ -811,6 +811,39 @@ public final class TakeAuthority {
     }
   }
 
+  public func recordRecoveredSuccess(takeID: String, ordinal: Int, transferIDs: [String], payload: Data) throws -> Int? {
+    try change { state in
+      guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
+      guard state.takes[index].attempts.indices.contains(ordinal) else { throw AuthorityError.unknownAttempt }
+      let take = state.takes[index]
+      guard !take.cancelled, !state.covers(take), take.winnerOrdinal == nil, !payload.isEmpty else { throw AuthorityError.blocked }
+      let attempt = take.attempts[ordinal]
+      guard attempt.state == .pending, let units = attempt.expectedUnits, !units.isEmpty else { throw AuthorityError.blocked }
+      switch attempt.provider {
+      case .cloud: guard Self.classifyCloud(attempt) == .needsProcessing else { throw AuthorityError.blocked }
+      case .byok: guard Self.classifyProvider(attempt) == .needsProcessing else { throw AuthorityError.blocked }
+      case .local, nil: throw AuthorityError.blocked
+      }
+      let generation = attempt.previousManifests?.count ?? 0
+      let latest = units.compactMap { unit in
+        attempt.transfers.last(where: { ($0.manifest ?? 0) == generation && $0.unit == unit })
+      }
+      guard latest.count == units.count, latest.allSatisfy({ $0.completion != nil }),
+            latest.map(\.id) == transferIDs else { throw AuthorityError.blocked }
+      state.takes[index].attempts[ordinal].state = .success
+      state.takes[index].attempts[ordinal].verdictPayload = payload
+      for item in state.takes[index].attempts {
+        if item.state == .pending { break }
+        if item.state == .success || item.state == .silence {
+          state.takes[index].winnerOrdinal = item.ordinal
+          state.takes[index].winnerVersion = UUID().uuidString
+          break
+        }
+      }
+      return state.takes[index].winnerOrdinal
+    }
+  }
+
   public func recordVerdict(takeID: String, ordinal: Int, verdict: Verdict) throws -> Int? {
     try change { state in
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }

@@ -362,6 +362,10 @@ public class AppGroupStorageModule: Module {
       }
     }
 
+    Function("recordRecoveredTakeSuccess") { (id: String, ordinal: Int, transferIDs: [String], payload: String) throws -> Int? in
+      try self.takeAuthority().recordRecoveredSuccess(takeID: id, ordinal: ordinal, transferIDs: transferIDs, payload: Data(payload.utf8))
+    }
+
     Function("recordTakeVerdict") { (id: String, ordinal: Int, kind: String, payload: String?) throws -> Int? in
       let verdict: TakeAuthority.Verdict
       switch kind {

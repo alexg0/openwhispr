@@ -263,6 +263,70 @@ struct TakeAuthorityTests {
     func cloudCompletion(_ status: Int, _ body: String) throws -> Data {
       try JSONSerialization.data(withJSONObject: ["status": status, "body": Data(body.utf8).base64EncodedString()])
     }
+    _ = try relaunched.createTake(id: "recovered-chunks")
+    try relaunched.bindAttemptProvider(takeID: "recovered-chunks", ordinal: 0, provider: .cloud)
+    try relaunched.declareUnits(takeID: "recovered-chunks", ordinal: 0, units: ["chunk-0", "chunk-1"])
+    try relaunched.admit(takeID: "recovered-chunks", ordinal: 0, transferID: "first", unit: "chunk-0", purpose: .cloudTranscribe) {}
+    try relaunched.retainCompletion(takeID: "recovered-chunks", ordinal: 0, transferID: "first", completion: cloudCompletion(200, "{\"text\":\"Hello\"}"))
+    do {
+      _ = try relaunched.recordRecoveredSuccess(takeID: "recovered-chunks", ordinal: 0, transferIDs: ["first"], payload: Data("row".utf8))
+      preconditionFailure("An incomplete manifest was settled")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    try relaunched.admit(takeID: "recovered-chunks", ordinal: 0, transferID: "second", unit: "chunk-1", purpose: .cloudTranscribe) {}
+    try relaunched.retainCompletion(takeID: "recovered-chunks", ordinal: 0, transferID: "second", completion: cloudCompletion(200, "{\"text\":\"world\"}"))
+    for invalid in [["second", "first"], ["first", "stale"]] {
+      do {
+        _ = try relaunched.recordRecoveredSuccess(takeID: "recovered-chunks", ordinal: 0, transferIDs: invalid, payload: Data("row".utf8))
+        preconditionFailure("A different transfer inventory was settled")
+      } catch TakeAuthority.AuthorityError.blocked {}
+    }
+    let recoveredOrdinal = try relaunched.recordRecoveredSuccess(takeID: "recovered-chunks", ordinal: 0, transferIDs: ["first", "second"], payload: Data("row".utf8))
+    precondition(recoveredOrdinal == 0)
+    let recoveredWinner = try relaunched.winner(takeID: "recovered-chunks")
+    precondition(recoveredWinner?.payload == Data("row".utf8))
+    _ = try relaunched.createTake(id: "recovered-silent")
+    try relaunched.bindAttemptProvider(takeID: "recovered-silent", ordinal: 0, provider: .cloud)
+    try relaunched.declareUnits(takeID: "recovered-silent", ordinal: 0, units: ["whole"])
+    try relaunched.admit(takeID: "recovered-silent", ordinal: 0, transferID: "silent-transfer", unit: "whole", purpose: .cloudTranscribe) {}
+    try relaunched.retainCompletion(takeID: "recovered-silent", ordinal: 0, transferID: "silent-transfer", completion: cloudCompletion(422, "{\"code\":\"NO_SPEECH_DETECTED\"}"))
+    do {
+      _ = try relaunched.recordRecoveredSuccess(takeID: "recovered-silent", ordinal: 0, transferIDs: ["silent-transfer"], payload: Data("invented".utf8))
+      preconditionFailure("A silent completion was settled as a recovered success")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    _ = try relaunched.createTake(id: "recovered-retry")
+    let retryOrdinal = try relaunched.registerRetry(takeID: "recovered-retry")
+    try relaunched.bindAttemptProvider(takeID: "recovered-retry", ordinal: retryOrdinal, provider: .cloud)
+    try relaunched.declareUnits(takeID: "recovered-retry", ordinal: retryOrdinal, units: ["whole"])
+    try relaunched.admit(takeID: "recovered-retry", ordinal: retryOrdinal, transferID: "retry-transfer", unit: "whole", purpose: .cloudTranscribe) {}
+    try relaunched.retainCompletion(takeID: "recovered-retry", ordinal: retryOrdinal, transferID: "retry-transfer", completion: cloudCompletion(200, "{\"text\":\"Hello\"}"))
+    let provisional = try relaunched.recordRecoveredSuccess(takeID: "recovered-retry", ordinal: retryOrdinal, transferIDs: ["retry-transfer"], payload: Data("later".utf8))
+    precondition(provisional == nil, "A recovered Retry overtook its unresolved original")
+    _ = try relaunched.recordVerdict(takeID: "recovered-retry", ordinal: 0, verdict: .failure)
+    let retryWinner = try relaunched.winner(takeID: "recovered-retry")
+    precondition(retryWinner?.payload == Data("later".utf8))
+    _ = try relaunched.createTake(id: "recovered-covered")
+    try relaunched.bindAttemptProvider(takeID: "recovered-covered", ordinal: 0, provider: .cloud)
+    try relaunched.declareUnits(takeID: "recovered-covered", ordinal: 0, units: ["whole"])
+    try relaunched.admit(takeID: "recovered-covered", ordinal: 0, transferID: "covered-transfer", unit: "whole", purpose: .cloudTranscribe) {}
+    try relaunched.retainCompletion(takeID: "recovered-covered", ordinal: 0, transferID: "covered-transfer", completion: cloudCompletion(200, "{\"text\":\"Hello\"}"))
+    try relaunched.cancel(takeID: "recovered-covered")
+    do {
+      _ = try relaunched.recordRecoveredSuccess(takeID: "recovered-covered", ordinal: 0, transferIDs: ["covered-transfer"], payload: Data("row".utf8))
+      preconditionFailure("A cancelled take was settled")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    let clearRecoveryDirectory = directory.appendingPathComponent("recovery-clear")
+    try FileManager.default.createDirectory(at: clearRecoveryDirectory, withIntermediateDirectories: true)
+    let clearRecovery = TakeAuthority(journal: TakeJournal(directory: clearRecoveryDirectory))
+    _ = try clearRecovery.createTake(id: "cleared-recovery")
+    try clearRecovery.bindAttemptProvider(takeID: "cleared-recovery", ordinal: 0, provider: .cloud)
+    try clearRecovery.declareUnits(takeID: "cleared-recovery", ordinal: 0, units: ["whole"])
+    try clearRecovery.admit(takeID: "cleared-recovery", ordinal: 0, transferID: "clear-transfer", unit: "whole", purpose: .cloudTranscribe) {}
+    try clearRecovery.retainCompletion(takeID: "cleared-recovery", ordinal: 0, transferID: "clear-transfer", completion: cloudCompletion(200, "{\"text\":\"Hello\"}"))
+    try clearRecovery.clear(verifiedActiveTakeID: nil)
+    do {
+      _ = try clearRecovery.recordRecoveredSuccess(takeID: "cleared-recovery", ordinal: 0, transferIDs: ["clear-transfer"], payload: Data("row".utf8))
+      preconditionFailure("A cleared take was settled")
+    } catch TakeAuthority.AuthorityError.blocked {}
     _ = try relaunched.createTake(id: "silent-meeting-upload")
     try relaunched.declareUnits(takeID: "silent-meeting-upload", ordinal: 0, units: ["chunk-0", "chunk-1"])
     try relaunched.admit(takeID: "silent-meeting-upload", ordinal: 0, transferID: "silent-0", unit: "chunk-0") {}
