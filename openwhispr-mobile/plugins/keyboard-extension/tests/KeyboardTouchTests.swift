@@ -115,7 +115,7 @@ private final class FakeDirectDictation: DirectDictationControlling {
   var isStartingOverBluetooth = false
   var onStateChange: ((DirectDictationState) -> Void)?
   var onLevel: ((Float) -> Void)?
-  var onText: ((String) -> Void)?
+  var onText: ((DirectInsertion) -> Void)?
   var onLocalModelLog: ((String) -> Void)?
   var onCaptureLog: ((String) -> Void)?
   var onLocalModelReadyChange: (() -> Void)?
@@ -251,6 +251,8 @@ private enum TestPage {
 }
 
 private extension KeyboardViewController {
+  func touchTestSwapTake(_ tone: String) { swapLastTake(choosing: tone) }
+
   static func makeTouchTestStack() -> UIStackView {
     KeyboardViewController().keyboardRowsStack
   }
@@ -1647,6 +1649,9 @@ private func checkKeyboardSettingsRefused(_ checks: inout TouchChecks) {
 private func checkDirectDictation(_ checks: inout TouchChecks) {
   TestEnvironment.reset()
   defer { TestEnvironment.reset() }
+  TestEnvironment.proxy.tracksText = true
+  TestEnvironment.proxy.documentContextBeforeInput = ""
+  TestEnvironment.proxy.documentContextAfterInput = ""
 
   let keyboard = KeyboardViewController.makeLaidOutKeyboard(width: 402)
   let direct = FakeDirectDictation()
@@ -1805,8 +1810,12 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
   checks.check("direct: a pill refresh keeps Transcribing", keyboard.touchTestPillTitle == "Transcribing")
 
   direct.push(.idle)
-  direct.onText?("hello")
-  checks.check("direct: text goes into the field", TestEnvironment.proxy.inserted == ["hello"])
+  direct.onText?(DirectInsertion(text: "Hello.", originalText: "hello", tone: "formal"))
+  checks.check("direct: text goes into the field", TestEnvironment.proxy.inserted == ["Hello."])
+  keyboard.touchTestSwapTake("raw")
+  checks.check("direct: Raw replaces the exact inserted take", TestEnvironment.proxy.documentContextBeforeInput == "hello")
+  keyboard.touchTestSwapTake("formal")
+  checks.check("direct: the captured tone restores the corrected take", TestEnvironment.proxy.documentContextBeforeInput == "Hello.")
   checks.expect("direct: keys remain tappable after insertion", keyboard.view, center, key)
 
   direct.push(.failed(.limitReached))

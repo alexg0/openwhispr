@@ -330,7 +330,7 @@ final class Harness {
   var directWinner: DirectWinnerRef? = DirectWinnerRef(ordinal: 0, version: "winner-1")
   var directSettlements = 0
   var settledTransferID: String?
-  var settledText = ""
+  var settledInsertion = DirectInsertion(text: "", originalText: nil, tone: "default")
   var directDeliveries = 0
   var directSilences = 0
   var silenceWasLocal: Bool?
@@ -408,7 +408,7 @@ final class Harness {
       settleDirectTake: { [unowned self] record, transferID in
         self.directSettlements += 1
         self.settledTransferID = transferID
-        self.settledText = record.text ?? ""
+        self.settledInsertion = DirectInsertion(text: record.text ?? "", originalText: record.originalText, tone: record.tone)
         return self.directWinner
       },
       settleDirectSilence: { [unowned self] _, local in
@@ -420,12 +420,12 @@ final class Harness {
       deliverDirectTake: { [unowned self] _, _, owner, insert in
         guard !self.refuseDirectDelivery && owner() else { throw CocoaError(.fileWriteNoPermission) }
         self.directDeliveries += 1
-        insert(self.settledText)
+        insert(self.settledInsertion)
       }
     ))
     machine.readDocumentID = { [unowned self] in self.documentID }
     machine.readContextBefore = { [unowned self] in self.contextBefore }
-    machine.onText = { [unowned self] in self.texts.append($0) }
+    machine.onText = { [unowned self] in self.texts.append($0.text) }
     machine.onStateChange = { [unowned self] state in
       self.states.append(state)
       self.onStateChangeHook?(state)
@@ -2927,7 +2927,7 @@ extension DirectDictationTests {
     var newTexts: [String] = []
     var newStates: [DirectDictationState] = []
     var newLevels: [Float] = []
-    h.dictation.onText = { newTexts.append($0) }
+    h.dictation.onText = { newTexts.append($0.text) }
     h.dictation.onStateChange = { newStates.append($0) }
     h.dictation.onLevel = { newLevels.append($0) }
     h.feed(h.loud(seconds: 1))

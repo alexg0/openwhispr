@@ -21,7 +21,7 @@ protocol DirectDictationControlling: AnyObject {
   func fieldChanged()
   var onStateChange: ((DirectDictationState) -> Void)? { get set }
   var onLevel: ((Float) -> Void)? { get set }
-  var onText: ((String) -> Void)? { get set }
+  var onText: ((DirectInsertion) -> Void)? { get set }
   /// One line per on-device model load or transcription (timings and MB, never text). The runtime
   /// also keeps them in `direct-dictations/local-model.log` in the App Group.
   var onLocalModelLog: ((String) -> Void)? { get set }
@@ -304,7 +304,7 @@ extension DirectDictationRuntime: DirectDictationControlling {
     set { dictation.onLevel = newValue }
   }
 
-  var onText: ((String) -> Void)? {
+  var onText: ((DirectInsertion) -> Void)? {
     get { dictation.onText }
     set { dictation.onText = newValue }
   }

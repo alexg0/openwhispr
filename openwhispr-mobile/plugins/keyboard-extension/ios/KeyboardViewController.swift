@@ -5792,21 +5792,25 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     return needsLeadingSpace ? " " : ""
   }
 
+  private func insertTake(text: String, originalText: String?, tone: String) {
+    let corrected = formatTranscription(text)
+    let raw = originalText.map(formatTranscription) ?? ""
+    let lead = insertSmartText(corrected)
+    if let lead, !raw.isEmpty, raw != corrected, let documentID = currentDocumentID,
+       let contextBefore = textDocumentProxy.documentContextBeforeInput {
+      Self.lastTake = InsertedTake(documentID: documentID, lead: lead, corrected: corrected,
+                                   raw: raw, tone: tone, contextBefore: contextBefore,
+                                   contextAfter: textDocumentProxy.documentContextAfterInput ?? "")
+      Self.takeEditedAt = CACurrentMediaTime()
+    } else {
+      Self.lastTake = nil
+    }
+  }
+
   @discardableResult
   private func consumePendingTranscriptIfAvailable(trigger: String) -> Bool {
     let guarded = KeyboardHandoffProvider.shared.consumeGuardedTranscript { pending in
-      let corrected = self.formatTranscription(pending.text)
-      let raw = pending.originalText.map(self.formatTranscription) ?? ""
-      let lead = self.insertSmartText(corrected)
-      if let lead, !raw.isEmpty, raw != corrected, let documentID = self.currentDocumentID,
-         let contextBefore = self.textDocumentProxy.documentContextBeforeInput {
-        Self.lastTake = InsertedTake(documentID: documentID, lead: lead, corrected: corrected,
-                                     raw: raw, tone: pending.tone, contextBefore: contextBefore,
-                                     contextAfter: self.textDocumentProxy.documentContextAfterInput ?? "")
-        Self.takeEditedAt = CACurrentMediaTime()
-      } else {
-        Self.lastTake = nil
-      }
+      self.insertTake(text: pending.text, originalText: pending.originalText, tone: pending.tone)
     }
     if guarded == .inserted {
       showTransientRecordState(title: "Inserted", systemImage: "checkmark", background: Palette.accent, duration: 1.1)
@@ -6224,9 +6228,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       self.updateVoiceMeterBars(level: self.pendingDirectLevel)
       self.pendingDirectLevel = 0
     }
-    direct.onText = { [weak self] text in
-      guard let self else { return }
-      self.insertSmartText(self.formatTranscription(text))
+    direct.onText = { [weak self] take in
+      self?.insertTake(text: take.text, originalText: take.originalText, tone: take.tone)
     }
     direct.onAssistantResult = { [weak self] result in self?.handleDirectAssistantResult(result) }
     direct.onAssistantFailure = { [weak self] failure in self?.handleDirectAssistantFailure(failure) }

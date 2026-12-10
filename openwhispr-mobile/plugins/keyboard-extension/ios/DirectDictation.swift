@@ -58,6 +58,12 @@ struct DirectWinnerRef {
   let version: String
 }
 
+struct DirectInsertion {
+  let text: String
+  let originalText: String?
+  let tone: String
+}
+
 protocol DirectScheduler {
   func after(_ seconds: TimeInterval, _ work: @escaping () -> Void) -> DirectCancellable
 }
@@ -141,7 +147,7 @@ struct DirectDependencies {
   var settleDirectTake: ((_ record: DirectDictationRecord, _ transferID: String?) throws -> DirectWinnerRef?)? = nil
   var settleDirectSilence: ((_ id: String, _ local: Bool) throws -> DirectWinnerRef?)? = nil
   var deliverDirectTake: ((_ id: String, _ version: String, _ ownerIsCurrent: () -> Bool,
-                           _ insert: (String) -> Void) throws -> Void)? = nil
+                           _ insert: (DirectInsertion) -> Void) throws -> Void)? = nil
 }
 
 /// A dictation the keyboard records and transcribes itself when the app isn't running: uploaded
@@ -178,7 +184,7 @@ final class DirectDictation {
   /// `directMeterLevel` of each chunk, for the waveform.
   var onLevel: ((Float) -> Void)?
   /// The final text, already snippet-expanded.
-  var onText: ((String) -> Void)?
+  var onText: ((DirectInsertion) -> Void)?
   /// The assistant wrote a version: every version of its session, for the review card. Called
   /// before the state goes back to idle, so the card is up when the pill is redrawn.
   var onAssistantResult: ((DirectAssistantResult) -> Void)?
@@ -330,7 +336,7 @@ final class DirectDictation {
   }
 
   private struct ResultForInsertion {
-    let text: String
+    let insertion: DirectInsertion
     let place: Place
     let takeID: String?
     let winnerVersion: String?
@@ -1492,13 +1498,18 @@ final class DirectDictation {
       state = .failed(.tryAgain)
       return
     }
+    guard let completedRecord = deps.store.record(jobId: current.jobId) else {
+      job = nil
+      state = .failed(.tryAgain)
+      return
+    }
     var winner: DirectWinnerRef?
     if current.assistant == nil && deps.takeCaptureAuthority != nil {
       do {
-        guard let settle = deps.settleDirectTake, let record = deps.store.record(jobId: current.jobId) else {
+        guard let settle = deps.settleDirectTake else {
           throw CocoaError(.fileWriteUnknown)
         }
-        winner = try settle(record, current.transferID)
+        winner = try settle(completedRecord, current.transferID)
       } catch {
         job = nil
         state = .failed(.tryAgain)
@@ -1514,7 +1525,8 @@ final class DirectDictation {
       userId: current.config.userId, documentID: current.documentID, contextBefore: current.contextBefore,
       atMs: deps.store.now()
     )
-    let result = ResultForInsertion(text: text, place: place, takeID: winner == nil ? nil : current.jobId,
+    let result = ResultForInsertion(insertion: DirectInsertion(text: text, originalText: original, tone: completedRecord.tone),
+                                    place: place, takeID: winner == nil ? nil : current.jobId,
                                     winnerVersion: winner?.version)
     let deliverNow = keyboardVisible
       && readDocumentID?().map { isPlace(place, documentID: $0) } == true
@@ -1533,7 +1545,7 @@ final class DirectDictation {
 
   private func deliver(_ result: ResultForInsertion) {
     guard let id = result.takeID, let version = result.winnerVersion else {
-      onText?(result.text)
+      onText?(result.insertion)
       return
     }
     guard let deliver = deps.deliverDirectTake, let insert = onText else { return }
