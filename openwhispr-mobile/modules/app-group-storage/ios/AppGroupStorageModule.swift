@@ -263,6 +263,21 @@ public class AppGroupStorageModule: Module {
       try self.takeAuthority().bindContext(takeID: id, context: data)
     }
 
+    Function("migrateLegacyDirectWinner") { (id: String, userID: String) throws -> String in
+      guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: self.appGroupId) else {
+        throw TakeAuthority.AuthorityError.invalidState
+      }
+      let directory = container.appendingPathComponent("direct-dictations", isDirectory: true)
+      switch try self.takeAuthority().migrateLegacyWinner(id: id, read: {
+        try LegacyDirectWinner.read(directory: directory, id: id, userID: userID)
+      }) {
+      case .absent: return "absent"
+      case .imported: return "imported"
+      case .existing: return "existing"
+      case .blocked: return "blocked"
+      }
+    }
+
     Function("listLiveTakes") { () throws -> [String] in
       try self.takeAuthority().liveTakeIDs()
     }

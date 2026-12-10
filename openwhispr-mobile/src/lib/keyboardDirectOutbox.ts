@@ -81,6 +81,11 @@ export interface OutboxDeps {
   /** The signed-in real account; null for a guest, an anonymous session or nobody. */
   userId: () => string | null;
   hasTranscript: (jobId: string) => Promise<boolean>;
+  migrateCompleted?: (
+    jobId: string,
+    userId: string,
+  ) => 'absent' | 'imported' | 'existing' | 'blocked';
+  saveMigrated?: (jobId: string, mayWrite: () => boolean) => Promise<boolean>;
   addTranscript: (input: AddTranscriptInput, mayWrite: () => boolean) => Promise<void>;
   addFailedTranscript: (input: FailedTranscriptInput, mayWrite: () => boolean) => Promise<void>;
   recordCompleted: (input: {
@@ -178,6 +183,25 @@ export async function drainKeyboardDirectOutbox(
     if (isAssistantTake(record)) {
       await removeJob(record.jobId);
       result.dropped += 1;
+      continue;
+    }
+
+    if (record.status === 'completed' && record.text && deps.migrateCompleted) {
+      const migrated = deps.migrateCompleted(record.jobId, userId);
+      if (!mayWrite()) break;
+      if ((migrated === 'imported' || migrated === 'existing') && deps.saveMigrated) {
+        const saved = await deps.saveMigrated(record.jobId, mayWrite);
+        if (!mayWrite()) break;
+        if (saved && migrated === 'imported') {
+          deps.recordCompleted({
+            captureId: record.jobId,
+            words: countSpokenWords(record.originalText ?? record.text),
+            occurredAt: record.completedAtMs ?? record.startedAtMs,
+            provider: isLocalTake(record) ? 'local' : 'cloud',
+          });
+          result.completed += 1;
+        }
+      }
       continue;
     }
 
@@ -322,6 +346,20 @@ function defaultOutboxDeps(): OutboxDeps {
     userId: () => {
       const { user } = useAuthStore.getState();
       return requiresRealAccount(user) ? null : (user?.id ?? null);
+    },
+    migrateCompleted: (jobId, userId) =>
+      AppGroupStorage.takeAuthority.migrateLegacyDirectWinner(jobId, userId),
+    saveMigrated: async (jobId, mayWrite) => {
+      const store = useTranscriptStore.getState();
+      if (!store.isLoaded) await store.loadTranscripts();
+      if (!mayWrite()) return false;
+      const winner = AppGroupStorage.takeAuthority.readWinner(jobId);
+      if (!winner) return false;
+      if (winner.historyAcknowledged) {
+        await AppGroupStorage.takeAuthority.releaseAudio(jobId, winner.version);
+        return useTranscriptStore.getState().transcripts.some((row) => row.id === jobId);
+      }
+      return useTranscriptStore.getState().saveTakeWinner(jobId);
     },
     hasTranscript: async (jobId) => {
       const store = useTranscriptStore.getState();

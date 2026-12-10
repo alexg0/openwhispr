@@ -13,6 +13,10 @@ interface AppGroupStorageModule {
   createKeyboardCapture?(id: string): number;
   createTakeWithContext?(id: string, context: string): number;
   bindTakeContext?(id: string, context: string): void;
+  migrateLegacyDirectWinner?(
+    id: string,
+    userId: string,
+  ): 'absent' | 'imported' | 'existing' | 'blocked';
   listLiveTakes?(): string[];
   listBlockedTakes?(historyIds: string[]): string[];
   retainTakeAudio?(
@@ -230,6 +234,14 @@ export const AppGroupStorage = {
     listLive(): string[] {
       if (!NativeModule?.listLiveTakes) throw new Error('Take authority is unavailable.');
       return NativeModule.listLiveTakes();
+    },
+    migrateLegacyDirectWinner(
+      id: string,
+      userId: string,
+    ): 'absent' | 'imported' | 'existing' | 'blocked' {
+      if (!NativeModule?.migrateLegacyDirectWinner)
+        throw new Error('Take authority is unavailable.');
+      return NativeModule.migrateLegacyDirectWinner(id, userId);
     },
     listBlocked(historyIds: string[] = []): string[] {
       if (!NativeModule?.listBlockedTakes) throw new Error('Take authority is unavailable.');

@@ -1205,16 +1205,16 @@ struct TakeAuthorityTests {
       let legacyID = "1700000010000-report"
       let legacyContext = Data(#"{"version":1,"source":"keyboard","route":{"provider":"cloud"}}"#.utf8)
       let legacyPayload = Data(#"{"id":"1700000010000-report","text":"Send the report.","originalText":"send the report"}"#.utf8)
-      let importedWinner = try winnerAuthority.migrateLegacyWinner(id: legacyID) { (context: legacyContext, payload: legacyPayload) }
+      let importedWinner = try winnerAuthority.migrateLegacyWinner(id: legacyID) { (context: legacyContext, payload: legacyPayload, audioURI: "file:///legacy/report.m4a") }
       precondition(importedWinner == .imported, "A proven completed legacy take was not imported")
       let legacyWinner = try winnerAuthority.winner(takeID: legacyID)!
       precondition(legacyWinner.payload == legacyPayload, "Legacy migration changed the completed text")
-      let repeatedWinner = try winnerAuthority.migrateLegacyWinner(id: legacyID) { (context: legacyContext, payload: legacyPayload) }
+      let repeatedWinner = try winnerAuthority.migrateLegacyWinner(id: legacyID) { (context: legacyContext, payload: legacyPayload, audioURI: "file:///legacy/report.m4a") }
       let repeatedVersion = try winnerAuthority.winner(takeID: legacyID)?.version
       precondition(repeatedWinner == .existing && repeatedVersion == legacyWinner.version,
                    "Legacy migration did not retain its immutable winner")
       do {
-        _ = try winnerAuthority.migrateLegacyWinner(id: legacyID) { (context: legacyContext, payload: Data("changed".utf8)) }
+        _ = try winnerAuthority.migrateLegacyWinner(id: legacyID) { (context: legacyContext, payload: Data("changed".utf8), audioURI: "file:///legacy/report.m4a") }
         preconditionFailure("A changed legacy source replaced the winner")
       } catch TakeAuthority.AuthorityError.invalidState {}
       do {
@@ -1222,9 +1222,9 @@ struct TakeAuthorityTests {
         preconditionFailure("A migrated result was replayed into a field")
       } catch TakeAuthority.AuthorityError.blocked {}
       try winnerAuthority.clear(verifiedActiveTakeID: nil)
-      let clearedWinner = try winnerAuthority.migrateLegacyWinner(id: legacyID) { (context: legacyContext, payload: legacyPayload) }
+      let clearedWinner = try winnerAuthority.migrateLegacyWinner(id: legacyID) { (context: legacyContext, payload: legacyPayload, audioURI: "file:///legacy/report.m4a") }
       precondition(clearedWinner == .blocked, "A cleared imported legacy winner returned")
-      let lateWinner = try winnerAuthority.migrateLegacyWinner(id: "1700000010001-late") { (context: legacyContext, payload: legacyPayload) }
+      let lateWinner = try winnerAuthority.migrateLegacyWinner(id: "1700000010001-late") { (context: legacyContext, payload: legacyPayload, audioURI: "file:///legacy/report.m4a") }
       precondition(lateWinner == .blocked, "A completed legacy take discovered after Clear escaped its fence")
     }
 

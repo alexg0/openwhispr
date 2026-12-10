@@ -9,6 +9,8 @@ const mockList = jest.fn();
 const mockRead = jest.fn();
 const mockInfo = jest.fn(async () => ({ exists: true }));
 const mockSave = jest.fn();
+const mockSaveWinner = jest.fn(async () => true);
+const mockMigrateWinner = jest.fn((_id: string, _userId: string) => 'imported');
 const mockEraseCovered = jest.fn();
 let mockActiveUserId = 'u1';
 let mockOnAuth: (() => void) | undefined;
@@ -40,7 +42,12 @@ jest.mock('@/store/useProcessingModeStore', () => ({
 }));
 jest.mock('@/store/useTranscriptStore', () => ({
   useTranscriptStore: {
-    getState: () => ({ isLoaded: true, transcripts: [], addTranscript: mockSave }),
+    getState: () => ({
+      isLoaded: true,
+      transcripts: [],
+      addTranscript: mockSave,
+      saveTakeWinner: mockSaveWinner,
+    }),
   },
 }));
 jest.mock('@/lib/productEvents', () => ({
@@ -50,7 +57,11 @@ jest.mock('@/lib/productEvents', () => ({
 jest.mock('../../../modules/app-group-storage/src', () => ({
   AppGroupStorage: {
     getAppGroupContainerPath: () => '/group',
-    takeAuthority: { eraseCoveredDirectOutbox: () => mockEraseCovered() },
+    takeAuthority: {
+      eraseCoveredDirectOutbox: () => mockEraseCovered(),
+      migrateLegacyDirectWinner: (id: string, userId: string) => mockMigrateWinner(id, userId),
+      readWinner: () => ({ version: 'winner-1', historyAcknowledged: false }),
+    },
   },
 }));
 
@@ -135,17 +146,57 @@ it('drains the new account after a switch interrupts an in-flight pass', async (
     finishListing(['job-1.json']);
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(mockList).toHaveBeenCalledTimes(2);
-    expect(mockSave).toHaveBeenCalledTimes(1);
-    expect(mockSave).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'job-2' }),
-      expect.any(Function),
-    );
+    expect(mockMigrateWinner).toHaveBeenCalledWith('job-2', 'u2');
+    expect(mockSaveWinner).toHaveBeenCalledWith('job-2');
+    expect(mockSave).not.toHaveBeenCalled();
   } finally {
     stop();
   }
 });
 
 describe('drainKeyboardDirectOutbox', () => {
+  it('uses the native winner and keeps the source when History refuses a legacy completion', async () => {
+    const h = harness({ 'job-1.json': JSON.stringify(record()), 'job-1.m4a': 'audio' });
+    const migrate = jest.fn(() => 'imported' as const);
+    const save = jest.fn(async () => false);
+    h.deps.migrateCompleted = migrate;
+    h.deps.saveMigrated = save;
+    expect(await drainKeyboardDirectOutbox(h.deps)).toEqual({
+      completed: 0,
+      failed: 0,
+      dropped: 0,
+    });
+    expect(migrate).toHaveBeenCalledWith('job-1', 'u1');
+    expect(save).toHaveBeenCalledWith('job-1', expect.any(Function));
+    expect(h.added).toEqual([]);
+    expect(h.disk['job-1.m4a']).toBe('audio');
+    expect(h.disk['job-1.json']).toBeDefined();
+  });
+
+  it('does not attribute a migrated result after an account switch during History save', async () => {
+    const h = harness({ 'job-1.json': JSON.stringify(record()), 'job-1.m4a': 'audio' });
+    let account = 'u1';
+    h.deps.userId = () => account;
+    h.deps.migrateCompleted = () => 'imported';
+    h.deps.saveMigrated = async (_id, mayWrite) => {
+      account = 'u2';
+      expect(mayWrite()).toBe(false);
+      return true;
+    };
+    await drainKeyboardDirectOutbox(h.deps);
+    expect(h.events).toEqual([]);
+    expect(h.disk['job-1.m4a']).toBe('audio');
+  });
+
+  it('never imports a legacy completion whose native fence blocks it', async () => {
+    const h = harness({ 'job-1.json': JSON.stringify(record()), 'job-1.m4a': 'audio' });
+    h.deps.migrateCompleted = () => 'blocked';
+    h.deps.saveMigrated = jest.fn(async () => true);
+    await drainKeyboardDirectOutbox(h.deps);
+    expect(h.deps.saveMigrated).not.toHaveBeenCalled();
+    expect(h.added).toEqual([]);
+    expect(h.disk['job-1.m4a']).toBe('audio');
+  });
   it('leaves tracked direct takes to the native winner and retains their audio', async () => {
     for (const status of ['completed', 'failed', 'pending'] as const) {
       const h = harness({

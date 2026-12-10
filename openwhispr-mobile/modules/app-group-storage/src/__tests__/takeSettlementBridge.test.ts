@@ -15,6 +15,7 @@ jest.mock('expo', () => {
     startNativeRecording: jest.fn(),
     createTakeWithContext: jest.fn(),
     bindTakeContext: jest.fn(),
+    migrateLegacyDirectWinner: jest.fn(() => 'imported'),
     listLiveTakes: jest.fn(),
     listBlockedTakes: jest.fn(() => ['cleared-take-42']),
     retainTakeAudio: jest.fn(),
@@ -50,6 +51,25 @@ jest.mock('expo', () => {
 const { __native: native } = jest.requireMock('expo');
 
 beforeEach(() => jest.clearAllMocks());
+
+it('passes the legacy direct record and its owner to the native migration boundary', () => {
+  expect(
+    AppGroupStorage.takeAuthority.migrateLegacyDirectWinner('1700000010000-report', 'account-1'),
+  ).toBe('imported');
+  expect(native.migrateLegacyDirectWinner).toHaveBeenCalledWith(
+    '1700000010000-report',
+    'account-1',
+  );
+  const migrate = native.migrateLegacyDirectWinner;
+  native.migrateLegacyDirectWinner = undefined;
+  try {
+    expect(() =>
+      AppGroupStorage.takeAuthority.migrateLegacyDirectWinner('1700000010000-report', 'account-1'),
+    ).toThrow('Take authority is unavailable.');
+  } finally {
+    native.migrateLegacyDirectWinner = migrate;
+  }
+});
 
 it('binds app capture, controls and delivery to the exact take and winner', async () => {
   native.createAppCapture.mockReturnValueOnce(42);

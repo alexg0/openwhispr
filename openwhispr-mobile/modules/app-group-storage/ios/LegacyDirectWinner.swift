@@ -5,7 +5,7 @@ import Darwin
 enum LegacyDirectWinner {
   enum ImportError: Error { case unreadable, invalidRecord }
 
-  static func read(directory: URL, id: String, userID: String) throws -> (context: Data, payload: Data)? {
+  static func read(directory: URL, id: String, userID: String) throws -> (context: Data, payload: Data, audioURI: String)? {
     let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
     guard !id.isEmpty, id.utf8.count <= 80, id.unicodeScalars.allSatisfy({ allowed.contains($0) }),
           !userID.isEmpty else { throw ImportError.invalidRecord }
@@ -53,11 +53,10 @@ enum LegacyDirectWinner {
       "usageIdentity": ["userId": userID, "isAnonymous": false],
     ]
     var payload: [String: Any] = [
-      "id": id, "jobId": id, "text": text,
+      "id": id, "jobId": id, "text": text, "originalText": original ?? "",
       "createdAt": created, "updatedAt": created, "provider": local ? "local" : "cloud",
       "requestContext": "keyboard", "keyboardTone": tone, "status": "completed", "takeTracked": true,
     ]
-    if let original { payload["originalText"] = original }
     if let duration = integer(record["durationMs"]) { payload["duration"] = Double(duration) / 1000 }
     if let translated = record["translatedTo"] as? String, !translated.isEmpty { payload["translatedTo"] = translated }
     if local { payload["localOnly"] = true }
@@ -68,7 +67,8 @@ enum LegacyDirectWinner {
     }
     if !run.isEmpty { payload["run"] = run }
     return (try JSONSerialization.data(withJSONObject: context, options: [.sortedKeys]),
-            try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]))
+            try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
+            directory.appendingPathComponent("\(id).m4a").absoluteString)
   }
 
   private static func integer(_ value: Any?) -> Int64? {

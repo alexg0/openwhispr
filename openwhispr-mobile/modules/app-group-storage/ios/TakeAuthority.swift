@@ -223,14 +223,14 @@ public final class TakeAuthority {
     }
   }
 
-  public func migrateLegacyWinner(id: String, read: () throws -> (context: Data, payload: Data)?) throws -> LegacyMigration {
+  public func migrateLegacyWinner(id: String, read: () throws -> (context: Data, payload: Data, audioURI: String)?) throws -> LegacyMigration {
     guard !id.isEmpty else { throw AuthorityError.invalidState }
     return try change { state in
       var markers = state.legacyMarkers ?? TakeJournal.LegacyMarkers(cutoff: nil, exemption: nil, dropped: [])
       try markers.merge(journal.legacyMarkers())
       state.legacyMarkers = markers
       guard let source = try read() else { return .absent }
-      guard !source.context.isEmpty, !source.payload.isEmpty else { throw AuthorityError.invalidState }
+      guard !source.context.isEmpty, !source.payload.isEmpty, !source.audioURI.isEmpty else { throw AuthorityError.invalidState }
       let allowed = try markers.allows(id)
       if let index = state.takes.firstIndex(where: { $0.id == id }) {
         if state.takes[index].legacyMigrated == true && !allowed {
@@ -239,7 +239,7 @@ public final class TakeAuthority {
         }
         let take = state.takes[index]
         if take.cancelled || state.covers(take) { return .blocked }
-        guard take.legacyMigrated == true, take.context == source.context,
+        guard take.legacyMigrated == true, take.context == source.context, take.retainedAudio == source.audioURI,
               take.winnerOrdinal == 0, take.attempts[0].verdictPayload == source.payload else {
           throw AuthorityError.invalidState
         }
@@ -250,7 +250,7 @@ public final class TakeAuthority {
       let attempt = Attempt(ordinal: 0, state: blocked ? .pending : .success, transfers: [],
                             verdictPayload: blocked ? nil : source.payload)
       state.takes.append(Take(id: id, birth: state.nextBirth, context: blocked ? nil : source.context,
-                              directOutbox: true, cancelled: blocked, captureAdmitted: true,
+                              retainedAudio: source.audioURI, directOutbox: true, cancelled: blocked, captureAdmitted: true,
                               legacyMigrated: true, erasurePending: blocked, attempts: [attempt],
                               winnerOrdinal: blocked ? nil : 0, winnerVersion: blocked ? nil : UUID().uuidString))
       state.nextBirth += 1

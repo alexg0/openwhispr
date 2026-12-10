@@ -34,7 +34,7 @@ struct LegacyDirectWinnerTests {
     try Data(noRaw.utf8).write(to: outbox.appendingPathComponent("\(noRawID).json"))
     let noRawSource = try LegacyDirectWinner.read(directory: outbox, id: noRawID, userID: "account-1")!
     let noRawRow = try JSONSerialization.jsonObject(with: noRawSource.payload) as! [String: Any]
-    precondition(noRawRow["originalText"] == nil, "Missing original text was invented")
+    precondition(noRawRow["originalText"] as? String == "", "Missing original text was invented")
     precondition((noRawRow["run"] as? [String: Any])?["speechModel"] as? String == "parakeet-v2")
     let badID = "1700000010003-bad"
     let malformed = #"{"jobId":"1700000010003-bad","status":"completed","userId":"account-1","startedAtMs":1700000010000,"tone":"raw","text":"A note.","engine":42}"#
@@ -49,9 +49,21 @@ struct LegacyDirectWinnerTests {
       _ = try LegacyDirectWinner.read(directory: outbox, id: "1700000010001-link", userID: "account-1")
       preconditionFailure("A symbolic-link record was read")
     } catch LegacyDirectWinner.ImportError.unreadable {}
+    let audio = outbox.appendingPathComponent("\(id).pcm")
+    try Data([0, 0, 1, 0]).write(to: audio)
+    try authority.acknowledgeHistory(takeID: id, version: winner.version)
+    let refused = NativeRetainedAudio(authority: authority, cacheDirectory: root, directDirectory: outbox,
+                                     remove: { _ in throw CocoaError(.fileWriteNoPermission) })
+    let refusedRelease = try refused.release(takeID: id, version: winner.version)
+    precondition(!refusedRelease, "A refused legacy audio deletion was reported as complete")
+    precondition(FileManager.default.fileExists(atPath: source.path) && FileManager.default.fileExists(atPath: audio.path))
+    let eraser = NativeRetainedAudio(authority: authority, cacheDirectory: root, directDirectory: outbox)
+    let erased = try eraser.release(takeID: id, version: winner.version)
+    precondition(erased, "The legacy outbox did not erase after acknowledgement")
+    precondition(!FileManager.default.fileExists(atPath: source.path) && !FileManager.default.fileExists(atPath: audio.path))
     try authority.clear(verifiedActiveTakeID: nil)
-    let blocked = try authority.migrateLegacyWinner(id: id) { try LegacyDirectWinner.read(directory: outbox, id: id, userID: "account-1") }
-    precondition(blocked == .blocked, "Clear allowed the legacy winner to return")
+    let blocked = try authority.migrateLegacyWinner(id: noRawID) { try LegacyDirectWinner.read(directory: outbox, id: noRawID, userID: "account-1") }
+    precondition(blocked == .blocked, "Clear allowed a discovered legacy winner to return")
     print("PASS: native migration imports the account's completed legacy record under Clear")
   }
 }
