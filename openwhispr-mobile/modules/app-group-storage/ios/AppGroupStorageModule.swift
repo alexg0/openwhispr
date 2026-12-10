@@ -222,6 +222,21 @@ public class AppGroupStorageModule: Module {
       }, ownerIsCurrent: { self.appCaptureOwnerTakeID == id }))
     }
 
+    Function("createFileTake") { (id: String, context: String) throws -> Double in
+      let data = Data(context.utf8)
+      guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+            object["source"] as? String == "upload" else { throw TakeAuthority.AuthorityError.invalidState }
+      self.audioPipelineLock.lock()
+      defer { self.audioPipelineLock.unlock() }
+      self.audioStateLock.lock()
+      let recording = self.isClipRecording
+      self.audioStateLock.unlock()
+      guard !recording else { throw TakeAuthority.AuthorityError.blocked }
+      return Double(try self.takeAuthority().createTake(id: id, context: data, afterCreate: {
+        self.appCaptureOwnerTakeID = id
+      }))
+    }
+
     Function("createTakeWithContext") { (id: String, context: String) throws -> Double in
       let data = Data(context.utf8)
       guard (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else {

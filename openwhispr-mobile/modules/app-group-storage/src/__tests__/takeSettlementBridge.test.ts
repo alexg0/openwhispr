@@ -5,6 +5,7 @@ jest.mock('expo', () => {
   const native = {
     createKeyboardCapture: jest.fn(),
     createAppCapture: jest.fn(),
+    createFileTake: jest.fn(),
     startAppRecording: jest.fn(),
     stopAppRecording: jest.fn(),
     cancelAppCapture: jest.fn(),
@@ -157,6 +158,12 @@ it('starts native recording for the exact published keyboard take', () => {
   native.startNativeRecording.mockReturnValueOnce(true);
   expect(AppGroupStorage.startNativeRecording('keyboard-42')).toBe(true);
   expect(native.startNativeRecording).toHaveBeenCalledWith('keyboard-42');
+});
+
+it('creates a selected-file take with its captured context', () => {
+  native.createFileTake.mockReturnValueOnce(42);
+  expect(AppGroupStorage.takeAuthority.createFileTake('file-42', '{"source":"upload"}')).toBe(42);
+  expect(native.createFileTake).toHaveBeenCalledWith('file-42', '{"source":"upload"}');
 });
 
 it('creates a take with the captured context intact', () => {

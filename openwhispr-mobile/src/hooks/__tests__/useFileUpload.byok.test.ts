@@ -7,6 +7,54 @@ const mockTranscribeAndCleanup = jest.fn();
 const mockRetainTranscriptAudio = jest.fn();
 const mockAddTranscript = jest.fn();
 const mockAddFailedTranscript = jest.fn();
+let mockWinner: any = null;
+let mockContext = '';
+let mockUser: { id: string; isAnonymous: boolean } | null = null;
+const mockAuthority = {
+  createFileTake: jest.fn((_id: string, context: string) => {
+    mockContext = context;
+    return 1;
+  }),
+  readContext: jest.fn(() => mockContext),
+  retainAudio: jest.fn(async () => 'file://docs/transcript-audio/upload-1.m4a'),
+  bindProvider: jest.fn(),
+  recordVerdict: jest.fn(
+    (_id: string, ordinal: number, verdict: { kind: string; payload: string }) => {
+      if (verdict.kind === 'success')
+        mockWinner = {
+          ordinal,
+          version: 'winner-1',
+          silent: false,
+          historyAcknowledged: false,
+          payload: verdict.payload,
+        };
+      return mockWinner?.ordinal ?? null;
+    },
+  ),
+  readWinner: jest.fn(() => mockWinner),
+  releaseAudio: jest.fn(async () => true),
+  copyAppInitial: jest.fn(async () => true),
+  claimAppDelivery: jest.fn(),
+};
+jest.mock('../../../modules/background-uploader/src', () => ({ BackgroundUploader: {} }));
+jest.mock('../../../modules/app-group-storage/src', () => ({
+  AppGroupStorage: {
+    get takeAuthority() {
+      return mockAuthority;
+    },
+  },
+}));
+jest.mock('../../lib/productEvents', () => ({
+  captureDictationContext: () => ({
+    identity: mockUser ? { userId: mockUser.id, isAnonymous: mockUser.isAnonymous } : null,
+  }),
+}));
+jest.mock('../../store/useAuthStore', () => ({
+  useAuthStore: { getState: () => ({ isInitialized: true, user: mockUser }) },
+}));
+jest.mock('../../store/useProcessingModeStore', () => ({
+  useProcessingModeStore: { getState: () => ({ activeMode: 'cloud' }) },
+}));
 
 const mockAudioToolsAvailable = jest.fn(() => false);
 const mockTranscodeToWav = jest.fn();
@@ -44,8 +92,18 @@ jest.mock('../../services/transcription/LocalTranscriptionService', () => ({
 }));
 jest.mock('../../store/useTranscriptStore', () => ({
   createTranscriptId: () => 'upload-1',
-  useTranscriptStore: (selector: (state: unknown) => unknown): unknown =>
-    selector({ addTranscript: mockAddTranscript, addFailedTranscript: mockAddFailedTranscript }),
+  useTranscriptStore: Object.assign(
+    (selector: (state: unknown) => unknown): unknown =>
+      selector({ addTranscript: mockAddTranscript, addFailedTranscript: mockAddFailedTranscript }),
+    {
+      getState: () => ({
+        saveTakeWinner: async () => {
+          if (mockWinner) mockWinner.historyAcknowledged = true;
+          return true;
+        },
+      }),
+    },
+  ),
 }));
 jest.mock('../../lib/inferenceRouting', () => ({
   snapshotTranscriptionJob: (scope: string): unknown => mockSnapshotTranscriptionJob(scope),
@@ -108,6 +166,9 @@ beforeEach(() => {
   mockLocalServiceAvailable.mockReturnValue(true);
   mockLocalServiceReady.mockResolvedValue(true);
   mockTranscodeToWav.mockResolvedValue({ uri: 'file://tmp/transcoded.wav', durationMs: 2_500 });
+  mockWinner = null;
+  mockContext = '';
+  mockUser = null;
   mockSnapshotTranscriptionJob.mockReturnValue(byokRoute);
   mockGetInfoAsync.mockResolvedValue({ exists: true, size: 1 * MB });
   mockRetainTranscriptAudio.mockResolvedValue('file://docs/transcript-audio/upload-1.m4a');
@@ -152,6 +213,104 @@ describe('provider uploads that the provider would reject', () => {
       expect.objectContaining({ requestContext: 'file', language: 'ru' }),
       expect.anything(),
     );
+  });
+
+  it('retains a selected file under its native take before sending and copies only its saved winner', async () => {
+    pick({ name: 'voice.m4a' });
+    const onComplete = jest.fn();
+    const { result } = renderHook(() => useFileUpload({ onComplete }));
+    await act(async () => {
+      await result.current.pickAndTranscribeFile();
+    });
+    expect(mockAuthority.createFileTake).toHaveBeenCalledWith(
+      'upload-1',
+      expect.stringContaining('"source":"upload"'),
+    );
+    expect(mockAuthority.retainAudio).toHaveBeenCalledWith(
+      'upload-1',
+      'file://picked/voice.m4a',
+      'm4a',
+      true,
+    );
+    expect(mockAuthority.createFileTake.mock.invocationCallOrder[0]).toBeLessThan(
+      mockAuthority.retainAudio.mock.invocationCallOrder[0],
+    );
+    expect(mockAuthority.retainAudio.mock.invocationCallOrder[0]).toBeLessThan(
+      mockTranscribeAndCleanup.mock.invocationCallOrder[0],
+    );
+    expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
+      expect.objectContaining({
+        guardedTake: expect.objectContaining({ takeId: 'upload-1', attempt: 0 }),
+      }),
+      expect.anything(),
+    );
+    expect(mockAuthority.copyAppInitial).toHaveBeenCalledWith('upload-1', 'winner-1');
+    expect(onComplete).toHaveBeenCalledWith('hello', { nativeCopied: true });
+    expect(mockRetainTranscriptAudio).not.toHaveBeenCalled();
+    expect(mockAddTranscript).not.toHaveBeenCalled();
+  });
+
+  it('does not settle or copy a file when Clear wins during transcription', async () => {
+    pick({ name: 'voice.m4a' });
+    let finish!: (value: any) => void;
+    let started!: () => void;
+    const processing = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    mockTranscribeAndCleanup.mockImplementationOnce(() => {
+      started();
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    });
+    const onComplete = jest.fn();
+    const { result } = renderHook(() => useFileUpload({ onComplete }));
+    await act(async () => {
+      const pending = result.current.pickAndTranscribeFile();
+      await processing;
+      mockContext = '';
+      finish({
+        text: 'hello',
+        originalText: 'hello',
+        transcription: { text: 'hello', provider: 'byok' },
+      });
+      await expect(pending).rejects.toThrow('no longer available');
+    });
+    expect(mockAuthority.recordVerdict).not.toHaveBeenCalled();
+    expect(mockAuthority.copyAppInitial).not.toHaveBeenCalled();
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it('does not settle or copy a file after the signed-in account changes', async () => {
+    mockUser = { id: 'first-account', isAnonymous: false };
+    pick({ name: 'voice.m4a' });
+    let finish!: (value: any) => void;
+    let started!: () => void;
+    const processing = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    mockTranscribeAndCleanup.mockImplementationOnce(() => {
+      started();
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    });
+    const onComplete = jest.fn();
+    const { result } = renderHook(() => useFileUpload({ onComplete }));
+    await act(async () => {
+      const pending = result.current.pickAndTranscribeFile();
+      await processing;
+      mockUser = { id: 'another-account', isAnonymous: false };
+      finish({
+        text: 'hello',
+        originalText: 'hello',
+        transcription: { text: 'hello', provider: 'byok' },
+      });
+      await expect(pending).rejects.toThrow('no longer available');
+    });
+    expect(mockAuthority.recordVerdict).not.toHaveBeenCalled();
+    expect(mockAuthority.copyAppInitial).not.toHaveBeenCalled();
+    expect(onComplete).not.toHaveBeenCalled();
   });
 
   it('sends a supported file within the limit to the provider', async () => {

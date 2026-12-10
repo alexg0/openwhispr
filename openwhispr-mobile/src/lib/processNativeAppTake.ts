@@ -117,6 +117,7 @@ export async function processNativeAppTake(input: {
     if (input.mayWrite()) await input.onFailed(failed, input.mayWrite);
     throw error;
   }
+  if (!input.mayWrite()) throw new Error('The take is no longer available for settlement.');
   if (!result.originalText.trim() || !result.text.trim())
     throw new Error('The take has no confirmed transcript.');
   const createdAt = Number(id.split('-')[0]);

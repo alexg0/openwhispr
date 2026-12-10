@@ -75,6 +75,7 @@ interface AppGroupStorageModule {
   cancelAppCapture?(takeId: string): Promise<boolean>;
   getAppRecordingLevel?(): number | null;
   createAppCapture?(id: string, context: string): number;
+  createFileTake?(id: string, context: string): number;
   copyAppInitial?(id: string, version: string): Promise<boolean>;
   claimAppDelivery?(id: string, version: string): string | null;
   stopNativeRecording(): void;
@@ -195,6 +196,10 @@ export const AppGroupStorage = {
     createAppCapture(id: string, context: string): number {
       if (!NativeModule?.createAppCapture) throw new Error('App capture authority is unavailable.');
       return NativeModule.createAppCapture(id, context);
+    },
+    createFileTake(id: string, context: string): number {
+      if (!NativeModule?.createFileTake) throw new Error('File take authority is unavailable.');
+      return NativeModule.createFileTake(id, context);
     },
     async cancelAppCapture(id: string): Promise<boolean> {
       if (!NativeModule?.cancelAppCapture) throw new Error('App capture authority is unavailable.');

@@ -204,8 +204,8 @@ export default function HomeScreen() {
   }, []);
 
   const { isProcessing: isFileProcessing, pickAndTranscribeFile } = useFileUpload({
-    onComplete: (text) => {
-      Clipboard.setStringAsync(text);
+    onComplete: (text, result) => {
+      if (!result?.nativeCopied) Clipboard.setStringAsync(text);
       showCopied();
       if (useProcessingModeStore.getState().activeMode === 'cloud') {
         useUsageStore.getState().load(true);
