@@ -406,6 +406,20 @@ describe('useKeyboardHandoff — keyboard-settings route', () => {
 });
 
 describe('useKeyboardHandoff — orphaned keyboard transcript', () => {
+  it('keeps a legacy orphan without its own identity instead of assigning the current take', async () => {
+    storage.getItem.mockImplementation((key: string) => {
+      if (key === 'keyboard_orphaned_raw_transcript') return 'raw transcript';
+      if (key === 'keyboard_recording_job_id') return '200-job';
+      return null;
+    });
+    mountWithInitialUrl('openwhispr://ignored');
+    await waitFor(() =>
+      expect(storage.getItem).toHaveBeenCalledWith('keyboard_orphaned_raw_transcript_job_id'),
+    );
+    expect(mockCleanupTranscript).not.toHaveBeenCalled();
+    expect(mockAddTranscript).not.toHaveBeenCalled();
+    expect(storage.removeItem).not.toHaveBeenCalledWith('keyboard_orphaned_raw_transcript');
+  });
   it('does not replay a legacy orphan into the keyboard or clipboard', async () => {
     storage.getItem.mockImplementation((key: string) => {
       if (key === 'keyboard_orphaned_raw_transcript') return 'raw transcript';

@@ -509,9 +509,8 @@ export function useKeyboardHandoff(
 
       const rawJobId =
         (providerResult ? providerJobId : undefined) ||
-        AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT_JOB_ID) ||
-        readActiveJobId() ||
-        createKeyboardJobId();
+        AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT_JOB_ID);
+      if (!rawJobId) return;
       const activeJobId = readActiveJobId();
       if (!isCurrentJob(rawJobId)) {
         if (__DEV__) {
