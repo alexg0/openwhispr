@@ -1,0 +1,125 @@
+import type { TakeRecoveryAttempt, TakeWinner } from '../../modules/app-group-storage/src';
+import { decodeNativeTakeContext } from './nativeKeyboardContext';
+import { recoverNativeTranscription, recoveryTransferIds } from './recoverNativeTranscription';
+import type { DictationProcessingResult } from './transcribeAndCleanup';
+import type { Transcript, TranscriptionRequest, TranscriptionResponse } from '@/types';
+
+type Identity = { userId: string; isAnonymous: boolean } | null;
+
+interface RecoveryAuthority {
+  readContext(id: string): string | null;
+  listRecoveryAttempts(id: string): TakeRecoveryAttempt[];
+  readCompletion(id: string, ordinal: number, transferId: string): string | null;
+  classifyCloud(id: string, ordinal: number): string;
+  classifyProvider(id: string, ordinal: number): string;
+  recordRecoveredSuccess(
+    id: string,
+    ordinal: number,
+    transferIds: string[],
+    payload: string,
+  ): number | null;
+  readWinner(id: string): TakeWinner | null;
+}
+
+export async function settleRecoveredTake(input: {
+  row: Transcript;
+  ordinal: number;
+  authority: RecoveryAuthority;
+  currentIdentity: () => { initialized: boolean; identity: Identity; localOnlyMode: boolean };
+  finish: (
+    request: TranscriptionRequest,
+    recovered: { transcription: TranscriptionResponse; fusedCleanup: boolean },
+  ) => Promise<DictationProcessingResult>;
+  saveWinner: (id: string) => Promise<boolean>;
+}): Promise<'saved' | 'waiting'> {
+  const { row, authority } = input;
+  const rawContext = authority.readContext(row.id);
+  if (!rawContext) return 'waiting';
+  const context = decodeNativeTakeContext(rawContext);
+  const sameIdentity = () => {
+    const current = input.currentIdentity();
+    return (
+      current.initialized &&
+      !current.localOnlyMode &&
+      context.usageIdentity?.userId === current.identity?.userId &&
+      context.usageIdentity?.isAnonymous === current.identity?.isAnonymous
+    );
+  };
+  if (!sameIdentity() || context.route.provider === 'local') return 'waiting';
+  const attempt = authority
+    .listRecoveryAttempts(row.id)
+    .find((item) => item.ordinal === input.ordinal);
+  if (!attempt || attempt.provider !== context.route.provider) return 'waiting';
+  const ids = recoveryTransferIds(attempt);
+  if (!ids) return 'waiting';
+  const recovered = recoverNativeTranscription(
+    row.id,
+    attempt,
+    (id, ordinal, transfer) => authority.readCompletion(id, ordinal, transfer),
+    (id, ordinal) =>
+      attempt.provider === 'cloud'
+        ? authority.classifyCloud(id, ordinal)
+        : authority.classifyProvider(id, ordinal),
+  );
+  if (!recovered || !sameIdentity()) return 'waiting';
+  const request: TranscriptionRequest = {
+    audioUri: row.audioUrl ?? '',
+    provider: context.route.provider,
+    inferenceRoute: context.route.inferenceRoute,
+    cleanupRoute: context.route.cleanupRoute,
+    cleanupUnavailable: context.route.cleanupUnavailable,
+    language: context.language ?? undefined,
+    fileName: row.audioFileName,
+    mimeType: row.audioMimeType,
+    jobId: row.id,
+    guardedTake: { takeId: row.id, attempt: attempt.ordinal, usageIdentity: context.usageIdentity },
+    requestContext: context.source === 'app' ? 'recording' : 'keyboard',
+    purpose: 'dictation',
+    localModel: context.localModel,
+    cleanupEnabled: context.cleanupEnabled,
+    keyboardTone: context.source === 'keyboard' ? context.tone : undefined,
+    translationTarget:
+      context.source === 'keyboard' ? (context.translationTarget ?? undefined) : undefined,
+  };
+  const transcription: TranscriptionResponse = {
+    text: recovered.text,
+    originalText: recovered.originalText,
+    provider: context.route.provider,
+    duration: recovered.duration ?? row.duration ?? 0,
+    inferenceRoute: context.route.inferenceRoute,
+    cleanupRoute: context.route.cleanupRoute,
+    cleanupUnavailable: context.route.cleanupUnavailable,
+    cleanupApplied: recovered.cleanupApplied,
+    fusedCleanup: recovered.fusedCleanup,
+    processingMs: recovered.processingMs,
+    cleanupMs: recovered.cleanupMs,
+  };
+  const processed = await input.finish(request, {
+    transcription,
+    fusedCleanup: recovered.fusedCleanup,
+  });
+  if (!sameIdentity()) return 'waiting';
+  const completed: Transcript = {
+    ...row,
+    takeTracked: true,
+    text: processed.text,
+    originalText: processed.originalText,
+    run: processed.transcription.run,
+    duration: processed.transcription.duration,
+    provider: processed.transcription.provider,
+    inferenceRoute: processed.transcription.inferenceRoute,
+    cleanupRoute: processed.transcription.cleanupRoute,
+    cleanupUnavailable: processed.transcription.cleanupUnavailable,
+    cleanupWarning: processed.transcription.cleanupWarning,
+    translatedTo: processed.translatedTo,
+    translationTarget: undefined,
+    audioUrl: undefined,
+    status: 'completed',
+    errorMessage: undefined,
+    updatedAt: Date.now(),
+  };
+  authority.recordRecoveredSuccess(row.id, attempt.ordinal, ids, JSON.stringify(completed));
+  const winner = authority.readWinner(row.id);
+  if (!winner || winner.silent) return 'waiting';
+  return (await input.saveWinner(row.id)) ? 'saved' : 'waiting';
+}
