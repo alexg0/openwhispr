@@ -647,8 +647,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         requestTranscriptionSync();
       }
 
-      // Reclaim every managed file no surviving row still points at — expired
-      // audio (cleared above) plus orphans from interrupted captures.
+      // iOS audio can belong to a native or legacy take not represented by a History row.
+      // Its journal owns deletion; the JS orphan sweep cannot prove exclusive ownership.
       const keepUris = transcripts
         .map((transcript) => transcript.audioUrl)
         .filter((uri): uri is string => isManagedTranscriptAudioUri(uri));
@@ -666,7 +666,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         !keepUris.includes(pendingAudio)
       )
         keepUris.push(pendingAudio);
-      if (!hasUnsettledTake) {
+      if (Platform.OS !== 'ios' && !hasUnsettledTake) {
         await garbageCollectTranscriptAudio(keepUris).catch((error) => {
           if (__DEV__) {
             console.warn('[transcripts] audio garbage collection failed:', error);

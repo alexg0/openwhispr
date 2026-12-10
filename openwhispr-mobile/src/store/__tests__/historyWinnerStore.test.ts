@@ -180,6 +180,28 @@ it('imports an unattributed legacy handoff without replacing an existing History
   expect(mockMigrateLegacy).not.toHaveBeenCalled();
 });
 
+it('keeps unclassified legacy recordings out of the iOS orphan sweep', async () => {
+  mockLegacyIDs.mockReturnValue(['1731000000000-keyboard']);
+  mockMigrateLegacy.mockReturnValue('absent');
+  mockListLive.mockReturnValue([]);
+  useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+  await useTranscriptStore.getState().loadTranscripts();
+  expect(mockMigrateLegacy).toHaveBeenCalledWith('1731000000000-keyboard');
+  expect(garbageCollectTranscriptAudio).not.toHaveBeenCalled();
+});
+
+it('continues the existing orphan sweep on Android', async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(Platform, 'OS');
+  Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+  try {
+    useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+    await useTranscriptStore.getState().loadTranscripts();
+    expect(garbageCollectTranscriptAudio).toHaveBeenCalled();
+  } finally {
+    if (descriptor) Object.defineProperty(Platform, 'OS', descriptor);
+  }
+});
+
 it('reconciles interrupted attempts but keeps an admitted in-flight transfer pending', async () => {
   const id = '1731000000000-recording';
   mockListLive.mockReturnValue([id]);
