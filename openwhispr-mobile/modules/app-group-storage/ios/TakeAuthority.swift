@@ -361,9 +361,13 @@ public final class TakeAuthority {
   }
 
   public func clear(verifiedActiveTakeID: String?) throws {
+    try clear(verifiedActiveTake: { verifiedActiveTakeID })
+  }
+
+  public func clear(verifiedActiveTake: () throws -> String?) throws {
     try change { state in
       var exemption: String?
-      if let id = verifiedActiveTakeID {
+      if let id = try verifiedActiveTake() {
         guard let take = state.takes.first(where: { $0.id == id }), !state.covers(take), !take.cancelled else {
           throw AuthorityError.invalidState
         }

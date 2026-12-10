@@ -1,0 +1,70 @@
+import Foundation
+import Darwin
+
+/// The keyboard holds this process-owned lock until it ends its direct capture under the take lock.
+final class DirectCaptureLease {
+  enum LeaseError: Error { case unavailable, invalidOwner }
+  private let directory: URL
+  private let journal: TakeJournal
+  private var descriptor: Int32 = -1
+
+  init(directory: URL, journal: TakeJournal) {
+    self.directory = directory
+    self.journal = journal
+  }
+
+  private var lockURL: URL { directory.appendingPathComponent("direct-capture.lock") }
+  private var ownerURL: URL { directory.appendingPathComponent("direct-capture-owner") }
+
+  private static func valid(_ id: String) -> Bool {
+    let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
+    return !id.isEmpty && id.utf8.count <= 80 && id.unicodeScalars.allSatisfy { allowed.contains($0) }
+  }
+
+  /// Called after capture starts, while the authority holds the take lock.
+  func acquireLocked(takeID: String) throws {
+    guard descriptor < 0, Self.valid(takeID) else { throw LeaseError.invalidOwner }
+    let fd = open(lockURL.path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, S_IRUSR | S_IWUSR)
+    guard fd >= 0 else { throw LeaseError.unavailable }
+    guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { close(fd); throw LeaseError.unavailable }
+    do {
+      try Data(takeID.utf8).write(to: ownerURL, options: .atomic)
+      descriptor = fd
+    } catch {
+      flock(fd, LOCK_UN)
+      close(fd)
+      throw error
+    }
+  }
+
+  /// Called while the authority holds the take lock. A dead process cannot retain flock.
+  func activeTakeLocked() throws -> String? {
+    let data: Data
+    do { data = try Data(contentsOf: ownerURL) }
+    catch CocoaError.fileReadNoSuchFile { return nil }
+    guard let id = String(data: data, encoding: .utf8), Self.valid(id) else { throw LeaseError.invalidOwner }
+    let fd = open(lockURL.path, O_RDWR | O_CLOEXEC | O_NOFOLLOW)
+    guard fd >= 0 else { throw LeaseError.unavailable }
+    defer { close(fd) }
+    if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+      flock(fd, LOCK_UN)
+      return nil
+    }
+    guard errno == EWOULDBLOCK else { throw LeaseError.unavailable }
+    return id
+  }
+
+  func release() throws {
+    guard descriptor >= 0 else { return }
+    try journal.transaction(afterCommit: { _ in
+      try FileManager.default.removeItem(at: self.ownerURL)
+      flock(self.descriptor, LOCK_UN)
+      close(self.descriptor)
+      self.descriptor = -1
+    }) { _, _ in () }
+  }
+
+  deinit {
+    if descriptor >= 0 { close(descriptor) }
+  }
+}
