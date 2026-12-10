@@ -140,6 +140,52 @@ it('loads existing History before saving a winner after launch', async () => {
   ]);
 });
 
+it('hides a fenced tracked failed take while keeping a live one', async () => {
+  const covered: Transcript = {
+    ...row,
+    takeTracked: true,
+    status: 'failed',
+    text: '',
+    audioUrl: 'file:///audio/covered.m4a',
+  };
+  const live: Transcript = { ...covered, id: 'take-43', audioUrl: 'file:///audio/live.m4a' };
+  await StorageService.saveTranscripts([covered, live]);
+  mockListLive.mockReturnValue(['take-43']);
+  mockReadWinner.mockReturnValue(null);
+  useTranscriptStore.setState({
+    transcripts: [covered, live],
+    currentTranscript: covered,
+    isLoaded: false,
+  });
+  await useTranscriptStore.getState().loadTranscripts();
+  expect(useTranscriptStore.getState().transcripts.map(({ id }) => id)).toEqual(['take-43']);
+  expect(useTranscriptStore.getState().currentTranscript).toBeNull();
+});
+
+it('holds tracked failed History when the native authority cannot be read', async () => {
+  const pending: Transcript = {
+    ...row,
+    takeTracked: true,
+    status: 'failed',
+    text: '',
+    audioUrl: 'file:///audio/pending.m4a',
+  };
+  await StorageService.saveTranscripts([pending]);
+  mockListLive.mockImplementationOnce(() => {
+    throw new Error('Authority unavailable');
+  });
+  useTranscriptStore.setState({
+    transcripts: [pending],
+    currentTranscript: pending,
+    isLoaded: false,
+  });
+  await useTranscriptStore.getState().loadTranscripts();
+  expect(useTranscriptStore.getState().isLoaded).toBe(false);
+  expect(useTranscriptStore.getState().transcripts).toEqual([]);
+  expect(useTranscriptStore.getState().currentTranscript).toBeNull();
+  expect(await StorageService.getTranscripts()).toEqual([pending]);
+});
+
 it('hides a fenced winner and its leftover recovery while keeping live and legacy History', async () => {
   const covered = { ...row, takeWinnerVersion: 'winner-42', jobId: 'take-42' };
   const live = { ...row, id: 'take-43', text: 'Live take.', takeWinnerVersion: 'winner-43' };

@@ -1324,6 +1324,7 @@ export function useKeyboardHandoff(
               {
                 id: jobId,
                 jobId,
+                takeTracked: true,
                 text: finalText,
                 originalText: processed.originalText,
                 run: processed.transcription.run,

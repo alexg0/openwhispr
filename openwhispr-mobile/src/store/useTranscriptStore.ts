@@ -315,7 +315,9 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
     try {
       const now = Date.now();
       const stored = await StorageService.getTranscripts();
-      const guarded = stored.filter((row) => row.takeWinnerVersion !== undefined);
+      const guarded = stored.filter(
+        (row) => row.takeTracked || row.takeWinnerVersion !== undefined,
+      );
       const pendingJobs = listPendingProviderRecoveryJobs();
       let live: Set<string> | null = null;
       if (Platform.OS === 'ios') {
@@ -331,7 +333,9 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           .flatMap((row) => [row.id, row.jobId].filter((id): id is string => !!id)),
       );
       const loaded = stored
-        .filter((row) => row.takeWinnerVersion === undefined || live?.has(row.id))
+        .filter(
+          (row) => (!row.takeTracked && row.takeWinnerVersion === undefined) || live?.has(row.id),
+        )
         .map(normalizeTranscript);
       let hasUnsettledTake = Platform.OS === 'ios' && live === null;
       for (const id of live ?? []) {
@@ -438,7 +442,10 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       set({
         transcripts,
         currentTranscript:
-          current?.takeWinnerVersion !== undefined && !live?.has(current.id) ? null : current,
+          (current?.takeTracked || current?.takeWinnerVersion !== undefined) &&
+          !live?.has(current.id)
+            ? null
+            : current,
         isLoading: false,
         isLoaded: true,
       });
@@ -482,8 +489,11 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
     } catch (error) {
       const current = get().currentTranscript;
       set({
-        transcripts: get().transcripts.filter((row) => row.takeWinnerVersion === undefined),
-        currentTranscript: current?.takeWinnerVersion !== undefined ? null : current,
+        transcripts: get().transcripts.filter(
+          (row) => !row.takeTracked && row.takeWinnerVersion === undefined,
+        ),
+        currentTranscript:
+          current?.takeTracked || current?.takeWinnerVersion !== undefined ? null : current,
         error: (error as Error).message,
         isLoading: false,
         isLoaded: false,
