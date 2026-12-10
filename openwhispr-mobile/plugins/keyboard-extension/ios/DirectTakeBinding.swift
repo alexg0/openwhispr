@@ -5,12 +5,14 @@ extension DirectCaptureAdmission: DirectTakeCaptureAuthority {}
 final class DirectTakeBinding {
   let authority: TakeAuthority
   let capture: DirectCaptureAdmission
+  private let outbox: URL
   private let uploader: DirectCloudUpload
   private let authorize: (DirectRequestContext) throws -> Bool
 
   init(directory: URL, session: URLSession, authorize: @escaping (DirectRequestContext) throws -> Bool,
        deliver: @escaping (@escaping () -> Void) -> Void) {
     authority = TakeAuthority(journal: TakeJournal(directory: directory))
+    outbox = directory.appendingPathComponent(DirectDictationStore.folderName, isDirectory: true)
     capture = DirectCaptureAdmission(authority: authority,
       lease: DirectCaptureLease(directory: directory, journal: TakeJournal(directory: directory)))
     uploader = DirectCloudUpload(session: session, transfer: DirectCloudTransfer(authority: authority), deliver: deliver)
@@ -22,6 +24,16 @@ final class DirectTakeBinding {
     let fused = DirectDictationRequests.transcribeFields(context).contains { $0.name == "cleanup" }
     return try uploader.upload(request, fromFile: body, takeID: context.jobId, transferID: transferID, fused: fused,
                                authorize: { try self.authorize(context) }, completion: completion)
+  }
+
+  func retainAudio(id: String, url: URL) throws {
+    let expected = outbox.appendingPathComponent("\(id).m4a").standardizedFileURL
+    let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
+    guard !id.isEmpty, id.utf8.count <= 80, id.unicodeScalars.allSatisfy({ allowed.contains($0) }),
+          url.isFileURL, url.standardizedFileURL == expected else { throw TakeAuthority.AuthorityError.invalidState }
+    try authority.retainAudio(takeID: id, uri: expected.absoluteString) {
+      guard FileManager.default.fileExists(atPath: expected.path) else { throw CocoaError(.fileNoSuchFile) }
+    }
   }
 
   func context(id: String) throws -> Data? { try authority.context(takeID: id) }

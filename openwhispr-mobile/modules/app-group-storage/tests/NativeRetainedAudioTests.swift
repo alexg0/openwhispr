@@ -82,6 +82,33 @@ struct NativeRetainedAudioTests {
     precondition(silentWinner.silent && !silentWinner.historyAcknowledged)
     let silentReleased = try ownedAudio.release(takeID: "silent-take", version: silentWinner.version)
     precondition(silentReleased && !FileManager.default.fileExists(atPath: URL(string: silentRetained)!.path))
+    let directDirectory = root.appendingPathComponent("direct-dictations", isDirectory: true)
+    try FileManager.default.createDirectory(at: directDirectory, withIntermediateDirectories: true)
+    let directAudio = NativeRetainedAudio(authority: authority, cacheDirectory: root, directDirectory: directDirectory)
+    _ = try authority.createTake(id: "direct-take")
+    let directFile = directDirectory.appendingPathComponent("direct-take.m4a")
+    let directManifest = directDirectory.appendingPathComponent("direct-take.json")
+    try Data("recording".utf8).write(to: directFile)
+    try Data("record".utf8).write(to: directManifest)
+    try authority.retainAudio(takeID: "direct-take", uri: directFile.absoluteString) {}
+    try authority.bindAttemptProvider(takeID: "direct-take", ordinal: 0, provider: .local)
+    _ = try authority.recordVerdict(takeID: "direct-take", ordinal: 0, verdict: .success(Data("text".utf8)))
+    let directWinner = try authority.winner(takeID: "direct-take")!
+    do {
+      _ = try directAudio.release(takeID: "direct-take", version: directWinner.version)
+      preconditionFailure("Direct recording was erased before History acknowledged it")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    precondition(FileManager.default.fileExists(atPath: directFile.path))
+    try authority.acknowledgeHistory(takeID: "direct-take", version: directWinner.version)
+    let refusedDirect = NativeRetainedAudio(authority: authority, cacheDirectory: root, directDirectory: directDirectory,
+      remove: { _ in throw NSError(domain: "DeleteRefused", code: 1) })
+    let directRefused = try refusedDirect.release(takeID: "direct-take", version: directWinner.version)
+    precondition(!directRefused && FileManager.default.fileExists(atPath: directFile.path), "Refused direct erasure was reported as complete")
+    precondition(FileManager.default.fileExists(atPath: directManifest.path), "A refused direct erasure removed its manifest")
+    let directReleased = try directAudio.release(takeID: "direct-take", version: directWinner.version)
+    precondition(directReleased)
+    precondition(!FileManager.default.fileExists(atPath: directFile.path), "Direct audio survived acknowledged release")
+    precondition(!FileManager.default.fileExists(atPath: directManifest.path), "Direct manifest survived acknowledged release")
     _ = try authority.createTake(id: "second-covered-take")
     let secondRetained = try audio.retain(takeID: "second-covered-take", source: source, extension: "m4a")
     try authority.clear(verifiedActiveTakeID: nil)

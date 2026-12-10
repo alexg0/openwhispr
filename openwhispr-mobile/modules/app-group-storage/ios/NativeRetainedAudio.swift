@@ -7,15 +7,17 @@ final class NativeRetainedAudio {
   private let root: URL
   private let pickerRoot: URL
   private let temporaryDirectory: URL
+  private let directDirectory: URL?
   private let files: FileManager
   private let remove: (URL) throws -> Void
 
   init(authority: TakeAuthority, cacheDirectory: URL, files: FileManager = .default,
-       temporaryDirectory: URL? = nil, remove: ((URL) throws -> Void)? = nil) {
+       temporaryDirectory: URL? = nil, directDirectory: URL? = nil, remove: ((URL) throws -> Void)? = nil) {
     self.authority = authority
     self.root = cacheDirectory.appendingPathComponent("transcript-audio", isDirectory: true)
     self.pickerRoot = cacheDirectory.appendingPathComponent("DocumentPicker", isDirectory: true)
     self.temporaryDirectory = temporaryDirectory ?? files.temporaryDirectory
+    self.directDirectory = directDirectory?.standardizedFileURL
     self.files = files
     self.remove = remove ?? { try files.removeItem(at: $0) }
   }
@@ -79,12 +81,20 @@ final class NativeRetainedAudio {
 
   private func removeAudio(uri: String?, source: String?) throws -> Bool {
     guard let uri else { return source == nil }
-    guard let destination = URL(string: uri), destination.isFileURL,
-          destination.deletingLastPathComponent().standardizedFileURL == root.standardizedFileURL else {
-      throw AudioError.invalidPath
-    }
+    guard let destination = URL(string: uri), destination.isFileURL else { throw AudioError.invalidPath }
+    let directory = destination.deletingLastPathComponent().standardizedFileURL
+    let isDirect = directDirectory != nil && directory == directDirectory && destination.pathExtension == "m4a"
+    guard directory == root.standardizedFileURL || isDirect else { throw AudioError.invalidPath }
     let temporary = URL(fileURLWithPath: destination.path + ".pending")
     var paths = [destination, temporary]
+    if isDirect {
+      let id = destination.deletingPathExtension().lastPathComponent
+      let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
+      guard !id.isEmpty, id.utf8.count <= 80, id.unicodeScalars.allSatisfy({ allowed.contains($0) }) else {
+        throw AudioError.invalidPath
+      }
+      paths += ["pcm", "wav", "body", "json", "partial.m4a"].map { directory.appendingPathComponent("\(id).\($0)") }
+    }
     if let source {
       guard let sourceURL = URL(string: source), sourceURL.isFileURL else { throw AudioError.invalidPath }
       let directory = sourceURL.deletingLastPathComponent().standardizedFileURL

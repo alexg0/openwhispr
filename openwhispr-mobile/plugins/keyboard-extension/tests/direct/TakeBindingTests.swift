@@ -21,7 +21,7 @@ extension DirectDictationTests {
       DirectBindingProtocol.starts = 0
       var authorized = false
       let binding = DirectTakeBinding(directory: folder, session: session, authorize: { _ in authorized }, deliver: { $0() })
-      let store = DirectDictationStore(directory: folder.appendingPathComponent("outbox"), now: { 1_795_005_600_000 })
+      let store = DirectDictationStore(directory: folder.appendingPathComponent("direct-dictations"), now: { 1_795_005_600_000 })
       let document = UUID()
       let config = DirectDictationConfig.decode(validConfig)!
       let id = "1795005600000-58CB9D95-0418-43A8-8705-5884A1F3DBE0"
@@ -33,6 +33,11 @@ extension DirectDictationTests {
       try binding.capture.started(takeID: id)
       try binding.capture.stopped(takeID: id)
       expect(DirectTakeContext.decodeConfig(try binding.context(id: id)!), config, "binding reads captured settings")
+      let recordedAudio = store.audioURL(jobId: id)
+      try Data("recorded audio".utf8).write(to: recordedAudio)
+      try binding.retainAudio(id: id, url: recordedAudio)
+      let reopened = TakeAuthority(journal: TakeJournal(directory: folder))
+      expect(try reopened.retainedAudio(takeID: id), recordedAudio.absoluteString, "binding retains direct audio across reopening")
       let body = folder.appendingPathComponent("body")
       try Data("audio".utf8).write(to: body)
       let request = URLRequest(url: URL(string: "https://example.test/transcribe")!)

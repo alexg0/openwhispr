@@ -145,6 +145,7 @@ struct DirectDependencies {
   var guardedCloudUpload: ((_ context: DirectRequestContext, _ request: URLRequest, _ body: URL,
                             _ transferID: String, _ completion: @escaping (Int, Data) -> Void) throws -> DirectCancellable)? = nil
   var readDirectContext: ((_ id: String) throws -> Data?)? = nil
+  var retainDirectAudio: ((_ id: String, _ url: URL) throws -> Void)? = nil
   var settleDirectTake: ((_ record: DirectDictationRecord, _ transferID: String?) throws -> DirectWinnerRef?)? = nil
   var settleDirectSilence: ((_ id: String, _ local: Bool) throws -> DirectWinnerRef?)? = nil
   var deliverDirectTake: ((_ id: String, _ version: String, _ ownerIsCurrent: () -> Bool,
@@ -846,6 +847,16 @@ final class DirectDictation {
     if !FileManager.default.fileExists(atPath: deps.store.audioURL(jobId: record.jobId).path) {
       guard encodeRecovered(jobId: record.jobId) else { return true }
     }
+    if record.takeTracked == true {
+      do {
+        guard let retain = deps.retainDirectAudio else { throw CocoaError(.fileWriteUnknown) }
+        try retain(record.jobId, deps.store.audioURL(jobId: record.jobId))
+      } catch {
+        job = nil
+        state = .failed(.tryAgain)
+        return true
+      }
+    }
     upload()
     return true
   }
@@ -1151,7 +1162,7 @@ final class DirectDictation {
     do {
       try encode(jobId: jobId, durationMs: current.durationMs, gain: gain)
     } catch {
-      abandon(current)
+      if current.assistant != nil || deps.takeCaptureAuthority == nil { abandon(current) }
       job = nil
       state = shouldUpload ? .failed(.tryAgain) : .idle
       return
@@ -1190,6 +1201,10 @@ final class DirectDictation {
       let pcm = store.pcmURL(jobId: jobId)
       try deps.encode(pcm, store.audioURL(jobId: jobId), gain)
       try? FileManager.default.removeItem(at: pcm)
+    }
+    if job?.assistant == nil, deps.takeCaptureAuthority != nil {
+      guard let retain = deps.retainDirectAudio else { throw CocoaError(.fileWriteUnknown) }
+      try retain(jobId, store.audioURL(jobId: jobId))
     }
   }
 

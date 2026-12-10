@@ -225,6 +225,10 @@ final class DirectDictationRuntime {
         guard let binding else { throw TakeAuthority.AuthorityError.blocked }
         return try binding.context(id: id)
       },
+      retainDirectAudio: { id, url in
+        guard let binding else { throw TakeAuthority.AuthorityError.blocked }
+        try binding.retainAudio(id: id, url: url)
+      },
       settleDirectTake: { record, transferID in
         guard let binding else { throw TakeAuthority.AuthorityError.blocked }
         return try binding.settle(record: record, transferID: transferID)

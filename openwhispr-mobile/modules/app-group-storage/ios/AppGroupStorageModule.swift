@@ -282,7 +282,11 @@ public class AppGroupStorageModule: Module {
           guard let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
             throw NativeRetainedAudio.AudioError.invalidPath
           }
-          let audio = NativeRetainedAudio(authority: try self.takeAuthority(), cacheDirectory: cache)
+          guard let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: self.appGroupId) else {
+            throw NativeRetainedAudio.AudioError.invalidPath
+          }
+          let audio = NativeRetainedAudio(authority: try self.takeAuthority(), cacheDirectory: cache,
+                                          directDirectory: group.appendingPathComponent("direct-dictations"))
           promise.resolve(try audio.release(takeID: id, version: version))
         } catch {
           promise.reject("TAKE_AUDIO_UNAVAILABLE", "Unable to release the recording.")
@@ -296,7 +300,11 @@ public class AppGroupStorageModule: Module {
           guard let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
             throw NativeRetainedAudio.AudioError.invalidPath
           }
-          let audio = NativeRetainedAudio(authority: try self.takeAuthority(), cacheDirectory: cache)
+          guard let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: self.appGroupId) else {
+            throw NativeRetainedAudio.AudioError.invalidPath
+          }
+          let audio = NativeRetainedAudio(authority: try self.takeAuthority(), cacheDirectory: cache,
+                                          directDirectory: group.appendingPathComponent("direct-dictations"))
           promise.resolve(try audio.erasePending())
         } catch {
           promise.reject("TAKE_AUDIO_UNAVAILABLE", "Unable to erase covered recordings.")

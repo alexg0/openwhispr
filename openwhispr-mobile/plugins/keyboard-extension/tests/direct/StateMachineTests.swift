@@ -327,6 +327,7 @@ final class Harness {
   var meetingDefaults: UserDefaults?
   var takeCaptureAuthority: DirectTakeCaptureAuthority?
   var guardedCloudAvailable = true
+  var refuseDirectRetain = false
   var guardedUploads = 0
   var guardedTransferIDs: [String] = []
   var directWinner: DirectWinnerRef? = DirectWinnerRef(ordinal: 0, version: "winner-1")
@@ -409,6 +410,9 @@ final class Harness {
       } : nil,
       readDirectContext: { [unowned self] id in
         (self.takeCaptureAuthority as? FakeTakeCaptureAuthority)?.contexts[id]
+      },
+      retainDirectAudio: { [unowned self] _, _ in
+        if self.refuseDirectRetain { throw CocoaError(.fileWriteUnknown) }
       },
       settleDirectTake: { [unowned self] record, transferID in
         self.directSettlements += 1
@@ -530,6 +534,16 @@ extension DirectDictationTests {
     missingContext.dictation.keyboardDidAppear()
     expect(missingContext.transport.uploads.count, 0, "tracked recovery never sends without its captured settings")
     expect(missingContext.state, .failed(.setUpInApp), "unreadable tracked settings need the app")
+
+    let refusedRetain = Harness()
+    refusedRetain.takeCaptureAuthority = FakeTakeCaptureAuthority()
+    refusedRetain.refuseDirectRetain = true
+    refusedRetain.record()
+    refusedRetain.dictation.confirm()
+    expect(refusedRetain.guardedUploads, 0, "a direct take never uploads when audio retention is refused")
+    expect(refusedRetain.store.record(jobId: "job-1")?.status, .pending, "a refused audio registration keeps the take for recovery")
+    expect(FileManager.default.fileExists(atPath: refusedRetain.store.audioURL(jobId: "job-1").path), true,
+           "a refused audio registration keeps the encoded recording")
 
     let provisional = Harness()
     provisional.takeCaptureAuthority = FakeTakeCaptureAuthority()
