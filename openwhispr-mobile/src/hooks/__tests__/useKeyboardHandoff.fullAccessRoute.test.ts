@@ -35,6 +35,7 @@ const mockHandoffStoreState = {
 const mockSubscription = { remove: jest.fn() };
 const mockMarkRecoveryDeepLink = jest.fn();
 const mockAddTranscript = jest.fn();
+const mockSaveTakeWinner = jest.fn();
 const mockAddFailedTranscript = jest.fn();
 const mockCleanupTranscript = jest.fn();
 const mockTranscribeAndCleanup = jest.fn();
@@ -52,6 +53,13 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
       bindContext: jest.fn(),
       readContext: jest.fn(),
       listBlocked: jest.fn(() => []),
+      bindProvider: jest.fn(),
+      classifyCloud: jest.fn(),
+      classifyProvider: jest.fn(),
+      recordVerdict: jest.fn(),
+      readWinner: jest.fn(),
+      stageKeyboardDelivery: jest.fn(),
+      copyInitial: jest.fn(),
       cancel: jest.fn(),
     },
     setItem: jest.fn(),
@@ -109,6 +117,7 @@ jest.mock('@/store/useTranscriptStore', () => ({
   useTranscriptStore: {
     getState: () => ({
       addTranscript: mockAddTranscript,
+      saveTakeWinner: mockSaveTakeWinner,
       addFailedTranscript: mockAddFailedTranscript,
       transcripts: [],
       load: jest.fn(),
@@ -226,6 +235,13 @@ const storage = AppGroupStorage as unknown as {
     bindContext: jest.Mock;
     readContext: jest.Mock;
     listBlocked: jest.Mock;
+    bindProvider: jest.Mock;
+    classifyCloud: jest.Mock;
+    classifyProvider: jest.Mock;
+    recordVerdict: jest.Mock;
+    readWinner: jest.Mock;
+    stageKeyboardDelivery: jest.Mock;
+    copyInitial: jest.Mock;
     cancel: jest.Mock;
   };
   setItem: jest.Mock;
@@ -265,6 +281,32 @@ beforeEach(() => {
   storage.takeAuthority.createKeyboardCapture.mockReset().mockImplementation((jobId: string) => {
     storage.setItem('keyboard_recording_job_id', jobId);
     return 1;
+  });
+  const winners = new Map<string, string>();
+  const acknowledged = new Set<string>();
+  storage.takeAuthority.bindProvider.mockReset();
+  storage.takeAuthority.recordVerdict.mockReset().mockImplementation((id, _ordinal, verdict) => {
+    winners.set(id, verdict.payload);
+    return 0;
+  });
+  storage.takeAuthority.readWinner.mockReset().mockImplementation((id) =>
+    winners.has(id)
+      ? {
+          ordinal: 0,
+          version: 'winner-1',
+          silent: false,
+          historyAcknowledged: acknowledged.has(id),
+          payload: winners.get(id),
+        }
+      : null,
+  );
+  storage.takeAuthority.stageKeyboardDelivery.mockReset().mockImplementation((id) => {
+    storage.setItem('keyboard_guarded_delivery', winners.get(id));
+  });
+  storage.takeAuthority.copyInitial.mockReset().mockResolvedValue(undefined);
+  mockSaveTakeWinner.mockReset().mockImplementation(async (id: string) => {
+    acknowledged.add(id);
+    return true;
   });
   const contexts = new Map<string, string>();
   storage.takeAuthority.bindContext
@@ -992,6 +1034,85 @@ describe('native keyboard capture context', () => {
     );
   });
 
+  it('settles a guarded winner before staging the keyboard delivery', async () => {
+    storage.getItem.mockImplementation((key: string) =>
+      key === 'keyboard_recording_job_id' ? '100-job' : null,
+    );
+    mountWithInitialUrl('openwhispr://ignored');
+    await act(async () => {
+      mockBackgroundStartedListener?.();
+      await mockRecordingStoppedListener?.(stopEvent('100-job'));
+    });
+    expect(storage.takeAuthority.bindProvider).toHaveBeenCalledWith('100-job', 0, 'cloud');
+    expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
+      expect.objectContaining({ guardedTake: { takeId: '100-job', attempt: 0 } }),
+      expect.anything(),
+    );
+    expect(storage.takeAuthority.recordVerdict).toHaveBeenCalledWith(
+      '100-job',
+      0,
+      expect.objectContaining({ kind: 'success' }),
+    );
+    expect(mockSaveTakeWinner).toHaveBeenCalledWith('100-job');
+    expect(storage.takeAuthority.stageKeyboardDelivery).toHaveBeenCalledWith('100-job', 'winner-1');
+    expect(storage.setItem).not.toHaveBeenCalledWith(
+      'keyboard_pending_transcript',
+      expect.anything(),
+    );
+  });
+
+  it('settles only natively confirmed whole-provider silence', async () => {
+    storage.getItem.mockImplementation((key: string) =>
+      key === 'keyboard_recording_job_id' ? '100-job' : null,
+    );
+    (readKeyboardInferenceRoute as jest.Mock).mockReturnValue({ provider: 'byok' });
+    storage.takeAuthority.classifyProvider.mockReturnValue('silence');
+    storage.takeAuthority.readWinner.mockReturnValue({
+      ordinal: 0,
+      version: 'winner-1',
+      silent: true,
+    });
+    mockTranscribeAndCleanup.mockRejectedValueOnce(
+      Object.assign(new Error('silence'), { code: 'GUARDED_PROVIDER_COMPLETION' }),
+    );
+    mountWithInitialUrl('openwhispr://ignored');
+    jest.useFakeTimers();
+    try {
+      await act(async () => {
+        mockBackgroundStartedListener?.();
+        await mockRecordingStoppedListener?.(stopEvent('100-job'));
+      });
+      expect(storage.takeAuthority.recordVerdict).toHaveBeenCalledWith('100-job', 0, {
+        kind: 'silence',
+      });
+      expect(storage.takeAuthority.stageKeyboardDelivery).not.toHaveBeenCalled();
+      act(() => jest.runOnlyPendingTimers());
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('holds a provider result that has not established whole-file silence', async () => {
+    storage.getItem.mockImplementation((key: string) =>
+      key === 'keyboard_recording_job_id' ? '100-job' : null,
+    );
+    (readKeyboardInferenceRoute as jest.Mock).mockReturnValue({ provider: 'byok' });
+    storage.takeAuthority.classifyProvider.mockReturnValue('pending');
+    mockTranscribeAndCleanup.mockRejectedValueOnce(
+      Object.assign(new Error('provider completion pending'), {
+        code: 'GUARDED_PROVIDER_COMPLETION',
+      }),
+    );
+    mountWithInitialUrl('openwhispr://ignored');
+    await act(async () => {
+      mockBackgroundStartedListener?.();
+      await mockRecordingStoppedListener?.(stopEvent('100-job'));
+    });
+    expect(storage.takeAuthority.recordVerdict).not.toHaveBeenCalled();
+    expect(storage.takeAuthority.stageKeyboardDelivery).not.toHaveBeenCalled();
+    expect(mockAddFailedTranscript).not.toHaveBeenCalled();
+  });
+
   it('holds a stopped take when its saved settings cannot be read', async () => {
     storage.getItem.mockImplementation((key: string) =>
       key === 'keyboard_recording_job_id' ? '100-job' : null,
@@ -1039,7 +1160,9 @@ describe('useKeyboardHandoff — dictation fact', () => {
   });
 
   it('reports nothing the keyboard never received', async () => {
-    storage.setItem.mockImplementation((key: string) => key !== 'keyboard_pending_transcript');
+    storage.takeAuthority.stageKeyboardDelivery.mockImplementationOnce(() => {
+      throw new Error('owner changed');
+    });
     await finishJob();
 
     expect(recordDictation).not.toHaveBeenCalled();
@@ -1133,7 +1256,7 @@ describe('keyboard capture identity through the real product-event queue', () =>
       });
       await mockProductEvents.settle();
 
-      expect(storage.getItem('keyboard_pending_transcript')).toBe('Delivered.');
+      expect(JSON.parse(storage.getItem('keyboard_guarded_delivery')).text).toBe('Delivered.');
       expect(mockProductEvents.dictations()).toEqual([]);
       expect(mockProductEvents.countedWords()).toEqual({});
     },
@@ -1149,7 +1272,9 @@ describe('keyboard capture identity through the real product-event queue', () =>
       });
       await mockProductEvents.settle();
 
-      expect(storage.getItem('keyboard_pending_transcript')).toBe('clean transcript');
+      expect(JSON.parse(storage.getItem('keyboard_guarded_delivery')).text).toBe(
+        'clean transcript',
+      );
       expect(mockProductEvents.dictations()).toEqual([]);
       expect(mockProductEvents.queuedDictations()).toEqual([
         expect.objectContaining({ owner_user_id: 'capture-account' }),

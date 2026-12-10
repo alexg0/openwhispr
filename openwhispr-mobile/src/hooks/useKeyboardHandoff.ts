@@ -20,6 +20,7 @@ import {
   decodeNativeKeyboardContext,
   encodeNativeKeyboardContext,
 } from '@/lib/nativeKeyboardContext';
+import { settleKeyboardTake } from '@/lib/settleKeyboardTake';
 import type { AuthUser, CachedSession } from '@/lib/authClient';
 import {
   TranscriptionService,
@@ -976,6 +977,21 @@ export function useKeyboardHandoff(
         }
         const provider = jobRoute.provider;
         const transcriptId = jobId;
+        const settleNativeSilence = (): boolean => {
+          if (!nativeContext) return false;
+          const disposition =
+            provider === 'local'
+              ? 'silence'
+              : provider === 'cloud'
+                ? AppGroupStorage.takeAuthority.classifyCloud(jobId, 0)
+                : AppGroupStorage.takeAuthority.classifyProvider(jobId, 0);
+          if (disposition !== 'silence') return false;
+          AppGroupStorage.takeAuthority.recordVerdict(jobId, 0, { kind: 'silence' });
+          const winner = AppGroupStorage.takeAuthority.readWinner(jobId);
+          if (winner?.silent && isCurrentJob(jobId)) flagNoSpeech();
+          else cleanup({ resetStatus: false });
+          return true;
+        };
         const keyboardTone = nativeContext?.tone ?? readKeyboardToneSnapshot(jobId);
         const translationTarget = nativeContext
           ? (nativeContext.translationTarget ?? undefined)
@@ -1170,6 +1186,7 @@ export function useKeyboardHandoff(
             audioMimeType: mimeType,
           });
 
+          if (nativeContext) AppGroupStorage.takeAuthority.bindProvider(jobId, 0, provider);
           let transcribeStartedAt = Date.now();
           let cleanupStartedAt = Date.now();
           const processed = await transcribeAndCleanup(
@@ -1189,6 +1206,7 @@ export function useKeyboardHandoff(
               purpose: 'dictation',
               localModel: nativeContext?.localModel,
               cleanupEnabled: nativeContext?.cleanupEnabled,
+              guardedTake: nativeContext ? { takeId: jobId, attempt: 0 } : undefined,
               keyboardTone,
               translationTarget,
             },
@@ -1272,16 +1290,65 @@ export function useKeyboardHandoff(
           }
 
           if (!processed.originalText.trim()) {
-            discardJob();
-            flagNoSpeech();
+            if (nativeContext) {
+              if (!settleNativeSilence()) throw new Error('The silent take is not yet confirmed.');
+            } else {
+              discardJob();
+              flagNoSpeech();
+            }
             return;
           }
 
           const finalText = processed.text;
           const trimmed = finalText.trim();
           if (!trimmed) {
+            if (nativeContext) throw new Error('The processed take is empty.');
             discardJob();
             flagNoSpeech();
+            return;
+          }
+          if (nativeContext) {
+            const now = Date.now();
+            const result = await settleKeyboardTake(
+              AppGroupStorage.takeAuthority,
+              {
+                id: jobId,
+                jobId,
+                text: finalText,
+                originalText: processed.originalText,
+                run: processed.transcription.run,
+                audioFileName: fileName,
+                audioMimeType: mimeType,
+                duration: processed.transcription.duration,
+                provider: processed.transcription.provider,
+                inferenceRoute: processed.transcription.inferenceRoute,
+                cleanupRoute: processed.transcription.cleanupRoute,
+                cleanupUnavailable: processed.transcription.cleanupUnavailable,
+                cleanupWarning: processed.transcription.cleanupWarning,
+                requestContext: 'keyboard',
+                keyboardTone,
+                translatedTo: processed.translatedTo,
+                createdAt: now,
+                updatedAt: now,
+                status: 'completed',
+                retryCount: 0,
+              },
+              (id) => useTranscriptStore.getState().saveTakeWinner(id),
+              () => isCurrentJob(jobId),
+            );
+            if (result.copyError)
+              console.warn('[keyboard-handoff] clipboard delivery refused:', result.copyError);
+            if (result.staged && captureContext) {
+              recordDictationCompleted({
+                context: captureContext,
+                captureId: jobId,
+                words: countSpokenWords(processed.originalText),
+                provider: processed.transcription.provider,
+                source: 'keyboard',
+                retranscribe: false,
+              });
+            }
+            cleanup({ resetStatus: false });
             return;
           }
           if (!isCurrentJob(jobId)) {
@@ -1337,6 +1404,22 @@ export function useKeyboardHandoff(
         } catch (error) {
           if (consumeCancelDuringProcessing()) {
             discardJob();
+            return;
+          }
+          if (nativeContext) {
+            if (
+              isNoSpeechError(error) ||
+              (error as { code?: unknown })?.code === 'GUARDED_PROVIDER_COMPLETION'
+            ) {
+              try {
+                if (settleNativeSilence()) return;
+              } catch (settlementError) {
+                console.warn('[keyboard-handoff] could not settle silence:', settlementError);
+              }
+            }
+            if (isCurrentJob(jobId))
+              setKeyboardStatus('error', toFriendlyTranscriptionErrorMessage(error));
+            cleanup({ resetStatus: false });
             return;
           }
           if (isNoSpeechError(error)) {

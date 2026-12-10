@@ -282,6 +282,9 @@ public class AppGroupStorageModule: Module {
         throw NSError(domain: "TakeAuthority", code: 1, userInfo: [NSLocalizedDescriptionKey: "Take storage is unavailable."])
       }
       try NativeKeyboardDelivery.stage(authority: self.takeAuthority(), defaults: defaults, takeID: id, version: version)
+      self.sendKeyboardStatusChanged(trigger: "stageKeyboardTake")
+      self.postDarwinNotification(Self.darwinStatusNotificationName)
+      self.postDarwinNotification(Self.darwinTranscriptReadyNotificationName)
     }
 
     Function("clearTakeRecords") { () throws in

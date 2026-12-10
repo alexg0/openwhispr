@@ -14,15 +14,18 @@ struct NativeKeyboardDeliveryTests {
     _ = try authority.createTake(id: "take-1")
     _ = try authority.recordVerdict(takeID: "take-1", ordinal: 0, verdict: .success(payload))
     let version = try authority.winner(takeID: "take-1")!.version
+    defaults.set("recording", forKey: "keyboard_transcription_status")
     defaults.set("other-take", forKey: "keyboard_recording_job_id")
     do {
       try NativeKeyboardDelivery.stage(authority: authority, defaults: defaults, takeID: "take-1", version: version)
       preconditionFailure("Staging ignored the current owner")
     } catch TakeAuthority.AuthorityError.blocked {}
+    precondition(defaults.string(forKey: "keyboard_transcription_status") == "recording")
     defaults.set("take-1", forKey: "keyboard_recording_job_id")
     precondition(defaults.synchronize())
     try NativeKeyboardDelivery.stage(authority: authority, defaults: defaults, takeID: "take-1", version: version)
     precondition(defaults.data(forKey: NativeKeyboardDelivery.pendingKey) != nil)
+    precondition(defaults.string(forKey: "keyboard_transcription_status") == "ready")
     defaults.set("other-take", forKey: "keyboard_recording_job_id")
     do {
       _ = try NativeKeyboardDelivery.consume(authority: authority, defaults: defaults) { _ in

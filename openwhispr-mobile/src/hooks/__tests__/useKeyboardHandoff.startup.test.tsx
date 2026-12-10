@@ -27,6 +27,7 @@ const mockHandoffStoreState = {
 const mockSubscription = { remove: jest.fn() };
 const mockMarkRecoveryDeepLink = jest.fn();
 const mockAddTranscript = jest.fn();
+const mockSaveTakeWinner = jest.fn();
 const mockAddFailedTranscript = jest.fn();
 const mockCleanupTranscript = jest.fn();
 const mockTranscribeAndCleanup = jest.fn();
@@ -44,6 +45,11 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
       bindContext: jest.fn(),
       readContext: jest.fn(),
       listBlocked: jest.fn(() => []),
+      bindProvider: jest.fn(),
+      recordVerdict: jest.fn(),
+      readWinner: jest.fn(),
+      stageKeyboardDelivery: jest.fn(),
+      copyInitial: jest.fn(),
       cancel: jest.fn(),
     },
     setItem: jest.fn(),
@@ -101,6 +107,7 @@ jest.mock('@/store/useTranscriptStore', () => ({
   useTranscriptStore: {
     getState: () => ({
       addTranscript: mockAddTranscript,
+      saveTakeWinner: mockSaveTakeWinner,
       addFailedTranscript: mockAddFailedTranscript,
       transcripts: [],
       load: jest.fn(),
@@ -203,6 +210,11 @@ const storage = AppGroupStorage as unknown as {
     createKeyboardCapture: jest.Mock;
     bindContext: jest.Mock;
     readContext: jest.Mock;
+    bindProvider: jest.Mock;
+    recordVerdict: jest.Mock;
+    readWinner: jest.Mock;
+    stageKeyboardDelivery: jest.Mock;
+    copyInitial: jest.Mock;
     cancel: jest.Mock;
   };
   setItem: jest.Mock;
@@ -397,7 +409,7 @@ async function stopRecording(): Promise<void> {
       recordingDurationMs: 1000,
     });
   });
-  expect(items.get('keyboard_pending_transcript')).toBe('clean transcript');
+  expect(JSON.parse(items.get('keyboard_guarded_delivery')!).text).toBe('clean transcript');
   await settle();
 }
 
@@ -434,6 +446,31 @@ beforeEach(async () => {
   storage.markHotkeyJsReady.mockReset();
   storage.returnToPreviousApp.mockResolvedValue({ status: 'opened', hostName: 'Slack' });
   mockAddTranscript.mockResolvedValue(undefined);
+  const winners = new Map<string, string>();
+  const acknowledged = new Set<string>();
+  storage.takeAuthority.recordVerdict.mockImplementation((id, _ordinal, verdict) => {
+    winners.set(id, verdict.payload);
+    return 0;
+  });
+  storage.takeAuthority.readWinner.mockImplementation((id) =>
+    winners.has(id)
+      ? {
+          ordinal: 0,
+          version: 'winner-1',
+          silent: false,
+          historyAcknowledged: acknowledged.has(id),
+          payload: winners.get(id),
+        }
+      : null,
+  );
+  storage.takeAuthority.stageKeyboardDelivery.mockImplementation((id) =>
+    items.set('keyboard_guarded_delivery', winners.get(id)!),
+  );
+  storage.takeAuthority.copyInitial.mockResolvedValue(undefined);
+  mockSaveTakeWinner.mockImplementation(async (id: string) => {
+    acknowledged.add(id);
+    return true;
+  });
   mockCleanupTranscript.mockResolvedValue('clean transcript');
   mockTranscribeAndCleanup.mockResolvedValue({
     text: 'clean transcript',

@@ -27,7 +27,11 @@ enum NativeKeyboardDelivery {
         throw TakeAuthority.AuthorityError.invalidState
       }
       defaults.set(encoded, forKey: pendingKey)
-      guard defaults.synchronize(), defaults.data(forKey: pendingKey) == encoded else {
+      defaults.set("ready", forKey: "keyboard_transcription_status")
+      defaults.set(String(Int(Date().timeIntervalSince1970 * 1000)), forKey: "keyboard_transcription_status_updated_at_ms")
+      defaults.removeObject(forKey: "keyboard_transcription_error")
+      guard defaults.synchronize(), defaults.data(forKey: pendingKey) == encoded,
+            defaults.string(forKey: "keyboard_transcription_status") == "ready" else {
         throw TakeAuthority.AuthorityError.invalidState
       }
     }
