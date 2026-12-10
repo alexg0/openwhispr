@@ -198,6 +198,13 @@ it('persists the expressly approved app Cloud fallback before upload, without de
       cloudFallback: { ...fallback, usageIdentity: { userId: 'other', isAnonymous: false } },
     }),
   ).rejects.toThrow('fallback settings');
+  await expect(
+    retryNativeKeyboardTake({
+      ...input,
+      decodeContext: decodeNativeTakeContext,
+      cloudFallback: { ...fallback, usageId: 'another-usage-id' },
+    }),
+  ).rejects.toThrow('fallback settings');
 });
 
 it('keeps a later success provisional and does not save, copy or release it while the original is unresolved', async () => {
