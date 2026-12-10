@@ -60,6 +60,18 @@ final class NativeRetainedAudio {
     return try removeAudio(uri: uri, source: source)
   }
 
+  func erasePending() throws -> [String] {
+    var refused: [String] = []
+    for id in try authority.pendingErasures() {
+      do {
+        if try !erase(takeID: id) { refused.append(id) }
+      } catch {
+        refused.append(id)
+      }
+    }
+    return refused
+  }
+
   private func removeAudio(uri: String?, source: String?) throws -> Bool {
     guard let uri else { return source == nil }
     guard let destination = URL(string: uri), destination.isFileURL,

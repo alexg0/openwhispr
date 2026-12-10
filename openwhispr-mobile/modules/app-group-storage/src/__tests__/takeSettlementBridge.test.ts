@@ -11,6 +11,7 @@ jest.mock('expo', () => {
     listBlockedTakes: jest.fn(() => ['cleared-take-42']),
     retainTakeAudio: jest.fn(),
     releaseTakeAudio: jest.fn(),
+    erasePendingTakeAudio: jest.fn(),
     readTakeAudio: jest.fn(),
     readTakeContext: jest.fn(),
     replaceTakeManifestAfterFallback: jest.fn(),
@@ -104,6 +105,12 @@ it('retains and reads audio through the exact take authority', async () => {
     true,
   );
   expect(native.releaseTakeAudio).toHaveBeenCalledWith('take-42', 'winner-42');
+});
+
+it('returns refused covered-audio identities from native erasure', async () => {
+  native.erasePendingTakeAudio.mockResolvedValueOnce(['take-42']);
+  await expect(AppGroupStorage.takeAuthority.erasePendingAudio()).resolves.toEqual(['take-42']);
+  expect(native.erasePendingTakeAudio).toHaveBeenCalledTimes(1);
 });
 
 it('reads blocked take identities through the native authority', () => {

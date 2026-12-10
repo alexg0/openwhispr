@@ -12,6 +12,7 @@ jest.mock('@/lib/keyboardInferenceRoute', () => ({
 }));
 const mockTakeReadWinner = jest.fn();
 const mockTakeClear = jest.fn();
+const mockErasePendingAudio = jest.fn(async (): Promise<string[]> => []);
 const mockAppGroupGetItem = jest.fn((_key: string): string | null => null);
 const mockAppGroupRemoveItem = jest.fn();
 const mockTranslationSnapshot = jest.fn((_jobId: string): string | null => null);
@@ -31,6 +32,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
       listBlocked: () => [],
       readWinner: mockTakeReadWinner,
       clear: mockTakeClear,
+      erasePendingAudio: mockErasePendingAudio,
     },
   },
   APP_GROUP_KEYS: {
@@ -1346,6 +1348,9 @@ describe('clearing history', () => {
       expect(useTranscriptStore.getState().transcripts).toHaveLength(1);
       await useTranscriptStore.getState().clearTranscripts();
       expect(mockTakeClear.mock.invocationCallOrder[1]).toBeLessThan(
+        mockErasePendingAudio.mock.invocationCallOrder[0],
+      );
+      expect(mockErasePendingAudio.mock.invocationCallOrder[0]).toBeLessThan(
         mockClearTranscripts.mock.invocationCallOrder[0],
       );
       expect(useTranscriptStore.getState().transcripts).toEqual([]);

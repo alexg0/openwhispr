@@ -31,6 +31,7 @@ const mockListBlocked = jest.fn((): string[] => []);
 const mockListRecoveryAttempts = jest.fn();
 const mockReadContext = jest.fn();
 const mockReadAudio = jest.fn();
+const mockErasePendingAudio = jest.fn(async (): Promise<string[]> => []);
 jest.mock('../../../modules/app-group-storage/src', () => ({
   APP_GROUP_KEYS: {},
   AppGroupStorage: {
@@ -41,6 +42,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
       listRecoveryAttempts: (...args: unknown[]) => mockListRecoveryAttempts(...args),
       readContext: (...args: unknown[]) => mockReadContext(...args),
       readAudio: (...args: unknown[]) => mockReadAudio(...args),
+      erasePendingAudio: () => mockErasePendingAudio(),
       readWinner: (...args: unknown[]) => mockReadWinner(...args),
       acknowledgeHistory: (...args: unknown[]) => mockAcknowledgeHistory(...args),
       releaseAudio: (id: string, version: string) => mockReleaseAudio(id, version),
@@ -137,6 +139,7 @@ it('reconstructs a native pending keyboard take for Retry after restart', async 
     }),
   ]);
   expect(await StorageService.getTranscripts()).toEqual(useTranscriptStore.getState().transcripts);
+  expect(mockErasePendingAudio).toHaveBeenCalled();
 });
 
 it('does not invent a failed take for an unfinished capture with no attempt', async () => {

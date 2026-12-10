@@ -522,6 +522,13 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         isLoading: false,
         isLoaded: true,
       });
+      if (Platform.OS === 'ios') {
+        try {
+          await AppGroupStorage.takeAuthority.erasePendingAudio();
+        } catch (error) {
+          if (__DEV__) console.warn('[transcripts] could not erase covered audio:', error);
+        }
+      }
       for (const jobId of recoveredJobIds) clearKeyboardProviderRecovery(jobId);
       if (
         recoveredJobIds.length > 0 &&
@@ -1027,7 +1034,14 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         let queuedCloudDeletes = false;
         await exclusive(async () => {
           set({ isLoading: true, error: null });
-          if (Platform.OS === 'ios') AppGroupStorage.takeAuthority.clear();
+          if (Platform.OS === 'ios') {
+            AppGroupStorage.takeAuthority.clear();
+            try {
+              await AppGroupStorage.takeAuthority.erasePendingAudio();
+            } catch (error) {
+              if (__DEV__) console.warn('[transcripts] could not erase covered audio:', error);
+            }
+          }
           // Read stored rows best-effort if not yet loaded so corrupted storage can still be cleared.
           const stored = get().isLoaded
             ? get().transcripts
