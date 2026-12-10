@@ -447,8 +447,8 @@ public final class TakeAuthority {
     }
   }
 
-  public func cancel(takeID: String) throws {
-    try change { state in
+  public func cancel(takeID: String, afterCancel: () throws -> Void = {}) throws {
+    try change(afterCommit: { _ in try afterCancel() }) { state in
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
       state.takes[index].cancelled = true
       if state.takes[index].retainedAudio != nil { state.takes[index].erasurePending = true }

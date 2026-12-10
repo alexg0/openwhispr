@@ -13,13 +13,16 @@ def main():
             str(module / "ios/TakeJournal.swift"),
             str(module / "ios/TakeAuthority.swift"),
             str(module / "ios/DirectCaptureLease.swift"),
+            str(module / "ios/DirectCaptureAdmission.swift"),
             str(module / "tests/DirectCaptureLeaseProcess.swift"), "-lsqlite3",
         ], check=True)
         journal = root / "journal"
         journal.mkdir()
 
         def run(action, take):
-            return subprocess.run([str(binary), str(journal), action, take], check=True, capture_output=True, text=True).stdout.strip()
+            result = subprocess.run([str(binary), str(journal), action, take], capture_output=True, text=True)
+            assert result.returncode == 0, result.stderr
+            return result.stdout.strip()
 
         def start(take):
             child = subprocess.Popen([str(binary), str(journal), "capture", take], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -50,7 +53,9 @@ def main():
         crashed.communicate(timeout=10)
         assert run("clear", "unused") == "CLEARED"
         assert run("read", "crashed-direct") == "BLOCKED", "A crashed process kept its capture exemption"
-        print("PASS: active, stopped and crashed direct capture leases across processes")
+        assert run("clear-before-start", "covered-start") == "BLOCKED", "A covered capture acquired a lease"
+        assert run("cancel-check", "unused") == "CANCELLED", "A stale cancel stopped a newer capture"
+        print("PASS: active, stopped, crashed and stale-cancelled direct captures across processes")
 
 
 if __name__ == "__main__":

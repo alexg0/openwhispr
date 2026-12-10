@@ -10,15 +10,37 @@ struct DirectCaptureLeaseProcess {
     let journal = TakeJournal(directory: directory)
     let authority = TakeAuthority(journal: journal)
     let lease = DirectCaptureLease(directory: directory, journal: journal)
+    let admission = DirectCaptureAdmission(authority: authority, lease: lease)
     switch action {
     case "capture":
-      _ = try authority.createTake(id: takeID, context: Data("context".utf8))
-      try authority.writeDirectOutbox(takeID: takeID) { try lease.acquireLocked(takeID: takeID) }
+      try admission.begin(takeID: takeID, context: Data("context".utf8), createRecord: {})
+      try admission.started(takeID: takeID)
       print("CAPTURING")
       fflush(stdout)
       var byte: UInt8 = 0
       guard read(STDIN_FILENO, &byte, 1) == 1 else { throw POSIXError(.EIO) }
-      try lease.release()
+      try admission.stopped(takeID: takeID)
+    case "clear-before-start":
+      try admission.begin(takeID: takeID, context: Data("context".utf8), createRecord: {})
+      try authority.clear(verifiedActiveTakeID: nil)
+      do {
+        try admission.started(takeID: takeID)
+        preconditionFailure("A covered capture acquired a lease")
+      } catch TakeAuthority.AuthorityError.blocked {}
+      print("BLOCKED")
+    case "cancel-check":
+      try admission.begin(takeID: "first", context: Data("context".utf8), createRecord: {})
+      try admission.started(takeID: "first")
+      var stops = 0
+      try admission.cancel(takeID: "first") { stops += 1 }
+      guard stops == 1 else { throw POSIXError(.EINVAL) }
+      try admission.begin(takeID: "second", context: Data("context".utf8), createRecord: {})
+      try admission.started(takeID: "second")
+      try admission.cancel(takeID: "first") { stops += 1 }
+      precondition(stops == 1, "A stale cancel stopped the newer capture")
+      guard try authority.context(takeID: "second") != nil else { throw POSIXError(.EINVAL) }
+      try admission.stopped(takeID: "second")
+      print("CANCELLED")
     case "clear":
       try authority.clear(verifiedActiveTake: { try lease.activeTakeLocked() })
       print("CLEARED")

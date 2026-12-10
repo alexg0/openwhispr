@@ -57,14 +57,17 @@ final class DirectCaptureLease {
     return id
   }
 
+  func releaseLocked() throws {
+    guard descriptor >= 0 else { return }
+    try FileManager.default.removeItem(at: ownerURL)
+    flock(descriptor, LOCK_UN)
+    close(descriptor)
+    descriptor = -1
+  }
+
   func release() throws {
     guard descriptor >= 0 else { return }
-    try journal.transaction(afterCommit: { _ in
-      try FileManager.default.removeItem(at: self.ownerURL)
-      flock(self.descriptor, LOCK_UN)
-      close(self.descriptor)
-      self.descriptor = -1
-    }) { _, _ in () }
+    try journal.transaction(afterCommit: { _ in try self.releaseLocked() }) { _, _ in () }
   }
 
   deinit {
