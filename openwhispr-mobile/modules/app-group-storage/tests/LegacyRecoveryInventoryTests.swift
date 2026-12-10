@@ -16,31 +16,39 @@ struct LegacyRecoveryInventoryTests {
     defaults.set("{\"version\":1,\"jobIds\":[\"provider-42\",\"provider-index-only\"]}", forKey: "provider_pending_jobs")
     defaults.set("file:///recording.m4a", forKey: "keyboard_upload_audio.provider-42")
     defaults.set("legacy-orphan", forKey: "keyboard_orphaned_raw_transcript_job_id")
+    defaults.set("[{\"jobId\":\"fallback-result\",\"text\":\"Let's meet tomorrow.\"}]", forKey: "keyboard_unsaved_fallback")
     try Data("recording".utf8).write(to: direct.appendingPathComponent("direct-42.partial.m4a"))
     try Data("log".utf8).write(to: direct.appendingPathComponent("local-model.log"))
-    let ids = try LegacyRecoveryInventory.read(defaults: defaults, directDirectory: direct)
-    precondition(ids == ["direct-42", "handoff-42", "legacy-orphan", "provider-42", "provider-index-only"], "The legacy take inventory was incomplete")
+    let oldRecovery = directory.appendingPathComponent("\(suite).keyboard_cloud_recovery")
+    try Data("[{\"jobId\":\"old-upload\",\"audioPath\":\"recording.m4a\"}]".utf8).write(to: oldRecovery)
+    try Data("{\"jobId\":\"old-result\",\"text\":\"The meeting starts at nine.\"}".utf8)
+      .write(to: directory.appendingPathComponent("\(suite).keyboard_pending_transcript_take"))
+    func inventory() throws -> [String] {
+      try LegacyRecoveryInventory.read(defaults: defaults, directDirectory: direct, handoffDirectory: directory, appGroupID: suite)
+    }
+    let ids = try inventory()
+    precondition(ids == ["direct-42", "fallback-result", "handoff-42", "legacy-orphan", "old-result", "old-upload", "provider-42", "provider-index-only"], "The legacy take inventory was incomplete")
     let authority = TakeAuthority(journal: TakeJournal(directory: directory))
-    try authority.clear(verifiedActiveTake: { nil }, legacyIDs: {
-      try LegacyRecoveryInventory.read(defaults: defaults, directDirectory: direct)
-    })
+    try authority.clear(verifiedActiveTake: { nil }, legacyIDs: { try inventory() })
     let reopened = TakeAuthority(journal: TakeJournal(directory: directory))
     let blocked = try reopened.blockedTakeIDs()
     precondition(blocked == ids, "Clear did not fence the real recovery inventory")
     defaults.set("file:///late.m4a", forKey: "keyboard_upload_audio.late-provider")
-    try reopened.coverDiscoveredLegacy {
-      try LegacyRecoveryInventory.read(defaults: defaults, directDirectory: direct)
-    }
+    try reopened.coverDiscoveredLegacy { try inventory() }
     let afterLateDiscovery = try TakeAuthority(journal: TakeJournal(directory: directory)).blockedTakeIDs()
     precondition(afterLateDiscovery.contains("late-provider"), "A late legacy recovery escaped Clear")
     defaults.set("{broken", forKey: "provider_pending_jobs")
     do {
-      try reopened.clear(verifiedActiveTake: { nil }, legacyIDs: {
-        try LegacyRecoveryInventory.read(defaults: defaults, directDirectory: direct)
-      })
+      try reopened.clear(verifiedActiveTake: { nil }, legacyIDs: { try inventory() })
       preconditionFailure("An unreadable recovery index was accepted")
     } catch LegacyRecoveryInventory.InventoryError.unreadable {}
     defaults.removeObject(forKey: "provider_pending_jobs")
+    try Data("not-json".utf8).write(to: oldRecovery)
+    do {
+      _ = try inventory()
+      preconditionFailure("An unreadable legacy handoff file was accepted")
+    } catch LegacyRecoveryInventory.InventoryError.unreadable {}
+    try FileManager.default.removeItem(at: oldRecovery)
     try Data("recording".utf8).write(to: direct.appendingPathComponent("bad name.m4a"))
     do {
       _ = try LegacyRecoveryInventory.read(defaults: defaults, directDirectory: direct)

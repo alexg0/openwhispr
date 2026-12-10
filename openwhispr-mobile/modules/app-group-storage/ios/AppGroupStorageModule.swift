@@ -25,7 +25,8 @@ public class AppGroupStorageModule: Module {
       throw LegacyRecoveryInventory.InventoryError.unreadable
     }
     return try LegacyRecoveryInventory.read(defaults: defaults,
-      directDirectory: container.appendingPathComponent("direct-dictations", isDirectory: true))
+      directDirectory: container.appendingPathComponent("direct-dictations", isDirectory: true),
+      handoffDirectory: container, appGroupID: appGroupId)
   }
   private let clipboardDelivery = NativeClipboardDelivery()
   private let stopRequestedKey = "keyboard_stop_requested"
