@@ -50,6 +50,15 @@ struct TakeAuthorityTests {
     try legacyAuthority.writeLegacyRecovery(takeID: "1700000000000-active") { published.append("active") }
     try legacyAuthority.writeLegacyRecovery(takeID: "1700000003000-new") { published.append("new") }
     precondition(published == ["active", "new"], "Legacy recovery did not preserve its exemption and newer take")
+    try FileManager.default.removeItem(at: cutoff)
+    try FileManager.default.removeItem(at: cancelled)
+    let restartedLegacy = TakeAuthority(journal: TakeJournal(directory: markers))
+    for id in ["1700000000000-old", "1700000002000-cancelled"] {
+      do {
+        try restartedLegacy.writeLegacyRecovery(takeID: id) { published.append("unsafe") }
+        preconditionFailure("A removed legacy marker made a covered result recoverable")
+      } catch TakeAuthority.AuthorityError.blocked {}
+    }
     try "unreadable".write(to: cutoff, atomically: true, encoding: .utf8)
     do {
       try legacyAuthority.writeLegacyRecovery(takeID: "1700000003000-new") { published.append("unsafe") }

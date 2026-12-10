@@ -81,6 +81,7 @@ public final class TakeAuthority {
     var takes: [Take]
     var clearThrough: Int64? = nil
     var clearExemption: String? = nil
+    var legacyMarkers: TakeJournal.LegacyMarkers? = nil
 
     func covers(_ take: Take) -> Bool {
       take.birth <= (clearThrough ?? 0) && take.id != clearExemption
@@ -256,16 +257,19 @@ public final class TakeAuthority {
   }
 
   public func writeLegacyRecovery(takeID: String?, write: () throws -> Void) throws {
-    try change(afterCommit: { _ in try write() }) { state in
-      guard try journal.legacyRecoveryAllowed(takeID: takeID) else { throw AuthorityError.blocked }
+    let allowed = try change(afterCommit: { allowed in
+      if allowed { try write() }
+    }) { state in
+      var markers = state.legacyMarkers ?? TakeJournal.LegacyMarkers(cutoff: nil, exemption: nil, dropped: [])
+      try markers.merge(journal.legacyMarkers())
+      state.legacyMarkers = markers
+      guard try markers.allows(takeID) else { return false }
       if let id = takeID, !id.isEmpty, let take = state.takes.first(where: { $0.id == id }) {
-        guard take.legacyMigrated == true, !take.cancelled, !state.covers(take), take.winnerOrdinal == nil else {
-          throw AuthorityError.blocked
-        }
-      } else if state.clearThrough != nil {
-        throw AuthorityError.blocked
+        return take.legacyMigrated == true && !take.cancelled && !state.covers(take) && take.winnerOrdinal == nil
       }
+      return state.clearThrough == nil
     }
+    if !allowed { throw AuthorityError.blocked }
   }
 
   public func admitCapture(takeID: String, ownerIsCurrent: () throws -> Bool, start: () throws -> Void) throws {

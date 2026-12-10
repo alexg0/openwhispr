@@ -21,7 +21,37 @@ public final class TakeJournal {
     self.directory = directory
   }
 
-  func legacyRecoveryAllowed(takeID: String?) throws -> Bool {
+  struct LegacyMarkers: Codable, Equatable {
+    var cutoff: Int64?
+    var exemption: String?
+    var dropped: [String]
+
+    func allows(_ takeID: String?) throws -> Bool {
+      guard let takeID, !takeID.isEmpty else { return cutoff == nil && dropped.isEmpty }
+      let originalID = takeID.replacingOccurrences(of: "-retry-[0-9]+$", with: "", options: .regularExpression)
+      if dropped.contains(takeID) || dropped.contains(originalID) { return false }
+      if let cutoff {
+        guard let birth = Int64(originalID.prefix { $0 != "-" }) else { throw JournalError.invalidRecord }
+        if birth <= cutoff && exemption != originalID { return false }
+      }
+      return true
+    }
+
+    mutating func merge(_ incoming: LegacyMarkers) throws {
+      if let next = incoming.cutoff {
+        if let current = cutoff {
+          if current == next && exemption != incoming.exemption { throw JournalError.invalidRecord }
+          if next > current { cutoff = next; exemption = incoming.exemption }
+        } else {
+          cutoff = next
+          exemption = incoming.exemption
+        }
+      }
+      dropped = Array(Set(dropped + incoming.dropped)).sorted()
+    }
+  }
+
+  func legacyMarkers() throws -> LegacyMarkers {
     let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
     func marker(_ suffix: String) throws -> String? {
       let matching = names.filter { $0.hasSuffix("." + suffix) }
@@ -33,19 +63,14 @@ public final class TakeJournal {
     let cancelled = try marker("keyboard_cancel_job_id")
     let discarded = try marker("keyboard_cloud_discarded")
     let cutoff = try marker("keyboard_cleared_before")
-    guard let takeID, !takeID.isEmpty else { return cancelled == nil && discarded == nil && cutoff == nil }
-    let originalID = takeID.replacingOccurrences(of: "-retry-[0-9]+$", with: "", options: .regularExpression)
-    for raw in [cancelled, discarded].compactMap({ $0 }) {
-      let ids = raw.split(separator: ",").map(String.init)
-      if ids.contains(takeID) || ids.contains(originalID) { return false }
+    let dropped = [cancelled, discarded].compactMap { $0 }.flatMap { $0.split(separator: ",").map(String.init) }
+    guard let cutoff else { return LegacyMarkers(cutoff: nil, exemption: nil, dropped: dropped) }
+    let parts = cutoff.split(separator: ",", omittingEmptySubsequences: false)
+    guard parts.count <= 2, let first = parts.first, let threshold = Int64(first), threshold >= 0 else {
+      throw JournalError.invalidRecord
     }
-    if let cutoff {
-      let parts = cutoff.split(separator: ",", omittingEmptySubsequences: false)
-      guard parts.count <= 2, let first = parts.first, let threshold = Int64(first), threshold >= 0,
-            let birth = Int64(originalID.prefix { $0 != "-" }) else { throw JournalError.invalidRecord }
-      if birth <= threshold && (parts.count != 2 || String(parts[1]) != originalID) { return false }
-    }
-    return true
+    let exemption = parts.count == 2 && !parts[1].isEmpty ? String(parts[1]) : nil
+    return LegacyMarkers(cutoff: threshold, exemption: exemption, dropped: dropped)
   }
 
   func transaction<T>(
