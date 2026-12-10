@@ -13,7 +13,7 @@ final class DirectCaptureAdmission {
 
   func begin(takeID: String, context: Data, createRecord: () throws -> Void) throws {
     guard currentTakeID == nil else { throw TakeAuthority.AuthorityError.blocked }
-    _ = try authority.createTake(id: takeID, context: context, afterCreate: {
+    _ = try authority.createTake(id: takeID, context: context, directOutbox: true, afterCreate: {
       try self.lease.acquireLocked(takeID: takeID, starting: true)
       do {
         try createRecord()

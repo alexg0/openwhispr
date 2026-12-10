@@ -9,7 +9,17 @@ struct DirectOutboxErasureTests {
     let directory = root.appendingPathComponent("direct-dictations")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let authority = TakeAuthority(journal: TakeJournal(directory: root))
+    _ = try authority.createTake(id: "cancelled", directOutbox: true)
     _ = try authority.createTake(id: "old")
+    for name in ["cancelled.json", "cancelled.pcm", "old.json", "unmigrated.json"] {
+      try Data("recording".utf8).write(to: directory.appendingPathComponent(name))
+    }
+    try authority.cancel(takeID: "cancelled")
+    try DirectOutboxErasure(directory: directory, authority: authority).eraseCovered()
+    let pending = try authority.pendingErasures()
+    precondition(pending.contains("cancelled"), "Cancel lost its durable erasure obligation")
+    let beforeClear = Set(try FileManager.default.contentsOfDirectory(atPath: directory.path))
+    precondition(beforeClear == ["old.json", "unmigrated.json"], "Cancel did not erase exactly its own outbox")
     _ = try authority.createTake(id: "active")
     try authority.clear(verifiedActiveTakeID: "active")
     _ = try authority.createTake(id: "new")
@@ -26,7 +36,7 @@ struct DirectOutboxErasureTests {
     } catch DirectOutboxErasure.ErasureError.incomplete {}
     let afterRefusal = Set(try FileManager.default.contentsOfDirectory(atPath: directory.path))
     precondition(afterRefusal.contains("old.pcm") && afterRefusal.contains("old.json"), "A refused audio deletion lost its manifest")
-    precondition(!afterRefusal.contains("legacy.json") && !afterRefusal.contains("legacy.m4a"), "A covered legacy record survived")
+    precondition(!afterRefusal.contains("legacy.json") && !afterRefusal.contains("legacy.m4a") && !afterRefusal.contains("unmigrated.json"), "A covered legacy record survived")
     precondition(afterRefusal.contains("active.pcm") && afterRefusal.contains("new.m4a"), "Erasure touched a live or new capture")
     let unconfirmed = DirectOutboxErasure(directory: directory, authority: authority, remove: { url in
       if url.lastPathComponent != "old.pcm" { try FileManager.default.removeItem(at: url) }

@@ -53,6 +53,7 @@ public final class TakeAuthority {
     var context: Data? = nil
     var retainedAudio: String? = nil
     var retainedSourceAudio: String? = nil
+    var directOutbox: Bool? = nil
     var cancelled: Bool
     var captureAdmitted: Bool? = nil
     var capturePublished: Bool? = nil
@@ -165,14 +166,15 @@ public final class TakeAuthority {
     self.journal = journal
   }
 
-  public func createTake(id: String, context: Data? = nil, afterCreate: () throws -> Void = {}) throws -> Int64 {
+  public func createTake(id: String, context: Data? = nil, directOutbox: Bool = false,
+                         afterCreate: () throws -> Void = {}) throws -> Int64 {
     try change(afterCommit: { _ in try afterCreate() }) { state in
       guard !id.isEmpty, context?.isEmpty != true, !state.takes.contains(where: { $0.id == id }),
             state.nextBirth < Int64.max else { throw AuthorityError.invalidState }
       let birth = state.nextBirth
       state.nextBirth += 1
-      state.takes.append(Take(id: id, birth: birth, context: context, cancelled: false,
-                              attempts: [Attempt(ordinal: 0, state: .pending, transfers: [])]))
+      state.takes.append(Take(id: id, birth: birth, context: context, directOutbox: directOutbox ? true : nil,
+                              cancelled: false, attempts: [Attempt(ordinal: 0, state: .pending, transfers: [])]))
       return birth
     }
   }
@@ -389,11 +391,10 @@ public final class TakeAuthority {
       do { state = try JSONDecoder().decode(State.self, from: record.payload) }
       catch { throw AuthorityError.invalidState }
       try state.validate()
-      guard state.clearThrough != nil else { throw AuthorityError.blocked }
       let ids = try read()
       guard Set(ids).count == ids.count, ids.allSatisfy({ !$0.isEmpty }) else { throw AuthorityError.invalidState }
       let covered = ids.filter { id in
-        guard let take = state.takes.first(where: { $0.id == id }) else { return true }
+        guard let take = state.takes.first(where: { $0.id == id }) else { return state.clearThrough != nil }
         return take.cancelled || state.covers(take)
       }
       try erase(covered)
@@ -447,6 +448,7 @@ public final class TakeAuthority {
       state.takes[index].erasurePending = false
       state.takes[index].retainedAudio = nil
       state.takes[index].retainedSourceAudio = nil
+      state.takes[index].directOutbox = nil
       state.takes[index].context = nil
       state.takes[index].winnerOrdinal = nil
       state.takes[index].winnerVersion = nil
@@ -469,7 +471,9 @@ public final class TakeAuthority {
     try change(afterCommit: { _ in try afterCancel() }) { state in
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
       state.takes[index].cancelled = true
-      if state.takes[index].retainedAudio != nil { state.takes[index].erasurePending = true }
+      if state.takes[index].retainedAudio != nil || state.takes[index].directOutbox == true {
+        state.takes[index].erasurePending = true
+      }
     }
   }
 
@@ -479,7 +483,9 @@ public final class TakeAuthority {
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
       guard try ownerIsCurrent() else { throw AuthorityError.blocked }
       state.takes[index].cancelled = true
-      if state.takes[index].retainedAudio != nil { state.takes[index].erasurePending = true }
+      if state.takes[index].retainedAudio != nil || state.takes[index].directOutbox == true {
+        state.takes[index].erasurePending = true
+      }
     }
   }
 
