@@ -48,6 +48,11 @@ extension DirectDictationTests {
         expect(false, true, "binding refuses an unauthorized upload")
       } catch TakeAuthority.AuthorityError.blocked {}
       expect(DirectBindingProtocol.starts, 0, "binding starts no unauthorized request")
+      do {
+        _ = try binding.send(context: requestContext, request: request) { _, _ in }
+        expect(false, true, "binding refuses unauthorized cleanup and translation")
+      } catch TakeAuthority.AuthorityError.blocked {}
+      expect(DirectBindingProtocol.starts, 0, "binding starts no unauthorized cleanup or translation")
 
       let localID = "1795005601000-58CB9D95-0418-43A8-8705-5884A1F3DBE0"
       try binding.capture.begin(takeID: localID, context: context) {
@@ -75,6 +80,10 @@ extension DirectDictationTests {
       do {
         _ = try binding.upload(context: requestContext, request: request, body: body, transferID: "upload-2") { _, _ in }
         expect(false, true, "binding refuses an upload after Clear")
+      } catch TakeAuthority.AuthorityError.blocked {}
+      do {
+        _ = try binding.send(context: requestContext, request: request) { _, _ in }
+        expect(false, true, "binding refuses covered cleanup and translation")
       } catch TakeAuthority.AuthorityError.blocked {}
       expect(DirectBindingProtocol.starts, 0, "binding starts no covered request")
     } catch {

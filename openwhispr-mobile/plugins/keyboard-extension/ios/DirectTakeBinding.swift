@@ -7,6 +7,8 @@ final class DirectTakeBinding {
   let capture: DirectCaptureAdmission
   private let outbox: URL
   private let uploader: DirectCloudUpload
+  private let session: URLSession
+  private let deliver: (@escaping () -> Void) -> Void
   private let authorize: (DirectRequestContext) throws -> Bool
 
   init(directory: URL, session: URLSession, authorize: @escaping (DirectRequestContext) throws -> Bool,
@@ -16,6 +18,8 @@ final class DirectTakeBinding {
     capture = DirectCaptureAdmission(authority: authority,
       lease: DirectCaptureLease(directory: directory, journal: TakeJournal(directory: directory)))
     uploader = DirectCloudUpload(session: session, transfer: DirectCloudTransfer(authority: authority), deliver: deliver)
+    self.session = session
+    self.deliver = deliver
     self.authorize = authorize
   }
 
@@ -24,6 +28,25 @@ final class DirectTakeBinding {
     let fused = DirectDictationRequests.transcribeFields(context).contains { $0.name == "cleanup" }
     return try uploader.upload(request, fromFile: body, takeID: context.jobId, transferID: transferID, fused: fused,
                                authorize: { try self.authorize(context) }, completion: completion)
+  }
+
+  func send(context: DirectRequestContext, request: URLRequest,
+            completion: @escaping (Int, Data) -> Void) throws -> URLSessionTask {
+    let task = session.dataTask(with: request) { data, response, error in
+      let status = error == nil ? ((response as? HTTPURLResponse)?.statusCode ?? 0) : 0
+      let body = data ?? Data()
+      self.deliver { completion(status, body) }
+    }
+    do {
+      try authority.writeDirectOutbox(takeID: context.jobId) {
+        guard try self.authorize(context) else { throw TakeAuthority.AuthorityError.blocked }
+        task.resume()
+      }
+    } catch {
+      task.cancel()
+      throw error
+    }
+    return task
   }
 
   func retainAudio(id: String, url: URL) throws {

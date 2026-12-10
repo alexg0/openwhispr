@@ -328,6 +328,8 @@ final class Harness {
   var takeCaptureAuthority: DirectTakeCaptureAuthority?
   var guardedCloudAvailable = true
   var refuseDirectRetain = false
+  var refuseGuardedSend = false
+  var guardedSends = 0
   var guardedUploads = 0
   var guardedTransferIDs: [String] = []
   var directWinner: DirectWinnerRef? = DirectWinnerRef(ordinal: 0, version: "winner-1")
@@ -408,6 +410,11 @@ final class Harness {
         self.guardedTransferIDs.append(transferID)
         return self.transport.upload(request, fromFile: body, completion: completion)
       } : nil,
+      guardedCloudSend: { [unowned self] _, request, completion in
+        if self.refuseGuardedSend { throw CocoaError(.fileWriteUnknown) }
+        self.guardedSends += 1
+        return self.transport.send(request, completion: completion)
+      },
       readDirectContext: { [unowned self] id in
         (self.takeCaptureAuthority as? FakeTakeCaptureAuthority)?.contexts[id]
       },
@@ -544,6 +551,25 @@ extension DirectDictationTests {
     expect(refusedRetain.store.record(jobId: "job-1")?.status, .pending, "a refused audio registration keeps the take for recovery")
     expect(FileManager.default.fileExists(atPath: refusedRetain.store.audioURL(jobId: "job-1").path), true,
            "a refused audio registration keeps the encoded recording")
+
+    let refusedCleanup = Harness()
+    refusedCleanup.takeCaptureAuthority = FakeTakeCaptureAuthority()
+    refusedCleanup.record()
+    refusedCleanup.dictation.confirm()
+    refusedCleanup.refuseGuardedSend = true
+    refusedCleanup.transport.uploads.first?.complete(200, #"{"text":"raw words","originalText":"raw words","cleanupApplied":false}"#)
+    expect(refusedCleanup.transport.sends.count, 0, "a refused cleanup guard sends nothing")
+    expect(refusedCleanup.texts, [], "a refused cleanup guard inserts nothing")
+
+    let refusedTranslation = Harness()
+    refusedTranslation.takeCaptureAuthority = FakeTakeCaptureAuthority()
+    refusedTranslation.translation = (code: "es", label: "Spanish")
+    refusedTranslation.record()
+    refusedTranslation.dictation.confirm()
+    refusedTranslation.refuseGuardedSend = true
+    refusedTranslation.transport.uploads.first?.complete(200, sentText)
+    expect(refusedTranslation.transport.sends.count, 0, "a refused translation guard sends nothing")
+    expect(refusedTranslation.texts, [], "a refused translation guard inserts nothing")
 
     let provisional = Harness()
     provisional.takeCaptureAuthority = FakeTakeCaptureAuthority()

@@ -221,6 +221,10 @@ final class DirectDictationRuntime {
         return TaskCancellable(task: try binding.upload(context: context, request: request, body: body,
                                                          transferID: transferID, completion: completion))
       },
+      guardedCloudSend: { context, request, completion in
+        guard let binding else { throw TakeAuthority.AuthorityError.blocked }
+        return TaskCancellable(task: try binding.send(context: context, request: request, completion: completion))
+      },
       readDirectContext: { id in
         guard let binding else { throw TakeAuthority.AuthorityError.blocked }
         return try binding.context(id: id)

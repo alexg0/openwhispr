@@ -144,6 +144,8 @@ struct DirectDependencies {
   var takeCaptureAuthority: DirectTakeCaptureAuthority? = nil
   var guardedCloudUpload: ((_ context: DirectRequestContext, _ request: URLRequest, _ body: URL,
                             _ transferID: String, _ completion: @escaping (Int, Data) -> Void) throws -> DirectCancellable)? = nil
+  var guardedCloudSend: ((_ context: DirectRequestContext, _ request: URLRequest,
+                          _ completion: @escaping (Int, Data) -> Void) throws -> DirectCancellable)? = nil
   var readDirectContext: ((_ id: String) throws -> Data?)? = nil
   var retainDirectAudio: ((_ id: String, _ url: URL) throws -> Void)? = nil
   var settleDirectTake: ((_ record: DirectDictationRecord, _ transferID: String?) throws -> DirectWinnerRef?)? = nil
@@ -1465,12 +1467,25 @@ final class DirectDictation {
       translateThenFinish(text: raw, original: original, cleanupApplied: false, token: token)
       return
     }
-    inFlight = deps.transport.send(request) { [weak self] status, body in
-      guard let self, self.job?.token == token else { return }
-      self.inFlight = nil
-      let cleaned = DirectDictationRequests.parseReason(status: status, body: body)
-      self.translateThenFinish(text: cleaned ?? raw, original: original, cleanupApplied: cleaned != nil, token: token)
+    do {
+      inFlight = try sendCloud(context: context, request: request) { [weak self] status, body in
+        guard let self, self.job?.token == token else { return }
+        self.inFlight = nil
+        let cleaned = DirectDictationRequests.parseReason(status: status, body: body)
+        self.translateThenFinish(text: cleaned ?? raw, original: original, cleanupApplied: cleaned != nil, token: token)
+      }
+    } catch {
+      failJob(.tryAgain, turnOff: false)
     }
+  }
+
+  private func sendCloud(context: DirectRequestContext, request: URLRequest,
+                         completion: @escaping (Int, Data) -> Void) throws -> DirectCancellable {
+    if job?.assistant == nil && deps.takeCaptureAuthority != nil {
+      guard let send = deps.guardedCloudSend else { throw CocoaError(.fileWriteUnknown) }
+      return try send(context, request, completion)
+    }
+    return deps.transport.send(request, completion: completion)
   }
 
   /// Snippets expand first, since their triggers are in the spoken language (as the app's
@@ -1495,17 +1510,21 @@ final class DirectDictation {
              translationFailed: true)
       return
     }
-    inFlight = deps.transport.send(request) { [weak self] status, body in
-      guard let self, self.job?.token == token else { return }
-      self.inFlight = nil
-      let outcome = DirectDictationRequests.parseTranslation(status: status, body: body, input: expanded)
-      if case let .translated(translated) = outcome {
-        self.finish(text: translated, original: original, cleanupApplied: cleanupApplied, translatedTo: target,
-                    translationFailed: false)
-      } else {
-        self.finish(text: expanded, original: original, cleanupApplied: cleanupApplied, translatedTo: nil,
-                    translationFailed: outcome == .failed)
+    do {
+      inFlight = try sendCloud(context: context, request: request) { [weak self] status, body in
+        guard let self, self.job?.token == token else { return }
+        self.inFlight = nil
+        let outcome = DirectDictationRequests.parseTranslation(status: status, body: body, input: expanded)
+        if case let .translated(translated) = outcome {
+          self.finish(text: translated, original: original, cleanupApplied: cleanupApplied, translatedTo: target,
+                      translationFailed: false)
+        } else {
+          self.finish(text: expanded, original: original, cleanupApplied: cleanupApplied, translatedTo: nil,
+                      translationFailed: outcome == .failed)
+        }
       }
+    } catch {
+      failJob(.tryAgain, turnOff: false)
     }
   }
 
