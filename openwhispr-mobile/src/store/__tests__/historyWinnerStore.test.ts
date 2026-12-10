@@ -11,7 +11,16 @@ jest.mock('@/lib/keyboardInferenceRoute', () => ({
   decodeKeyboardInferenceRoute: jest.requireActual('@/lib/keyboardInferenceRoute')
     .decodeKeyboardInferenceRoute,
 }));
-jest.mock('@/lib/transcribeAndCleanup', () => ({ transcribeAndCleanup: jest.fn() }));
+const mockFinishRecovered = jest.fn();
+jest.mock('@/lib/transcribeAndCleanup', () => ({
+  transcribeAndCleanup: jest.fn(),
+  finishRecoveredTranscription: (...args: unknown[]) => mockFinishRecovered(...args),
+}));
+jest.mock('@/store/useAuthStore', () => ({
+  useAuthStore: {
+    getState: () => ({ isInitialized: true, user: { id: 'user-42', isAnonymous: false } }),
+  },
+}));
 jest.mock('@/lib/transcriptAudio', () => ({
   deleteManagedTranscriptAudio: jest.fn(async () => undefined),
   garbageCollectTranscriptAudio: jest.fn(async () => undefined),
@@ -34,6 +43,8 @@ const mockReadAudio = jest.fn();
 const mockClassifyCloud = jest.fn();
 const mockClassifyProvider = jest.fn();
 const mockRecordVerdict = jest.fn();
+const mockReadCompletion = jest.fn();
+const mockRecordRecoveredSuccess = jest.fn();
 const mockErasePendingAudio = jest.fn(async (): Promise<string[]> => []);
 jest.mock('../../../modules/app-group-storage/src', () => ({
   APP_GROUP_KEYS: {},
@@ -48,6 +59,8 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
       classifyCloud: (...args: unknown[]) => mockClassifyCloud(...args),
       classifyProvider: (...args: unknown[]) => mockClassifyProvider(...args),
       recordVerdict: (...args: unknown[]) => mockRecordVerdict(...args),
+      readCompletion: (...args: unknown[]) => mockReadCompletion(...args),
+      recordRecoveredSuccess: (...args: unknown[]) => mockRecordRecoveredSuccess(...args),
       erasePendingAudio: () => mockErasePendingAudio(),
       readWinner: (...args: unknown[]) => mockReadWinner(...args),
       acknowledgeHistory: (...args: unknown[]) => mockAcknowledgeHistory(...args),
@@ -56,6 +69,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
   },
 }));
 
+import { Buffer } from 'buffer';
 import { Platform } from 'react-native';
 import { StorageService } from '@/services/storage/StorageService';
 import { garbageCollectTranscriptAudio } from '@/lib/transcriptAudio';
@@ -84,6 +98,10 @@ let values: Map<string, string>;
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockAcknowledgeHistory.mockReset();
+  mockRecordRecoveredSuccess.mockReset();
+  mockReadCompletion.mockReset();
+  mockFinishRecovered.mockReset();
   values = new Map();
   Object.defineProperty(global, 'localStorage', {
     configurable: true,
@@ -191,6 +209,89 @@ it('reconstructs a pending app recording for Retry after restart', async () => {
       status: 'failed',
     }),
   ]);
+});
+
+it('settles a decoded background upload after History loads, then saves and acknowledges it', async () => {
+  const id = '1731000000000-app';
+  mockListLive.mockReturnValue([id]);
+  mockReadWinner.mockReturnValue(null);
+  const attempt = {
+    ordinal: 0,
+    provider: 'cloud',
+    expectedUnits: ['whole'],
+    transfers: [
+      { unit: 'whole', transferId: 'transfer-42', completed: true, purpose: 'cloudFused' },
+    ],
+  };
+  mockListRecoveryAttempts.mockReturnValue([attempt]);
+  mockReadAudio.mockReturnValue('file:///retained/recording.m4a');
+  mockReadContext.mockReturnValue(
+    JSON.stringify({
+      version: 1,
+      source: 'app',
+      route: { provider: 'cloud' },
+      tone: 'default',
+      translationTarget: null,
+      language: 'en',
+      localModel: null,
+      cleanupEnabled: true,
+      usageIdentity: { userId: 'user-42', isAnonymous: false },
+    }),
+  );
+  mockClassifyCloud.mockReturnValue('needsProcessing');
+  mockReadCompletion.mockReturnValue(
+    JSON.stringify({
+      status: 200,
+      body: Buffer.from(
+        JSON.stringify({
+          text: 'We met Monday.',
+          originalText: 'we met monday',
+          cleanupApplied: true,
+        }),
+      ).toString('base64'),
+    }),
+  );
+  mockFinishRecovered.mockImplementation(async (_request, recovered) => ({
+    text: recovered.transcription.text,
+    originalText: recovered.transcription.originalText,
+    transcription: recovered.transcription,
+    cleanupApplied: true,
+    fusedCleanup: true,
+  }));
+  mockRecordRecoveredSuccess.mockImplementation((_id, ordinal, _ids, payload) => {
+    mockReadWinner.mockReturnValue({
+      ordinal,
+      version: 'winner-42',
+      silent: false,
+      historyAcknowledged: false,
+      payload,
+    });
+    return ordinal;
+  });
+  let acknowledged!: () => void;
+  const ack = new Promise<void>((resolve) => {
+    acknowledged = resolve;
+  });
+  mockAcknowledgeHistory.mockImplementation(() => acknowledged());
+  useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+  await useTranscriptStore.getState().loadTranscripts();
+  await ack;
+  expect(mockRecordRecoveredSuccess).toHaveBeenCalledWith(
+    id,
+    0,
+    ['transfer-42'],
+    expect.any(String),
+  );
+  expect(await StorageService.getTranscripts()).toEqual([
+    expect.objectContaining({
+      id,
+      text: 'We met Monday.',
+      originalText: 'we met monday',
+      status: 'completed',
+      takeWinnerVersion: 'winner-42',
+    }),
+  ]);
+  expect(mockAcknowledgeHistory).toHaveBeenCalledWith(id, 'winner-42');
 });
 
 it('settles a confirmed original failure and saves the earlier eligible Retry after restart', async () => {

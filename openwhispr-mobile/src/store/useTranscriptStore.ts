@@ -1,4 +1,4 @@
-import { isProviderJobActive } from '@/lib/providerJobActivity';
+import { isProviderJobActive, withActiveProviderJob } from '@/lib/providerJobActivity';
 import { APP_GROUP_KEYS, AppGroupStorage } from '../../modules/app-group-storage/src';
 import { create } from 'zustand';
 import { Platform } from 'react-native';
@@ -7,7 +7,8 @@ import {
   clearKeyboardProviderRecovery,
 } from '@/lib/keyboardInferenceRoute';
 import { AudioTools } from '../../modules/audio-tools/src';
-import { transcribeAndCleanup } from '@/lib/transcribeAndCleanup';
+import { transcribeAndCleanup, finishRecoveredTranscription } from '@/lib/transcribeAndCleanup';
+import { settleRecoveredTake } from '@/lib/settleRecoveredTake';
 import { saveHistoryWinner } from '@/lib/historyWinner';
 import { retryNativeKeyboardTake } from '@/lib/retryNativeKeyboardTake';
 import { decodeNativeTakeContext } from '@/lib/nativeKeyboardContext';
@@ -327,7 +328,11 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
     }
   };
 
+  let recoveryCandidates: { id: string; ordinal: number }[] = [];
+  const recovering = new Set<string>();
+
   const readHistory = async (): Promise<void> => {
+    recoveryCandidates = [];
     set({ isLoading: true, error: null });
     try {
       const now = Date.now();
@@ -377,6 +382,9 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
                   : attempt.provider === 'byok'
                     ? AppGroupStorage.takeAuthority.classifyProvider(id, attempt.ordinal)
                     : 'pending';
+              if (disposition === 'needsProcessing') {
+                recoveryCandidates.push({ id, ordinal: attempt.ordinal });
+              }
               if (disposition === 'failure' || disposition === 'silence') {
                 AppGroupStorage.takeAuthority.recordVerdict(id, attempt.ordinal, {
                   kind: disposition,
@@ -616,9 +624,43 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
     error: null,
 
     loadTranscripts: () => {
-      inFlightLoad ??= exclusive(readHistory).finally(() => {
-        inFlightLoad = null;
-      });
+      inFlightLoad ??= exclusive(readHistory)
+        .then(() => {
+          if (!get().isLoaded) return;
+          for (const candidate of recoveryCandidates) {
+            const row = get().transcripts.find((item) => item.id === candidate.id);
+            if (!row || recovering.has(candidate.id) || isProviderJobActive(candidate.id)) continue;
+            recovering.add(candidate.id);
+            void withActiveProviderJob(candidate.id, async () => {
+              try {
+                await settleRecoveredTake({
+                  row,
+                  ordinal: candidate.ordinal,
+                  authority: AppGroupStorage.takeAuthority,
+                  currentIdentity: () => {
+                    const auth = require('@/store/useAuthStore').useAuthStore.getState();
+                    return {
+                      initialized: auth.isInitialized,
+                      identity: auth.user
+                        ? { userId: auth.user.id, isAnonymous: auth.user.isAnonymous }
+                        : null,
+                      localOnlyMode: useProcessingModeStore.getState().activeMode === 'private',
+                    };
+                  },
+                  finish: finishRecoveredTranscription,
+                  saveWinner: get().saveTakeWinner,
+                });
+              } catch (error) {
+                if (__DEV__) console.warn('[transcripts] could not settle recovered take:', error);
+              } finally {
+                recovering.delete(candidate.id);
+              }
+            });
+          }
+        })
+        .finally(() => {
+          inFlightLoad = null;
+        });
       return inFlightLoad;
     },
 
