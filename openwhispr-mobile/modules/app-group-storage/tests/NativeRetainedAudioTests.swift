@@ -13,6 +13,8 @@ struct NativeRetainedAudioTests {
     let retained = try audio.retain(takeID: "take-42", source: source, extension: "m4a")
     guard let retainedURL = URL(string: retained) else { preconditionFailure("Invalid retained URL") }
     precondition(FileManager.default.contentsEqual(atPath: source.path, andPath: retainedURL.path))
+    let absentBeforeRelease = try audio.audioAbsent(uri: retained, source: nil)
+    precondition(!absentBeforeRelease && FileManager.default.fileExists(atPath: retainedURL.path), "An absence check removed a retained recording")
     let second = try audio.retain(takeID: "take-42", source: source, extension: "m4a")
     precondition(second == retained)
     do {
@@ -72,6 +74,8 @@ struct NativeRetainedAudioTests {
     let released = try ownedAudio.release(takeID: "released-take", version: winner.version)
     precondition(released && !FileManager.default.fileExists(atPath: releaseSource.path))
     precondition(!FileManager.default.fileExists(atPath: URL(string: releaseRetained)!.path))
+    let absentAfterRelease = try ownedAudio.audioAbsent(uri: releaseRetained, source: releaseSource.absoluteString)
+    precondition(absentAfterRelease, "An erased recording was not recognized as absent")
     let releasedAgain = try ownedAudio.release(takeID: "released-take", version: winner.version)
     precondition(releasedAgain)
     _ = try authority.createTake(id: "silent-take")

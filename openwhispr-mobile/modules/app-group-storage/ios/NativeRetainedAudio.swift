@@ -79,8 +79,23 @@ final class NativeRetainedAudio {
     return refused
   }
 
-  private func removeAudio(uri: String?, source: String?) throws -> Bool {
-    guard let uri else { return source == nil }
+  func removeAudio(uri: String?, source: String?) throws -> Bool {
+    guard let paths = try audioPaths(uri: uri, source: source) else { return false }
+    for url in paths where try exists(url) {
+      do { try remove(url) } catch { return false }
+    }
+    for url in paths where try exists(url) { return false }
+    return true
+  }
+
+  func audioAbsent(uri: String?, source: String?) throws -> Bool {
+    guard let paths = try audioPaths(uri: uri, source: source) else { return false }
+    for url in paths where try exists(url) { return false }
+    return true
+  }
+
+  private func audioPaths(uri: String?, source: String?) throws -> [URL]? {
+    guard let uri else { return source == nil ? [] : nil }
     guard let destination = URL(string: uri), destination.isFileURL else { throw AudioError.invalidPath }
     let directory = destination.deletingLastPathComponent().standardizedFileURL
     let isDirect = directDirectory != nil && directory == directDirectory && destination.pathExtension == "m4a"
@@ -102,11 +117,7 @@ final class NativeRetainedAudio {
             directory == pickerRoot.standardizedFileURL else { throw AudioError.invalidPath }
       paths.append(sourceURL)
     }
-    for url in paths where try exists(url) {
-      do { try remove(url) } catch { return false }
-    }
-    for url in paths where try exists(url) { return false }
-    return true
+    return paths
   }
 
   private func exists(_ url: URL) throws -> Bool {

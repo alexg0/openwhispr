@@ -53,10 +53,11 @@ struct NativeLegacyAudioErasure {
     return ids
   }
 
+  @discardableResult
   func begin(id: String, version: String?, history: Data, revision: String,
-             erase: (String, String?) throws -> Void) throws {
+             erase: (String, String?) throws -> Void) throws -> TakeAuthority.AudioErasureIntent {
     guard revision == Self.revision(history) else { throw TakeAuthority.AuthorityError.blocked }
-    try withLegacyLock {
+    return try withLegacyLock {
       try authority.beginAudioErasure(takeID: id, winnerVersion: version, historyRevision: revision, proof: { uri, native in
         try verify(id: id, uri: uri, history: history, native: native)
       }, erase: erase)

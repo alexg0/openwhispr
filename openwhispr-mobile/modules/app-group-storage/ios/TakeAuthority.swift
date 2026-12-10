@@ -480,11 +480,12 @@ public final class TakeAuthority {
     }
   }
 
+  @discardableResult
   func beginAudioErasure(takeID: String, winnerVersion: String?, historyRevision: String,
                          proof: (String, [(id: String, uri: String)]) throws -> [String],
-                         erase: (String, String?) throws -> Void) throws {
+                         erase: (String, String?) throws -> Void) throws -> AudioErasureIntent {
     guard !historyRevision.isEmpty, historyRevision.utf8.count <= 256 else { throw AuthorityError.invalidState }
-    _ = try change(afterCommit: { intent in try erase(intent.uri, intent.source) }) { state -> AudioErasureIntent in
+    return try change(afterCommit: { intent in try erase(intent.uri, intent.source) }) { state -> AudioErasureIntent in
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
       let take = state.takes[index]
       guard take.cancelled || state.covers(take) ||
