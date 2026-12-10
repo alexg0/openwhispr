@@ -493,7 +493,9 @@ export async function transcribeAndCleanup(
   lifecycle: DictationProcessingLifecycle = {},
 ): Promise<DictationProcessingResult> {
   return withActiveProviderJob(
-    request.provider === 'byok' ? (request.jobId ?? request.clientTranscriptionId) : undefined,
+    request.provider === 'byok' || request.guardedTake
+      ? (request.guardedTake?.takeId ?? request.jobId ?? request.clientTranscriptionId)
+      : undefined,
     async () => {
       const run: RunRecord = {};
       const result = await applyTranslation(

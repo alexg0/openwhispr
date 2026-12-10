@@ -1,6 +1,7 @@
 import { TranscriptionService } from '@/services/transcription/TranscriptionService';
 import { transcribeAndCleanup } from '@/lib/transcribeAndCleanup';
 import { cleanupTranscript } from '@/lib/cleanupTranscript';
+import { isProviderJobActive } from '@/lib/providerJobActivity';
 
 // accountAccess pulls in the router for its sign-in alert; stub it here.
 jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
@@ -82,6 +83,27 @@ beforeEach(() => {
 });
 
 describe('transcribeAndCleanup tone', () => {
+  it('keeps a guarded Cloud take active until processing finishes', async () => {
+    let finish!: (value: { text: string; provider: string; duration: number }) => void;
+    mockTranscribe.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const processing = transcribeAndCleanup({
+      audioUri: 'file:///recording.m4a',
+      provider: 'cloud',
+      requestContext: 'keyboard',
+      cleanupEnabled: false,
+      guardedTake: { takeId: '1731000000000-recording', attempt: 0 },
+    });
+    expect(isProviderJobActive('1731000000000-recording')).toBe(true);
+    await Promise.resolve();
+    finish({ text: 'We met Monday.', provider: 'cloud', duration: 1 });
+    await processing;
+    expect(isProviderJobActive('1731000000000-recording')).toBe(false);
+  });
   it('uses the keyboard take’s cleanup setting instead of the current switch', async () => {
     const disabled = await transcribeAndCleanup({
       audioUri: 'file://a.wav',
