@@ -518,9 +518,6 @@ export function useKeyboardHandoff(
             `[keyboard-handoff] ignoring stale orphan raw transcript trigger=${trigger} jobId=${rawJobId} active=${activeJobId}`,
           );
         }
-        clearKeyboardProviderRecovery(rawJobId);
-        AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT);
-        AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT_JOB_ID);
         return;
       }
 
@@ -613,10 +610,8 @@ export function useKeyboardHandoff(
 
         if (!isCurrentJob(rawJobId)) {
           if (__DEV__) {
-            console.warn(`[keyboard-handoff] dropping stale orphan cleanup jobId=${rawJobId}`);
+            console.warn(`[keyboard-handoff] keeping stale orphan cleanup jobId=${rawJobId}`);
           }
-          recoverySaved = true;
-          clearKeyboardProviderRecovery(rawJobId);
           return;
         }
 

@@ -518,10 +518,12 @@ describe('useKeyboardHandoff — orphaned keyboard transcript', () => {
     await waitFor(() => expect(mockCleanupTranscript).toHaveBeenCalled());
 
     newerJobStarted = true;
-    cleanup.resolve('clean transcript');
-    await cleanup.promise;
-    await waitFor(() => expect(clearKeyboardProviderRecovery).toHaveBeenCalledWith('100-job'));
+    await act(async () => {
+      cleanup.resolve('clean transcript');
+      await cleanup.promise;
+    });
 
+    expect(clearKeyboardProviderRecovery).not.toHaveBeenCalledWith('100-job');
     expect(storage.removeItem).not.toHaveBeenCalledWith('keyboard_orphaned_raw_transcript');
     expect(storage.removeItem).not.toHaveBeenCalledWith('keyboard_orphaned_raw_transcript_job_id');
     expect(mockAddTranscript).not.toHaveBeenCalled();
@@ -571,7 +573,7 @@ describe('useKeyboardHandoff — orphaned keyboard transcript', () => {
     await waitFor(() => expect(mockAddTranscript).toHaveBeenCalledTimes(1));
   });
 
-  it('drops a stale orphan once and clears its recovery keys', async () => {
+  it('keeps a legacy orphan for migration when a newer take is current', async () => {
     storage.getItem.mockImplementation((key: string) => {
       if (key === 'keyboard_orphaned_raw_transcript') return 'raw transcript';
       if (key === 'keyboard_orphaned_raw_transcript_job_id') return '100-job';
@@ -582,10 +584,12 @@ describe('useKeyboardHandoff — orphaned keyboard transcript', () => {
     mountWithInitialUrl('openwhispr://ignored');
 
     await waitFor(() =>
-      expect(storage.removeItem).toHaveBeenCalledWith('keyboard_orphaned_raw_transcript_job_id'),
+      expect(storage.getItem).toHaveBeenCalledWith('keyboard_orphaned_raw_transcript_job_id'),
     );
     expect(mockCleanupTranscript).not.toHaveBeenCalled();
-    expect(clearKeyboardProviderRecovery).toHaveBeenCalledWith('100-job');
+    expect(storage.removeItem).not.toHaveBeenCalledWith('keyboard_orphaned_raw_transcript');
+    expect(storage.removeItem).not.toHaveBeenCalledWith('keyboard_orphaned_raw_transcript_job_id');
+    expect(clearKeyboardProviderRecovery).not.toHaveBeenCalledWith('100-job');
   });
 });
 
