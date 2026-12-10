@@ -255,6 +255,18 @@ public final class TakeAuthority {
     }
   }
 
+  public func writeLegacyRecovery(takeID: String?, write: () throws -> Void) throws {
+    try change(afterCommit: { _ in try write() }) { state in
+      if let id = takeID, !id.isEmpty, let take = state.takes.first(where: { $0.id == id }) {
+        guard take.legacyMigrated == true, !take.cancelled, !state.covers(take), take.winnerOrdinal == nil else {
+          throw AuthorityError.blocked
+        }
+      } else if state.clearThrough != nil {
+        throw AuthorityError.blocked
+      }
+    }
+  }
+
   public func admitCapture(takeID: String, ownerIsCurrent: () throws -> Bool, start: () throws -> Void) throws {
     try change(afterCommit: { _ in try start() }) { state in
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }

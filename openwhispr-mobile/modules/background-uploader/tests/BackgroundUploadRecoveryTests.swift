@@ -7,7 +7,7 @@ private enum RecoveryTestEnvironment {
   static var configurations: [URLSessionConfiguration] = []
   static var delegates: [URLSessionDelegate] = []
   static let bundleIdentifier = "com.openwhispr.recovery-tests.\(ProcessInfo.processInfo.environment["BACKGROUND_RECOVERY_TEST_ID"]!)"
-  static let container = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  static var container = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 
   static func install() {
     try! FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
@@ -46,7 +46,7 @@ private enum RecoveryTestEnvironment {
     precondition(drained, "Main queue did not drain")
   }
 
-  static func deliver(_ json: String, jobId: String) {
+  static func deliver(_ json: String, jobId: String?) {
     let task = session.dataTask(with: URL(string: "https://example.invalid/transcription")!)
     task.taskDescription = jobId
     let delegate = delegates.first as! URLSessionDataDelegate
@@ -333,6 +333,10 @@ private struct BackgroundUploadRecoveryTests {
     }
     let sessionCountAfterProvider = RecoveryTestEnvironment.configurations.count
 
+    let priorContainer = RecoveryTestEnvironment.container
+    defer { try? FileManager.default.removeItem(at: priorContainer) }
+    RecoveryTestEnvironment.container = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try! FileManager.default.createDirectory(at: RecoveryTestEnvironment.container, withIntermediateDirectories: true)
     // Newer dictations and agent instructions must retain their existing safeguards.
     defaults.set("new-job", forKey: "keyboard_recording_job_id")
     defaults.set("recording", forKey: "keyboard_transcription_status")
@@ -374,6 +378,16 @@ private struct BackgroundUploadRecoveryTests {
     RecoveryTestEnvironment.deliver("{\"text\":\"Other cleaned\",\"cleanupApplied\":true}", jobId: "other-job")
     precondition(defaults.string(forKey: "keyboard_orphaned_raw_transcript") == nil)
     precondition(defaults.string(forKey: "keyboard_orphaned_transcript_cleaned_job_id") == nil)
+
+    let legacyAuthority = TakeAuthority(journal: TakeJournal(directory: RecoveryTestEnvironment.container))
+    try! legacyAuthority.clear(verifiedActiveTakeID: nil)
+    defaults.removeObject(forKey: "keyboard_pending_transcript")
+    defaults.removeObject(forKey: "keyboard_orphaned_raw_transcript")
+    RecoveryTestEnvironment.deliver("{\"text\":\"Must stay cleared\"}", jobId: "legacy-late-job")
+    precondition(defaults.string(forKey: "keyboard_pending_transcript") == nil, "A late legacy completion bypassed Clear")
+    precondition(defaults.string(forKey: "keyboard_orphaned_raw_transcript") == nil, "A late legacy completion restored an orphan")
+    RecoveryTestEnvironment.deliver("{\"text\":\"Unidentified result\"}", jobId: nil)
+    precondition(defaults.string(forKey: "keyboard_pending_transcript") == nil, "An unidentified completion bypassed Clear")
 
     subscriber.application?(
       UIApplication.shared, handleEventsForBackgroundURLSession: "com.openwhispr.background-uploader",

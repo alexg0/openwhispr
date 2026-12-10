@@ -215,6 +215,18 @@ private final class UploadDelegate: NSObject, URLSessionDataDelegate, URLSession
   }
 
   private func handleOrphaned(responseData: Data, jobId: String?) {
+    guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: BackgroundUploaderConstants.appGroupId) else { return }
+    let authority = TakeAuthority(journal: TakeJournal(directory: container))
+    do {
+      try authority.writeLegacyRecovery(takeID: jobId) {
+        self.publishLegacyOrphan(responseData: responseData, jobId: jobId)
+      }
+    } catch {
+      return
+    }
+  }
+
+  private func publishLegacyOrphan(responseData: Data, jobId: String?) {
     guard let json = try? JSONSerialization.jsonObject(with: responseData) as? [String: Any],
           let defaults = UserDefaults(suiteName: BackgroundUploaderConstants.appGroupId)
     else {

@@ -1228,6 +1228,17 @@ struct TakeAuthorityTests {
     let blockedAfterSecondRestart = try afterSecondRestart.blockedTakeIDs()
     precondition(blockedAfterSecondRestart.contains("legacy-discovered-after-clear"))
 
+    var legacyWrites = 0
+    do {
+      try inventoryAfterRestart.writeLegacyRecovery(takeID: "legacy-discovered-after-clear") { legacyWrites += 1 }
+      preconditionFailure("A covered legacy result was written")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    do {
+      try inventoryAfterRestart.writeLegacyRecovery(takeID: nil) { legacyWrites += 1 }
+      preconditionFailure("An unidentified legacy result was written after Clear")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    precondition(legacyWrites == 0)
+
     let copyOrderDirectory = directory.appendingPathComponent("legacy-copy-order")
     try FileManager.default.createDirectory(at: copyOrderDirectory, withIntermediateDirectories: true)
     let copyOrder = TakeAuthority(journal: TakeJournal(directory: copyOrderDirectory))
