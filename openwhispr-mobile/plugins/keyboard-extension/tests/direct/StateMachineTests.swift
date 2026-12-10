@@ -1367,13 +1367,14 @@ extension DirectDictationTests {
     h.feed(h.silence(seconds: 2))
     h.restartProcess()
     h.dictation.keyboardDidAppear()
-    expect(h.transport.uploads.count, 0, "recover silence: nothing uploaded")
-    expect(h.files(), [], "recover silence: files removed")
+    expect(h.transport.uploads.count, 1, "recovered Cloud silence is decided by the provider")
+    h.transport.uploads.first?.complete(422, #"{"code":"NO_SPEECH_DETECTED"}"#)
+    expect(h.files(), [], "confirmed server silence removes the recovered files")
     h.dictation.start()
     h.restartProcess()
     h.dictation.keyboardDidAppear()
-    expect(h.transport.uploads.count, 0, "a process killed before the first sample has nothing to upload")
-    expect(h.files("job-2"), [], "an empty take is discarded")
+    expect(h.transport.uploads.count, 1, "a process killed before the first sample has nothing to upload")
+    expect(h.store.record(jobId: "job-2")?.status, .failed, "an empty recovered take is failed, not called silent")
   }
 
   // The app couldn't rewrite the shared session after an account switch: never send A's
@@ -2504,9 +2505,11 @@ extension DirectDictationTests {
     h.capture.started()
     h.feed(h.silence(seconds: 1))
     h.dictation.confirm()
-    expect(h.state, .failed(.noSpeech), "local no speech: no speech")
-    expect(h.transport.uploads.count, 0, "local no speech: nothing uploaded")
-    expect(h.files(), [], "local no speech: files deleted")
+    expect(h.state, .transcribing, "Cloud silence waits for the provider")
+    expect(h.transport.uploads.count, 1, "Cloud silence reaches the provider")
+    h.transport.uploads.first?.complete(422, #"{"code":"NO_SPEECH_DETECTED"}"#)
+    expect(h.state, .failed(.noSpeech), "Cloud no speech follows the provider verdict")
+    expect(h.files(), [], "confirmed Cloud no speech removes its files")
   }
 
   static func machineCancelWhileRecording() {
@@ -2679,8 +2682,8 @@ extension DirectDictationTests {
     h.capture.started()
     h.feed(h.silence(seconds: 2))
     h.dictation.keyboardWillDisappear()
-    expect(h.files(), [], "disappear silence: files removed")
-    expect(h.store.resumable(userId: "u1", documentID: h.documentID!) == nil, true, "disappear silence: nothing to resume")
+    expect(h.store.resumable(userId: "u1", documentID: h.documentID!) != nil, true,
+           "hidden Cloud audio remains available for provider classification")
   }
 
   static func machineResumeOnAppear() {

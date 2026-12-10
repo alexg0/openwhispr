@@ -822,8 +822,8 @@ final class DirectDictation {
     let pcm = store.pcmURL(jobId: jobId)
     do {
       let scan = try PcmFileScan.scan(pcm)
-      guard scan.activity.durationMs > 0, !scan.activity.noSpeechLikely else {
-        store.cancel(jobId: jobId)
+      guard scan.activity.durationMs > 0 else {
+        if let current = job { abandon(current) }
         job = nil
         return false
       }
@@ -831,7 +831,7 @@ final class DirectDictation {
       try encode(jobId: jobId, durationMs: scan.activity.durationMs, gain: DirectGain.factor(peakSample: scan.peakSample))
       return true
     } catch {
-      try? store.fail(jobId: jobId, durationMs: job?.durationMs ?? 0)
+      if let current = job { abandon(current) }
       job = nil
       return false
     }
@@ -1079,7 +1079,13 @@ final class DirectDictation {
 
     let gain = DirectGain.factor(peakSample: current.meter.representativePeakSample())
     let activity = current.meter.result(gain: gain)
-    if activity.noSpeechLikely {
+    if current.durationMs == 0 {
+      abandon(current)
+      job = nil
+      state = shouldUpload ? .failed(.tryAgain) : .idle
+      return
+    }
+    if case .local = current.engine, activity.noSpeechLikely {
       store.cancel(jobId: jobId)
       job = nil
       state = shouldUpload ? .failed(.noSpeech) : .idle
