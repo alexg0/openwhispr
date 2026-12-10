@@ -461,6 +461,28 @@ extension DirectDictationTests {
     expect(authority.events, ["begin:job-1", "started:job-1", "stopping:job-1", "stopped:job-1", "write:job-1"],
            "direct recording orders capture through its take authority")
     expect(harness.capture.stopCount, 1, "direct stop closes its capture")
+    harness.transport.uploads.first?.complete(200, sentText)
+    expect(harness.files().contains("job-1.m4a"), true, "direct success retains audio for History acknowledgement")
+    expect(harness.store.record(jobId: "job-1")?.status, .completed, "direct success records its result")
+
+    let heldResultAuthority = FakeTakeCaptureAuthority()
+    let heldResult = Harness()
+    heldResult.takeCaptureAuthority = heldResultAuthority
+    heldResult.record()
+    heldResult.dictation.confirm()
+    heldResultAuthority.refuseWrite = true
+    heldResult.transport.uploads.first?.complete(200, sentText)
+    expect(heldResult.texts, [], "refused result write delivers no direct text")
+    expect(heldResult.state, .failed(.tryAgain), "refused result write is not reported complete")
+    expect(heldResult.files().contains("job-1.m4a"), true, "refused result write keeps direct audio")
+
+    let missing = Harness()
+    missing.record()
+    missing.dictation.confirm()
+    missing.store.cancel(jobId: "job-1")
+    missing.transport.uploads.first?.complete(200, sentText)
+    expect(missing.texts, [], "missing direct result record delivers no text")
+    expect(missing.state, .failed(.tryAgain), "missing direct result record reports failure")
 
     let refused = FakeTakeCaptureAuthority()
     refused.refuseStart = true

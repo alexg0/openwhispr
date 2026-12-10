@@ -1420,10 +1420,19 @@ final class DirectDictation {
     text: String, original: String, cleanupApplied: Bool?, translatedTo: String?, translationFailed: Bool
   ) {
     guard let current = job else { return }
-    try? deps.store.complete(
-      jobId: current.jobId, text: text, originalText: original, cleanupApplied: cleanupApplied,
-      translatedTo: translatedTo, translationFailed: translationFailed, durationMs: current.durationMs
-    )
+    do {
+      try writeTake(jobId: current.jobId, assistant: current.assistant != nil) {
+        try deps.store.complete(
+          jobId: current.jobId, text: text, originalText: original, cleanupApplied: cleanupApplied,
+          translatedTo: translatedTo, translationFailed: translationFailed, durationMs: current.durationMs,
+          preserveAudio: current.assistant == nil && deps.takeCaptureAuthority != nil
+        )
+      }
+    } catch {
+      job = nil
+      state = .failed(.tryAgain)
+      return
+    }
     let place = Place(
       userId: current.config.userId, documentID: current.documentID, contextBefore: current.contextBefore,
       atMs: deps.store.now()

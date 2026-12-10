@@ -89,9 +89,9 @@ final class DirectDictationStore {
 
   func complete(
     jobId: String, text: String, originalText: String?, cleanupApplied: Bool?, translatedTo: String?,
-    translationFailed: Bool, durationMs: Int
+    translationFailed: Bool, durationMs: Int, preserveAudio: Bool = false
   ) throws {
-    guard var record = record(jobId: jobId) else { return }
+    guard var record = record(jobId: jobId) else { throw CocoaError(.fileReadNoSuchFile) }
     record.status = .completed
     record.completedAtMs = now()
     record.durationMs = durationMs
@@ -101,10 +101,9 @@ final class DirectDictationStore {
     record.translatedTo = translatedTo
     record.translationFailed = translationFailed
     try write(record)
-    remove([
-      pcmURL(jobId: jobId), audioURL(jobId: jobId), bodyURL(jobId: jobId), partialURL(jobId: jobId),
-      wavURL(jobId: jobId),
-    ])
+    var disposable = [bodyURL(jobId: jobId), partialURL(jobId: jobId), wavURL(jobId: jobId)]
+    if !preserveAudio { disposable += [pcmURL(jobId: jobId), audioURL(jobId: jobId)] }
+    remove(disposable)
   }
 
   /// History can retry from the encoded take, or from PCM if encoding failed (and always from
