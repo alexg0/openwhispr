@@ -963,6 +963,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         let queuedCloudDeletes = false;
         await exclusive(async () => {
           set({ isLoading: true, error: null });
+          if (Platform.OS === 'ios') AppGroupStorage.takeAuthority.clear();
           // Read stored rows best-effort if not yet loaded so corrupted storage can still be cleared.
           const stored = get().isLoaded
             ? get().transcripts

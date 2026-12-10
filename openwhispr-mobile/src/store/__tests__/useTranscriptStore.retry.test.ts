@@ -1,3 +1,5 @@
+import { Platform } from 'react-native';
+
 const mockRetryNativeKeyboardTake = jest.fn();
 jest.mock('@/lib/retryNativeKeyboardTake', () => ({
   retryNativeKeyboardTake: (...args: unknown[]) => mockRetryNativeKeyboardTake(...args),
@@ -9,6 +11,7 @@ jest.mock('@/lib/keyboardInferenceRoute', () => ({
   clearKeyboardProviderRecovery: mockClearKeyboardProviderRecovery,
 }));
 const mockTakeReadWinner = jest.fn();
+const mockTakeClear = jest.fn();
 const mockAppGroupGetItem = jest.fn((_key: string): string | null => null);
 const mockAppGroupRemoveItem = jest.fn();
 const mockTranslationSnapshot = jest.fn((_jobId: string): string | null => null);
@@ -23,7 +26,12 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
   AppGroupStorage: {
     getItem: mockAppGroupGetItem,
     removeItem: mockAppGroupRemoveItem,
-    takeAuthority: { listLive: () => [], listBlocked: () => [], readWinner: mockTakeReadWinner },
+    takeAuthority: {
+      listLive: () => [],
+      listBlocked: () => [],
+      readWinner: mockTakeReadWinner,
+      clear: mockTakeClear,
+    },
   },
   APP_GROUP_KEYS: {
     KEYBOARD_RECORDING_JOB_ID: 'keyboard_recording_job_id',
@@ -1321,6 +1329,29 @@ describe('retry destination in Bring Your Own Key mode', () => {
 });
 
 describe('clearing history', () => {
+  it('commits the native fence before clearing History and refuses an unconfirmed fence', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(Platform, 'OS')!;
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' });
+    try {
+      useTranscriptStore.setState({ transcripts: [failedTranscript()], isLoaded: true });
+      mockTakeClear.mockImplementationOnce(() => {
+        throw new Error('fence write refused');
+      });
+      await expect(useTranscriptStore.getState().clearTranscripts()).rejects.toThrow(
+        'fence write refused',
+      );
+      expect(mockClearTranscripts).not.toHaveBeenCalled();
+      expect(useTranscriptStore.getState().transcripts).toHaveLength(1);
+      await useTranscriptStore.getState().clearTranscripts();
+      expect(mockTakeClear.mock.invocationCallOrder[1]).toBeLessThan(
+        mockClearTranscripts.mock.invocationCallOrder[0],
+      );
+      expect(useTranscriptStore.getState().transcripts).toEqual([]);
+    } finally {
+      Object.defineProperty(Platform, 'OS', descriptor);
+    }
+  });
+
   beforeEach(() => {
     useHandoffStore.setState({ isActive: false, isTranscribing: false });
     mockClearKeyboardDirectOutbox.mockResolvedValue(undefined);
