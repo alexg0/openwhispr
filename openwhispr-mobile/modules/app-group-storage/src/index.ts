@@ -14,7 +14,7 @@ interface AppGroupStorageModule {
   createTakeWithContext?(id: string, context: string): number;
   bindTakeContext?(id: string, context: string): void;
   listLiveTakes?(): string[];
-  listBlockedTakes?(): string[];
+  listBlockedTakes?(historyIds: string[]): string[];
   retainTakeAudio?(
     id: string,
     source: string,
@@ -231,9 +231,9 @@ export const AppGroupStorage = {
       if (!NativeModule?.listLiveTakes) throw new Error('Take authority is unavailable.');
       return NativeModule.listLiveTakes();
     },
-    listBlocked(): string[] {
+    listBlocked(historyIds: string[] = []): string[] {
       if (!NativeModule?.listBlockedTakes) throw new Error('Take authority is unavailable.');
-      return NativeModule.listBlockedTakes();
+      return NativeModule.listBlockedTakes(historyIds);
     },
     retainAudio(
       id: string,

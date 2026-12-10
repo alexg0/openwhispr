@@ -36,7 +36,7 @@ const mockReadWinner = jest.fn();
 const mockAcknowledgeHistory = jest.fn();
 const mockReleaseAudio = jest.fn(async (_id: string, _version: string) => true);
 const mockListLive = jest.fn((): string[] => []);
-const mockListBlocked = jest.fn((): string[] => []);
+const mockListBlocked = jest.fn((_historyIds: string[] = []): string[] => []);
 const mockListRecoveryAttempts = jest.fn();
 const mockReadContext = jest.fn();
 const mockReadAudio = jest.fn();
@@ -53,7 +53,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
     getItem: () => null,
     takeAuthority: {
       listLive: () => mockListLive(),
-      listBlocked: () => mockListBlocked(),
+      listBlocked: (historyIds: string[] = []) => mockListBlocked(historyIds),
       listRecoveryAttempts: (...args: unknown[]) => mockListRecoveryAttempts(...args),
       readContext: (...args: unknown[]) => mockReadContext(...args),
       readAudio: (...args: unknown[]) => mockReadAudio(...args),
@@ -113,21 +113,19 @@ beforeEach(() => {
       removeItem: (key: string) => values.delete(key),
     },
   });
-  mockReadContext
-    .mockReset()
-    .mockReturnValue(
-      JSON.stringify({
-        version: 1,
-        source: 'keyboard',
-        route: { provider: 'cloud' },
-        tone: 'default',
-        translationTarget: null,
-        language: 'en',
-        localModel: null,
-        cleanupEnabled: false,
-        usageIdentity: { userId: 'user-42', isAnonymous: false },
-      }),
-    );
+  mockReadContext.mockReset().mockReturnValue(
+    JSON.stringify({
+      version: 1,
+      source: 'keyboard',
+      route: { provider: 'cloud' },
+      tone: 'default',
+      translationTarget: null,
+      language: 'en',
+      localModel: null,
+      cleanupEnabled: false,
+      usageIdentity: { userId: 'user-42', isAnonymous: false },
+    }),
+  );
   mockReadWinner.mockReturnValue(winner);
   mockListLive.mockReset().mockReturnValue([]);
   mockListBlocked.mockReset().mockReturnValue([]);
@@ -651,6 +649,54 @@ it('reconciles a saved winner after acknowledgement failed and History reloads',
   expect(mockAcknowledgeHistory).toHaveBeenCalledTimes(2);
 });
 
+it('keeps covered legacy History hidden after a failed erase and relaunch', async () => {
+  const old = {
+    ...row,
+    id: '1700000000000-old',
+    jobId: '1700000001500-old-job',
+    text: 'An older dictation.',
+  };
+  const newer = {
+    ...row,
+    id: '1700000003000-new',
+    jobId: '1700000003000-new',
+    text: 'A newer dictation.',
+  };
+  await StorageService.saveTranscripts([old, newer]);
+  mockListBlocked.mockReturnValue([old.id]);
+  useTranscriptStore.setState({ transcripts: [], currentTranscript: old, isLoaded: false });
+  await useTranscriptStore.getState().loadTranscripts();
+  expect(mockListBlocked).toHaveBeenCalledWith([old.id, old.jobId, newer.id, newer.jobId]);
+  expect(useTranscriptStore.getState().transcripts.map(({ id }) => id)).toEqual([newer.id]);
+  expect(useTranscriptStore.getState().currentTranscript).toBeNull();
+  expect((await StorageService.getTranscripts()).map(({ id }) => id)).toEqual([newer.id]);
+  await StorageService.saveTranscripts([old, newer]);
+  mockListBlocked.mockReturnValue([old.jobId]);
+  useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+  await useTranscriptStore.getState().loadTranscripts();
+  expect(useTranscriptStore.getState().transcripts.map(({ id }) => id)).toEqual([newer.id]);
+});
+
+it('retries erasing covered legacy History after a refused storage write', async () => {
+  const old = { ...row, id: '1700000000000-old', jobId: '1700000000000-old' };
+  await StorageService.saveTranscripts([old]);
+  mockListBlocked.mockReturnValue([old.id]);
+  const save = jest
+    .spyOn(StorageService, 'saveTranscripts')
+    .mockRejectedValueOnce(new Error('disk full'));
+  useTranscriptStore.setState({ transcripts: [], currentTranscript: null, isLoaded: false });
+  try {
+    await useTranscriptStore.getState().loadTranscripts();
+    expect(useTranscriptStore.getState().isLoaded).toBe(false);
+    expect((await StorageService.getTranscripts()).map(({ id }) => id)).toEqual([old.id]);
+    await useTranscriptStore.getState().loadTranscripts();
+    expect(useTranscriptStore.getState().transcripts).toEqual([]);
+    expect(await StorageService.getTranscripts()).toEqual([]);
+  } finally {
+    save.mockRestore();
+  }
+});
+
 it('loads existing History before saving a winner after launch', async () => {
   const other: Transcript = { ...row, id: 'take-43', text: 'Other take.' };
   await StorageService.saveTranscripts([other]);
@@ -849,17 +895,17 @@ it('keeps provider recovery available on Android without the iOS authority', asy
   }
 });
 
-it('loads untagged legacy History without requiring the new authority', async () => {
+it('keeps legacy History untouched when the native fence is unavailable', async () => {
   const legacy = { ...row, id: 'take-44', text: 'Older take.' };
   await StorageService.saveTranscripts([legacy]);
-  mockListLive.mockImplementationOnce(() => {
+  mockListBlocked.mockImplementationOnce(() => {
     throw new Error('Authority unavailable');
   });
   useTranscriptStore.setState({ transcripts: [], isLoaded: false });
   await useTranscriptStore.getState().loadTranscripts();
-  expect(useTranscriptStore.getState().transcripts.map(({ id }) => id)).toEqual(['take-44']);
-  expect(mockListLive).toHaveBeenCalledTimes(1);
-  expect(mockListBlocked).not.toHaveBeenCalled();
+  expect(useTranscriptStore.getState().transcripts).toEqual([]);
+  expect(await StorageService.getTranscripts()).toEqual([legacy]);
+  expect(useTranscriptStore.getState().isLoaded).toBe(false);
   expect(garbageCollectTranscriptAudio).not.toHaveBeenCalled();
 });
 

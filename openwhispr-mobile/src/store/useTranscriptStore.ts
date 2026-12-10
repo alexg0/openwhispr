@@ -358,21 +358,30 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       );
       const pendingJobs = listPendingProviderRecoveryJobs();
       let live: Set<string> | null = null;
+      let blocked = new Set<string>();
       if (Platform.OS === 'ios') {
         try {
+          const legacyIds = stored
+            .filter((row) => !row.takeTracked && row.takeWinnerVersion === undefined)
+            .flatMap((row) => [row.id, row.jobId].filter((id): id is string => !!id));
+          blocked = new Set(AppGroupStorage.takeAuthority.listBlocked(legacyIds));
           live = new Set(AppGroupStorage.takeAuthority.listLive());
         } catch (error) {
-          if (guarded.length || pendingJobs.length) throw error;
+          if (stored.length || pendingJobs.length) throw error;
         }
       }
-      const covered = new Set(
-        guarded
+      const covered = new Set([
+        ...blocked,
+        ...guarded
           .filter((row) => !live?.has(row.id))
           .flatMap((row) => [row.id, row.jobId].filter((id): id is string => !!id)),
-      );
+      ]);
       const loaded = stored
         .filter(
-          (row) => (!row.takeTracked && row.takeWinnerVersion === undefined) || live?.has(row.id),
+          (row) =>
+            !covered.has(row.id) &&
+            (!row.jobId || !covered.has(row.jobId)) &&
+            ((!row.takeTracked && row.takeWinnerVersion === undefined) || live?.has(row.id)),
         )
         .map(normalizeTranscript);
       let hasUnsettledTake = Platform.OS === 'ios' && live === null;
@@ -494,13 +503,6 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           hasUnsettledTake = true;
         }
       }
-      if (
-        pendingJobs.length &&
-        Platform.OS === 'ios' &&
-        AppGroupStorage.takeAuthority?.listBlocked
-      ) {
-        for (const id of AppGroupStorage.takeAuthority.listBlocked()) covered.add(id);
-      }
       const recoveredJobIds: string[] = [];
       for (const job of pendingJobs) {
         const owner = RETRY_JOB_ID.exec(job.jobId)?.[1] ?? job.jobId;
@@ -565,7 +567,11 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
 
       // Expire retained audio for failed rows past the retention window: drop the
       // uri so the row becomes non-retryable, and let the GC below delete the file.
-      let mutated = recoveredNativeIds.size > 0 || removedSilentTake || recoveredJobIds.length > 0;
+      let mutated =
+        stored.some((row) => covered.has(row.id) || (!!row.jobId && covered.has(row.jobId))) ||
+        recoveredNativeIds.size > 0 ||
+        removedSilentTake ||
+        recoveredJobIds.length > 0;
       const stillLive = recoveredNativeIds.size
         ? new Set(AppGroupStorage.takeAuthority.listLive())
         : null;
@@ -589,8 +595,11 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       set({
         transcripts,
         currentTranscript:
-          (current?.takeTracked || current?.takeWinnerVersion !== undefined) &&
-          (!live?.has(current.id) || !transcripts.some((row) => row.id === current.id))
+          current &&
+          (covered.has(current.id) ||
+            (!!current.jobId && covered.has(current.jobId)) ||
+            ((current.takeTracked || current.takeWinnerVersion !== undefined) &&
+              (!live?.has(current.id) || !transcripts.some((row) => row.id === current.id))))
             ? null
             : current,
         isLoading: false,

@@ -238,8 +238,10 @@ it('returns refused covered-audio identities from native erasure', async () => {
 });
 
 it('reads blocked take identities through the native authority', () => {
-  expect(AppGroupStorage.takeAuthority.listBlocked()).toEqual(['cleared-take-42']);
-  expect(native.listBlockedTakes).toHaveBeenCalledTimes(1);
+  expect(AppGroupStorage.takeAuthority.listBlocked(['1700000000000-legacy'])).toEqual([
+    'cleared-take-42',
+  ]);
+  expect(native.listBlockedTakes).toHaveBeenCalledWith(['1700000000000-legacy']);
 });
 
 it('reads each pending attempt and its exact transfer identities for recovery', () => {

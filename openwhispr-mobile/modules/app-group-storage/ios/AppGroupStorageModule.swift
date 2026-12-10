@@ -267,9 +267,11 @@ public class AppGroupStorageModule: Module {
       try self.takeAuthority().liveTakeIDs()
     }
 
-    Function("listBlockedTakes") { () throws -> [String] in
+    Function("listBlockedTakes") { (historyIDs: [String]) throws -> [String] in
       let authority = try self.takeAuthority()
-      try authority.coverDiscoveredLegacy { try self.legacyRecoveryIDs() }
+      try authority.coverDiscoveredLegacy {
+        Array(Set(try self.legacyRecoveryIDs() + historyIDs)).sorted()
+      }
       return try authority.blockedTakeIDs()
     }
 
