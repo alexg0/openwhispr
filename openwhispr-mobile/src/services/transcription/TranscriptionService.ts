@@ -600,7 +600,16 @@ export class TranscriptionService {
       fusedCleanup?: boolean;
     } = {},
   ): Promise<TranscriptionResponse> {
-    const sessionCookie = useAuthStore.getState().sessionCookie;
+    const auth = useAuthStore.getState();
+    const expectedIdentity = options.guardedTake?.usageIdentity;
+    if (
+      expectedIdentity !== undefined &&
+      (expectedIdentity?.userId !== auth.user?.id ||
+        expectedIdentity?.isAnonymous !== auth.user?.isAnonymous)
+    ) {
+      throw new Error('Sign in with the account that recorded this take to retry it.');
+    }
+    const sessionCookie = auth.sessionCookie;
     if (!sessionCookie) {
       throw new Error('Not authenticated. Please sign in to use cloud transcription.');
     }

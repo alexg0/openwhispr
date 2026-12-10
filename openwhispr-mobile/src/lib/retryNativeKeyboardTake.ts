@@ -63,7 +63,7 @@ export async function retryNativeKeyboardTake(input: {
       fileName: row.audioFileName,
       mimeType: row.audioMimeType,
       jobId: row.id,
-      guardedTake: { takeId: row.id, attempt: ordinal },
+      guardedTake: { takeId: row.id, attempt: ordinal, usageIdentity: captured },
       requestContext: 'keyboard',
       purpose: 'dictation',
       localModel: context.localModel,

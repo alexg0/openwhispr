@@ -269,7 +269,12 @@ export interface TranscriptionRequest extends CleanupInferenceSnapshot {
   mimeType?: string;
   jobId?: string;
   clientTranscriptionId?: string;
-  guardedTake?: { takeId: string; attempt: number; fallbackSourceTransferId?: string };
+  guardedTake?: {
+    takeId: string;
+    attempt: number;
+    fallbackSourceTransferId?: string;
+    usageIdentity?: { userId: string; isAnonymous: boolean } | null;
+  };
   localModel?: LocalModelKey | null;
   cleanupEnabled?: boolean;
   requestContext?: 'keyboard' | 'recording' | 'file';

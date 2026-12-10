@@ -74,7 +74,11 @@ it('keeps a later success provisional and does not save, copy or release it whil
       language: 'en',
       cleanupEnabled: false,
       keyboardTone: 'raw',
-      guardedTake: { takeId: 'take-42', attempt: 1 },
+      guardedTake: {
+        takeId: 'take-42',
+        attempt: 1,
+        usageIdentity: { userId: 'user-42', isAnonymous: false },
+      },
       jobId: 'take-42',
     }),
   );

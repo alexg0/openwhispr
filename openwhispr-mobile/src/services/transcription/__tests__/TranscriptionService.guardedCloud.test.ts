@@ -102,6 +102,16 @@ const request = {
 };
 const response = { status: 200, body: JSON.stringify({ text: 'Hello world.' }) };
 
+it('refuses a guarded retry before uploading under a different account', async () => {
+  await expect(
+    TranscriptionService.transcribe({
+      ...request,
+      guardedTake: { ...guardedTake, usageIdentity: { userId: 'user-43', isAnonymous: false } },
+    }),
+  ).rejects.toThrow('account that recorded');
+  expect(BackgroundUploader.upload).not.toHaveBeenCalled();
+});
+
 beforeEach(() => {
   jest.clearAllMocks();
   jest.mocked(BackgroundUploader.isAvailable).mockReturnValue(true);
