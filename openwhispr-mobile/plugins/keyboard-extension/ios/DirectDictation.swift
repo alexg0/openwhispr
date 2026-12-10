@@ -38,6 +38,13 @@ extension DirectCapture {
   func reset() { stop() }
 }
 
+protocol DirectTakeCaptureAuthority {
+  func begin(takeID: String, context: Data, createRecord: () throws -> Void) throws
+  func started(takeID: String) throws
+  func stopped(takeID: String, stop: () throws -> Void) throws
+  func cancel(takeID: String, stop: () throws -> Void) throws
+}
+
 protocol DirectTransport {
   /// Status 0 means a transport error.
   func upload(_ request: URLRequest, fromFile: URL, completion: @escaping (Int, Data) -> Void) -> DirectCancellable
@@ -122,6 +129,7 @@ struct DirectDependencies {
   /// Releases a held audio session without notifying other apps to resume (used when a resume
   /// expired across suspension or a phone call became active).
   var dropHeldOtherAudio: () -> Void = {}
+  var takeCaptureAuthority: DirectTakeCaptureAuthority? = nil
 }
 
 /// A dictation the keyboard records and transcribes itself when the app isn't running: uploaded
@@ -435,13 +443,28 @@ final class DirectDictation {
   ) {
     let token: Int
     do {
+      var openedWriter: PcmFileWriter?
       // The record first, so audio on disk always has an owner, and says which engine it is
       // for, so a Local take left behind is never resumed as an upload.
-      try deps.store.begin(
-        jobId: jobId, userId: config.userId, documentID: documentID, tone: tone, engine: recordEngine,
-        translationTarget: translation?.code, translationLabel: translation?.label
-      )
-      let writer = try PcmFileWriter(url: deps.store.pcmURL(jobId: jobId))
+      let createRecord = {
+        do {
+          try self.deps.store.begin(
+            jobId: jobId, userId: config.userId, documentID: documentID, tone: tone, engine: recordEngine,
+            translationTarget: translation?.code, translationLabel: translation?.label
+          )
+          openedWriter = try PcmFileWriter(url: self.deps.store.pcmURL(jobId: jobId))
+        } catch {
+          self.deps.store.cancel(jobId: jobId)
+          throw error
+        }
+      }
+      if assistant == nil, let authority = deps.takeCaptureAuthority {
+        let context = try DirectTakeContext.encode(config: config, tone: tone, translationTarget: translation?.code)
+        try authority.begin(takeID: jobId, context: context, createRecord: createRecord)
+      } else {
+        try createRecord()
+      }
+      guard let writer = openedWriter else { throw CocoaError(.fileWriteUnknown) }
       // Clear any waiting dictation before installing `job`, so a re-entrant `onHeldChange`
       // callback cannot tear down the job we are about to start.
       if assistant == nil {
@@ -456,7 +479,11 @@ final class DirectDictation {
       )
     } catch {
       deps.capture.cancelPrewarm()
-      deps.store.cancel(jobId: jobId)
+      if assistant == nil, let authority = deps.takeCaptureAuthority {
+        try? authority.cancel(takeID: jobId, stop: {})
+      } else {
+        deps.store.cancel(jobId: jobId)
+      }
       state = .failed(.tryAgain)
       return
     }
@@ -546,14 +573,29 @@ final class DirectDictation {
     job = nil
     generation = nil
     pendingAssistantFailure = nil
-    if wasCapturing {
-      if resetCapture { deps.capture.reset() } else { deps.capture.stop() }
-    } else {
-      deps.capture.cancelPrewarm()
+    let stopCapture = { [self] in
+      if wasCapturing {
+        if resetCapture { self.deps.capture.reset() } else { self.deps.capture.stop() }
+      } else {
+        self.deps.capture.cancelPrewarm()
+      }
     }
-    if let current {
-      current.writer?.close()
-      deps.store.cancel(jobId: current.jobId)
+    if let current, current.assistant == nil, let authority = deps.takeCaptureAuthority {
+      do {
+        try authority.cancel(takeID: current.jobId) {
+          stopCapture()
+          current.writer?.close()
+        }
+      } catch {
+        stopCapture()
+        current.writer?.close()
+      }
+    } else {
+      stopCapture()
+      if let current {
+        current.writer?.close()
+        deps.store.cancel(jobId: current.jobId)
+      }
     }
     state = .idle
   }
@@ -797,7 +839,12 @@ final class DirectDictation {
   // MARK: - Capture
 
   private func captureStarted() {
-    guard state == .starting, let token = job?.token else { return }
+    guard state == .starting, let current = job else { return }
+    let token = current.token
+    if current.assistant == nil, let authority = deps.takeCaptureAuthority {
+      do { try authority.started(takeID: current.jobId) }
+      catch { captureUnavailable(); return }
+    }
     startTimer?.cancel()
     startTimer = nil
     lastStuckConfirmAtMs = nil
@@ -957,9 +1004,24 @@ final class DirectDictation {
   private func discardCaptureJob(_ current: Job, resetCapture: Bool) {
     cancelTimers()
     job = nil
-    if resetCapture { deps.capture.reset() } else { deps.capture.stop() }
-    current.writer?.close()
-    deps.store.cancel(jobId: current.jobId)
+    let stopCapture = { [self] in
+      if resetCapture { self.deps.capture.reset() } else { self.deps.capture.stop() }
+    }
+    if current.assistant == nil, let authority = deps.takeCaptureAuthority {
+      do {
+        try authority.cancel(takeID: current.jobId) {
+          stopCapture()
+          current.writer?.close()
+        }
+      } catch {
+        stopCapture()
+        current.writer?.close()
+      }
+    } else {
+      stopCapture()
+      current.writer?.close()
+      deps.store.cancel(jobId: current.jobId)
+    }
   }
 
   private func captureUnavailable() {
@@ -993,8 +1055,23 @@ final class DirectDictation {
       return
     }
     cancelTimers()
-    deps.capture.stop()
-    current.writer?.close()
+    if current.assistant == nil, let authority = deps.takeCaptureAuthority {
+      do {
+        try authority.stopped(takeID: current.jobId) {
+          self.deps.capture.stop()
+          current.writer?.close()
+        }
+      } catch {
+        deps.capture.stop()
+        current.writer?.close()
+        job = nil
+        state = .failed(.tryAgain)
+        return
+      }
+    } else {
+      deps.capture.stop()
+      current.writer?.close()
+    }
     current.durationMs = capturedMs
     let store = deps.store
     let jobId = current.jobId

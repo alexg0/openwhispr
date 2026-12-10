@@ -253,6 +253,31 @@ final class FakeScheduler: DirectScheduler {
   }
 }
 
+final class FakeTakeCaptureAuthority: DirectTakeCaptureAuthority {
+  var events: [String] = []
+  var refuseStart = false
+  var refuseStop = false
+
+  func begin(takeID: String, context: Data, createRecord: () throws -> Void) throws {
+    events.append("begin:\(takeID)")
+    try createRecord()
+  }
+  func started(takeID: String) throws {
+    events.append("started:\(takeID)")
+    if refuseStart { throw CocoaError(.fileWriteNoPermission) }
+  }
+  func stopped(takeID: String, stop: () throws -> Void) throws {
+    events.append("stopping:\(takeID)")
+    if refuseStop { throw CocoaError(.fileWriteNoPermission) }
+    try stop()
+    events.append("stopped:\(takeID)")
+  }
+  func cancel(takeID: String, stop: () throws -> Void) throws {
+    events.append("cancel:\(takeID)")
+    try stop()
+  }
+}
+
 final class Harness {
   let clock = DirectDictationTests.TestClock()
   let folder = DirectDictationTests.tempFolder("machine")
@@ -292,6 +317,7 @@ final class Harness {
   var afterTranslationRead: (() -> Void)?
   /// The App Group the capture-lease heartbeat is read from; nil reads as no meeting.
   var meetingDefaults: UserDefaults?
+  var takeCaptureAuthority: DirectTakeCaptureAuthority?
   var encodeError: Error?
   var encodeGains: [Float] = []
   var texts: [String] = []
@@ -354,7 +380,8 @@ final class Harness {
       dropHeldOtherAudio: { [unowned self] in
         self.audioHoldDrops += 1
         self.holdingOtherAudio = false
-      }
+      },
+      takeCaptureAuthority: takeCaptureAuthority
     ))
     machine.readDocumentID = { [unowned self] in self.documentID }
     machine.readContextBefore = { [unowned self] in self.contextBefore }
@@ -418,6 +445,47 @@ final class Harness {
 
 extension DirectDictationTests {
   static let sentText = #"{"text":"send it to my email","cleanupApplied":true}"#
+
+  static func testTakeCaptureAuthority() {
+    let authority = FakeTakeCaptureAuthority()
+    let harness = Harness()
+    harness.takeCaptureAuthority = authority
+    harness.record()
+    harness.dictation.confirm()
+    expect(authority.events, ["begin:job-1", "started:job-1", "stopping:job-1", "stopped:job-1"],
+           "direct recording orders capture through its take authority")
+    expect(harness.capture.stopCount, 1, "direct stop closes its capture")
+
+    let refused = FakeTakeCaptureAuthority()
+    refused.refuseStart = true
+    let refusedHarness = Harness()
+    refusedHarness.takeCaptureAuthority = refused
+    refusedHarness.dictation.start()
+    refusedHarness.capture.started()
+    expect(refusedHarness.state, .failed(.captureUnavailable), "refused direct start is not recorded")
+    expect(refusedHarness.networkCalls, 0, "refused direct start sends nothing")
+    expect(refused.events, ["begin:job-1", "started:job-1", "cancel:job-1"],
+           "refused direct start cancels its exact take")
+
+    let stopAuthority = FakeTakeCaptureAuthority()
+    stopAuthority.refuseStop = true
+    let stopped = Harness()
+    stopped.takeCaptureAuthority = stopAuthority
+    stopped.record()
+    stopped.dictation.confirm()
+    expect(stopped.state, .failed(.tryAgain), "refused direct stop ends without processing")
+    expect(stopped.networkCalls, 0, "refused direct stop sends nothing")
+    expect(stopped.capture.stopCount, 1, "refused direct stop still closes the microphone")
+
+    let timeoutAuthority = FakeTakeCaptureAuthority()
+    let timeout = Harness()
+    timeout.takeCaptureAuthority = timeoutAuthority
+    timeout.dictation.start()
+    timeout.scheduler.advance(seconds: 30)
+    expect(timeout.state, .failed(.captureUnavailable), "direct startup timeout ends capture")
+    expect(timeoutAuthority.events, ["begin:job-1", "cancel:job-1"],
+           "startup timeout cancels its exact take")
+  }
 
   static func testStateMachine() {
     machineHappyPath()

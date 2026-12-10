@@ -25,6 +25,7 @@ enum DirectDictationTests {
     testRawTone()
     testStore()
     testStateMachine()
+    testTakeCaptureAuthority()
     testRoute()
     testCredential()
     testLocal()
