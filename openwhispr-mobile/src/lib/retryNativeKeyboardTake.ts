@@ -78,10 +78,13 @@ export async function retryNativeKeyboardTake(input: {
         : provider === 'byok'
           ? authority.classifyProvider(row.id, ordinal)
           : 'unclassified';
-    if (silence !== 'silence') throw error;
-    authority.recordVerdict(row.id, ordinal, { kind: 'silence' });
+    if (silence !== 'silence' && silence !== 'failure') throw error;
+    authority.recordVerdict(row.id, ordinal, { kind: silence });
     const winner = authority.readWinner(row.id);
-    if (!winner) return 'waiting';
+    if (!winner) {
+      if (silence === 'failure') throw error;
+      return 'waiting';
+    }
     if (winner.silent) {
       await authority.releaseAudio(row.id, winner.version).catch(() => false);
       return 'silent';

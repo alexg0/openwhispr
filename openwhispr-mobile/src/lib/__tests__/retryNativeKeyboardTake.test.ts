@@ -157,6 +157,14 @@ it('does not convert an unconfirmed provider failure into silence', async () => 
   expect(input.authority.recordVerdict).not.toHaveBeenCalled();
 });
 
+it('records a native confirmed failure without calling it silence', async () => {
+  const input = setup();
+  input.process.mockRejectedValueOnce(new Error('Provider refused the request'));
+  input.authority.classifyCloud.mockReturnValue('failure');
+  await expect(retryNativeKeyboardTake(input)).rejects.toThrow('Provider refused the request');
+  expect(input.authority.recordVerdict).toHaveBeenCalledWith('take-42', 1, { kind: 'failure' });
+});
+
 it('settles only the native whole-take silence classification and holds it behind the original', async () => {
   const input = setup();
   input.process.mockRejectedValueOnce(new Error('No speech detected'));

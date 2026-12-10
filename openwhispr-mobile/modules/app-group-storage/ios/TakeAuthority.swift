@@ -553,6 +553,7 @@ public final class TakeAuthority {
     case pending
     case silence
     case needsProcessing
+    case failure
     case unclassified
   }
 
@@ -689,6 +690,9 @@ public final class TakeAuthority {
       return .pending
     }
     // Response rejects a body with status 204 or 205, even if a server sent one.
+    if let completion = try? JSONDecoder().decode(ProviderCompletion.self, from: data),
+       completion.version == 1, completion.errorCode == nil,
+       let status = completion.status, (400...599).contains(status) { return .failure }
     guard let completion = try? JSONDecoder().decode(ProviderCompletion.self, from: data),
           completion.version == 1, completion.errorCode == nil,
           let status = completion.status, (200..<300).contains(status), status != 204, status != 205,
@@ -705,6 +709,7 @@ public final class TakeAuthority {
     var allSilent = true
     var incomplete = false
     var unclassified = false
+    var failed = false
     let generation = attempt.previousManifests?.count ?? 0
     for unit in expected {
       guard let data = attempt.transfers.last(where: { ($0.manifest ?? 0) == generation && $0.unit == unit })?.completion else {
@@ -722,11 +727,13 @@ public final class TakeAuthority {
          body.range(of: "no speech", options: .caseInsensitive) != nil)
       if !silent {
         allSilent = false
-        if response.status != 200 { unclassified = true }
+        if (400...599).contains(response.status) { failed = true }
+        else if response.status != 200 { unclassified = true }
       }
     }
     if unclassified { return .unclassified }
     if incomplete { return .pending }
+    if failed { return .failure }
     return allSilent ? .silence : .needsProcessing
   }
 
@@ -797,6 +804,13 @@ public final class TakeAuthority {
         kind = .success; payload = text
       }
       let current = state.takes[index].attempts[ordinal]
+      if kind == .failed {
+        switch current.provider {
+        case .byok: guard Self.classifyProvider(current) == .failure else { throw AuthorityError.blocked }
+        case .cloud: guard Self.classifyCloud(current) == .failure else { throw AuthorityError.blocked }
+        case .local, nil: break
+        }
+      }
       if kind == .silence {
         switch current.provider {
         case .local:

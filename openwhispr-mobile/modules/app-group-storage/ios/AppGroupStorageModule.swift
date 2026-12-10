@@ -333,6 +333,7 @@ public class AppGroupStorageModule: Module {
       case .pending: return "pending"
       case .silence: return "silence"
       case .needsProcessing: return "needsProcessing"
+      case .failure: return "failure"
       case .unclassified: return "unclassified"
       }
     }
@@ -342,6 +343,7 @@ public class AppGroupStorageModule: Module {
       case .pending: return "pending"
       case .silence: return "silence"
       case .needsProcessing: return "needsProcessing"
+      case .failure: return "failure"
       case .unclassified: return "unclassified"
       }
     }

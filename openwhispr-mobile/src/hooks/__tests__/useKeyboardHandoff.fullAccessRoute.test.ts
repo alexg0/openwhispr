@@ -1268,6 +1268,27 @@ describe('native keyboard capture context', () => {
     expect(mayWrite()).toBe(false);
   });
 
+  it('records a native confirmed provider failure before offering History Retry', async () => {
+    storage.getItem.mockImplementation((key: string) =>
+      key === 'keyboard_recording_job_id' ? '100-job' : null,
+    );
+    storage.takeAuthority.classifyCloud.mockReturnValue('failure');
+    storage.takeAuthority.readWinner.mockReturnValue(null);
+    mockTranscribeAndCleanup.mockRejectedValueOnce(new Error('Service unavailable'));
+    mountWithInitialUrl('openwhispr://ignored');
+    await act(async () => {
+      mockBackgroundStartedListener?.();
+      await mockRecordingStoppedListener?.(stopEvent('100-job'));
+    });
+    expect(storage.takeAuthority.recordVerdict).toHaveBeenCalledWith('100-job', 0, {
+      kind: 'failure',
+    });
+    expect(mockAddFailedTranscript).toHaveBeenCalledWith(
+      expect.objectContaining({ takeTracked: true }),
+      expect.anything(),
+    );
+  });
+
   it('holds a stopped take when its saved settings cannot be read', async () => {
     storage.getItem.mockImplementation((key: string) =>
       key === 'keyboard_recording_job_id' ? '100-job' : null,

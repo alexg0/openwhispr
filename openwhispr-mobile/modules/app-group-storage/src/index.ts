@@ -72,7 +72,12 @@ interface AppGroupStorageModule {
 }
 
 export type TakeAttemptProvider = 'local' | 'byok' | 'cloud';
-export type TakeTransferDisposition = 'pending' | 'silence' | 'needsProcessing' | 'unclassified';
+export type TakeTransferDisposition =
+  | 'pending'
+  | 'silence'
+  | 'needsProcessing'
+  | 'failure'
+  | 'unclassified';
 export type TakeVerdict = { kind: 'failure' | 'silence' } | { kind: 'success'; payload: string };
 export interface TakeRecoveryAttempt {
   ordinal: number;

@@ -250,12 +250,26 @@ struct TakeAuthorityTests {
     try relaunched.retainCompletion(takeID: "mixed-meeting-upload", ordinal: 0, transferID: "mixed-1",
       completion: cloudCompletion(503, "{\"error\":\"Service unavailable\"}"))
     let mixedDisposition = try relaunched.classifyCloud(takeID: "mixed-meeting-upload", ordinal: 0)
-    precondition(mixedDisposition == .unclassified,
-                 "A mixed failure is not silence")
+    precondition(mixedDisposition == .failure,
+                 "A fully completed mixed failure is not silence")
     do {
       _ = try relaunched.recordVerdict(takeID: "mixed-meeting-upload", ordinal: 0, verdict: .silence)
       preconditionFailure("A mixed failure settled as silence")
     } catch TakeAuthority.AuthorityError.blocked {}
+    _ = try relaunched.createTake(id: "cloud-confirmed-failure")
+    try relaunched.bindAttemptProvider(takeID: "cloud-confirmed-failure", ordinal: 0, provider: .cloud)
+    try relaunched.declareUnits(takeID: "cloud-confirmed-failure", ordinal: 0, units: ["chunk-0", "chunk-1"])
+    try relaunched.admit(takeID: "cloud-confirmed-failure", ordinal: 0, transferID: "failure-0", unit: "chunk-0") {}
+    try relaunched.retainCompletion(takeID: "cloud-confirmed-failure", ordinal: 0, transferID: "failure-0", completion: cloudCompletion(503, "{}"))
+    do {
+      _ = try relaunched.recordVerdict(takeID: "cloud-confirmed-failure", ordinal: 0, verdict: .failure)
+      preconditionFailure("A partially completed manifest was called a failure")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    try relaunched.admit(takeID: "cloud-confirmed-failure", ordinal: 0, transferID: "failure-1", unit: "chunk-1") {}
+    try relaunched.retainCompletion(takeID: "cloud-confirmed-failure", ordinal: 0, transferID: "failure-1", completion: cloudCompletion(200, "{\"text\":\"Hello\"}"))
+    let confirmedCloudFailure = try relaunched.classifyCloud(takeID: "cloud-confirmed-failure", ordinal: 0)
+    precondition(confirmedCloudFailure == .failure, "A completed manifest with a failed unit did not report failure")
+    _ = try relaunched.recordVerdict(takeID: "cloud-confirmed-failure", ordinal: 0, verdict: .failure)
     _ = try relaunched.createTake(id: "fallback-cloud")
     try relaunched.declareUnits(takeID: "fallback-cloud", ordinal: 0, units: ["whole"])
     try relaunched.admit(takeID: "fallback-cloud", ordinal: 0, transferID: "fallback-original", unit: "whole") {}
@@ -413,7 +427,7 @@ struct TakeAuthorityTests {
     for (name, status, body, expected) in [
       ("spoken", 200, "{\"text\":\"Hello world.\"}", TakeAuthority.CloudDisposition.needsProcessing),
       ("not-js-whitespace", 200, "{\"text\":\"\\u0085\"}", .needsProcessing),
-      ("unauthorized", 401, "{\"text\":\"\"}", .unclassified),
+      ("unauthorized", 401, "{\"text\":\"\"}", .failure),
       ("no-content", 204, "{\"text\":\"\"}", .unclassified),
       ("reset-content", 205, "{\"text\":\"\"}", .unclassified),
       ("malformed", 200, "{\"text\":null}", .unclassified),
@@ -433,6 +447,19 @@ struct TakeAuthorityTests {
         preconditionFailure("A \(name) provider result was accepted as silence")
       } catch TakeAuthority.AuthorityError.blocked {}
     }
+    _ = try relaunched.createTake(id: "provider-confirmed-failure")
+    try relaunched.bindAttemptProvider(takeID: "provider-confirmed-failure", ordinal: 0, provider: .byok)
+    try relaunched.declareUnits(takeID: "provider-confirmed-failure", ordinal: 0, units: ["whole"])
+    try relaunched.admit(takeID: "provider-confirmed-failure", ordinal: 0, transferID: "provider-failure", unit: "whole") {}
+    let failureRetry = try relaunched.registerRetry(takeID: "provider-confirmed-failure")
+    _ = try relaunched.recordVerdict(takeID: "provider-confirmed-failure", ordinal: failureRetry, verdict: .success(corrected))
+    do {
+      _ = try relaunched.recordVerdict(takeID: "provider-confirmed-failure", ordinal: 0, verdict: .failure)
+      preconditionFailure("An unresolved provider transfer was called a failure")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    try relaunched.retainCompletion(takeID: "provider-confirmed-failure", ordinal: 0, transferID: "provider-failure", completion: providerCompletion(401, "{}"))
+    let releasedFailure = try relaunched.recordVerdict(takeID: "provider-confirmed-failure", ordinal: 0, verdict: .failure)
+    precondition(releasedFailure == failureRetry, "A confirmed provider failure did not release the next attempt")
     _ = try relaunched.createTake(id: "provider-version")
     try relaunched.bindAttemptProvider(takeID: "provider-version", ordinal: 0, provider: .byok)
     try relaunched.declareUnits(takeID: "provider-version", ordinal: 0, units: ["whole"])
