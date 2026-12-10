@@ -44,6 +44,7 @@ interface AppGroupStorageModule {
   ): number | null;
   listTakeRecoveryAttempts?(id: string): TakeRecoveryAttempt[];
   readTakeCompletion?(id: string, ordinal: number, transferId: string): string | null;
+  abandonInterruptedTakeAttempt?(id: string, ordinal: number): number | null;
   recordRecoveredTakeSuccess?(
     id: string,
     ordinal: number,
@@ -255,6 +256,11 @@ export const AppGroupStorage = {
     async copyDeferred(id: string, version: string): Promise<boolean> {
       if (!NativeModule?.copyDeferredTake) throw new Error('Take authority is unavailable.');
       return NativeModule.copyDeferredTake(id, version);
+    },
+    abandonInterruptedAttempt(id: string, ordinal: number): number | null {
+      if (!NativeModule?.abandonInterruptedTakeAttempt)
+        throw new Error('Take authority is unavailable.');
+      return NativeModule.abandonInterruptedTakeAttempt(id, ordinal);
     },
     recordRecoveredSuccess(
       id: string,

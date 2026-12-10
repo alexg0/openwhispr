@@ -263,6 +263,37 @@ struct TakeAuthorityTests {
     func cloudCompletion(_ status: Int, _ body: String) throws -> Data {
       try JSONSerialization.data(withJSONObject: ["status": status, "body": Data(body.utf8).base64EncodedString()])
     }
+    _ = try relaunched.createTake(id: "interrupted-local")
+    try relaunched.bindAttemptProvider(takeID: "interrupted-local", ordinal: 0, provider: .local)
+    let interruptedRetry = try relaunched.registerRetry(takeID: "interrupted-local")
+    _ = try relaunched.recordVerdict(takeID: "interrupted-local", ordinal: interruptedRetry, verdict: .success(Data("retry".utf8)))
+    let advanced = try relaunched.abandonInterruptedAttempt(takeID: "interrupted-local", ordinal: 0)
+    precondition(advanced == interruptedRetry, "An abandoned local attempt did not release its retry")
+    _ = try relaunched.createTake(id: "interrupted-middle")
+    _ = try relaunched.registerRetry(takeID: "interrupted-middle")
+    let laterInterruptedRetry = try relaunched.registerRetry(takeID: "interrupted-middle")
+    _ = try relaunched.recordVerdict(takeID: "interrupted-middle", ordinal: laterInterruptedRetry, verdict: .success(Data("later".utf8)))
+    let heldAfterAbandon = try relaunched.abandonInterruptedAttempt(takeID: "interrupted-middle", ordinal: 0)
+    precondition(heldAfterAbandon == nil, "An abandoned original skipped a pending earlier retry")
+    _ = try relaunched.createTake(id: "interrupted-cloud")
+    try relaunched.bindAttemptProvider(takeID: "interrupted-cloud", ordinal: 0, provider: .cloud)
+    try relaunched.declareUnits(takeID: "interrupted-cloud", ordinal: 0, units: ["chunk-0", "chunk-1"])
+    try relaunched.admit(takeID: "interrupted-cloud", ordinal: 0, transferID: "in-flight", unit: "chunk-0", purpose: .cloudTranscribe) {}
+    do {
+      _ = try relaunched.abandonInterruptedAttempt(takeID: "interrupted-cloud", ordinal: 0)
+      preconditionFailure("An in-flight transfer was abandoned")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    try relaunched.retainCompletion(takeID: "interrupted-cloud", ordinal: 0, transferID: "in-flight", completion: cloudCompletion(200, "{\"text\":\"Hello\"}"))
+    _ = try relaunched.abandonInterruptedAttempt(takeID: "interrupted-cloud", ordinal: 0)
+    _ = try relaunched.createTake(id: "interrupted-unknown")
+    try relaunched.bindAttemptProvider(takeID: "interrupted-unknown", ordinal: 0, provider: .cloud)
+    try relaunched.declareUnits(takeID: "interrupted-unknown", ordinal: 0, units: ["whole"])
+    try relaunched.admit(takeID: "interrupted-unknown", ordinal: 0, transferID: "unknown-transfer", unit: "whole", purpose: .cloudTranscribe) {}
+    try relaunched.retainCompletion(takeID: "interrupted-unknown", ordinal: 0, transferID: "unknown-transfer", completion: cloudCompletion(204, ""))
+    do {
+      _ = try relaunched.abandonInterruptedAttempt(takeID: "interrupted-unknown", ordinal: 0)
+      preconditionFailure("An unclassified completion was abandoned")
+    } catch TakeAuthority.AuthorityError.blocked {}
     _ = try relaunched.createTake(id: "recovered-chunks")
     try relaunched.bindAttemptProvider(takeID: "recovered-chunks", ordinal: 0, provider: .cloud)
     try relaunched.declareUnits(takeID: "recovered-chunks", ordinal: 0, units: ["chunk-0", "chunk-1"])

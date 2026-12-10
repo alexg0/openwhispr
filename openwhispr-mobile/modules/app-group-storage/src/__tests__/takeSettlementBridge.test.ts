@@ -29,6 +29,7 @@ jest.mock('expo', () => {
     copyDeferredTake: jest.fn().mockResolvedValue(false),
     recordTakeVerdict: jest.fn(() => null),
     recordRecoveredTakeSuccess: jest.fn(() => null),
+    abandonInterruptedTakeAttempt: jest.fn(() => null),
   };
   return {
     EventEmitter: class {},
@@ -40,6 +41,20 @@ jest.mock('expo', () => {
 const { __native: native } = jest.requireMock('expo');
 
 beforeEach(() => jest.clearAllMocks());
+
+it('passes the interrupted take and ordinal to native authority', () => {
+  expect(AppGroupStorage.takeAuthority.abandonInterruptedAttempt('take-42', 1)).toBeNull();
+  expect(native.abandonInterruptedTakeAttempt).toHaveBeenCalledWith('take-42', 1);
+  const abandon = native.abandonInterruptedTakeAttempt;
+  native.abandonInterruptedTakeAttempt = undefined;
+  try {
+    expect(() => AppGroupStorage.takeAuthority.abandonInterruptedAttempt('take-42', 1)).toThrow(
+      'Take authority is unavailable.',
+    );
+  } finally {
+    native.abandonInterruptedTakeAttempt = abandon;
+  }
+});
 
 it('passes the exact decoded transfer identities to native recovery settlement', () => {
   expect(

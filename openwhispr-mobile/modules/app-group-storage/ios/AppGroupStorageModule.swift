@@ -362,6 +362,10 @@ public class AppGroupStorageModule: Module {
       }
     }
 
+    Function("abandonInterruptedTakeAttempt") { (id: String, ordinal: Int) throws -> Int? in
+      try self.takeAuthority().abandonInterruptedAttempt(takeID: id, ordinal: ordinal)
+    }
+
     Function("recordRecoveredTakeSuccess") { (id: String, ordinal: Int, transferIDs: [String], payload: String) throws -> Int? in
       try self.takeAuthority().recordRecoveredSuccess(takeID: id, ordinal: ordinal, transferIDs: transferIDs, payload: Data(payload.utf8))
     }
