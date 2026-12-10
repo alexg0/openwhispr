@@ -117,6 +117,20 @@ it('retries retained audio release when an acknowledged winner is loaded again',
   expect(useTranscriptStore.getState().transcripts.map(({ id }) => id)).toEqual(['take-42']);
 });
 
+it('releases a settled silent take after restart without inventing a History row', async () => {
+  mockListLive.mockReturnValue(['take-42']);
+  mockReadWinner.mockReturnValue({
+    ...winner,
+    silent: true,
+    historyAcknowledged: false,
+    payload: null,
+  });
+  useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+  await useTranscriptStore.getState().loadTranscripts();
+  expect(mockReleaseAudio).toHaveBeenCalledWith('take-42', 'winner-42');
+  expect(useTranscriptStore.getState().transcripts).toEqual([]);
+});
+
 it('leaves the visible History unchanged when readback refuses the winner', async () => {
   const read = jest.spyOn(StorageService, 'getTranscripts').mockResolvedValueOnce([]);
   try {

@@ -327,7 +327,9 @@ public final class TakeAuthority {
       catch { throw AuthorityError.invalidState }
       try state.validate()
       guard let take = state.takes.first(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
-      guard !take.cancelled, !state.covers(take), take.winnerVersion == version, take.historyAcknowledged
+      guard !take.cancelled, !state.covers(take), take.winnerVersion == version,
+            let ordinal = take.winnerOrdinal,
+            take.historyAcknowledged || take.attempts[ordinal].state == .silence
       else { throw AuthorityError.blocked }
       return (take.retainedAudio, take.retainedSourceAudio)
     }

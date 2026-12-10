@@ -52,6 +52,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
       createKeyboardCapture: jest.fn(),
       bindContext: jest.fn(),
       retainAudio: jest.fn(),
+      releaseAudio: jest.fn(async () => true),
       readContext: jest.fn(),
       listBlocked: jest.fn(() => []),
       bindProvider: jest.fn(),
@@ -238,6 +239,7 @@ const storage = AppGroupStorage as unknown as {
     createKeyboardCapture: jest.Mock;
     bindContext: jest.Mock;
     retainAudio: jest.Mock;
+    releaseAudio: jest.Mock;
     readContext: jest.Mock;
     listBlocked: jest.Mock;
     bindProvider: jest.Mock;
@@ -1133,6 +1135,7 @@ describe('native keyboard capture context', () => {
         kind: 'silence',
       });
       expect(storage.takeAuthority.stageKeyboardDelivery).not.toHaveBeenCalled();
+      expect(storage.takeAuthority.releaseAudio).toHaveBeenCalledWith('100-job', 'winner-1');
       act(() => jest.runOnlyPendingTimers());
     } finally {
       jest.useRealTimers();

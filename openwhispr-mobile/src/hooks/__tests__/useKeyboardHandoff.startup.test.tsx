@@ -44,6 +44,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
       createKeyboardCapture: jest.fn(),
       bindContext: jest.fn(),
       retainAudio: jest.fn(async () => 'file://retained.m4a'),
+      releaseAudio: jest.fn(async () => true),
       readContext: jest.fn(),
       listBlocked: jest.fn(() => []),
       bindProvider: jest.fn(),

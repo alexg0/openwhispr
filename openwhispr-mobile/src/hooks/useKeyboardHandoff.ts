@@ -993,8 +993,16 @@ export function useKeyboardHandoff(
           if (disposition !== 'silence') return false;
           AppGroupStorage.takeAuthority.recordVerdict(jobId, 0, { kind: 'silence' });
           const winner = AppGroupStorage.takeAuthority.readWinner(jobId);
-          if (winner?.silent && isCurrentJob(jobId)) flagNoSpeech();
-          else cleanup({ resetStatus: false });
+          if (winner?.silent) {
+            void AppGroupStorage.takeAuthority
+              .releaseAudio(jobId, winner.version)
+              .catch((error) => {
+                if (__DEV__)
+                  console.warn('[keyboard-handoff] could not release silent audio:', error);
+              });
+            if (isCurrentJob(jobId)) flagNoSpeech();
+            else cleanup({ resetStatus: false });
+          } else cleanup({ resetStatus: false });
           return true;
         };
         const keyboardTone = nativeContext?.tone ?? readKeyboardToneSnapshot(jobId);

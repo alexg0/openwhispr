@@ -313,7 +313,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
   const releaseWinnerAudio = async (id: string): Promise<void> => {
     try {
       const winner = AppGroupStorage.takeAuthority.readWinner(id);
-      if (!winner?.historyAcknowledged) return;
+      if (!winner || (!winner.historyAcknowledged && !winner.silent)) return;
       await AppGroupStorage.takeAuthority.releaseAudio(id, winner.version);
     } catch (error) {
       if (__DEV__) console.warn('[transcripts] could not release retained take audio:', error);
@@ -351,13 +351,13 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       for (const id of live ?? []) {
         try {
           const winner = AppGroupStorage.takeAuthority.readWinner(id);
-          if (!winner || winner.silent) {
+          if (!winner) {
             hasUnsettledTake = true;
-          } else if (!winner.historyAcknowledged) {
+          } else if (!winner.silent && !winner.historyAcknowledged) {
             const recovered = await saveHistoryWinner(AppGroupStorage.takeAuthority, id, loaded);
             if (recovered) loaded.splice(0, loaded.length, ...recovered);
           }
-          if (winner && !winner.silent) await releaseWinnerAudio(id);
+          if (winner) await releaseWinnerAudio(id);
         } catch {
           hasUnsettledTake = true;
         }
