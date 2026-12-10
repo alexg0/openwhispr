@@ -289,6 +289,7 @@ async function finishSerialTranscription(
     cleanupUnavailable: request.cleanupUnavailable,
     requireProvider: transcription.provider === 'byok',
     cleanupEnabled: request.cleanupEnabled,
+    shouldCancel: lifecycle.shouldCancel,
     onSkipped: (message) => {
       cleanupWarning = message;
       addFallback(run, 'cleanup', message);
@@ -384,6 +385,7 @@ async function finishFusedTranscription(
   lifecycle.onStage?.('cleaning', { fusedCleanup: false });
   let cleanupWarning: string | undefined;
   const finalText = await cleanupTranscript(originalText, {
+    shouldCancel: lifecycle.shouldCancel,
     onSkipped: (reason): void => {
       cleanupWarning = reason;
       addFallback(run, 'cleanup', reason);

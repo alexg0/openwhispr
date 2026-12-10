@@ -53,6 +53,33 @@ afterEach(() => {
 });
 
 describe('cleanupTranscript keeps the raw transcript', () => {
+  it('aborts a cleanup request when the dictation is cancelled during processing', async () => {
+    jest.useFakeTimers();
+    try {
+      let cancelled = false;
+      let signal: AbortSignal | undefined;
+      mockProcessText.mockImplementation(({ signal: requestSignal }) => {
+        signal = requestSignal;
+        return new Promise((_resolve, reject) => {
+          requestSignal.addEventListener('abort', () => reject(new Error('aborted')));
+        });
+      });
+      const result = cleanupTranscript('um hello there', {
+        inferenceRoute: providerCleanupRoute,
+        shouldCancel: () => cancelled,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(signal).toBeDefined();
+      cancelled = true;
+      jest.advanceTimersByTime(250);
+      await expect(result).resolves.toBe('um hello there');
+      expect(signal?.aborted).toBe(true);
+      expect(mockProcessText).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
   it('honors a captured cleanup switch when the current switch changed', async () => {
     mockConfig = { cleanupEnabled: false, defaultMode: 'cloud' };
     mockProcessText.mockResolvedValue({ text: 'Hello there.', model: 'gpt-4.1-mini' });

@@ -57,6 +57,7 @@ interface CleanupOptions
   tone?: KeyboardTone;
   includeSnippetTriggers?: boolean;
   context?: CleanupContext;
+  shouldCancel?: () => boolean;
 }
 
 export const CLEANUP_TIMEOUT_MS = 12_000;
@@ -75,6 +76,7 @@ export function createTimeoutSignal(
   cancel: () => void;
 } {
   const controller = new AbortController();
+  if (shouldCancel?.()) controller.abort();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   const poll = shouldCancel
     ? setInterval(() => {
@@ -326,8 +328,9 @@ export async function cleanupTranscript(
     const retryStrategy = createApiRetryStrategy();
     const result = await withRetry(
       async () => {
-        const { signal, cancel } = createTimeoutSignal(timeoutMs);
+        const { signal, cancel } = createTimeoutSignal(timeoutMs, options.shouldCancel);
         try {
+          if (signal.aborted) throw new Error('Cleanup cancelled');
           return await ReasoningService.processText({ ...finalRequest, signal, timeoutMs });
         } finally {
           cancel();
@@ -338,6 +341,7 @@ export async function cleanupTranscript(
         maxRetries: CLEANUP_MAX_RETRIES,
         initialDelay: CLEANUP_INITIAL_RETRY_DELAY_MS,
         shouldRetry: (error) => {
+          if (options.shouldCancel?.()) return false;
           if (error instanceof CleanupOutputInvalidError) return false;
           if (error instanceof Error && error.name === 'AbortError') return false;
           if (

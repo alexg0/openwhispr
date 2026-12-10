@@ -83,6 +83,35 @@ beforeEach(() => {
 });
 
 describe('transcribeAndCleanup tone', () => {
+  it.each([false, true])(
+    'passes processing Cancel to the cleanup after a recovered take (fused: %s)',
+    async (fusedCleanup) => {
+      const shouldCancel = jest.fn(() => false);
+      await finishRecoveredTranscription(
+        {
+          audioUri: 'file:///recording.m4a',
+          provider: 'cloud',
+          requestContext: 'keyboard',
+          cleanupRoute: PROVIDER_ROUTE,
+          cleanupEnabled: true,
+        },
+        {
+          transcription: {
+            text: 'We met Monday',
+            provider: 'cloud',
+            duration: 1,
+            cleanupApplied: false,
+          },
+          fusedCleanup,
+        },
+        { shouldCancel },
+      );
+      expect(mockCleanup).toHaveBeenCalledWith(
+        'We met Monday',
+        expect.objectContaining({ shouldCancel }),
+      );
+    },
+  );
   it('finishes a recovered serial transcript with the same cleanup as the live route', async () => {
     const request = {
       audioUri: 'file:///recording.m4a',
