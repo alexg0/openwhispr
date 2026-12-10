@@ -117,6 +117,21 @@ struct TakeAuthorityTests {
     _ = try proofAuthority.recordVerdict(takeID: proofID, ordinal: 0, verdict: .success(Data("finished".utf8)))
     let proofWinner = try proofAuthority.winner(takeID: proofID)!
     try proofAuthority.acknowledgeHistory(takeID: proofID, version: proofWinner.version)
+    let sourceDirectory = proofDirectory.appendingPathComponent("source-proof")
+    try FileManager.default.createDirectory(at: sourceDirectory, withIntermediateDirectories: true)
+    let sourceAuthority = TakeAuthority(journal: TakeJournal(directory: sourceDirectory))
+    let sourcedID = "1700000000001-source"
+    _ = try sourceAuthority.createTake(id: sourcedID)
+    try sourceAuthority.retainAudio(takeID: sourcedID, uri: "file:///cache/transcript-audio/sourced.m4a", sourceURI: "file:///tmp/openwhispr_recording_shared.m4a") {}
+    _ = try sourceAuthority.recordVerdict(takeID: sourcedID, ordinal: 0, verdict: .success(Data("finished".utf8)))
+    let sourcedWinner = try sourceAuthority.winner(takeID: sourcedID)!
+    try sourceAuthority.acknowledgeHistory(takeID: sourcedID, version: sourcedWinner.version)
+    do {
+      try sourceAuthority.beginAudioErasure(takeID: sourcedID, winnerVersion: sourcedWinner.version, historyRevision: "history-before", proof: { _, refs in refs.map(\.id) }, erase: { _, _ in
+        preconditionFailure("An unproved source reached deletion")
+      })
+      preconditionFailure("An unproved source was admitted to recording erasure")
+    } catch TakeAuthority.AuthorityError.blocked {}
     enum InterruptedErasure: Error { case interrupted }
     do {
       try proofAuthority.beginAudioErasure(takeID: proofID, winnerVersion: proofWinner.version, historyRevision: "history-before", proof: { _, refs in
