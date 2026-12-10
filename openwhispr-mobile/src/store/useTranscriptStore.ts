@@ -317,10 +317,14 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       const stored = await StorageService.getTranscripts();
       const guarded = stored.filter((row) => row.takeWinnerVersion !== undefined);
       const pendingJobs = listPendingProviderRecoveryJobs();
-      const live =
-        Platform.OS === 'ios' && (guarded.length > 0 || pendingJobs.length > 0)
-          ? new Set(AppGroupStorage.takeAuthority.listLive())
-          : null;
+      let live: Set<string> | null = null;
+      if (Platform.OS === 'ios') {
+        try {
+          live = new Set(AppGroupStorage.takeAuthority.listLive());
+        } catch (error) {
+          if (guarded.length || pendingJobs.length) throw error;
+        }
+      }
       const covered = new Set(
         guarded
           .filter((row) => !live?.has(row.id))
@@ -329,6 +333,20 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       const loaded = stored
         .filter((row) => row.takeWinnerVersion === undefined || live?.has(row.id))
         .map(normalizeTranscript);
+      let hasUnsettledTake = Platform.OS === 'ios' && live === null;
+      for (const id of live ?? []) {
+        try {
+          const winner = AppGroupStorage.takeAuthority.readWinner(id);
+          if (!winner || winner.silent) {
+            hasUnsettledTake = true;
+          } else if (!winner.historyAcknowledged) {
+            const recovered = await saveHistoryWinner(AppGroupStorage.takeAuthority, id, loaded);
+            if (recovered) loaded.splice(0, loaded.length, ...recovered);
+          }
+        } catch {
+          hasUnsettledTake = true;
+        }
+      }
       if (
         pendingJobs.length &&
         Platform.OS === 'ios' &&
@@ -454,11 +472,13 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         !keepUris.includes(pendingAudio)
       )
         keepUris.push(pendingAudio);
-      await garbageCollectTranscriptAudio(keepUris).catch((error) => {
-        if (__DEV__) {
-          console.warn('[transcripts] audio garbage collection failed:', error);
-        }
-      });
+      if (!hasUnsettledTake) {
+        await garbageCollectTranscriptAudio(keepUris).catch((error) => {
+          if (__DEV__) {
+            console.warn('[transcripts] audio garbage collection failed:', error);
+          }
+        });
+      }
     } catch (error) {
       const current = get().currentTranscript;
       set({

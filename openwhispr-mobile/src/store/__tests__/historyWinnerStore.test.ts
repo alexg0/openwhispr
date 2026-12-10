@@ -39,6 +39,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
 
 import { Platform } from 'react-native';
 import { StorageService } from '@/services/storage/StorageService';
+import { garbageCollectTranscriptAudio } from '@/lib/transcriptAudio';
 import type { Transcript } from '@/types';
 import { useTranscriptStore } from '../useTranscriptStore';
 
@@ -73,7 +74,7 @@ beforeEach(() => {
     },
   });
   mockReadWinner.mockReturnValue(winner);
-  mockListLive.mockReset().mockReturnValue(['take-42']);
+  mockListLive.mockReset().mockReturnValue([]);
   mockListBlocked.mockReset().mockReturnValue([]);
   mockListPendingProviderRecoveryJobs.mockReturnValue([]);
   useTranscriptStore.setState({
@@ -166,6 +167,7 @@ it('leaves live takes and their retries to the native settlement authority', asy
   const legacy = { ...row, id: 'take-44', text: 'Older take.' };
   await StorageService.saveTranscripts([legacy]);
   mockListLive.mockReturnValue(['take-42']);
+  mockReadWinner.mockReturnValue(null);
   mockListPendingProviderRecoveryJobs.mockReturnValue([
     { jobId: 'take-42', route: { provider: 'cloud' }, result: { text: 'Provisional original.' } },
     {
@@ -185,6 +187,49 @@ it('leaves live takes and their retries to the native settlement authority', asy
     'take-44',
     'take-45',
   ]);
+  expect(garbageCollectTranscriptAudio).not.toHaveBeenCalled();
+});
+
+it('recovers an unacknowledged native winner through the History store after launch', async () => {
+  const legacy = { ...row, id: 'take-44', text: 'Older take.' };
+  await StorageService.saveTranscripts([legacy]);
+  mockListLive.mockReturnValue(['take-42']);
+  useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+  await useTranscriptStore.getState().loadTranscripts();
+  expect((await StorageService.getTranscripts()).map(({ id }) => id)).toEqual([
+    'take-42',
+    'take-44',
+  ]);
+  expect(useTranscriptStore.getState().transcripts.map(({ id }) => id)).toEqual([
+    'take-42',
+    'take-44',
+  ]);
+  expect(mockAcknowledgeHistory).toHaveBeenCalledWith('take-42', 'winner-42');
+});
+
+it('keeps a refused native winner for the next History load without collecting its audio', async () => {
+  const legacy = { ...row, id: 'take-44', text: 'Older take.' };
+  await StorageService.saveTranscripts([legacy]);
+  mockListLive.mockReturnValue(['take-42']);
+  const save = jest
+    .spyOn(StorageService, 'saveTranscripts')
+    .mockRejectedValueOnce(new Error('disk full'));
+  try {
+    useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+    await useTranscriptStore.getState().loadTranscripts();
+    expect(useTranscriptStore.getState().transcripts.map(({ id }) => id)).toEqual(['take-44']);
+    expect(mockAcknowledgeHistory).not.toHaveBeenCalled();
+    expect(garbageCollectTranscriptAudio).not.toHaveBeenCalled();
+    useTranscriptStore.setState({ isLoaded: false });
+    await useTranscriptStore.getState().loadTranscripts();
+    expect((await StorageService.getTranscripts()).map(({ id }) => id)).toEqual([
+      'take-42',
+      'take-44',
+    ]);
+    expect(mockAcknowledgeHistory).toHaveBeenCalledWith('take-42', 'winner-42');
+  } finally {
+    save.mockRestore();
+  }
 });
 
 it('does not recover a fenced take whose History row was already erased', async () => {
@@ -245,8 +290,9 @@ it('loads untagged legacy History without requiring the new authority', async ()
   useTranscriptStore.setState({ transcripts: [], isLoaded: false });
   await useTranscriptStore.getState().loadTranscripts();
   expect(useTranscriptStore.getState().transcripts.map(({ id }) => id)).toEqual(['take-44']);
-  expect(mockListLive).not.toHaveBeenCalled();
+  expect(mockListLive).toHaveBeenCalledTimes(1);
   expect(mockListBlocked).not.toHaveBeenCalled();
+  expect(garbageCollectTranscriptAudio).not.toHaveBeenCalled();
 });
 
 it('keeps stored History untouched when the native fence cannot be read', async () => {
