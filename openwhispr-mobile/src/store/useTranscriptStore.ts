@@ -356,19 +356,39 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       const activeKeyboardJobId = AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_RECORDING_JOB_ID);
       for (const id of live ?? []) {
         try {
-          const winner = AppGroupStorage.takeAuthority.readWinner(id);
+          const handoffOwnsTake =
+            id === activeKeyboardJobId &&
+            (useHandoffStore.getState().isActive ||
+              AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_RECORDING_ACTIVE) === '1');
+          const attempts =
+            !handoffOwnsTake && !isProviderJobActive(id)
+              ? AppGroupStorage.takeAuthority.listRecoveryAttempts(id)
+              : [];
+          let winner = AppGroupStorage.takeAuthority.readWinner(id);
+          if (!winner) {
+            for (const attempt of attempts) {
+              const disposition =
+                attempt.provider === 'cloud'
+                  ? AppGroupStorage.takeAuthority.classifyCloud(id, attempt.ordinal)
+                  : attempt.provider === 'byok'
+                    ? AppGroupStorage.takeAuthority.classifyProvider(id, attempt.ordinal)
+                    : 'pending';
+              if (disposition === 'failure' || disposition === 'silence') {
+                AppGroupStorage.takeAuthority.recordVerdict(id, attempt.ordinal, {
+                  kind: disposition,
+                });
+                winner = AppGroupStorage.takeAuthority.readWinner(id);
+                if (winner) break;
+              }
+            }
+          }
           if (!winner) {
             hasUnsettledTake = true;
-            const handoffOwnsTake =
-              id === activeKeyboardJobId &&
-              (useHandoffStore.getState().isActive ||
-                AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_RECORDING_ACTIVE) === '1');
             if (
               !loaded.some((row) => row.id === id) &&
               !handoffOwnsTake &&
               !isProviderJobActive(id)
             ) {
-              const attempts = AppGroupStorage.takeAuthority.listRecoveryAttempts(id);
               const rawContext = AppGroupStorage.takeAuthority.readContext(id);
               const audioUrl = AppGroupStorage.takeAuthority.readAudio(id);
               const startedAt = Number(id.split('-')[0]);

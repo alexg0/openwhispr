@@ -31,6 +31,9 @@ const mockListBlocked = jest.fn((): string[] => []);
 const mockListRecoveryAttempts = jest.fn();
 const mockReadContext = jest.fn();
 const mockReadAudio = jest.fn();
+const mockClassifyCloud = jest.fn();
+const mockClassifyProvider = jest.fn();
+const mockRecordVerdict = jest.fn();
 const mockErasePendingAudio = jest.fn(async (): Promise<string[]> => []);
 jest.mock('../../../modules/app-group-storage/src', () => ({
   APP_GROUP_KEYS: {},
@@ -42,6 +45,9 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
       listRecoveryAttempts: (...args: unknown[]) => mockListRecoveryAttempts(...args),
       readContext: (...args: unknown[]) => mockReadContext(...args),
       readAudio: (...args: unknown[]) => mockReadAudio(...args),
+      classifyCloud: (...args: unknown[]) => mockClassifyCloud(...args),
+      classifyProvider: (...args: unknown[]) => mockClassifyProvider(...args),
+      recordVerdict: (...args: unknown[]) => mockRecordVerdict(...args),
       erasePendingAudio: () => mockErasePendingAudio(),
       readWinner: (...args: unknown[]) => mockReadWinner(...args),
       acknowledgeHistory: (...args: unknown[]) => mockAcknowledgeHistory(...args),
@@ -53,6 +59,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
 import { Platform } from 'react-native';
 import { StorageService } from '@/services/storage/StorageService';
 import { garbageCollectTranscriptAudio } from '@/lib/transcriptAudio';
+import { withActiveProviderJob } from '@/lib/providerJobActivity';
 import type { Transcript } from '@/types';
 import { useTranscriptStore } from '../useTranscriptStore';
 
@@ -89,6 +96,10 @@ beforeEach(() => {
   mockReadWinner.mockReturnValue(winner);
   mockListLive.mockReset().mockReturnValue([]);
   mockListBlocked.mockReset().mockReturnValue([]);
+  mockListRecoveryAttempts.mockReset().mockReturnValue([]);
+  mockClassifyCloud.mockReset().mockReturnValue('pending');
+  mockClassifyProvider.mockReset().mockReturnValue('pending');
+  mockRecordVerdict.mockReset();
   mockListPendingProviderRecoveryJobs.mockReturnValue([]);
   useTranscriptStore.setState({
     transcripts: [],
@@ -140,6 +151,97 @@ it('reconstructs a native pending keyboard take for Retry after restart', async 
   ]);
   expect(await StorageService.getTranscripts()).toEqual(useTranscriptStore.getState().transcripts);
   expect(mockErasePendingAudio).toHaveBeenCalled();
+});
+
+it('settles a confirmed original failure and saves the earlier eligible Retry after restart', async () => {
+  const id = '1731000000000-recording';
+  const recovered = { ...winner, ordinal: 1, payload: JSON.stringify({ ...row, id }) };
+  let resolved = false;
+  mockListLive.mockReturnValue([id]);
+  mockListRecoveryAttempts.mockReturnValue([
+    {
+      ordinal: 0,
+      provider: 'cloud',
+      transfers: [{ unit: 'whole', transferId: 'original-transfer', completed: true }],
+    },
+  ]);
+  mockReadWinner.mockImplementation(() => (resolved ? recovered : null));
+  mockClassifyCloud.mockReturnValue('failure');
+  mockRecordVerdict.mockImplementation(() => {
+    resolved = true;
+  });
+  useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+  await useTranscriptStore.getState().loadTranscripts();
+  expect(mockClassifyCloud).toHaveBeenCalledWith(id, 0);
+  expect(mockRecordVerdict).toHaveBeenCalledWith(id, 0, { kind: 'failure' });
+  expect(useTranscriptStore.getState().transcripts).toEqual([
+    expect.objectContaining({ id, text: 'We met Monday.' }),
+  ]);
+  expect(mockAcknowledgeHistory).toHaveBeenCalledWith(id, recovered.version);
+});
+
+it('settles a confirmed own-key failure through the provider classifier after restart', async () => {
+  const id = '1731000000000-recording';
+  mockListLive.mockReturnValue([id]);
+  mockReadWinner.mockReturnValue(null);
+  mockListRecoveryAttempts.mockReturnValue([
+    {
+      ordinal: 0,
+      provider: 'byok',
+      transfers: [{ unit: 'whole', transferId: 'provider-transfer', completed: true }],
+    },
+  ]);
+  mockClassifyProvider.mockReturnValue('failure');
+  useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+  await useTranscriptStore.getState().loadTranscripts();
+  expect(mockClassifyProvider).toHaveBeenCalledWith(id, 0);
+  expect(mockRecordVerdict).toHaveBeenCalledWith(id, 0, { kind: 'failure' });
+  expect(mockClassifyCloud).not.toHaveBeenCalled();
+});
+
+it('removes a failed row when the native Cloud classifier confirms silence after restart', async () => {
+  const id = '1731000000000-recording';
+  const silent = { ordinal: 0, version: 'silent-winner', silent: true, historyAcknowledged: false };
+  let resolved = false;
+  mockListLive.mockReturnValue([id]);
+  mockReadWinner.mockImplementation(() => (resolved ? silent : null));
+  mockListRecoveryAttempts.mockReturnValue([
+    {
+      ordinal: 0,
+      provider: 'cloud',
+      transfers: [{ unit: 'whole', transferId: 'silent-transfer', completed: true }],
+    },
+  ]);
+  mockClassifyCloud.mockReturnValue('silence');
+  mockRecordVerdict.mockImplementation(() => {
+    resolved = true;
+  });
+  await StorageService.saveTranscripts([
+    { ...row, id, text: '', status: 'failed', takeTracked: true },
+  ]);
+  useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+  await useTranscriptStore.getState().loadTranscripts();
+  expect(mockRecordVerdict).toHaveBeenCalledWith(id, 0, { kind: 'silence' });
+  expect(useTranscriptStore.getState().transcripts).toEqual([]);
+  expect(await StorageService.getTranscripts()).toEqual([]);
+});
+
+it('does not settle a transfer while its take is still processing in this app', async () => {
+  const id = '1731000000000-recording';
+  mockListLive.mockReturnValue([id]);
+  mockReadWinner.mockReturnValue(null);
+  mockListRecoveryAttempts.mockReturnValue([
+    {
+      ordinal: 0,
+      provider: 'cloud',
+      transfers: [{ unit: 'whole', transferId: 'original-transfer', completed: true }],
+    },
+  ]);
+  mockClassifyCloud.mockReturnValue('failure');
+  useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+  await withActiveProviderJob(id, () => useTranscriptStore.getState().loadTranscripts());
+  expect(mockClassifyCloud).not.toHaveBeenCalled();
+  expect(mockRecordVerdict).not.toHaveBeenCalled();
 });
 
 it('does not invent a failed take for an unfinished capture with no attempt', async () => {
