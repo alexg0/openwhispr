@@ -440,22 +440,26 @@ it('fails closed when a native copy command is unavailable', async () => {
 });
 
 it('commits Clear through the native authority', () => {
-  AppGroupStorage.takeAuthority.clear();
-  expect(native.clearTakeRecords).toHaveBeenCalledTimes(1);
+  const history =
+    '[{"id":"1700000000000-abc","audioUrl":"file:///cache/transcript-audio/1700000000000-abc.m4a"}]';
+  AppGroupStorage.takeAuthority.clear(history);
+  expect(native.clearTakeRecords).toHaveBeenCalledWith(history);
 });
 
 it('refuses Clear if native authority is absent or cannot commit', () => {
   const clear = native.clearTakeRecords;
   native.clearTakeRecords = undefined;
   try {
-    expect(() => AppGroupStorage.takeAuthority.clear()).toThrow('Take authority is unavailable.');
+    expect(() => AppGroupStorage.takeAuthority.clear('[]')).toThrow(
+      'Take authority is unavailable.',
+    );
   } finally {
     native.clearTakeRecords = clear;
   }
   native.clearTakeRecords.mockImplementationOnce(() => {
     throw new Error('journal locked');
   });
-  expect(() => AppGroupStorage.takeAuthority.clear()).toThrow('journal locked');
+  expect(() => AppGroupStorage.takeAuthority.clear('[]')).toThrow('journal locked');
 });
 
 it('submits a success with its complete payload and identity', () => {

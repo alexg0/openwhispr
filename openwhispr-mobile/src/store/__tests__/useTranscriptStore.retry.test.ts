@@ -1358,6 +1358,17 @@ describe('clearing history', () => {
     }
   });
 
+  it('inventories persisted History even when the loaded list is stale', async () => {
+    const persisted = failedTranscript({
+      id: '1700000000000-abc',
+      jobId: '1700000000000-abc-retry-1700000001234',
+    });
+    useTranscriptStore.setState({ transcripts: [], isLoaded: true });
+    mockGetTranscripts.mockResolvedValueOnce([persisted]);
+    await useTranscriptStore.getState().clearTranscripts();
+    expect(mockTakeClear).toHaveBeenCalledWith(JSON.stringify([persisted]));
+  });
+
   it.each(['refused deletion', 'unreadable erasure state'])(
     'reports %s after preserving the committed Clear',
     async (failure) => {
@@ -1385,7 +1396,9 @@ describe('clearing history', () => {
     'reports %s when History erasure cannot be verified',
     async (failure) => {
       useTranscriptStore.setState({ transcripts: [failedTranscript()], isLoaded: true });
-      if (failure === 'leftover row') mockGetTranscripts.mockResolvedValueOnce([failedTranscript()]);
+      mockGetTranscripts.mockResolvedValueOnce([failedTranscript()]);
+      if (failure === 'leftover row')
+        mockGetTranscripts.mockResolvedValueOnce([failedTranscript()]);
       else mockGetTranscripts.mockRejectedValueOnce(new Error('storage unavailable'));
       await expect(useTranscriptStore.getState().clearTranscripts()).rejects.toThrow(
         'Failed to clear transcription history',
@@ -1397,6 +1410,7 @@ describe('clearing history', () => {
 
   it('reports a retained recording deletion failure after committing Clear', async () => {
     useTranscriptStore.setState({ transcripts: [failedTranscript()], isLoaded: true });
+    mockGetTranscripts.mockResolvedValueOnce([failedTranscript()]);
     mockDeleteManagedTranscriptAudio.mockRejectedValueOnce(new Error('recording locked'));
     await expect(useTranscriptStore.getState().clearTranscripts()).rejects.toThrow(
       'History was cleared, but some recovery data could not be erased.',
@@ -1542,15 +1556,15 @@ describe('clearing history', () => {
     expect(mockErasePendingAudio).toHaveBeenCalled();
   });
 
-  it('clears storage even when history was not loaded or stored JSON is corrupt', async () => {
+  it('refuses Clear when stored History cannot be inventoried', async () => {
     mockGetTranscripts.mockRejectedValueOnce(new Error('corrupt json'));
     useTranscriptStore.setState({ transcripts: [], isLoaded: false, error: 'corrupt json' });
 
-    await expect(useTranscriptStore.getState().clearTranscripts()).resolves.toBeUndefined();
+    await expect(useTranscriptStore.getState().clearTranscripts()).rejects.toThrow('corrupt json');
 
-    expect(mockClearTranscripts).toHaveBeenCalledTimes(1);
-    expect(useTranscriptStore.getState().isLoaded).toBe(true);
-    expect(useTranscriptStore.getState().error).toBeNull();
+    expect(mockTakeClear).not.toHaveBeenCalled();
+    expect(mockClearTranscripts).not.toHaveBeenCalled();
+    expect(useTranscriptStore.getState().isLoaded).toBe(false);
   });
 
   it('spares audio used by an in-flight retry and lets the retry clean it up without resurrecting the row', async () => {

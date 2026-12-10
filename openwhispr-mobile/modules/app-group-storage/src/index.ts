@@ -53,7 +53,7 @@ interface AppGroupStorageModule {
   ): void;
   classifyTakeCloud?(id: string, ordinal: number): TakeTransferDisposition;
   classifyTakeProvider?(id: string, ordinal: number): TakeTransferDisposition;
-  clearTakeRecords?(): void;
+  clearTakeRecords?(history: string): void;
   eraseCoveredDirectOutbox?(): void;
   stageKeyboardTake?(id: string, version: string): void;
   copyInitialTake?(id: string, version: string): Promise<void>;
@@ -356,9 +356,9 @@ export const AppGroupStorage = {
       if (!NativeModule?.classifyTakeProvider) throw new Error('Take authority is unavailable.');
       return NativeModule.classifyTakeProvider(id, ordinal);
     },
-    clear(): void {
+    clear(history: string): void {
       if (!NativeModule?.clearTakeRecords) throw new Error('Take authority is unavailable.');
-      NativeModule.clearTakeRecords();
+      NativeModule.clearTakeRecords(history);
     },
     eraseCoveredDirectOutbox(): void {
       if (!NativeModule?.eraseCoveredDirectOutbox)

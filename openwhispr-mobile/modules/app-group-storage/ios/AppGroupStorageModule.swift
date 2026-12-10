@@ -513,14 +513,20 @@ public class AppGroupStorageModule: Module {
       self.postDarwinNotification(Self.darwinTranscriptReadyNotificationName)
     }
 
-    Function("clearTakeRecords") { () throws in
-      guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: self.appGroupId) else {
+    Function("clearTakeRecords") { (history: String) throws in
+      guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: self.appGroupId),
+            let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first,
+            let bytes = history.data(using: .utf8) else {
         throw NSError(domain: "TakeAuthority", code: 1, userInfo: [NSLocalizedDescriptionKey: "Take storage is unavailable."])
       }
+      let inventory = try LegacyHistoryErasure.read(bytes, cacheDirectory: cache,
+        directDirectory: container.appendingPathComponent("direct-dictations", isDirectory: true))
+      let authority = try self.takeAuthority()
       let lease = DirectCaptureLease(directory: container, journal: TakeJournal(directory: container))
-      try NativeClearFence.clear(authority: self.takeAuthority(), pipelineLock: self.audioPipelineLock,
+      try NativeClearFence.clear(authority: authority, pipelineLock: self.audioPipelineLock,
                                  directCapture: { try lease.activeTakeLocked() },
-                                 legacyIDs: { try self.legacyRecoveryIDs() }) {
+                                 legacyIDs: { try self.legacyRecoveryIDs() },
+                                 historyIDs: inventory.ids, historyAudio: inventory.audio) {
         self.audioStateLock.lock()
         defer { self.audioStateLock.unlock() }
         return (active: self.isClipRecording, takeID: self.currentRecordingJobId)

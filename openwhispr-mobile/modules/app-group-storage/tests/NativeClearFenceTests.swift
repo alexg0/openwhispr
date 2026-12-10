@@ -39,7 +39,10 @@ struct NativeClearFenceTests {
     let contenderStarted = DispatchSemaphore(value: 0)
     let contenderFinished = DispatchSemaphore(value: 0)
     let observedFence = LockedResult()
-    try NativeClearFence.clear(authority: authority, pipelineLock: pipeline, legacyIDs: { ["legacy-provider"] }) {
+    let historyOwner = "1700000000000-history"
+    let historyRetry = "\(historyOwner)-retry-1700000001234"
+    let historyAudio = "file:///cache/transcript-audio/1700000000000-history.m4a"
+    try NativeClearFence.clear(authority: authority, pipelineLock: pipeline, legacyIDs: { ["legacy-provider"] }, historyIDs: [historyOwner, historyRetry], historyAudio: [(id: historyOwner, uri: historyAudio)]) {
       DispatchQueue.global().async {
         contenderStarted.signal()
         pipeline.lock()
@@ -69,6 +72,9 @@ struct NativeClearFenceTests {
     let reopened = TakeAuthority(journal: TakeJournal(directory: directory))
     let blockedLegacy = try reopened.blockedTakeIDs()
     precondition(blockedLegacy.contains("legacy-provider"), "Clear did not fence its legacy inventory")
+    precondition(blockedLegacy.contains(historyRetry), "Clear did not fence a legacy History Retry")
+    let retainedHistoryAudio = try reopened.erasureAudio(takeID: historyOwner)
+    precondition(retainedHistoryAudio == historyAudio, "Clear did not retain the original recording obligation")
     do {
       _ = try reopened.registerRetry(takeID: "old-take")
       preconditionFailure("Clear left the old take retryable")

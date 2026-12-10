@@ -13,6 +13,7 @@ enum NativeClearFence {
   static func clear(authority: TakeAuthority, pipelineLock: NSRecursiveLock,
                     directCapture: () throws -> String? = { nil },
                     legacyIDs: () throws -> [String] = { [] },
+                    historyIDs: [String] = [], historyAudio: [(id: String, uri: String)] = [],
                     capture: () throws -> (active: Bool, takeID: String?)) throws {
     pipelineLock.lock()
     defer { pipelineLock.unlock() }
@@ -24,6 +25,7 @@ enum NativeClearFence {
       let direct = try directCapture()
       guard !current.active || direct == nil else { throw FenceError.unverifiedActiveCapture }
       return current.active ? current.takeID : direct
-    }, legacyIDs: legacyIDs)
+    }, legacyIDs: { Array(Set(try legacyIDs() + historyIDs)).sorted() })
+    try authority.stageLegacyAudioErasure { historyAudio }
   }
 }

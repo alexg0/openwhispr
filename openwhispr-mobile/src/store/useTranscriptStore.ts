@@ -1185,8 +1185,14 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           set({ isLoading: true, error: null });
           let erasureIncomplete = false;
           let historyErasureUnconfirmed = false;
+          const stored =
+            Platform.OS === 'ios'
+              ? await StorageService.getTranscripts()
+              : get().isLoaded
+                ? get().transcripts
+                : await StorageService.getTranscripts().catch(() => []);
           if (Platform.OS === 'ios') {
-            AppGroupStorage.takeAuthority.clear();
+            AppGroupStorage.takeAuthority.clear(JSON.stringify(stored));
             try {
               erasureIncomplete =
                 (await AppGroupStorage.takeAuthority.erasePendingAudio()).length > 0;
@@ -1195,10 +1201,6 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
               if (__DEV__) console.warn('[transcripts] could not erase covered audio:', error);
             }
           }
-          // Read stored rows best-effort if not yet loaded so corrupted storage can still be cleared.
-          const stored = get().isLoaded
-            ? get().transcripts
-            : await StorageService.getTranscripts().catch(() => []);
           historyEpoch += 1;
           await StorageService.clearTranscripts();
           if (deleteFromCloud) {
