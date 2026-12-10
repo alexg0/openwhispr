@@ -1,5 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { useAudioRecording } from '../useAudioRecording';
+import { transcribeAndCleanup } from '@/lib/transcribeAndCleanup';
 
 let mockListener:
   | ((event: {
@@ -11,18 +12,28 @@ let mockListener:
     }) => void)
   | undefined;
 let mockWinner: any;
+let mockContextRaw = '';
+let mockProvider = 'cloud';
+let mockRows: any[] = [];
 const mockAuthority = {
-  createAppCapture: jest.fn(() => 1),
+  createAppCapture: jest.fn((_id: string, context: string) => {
+    mockContextRaw = context;
+    return 1;
+  }),
   cancelAppCapture: jest.fn(async (id: string) => {
     mockListener?.({ takeId: id, reason: 'app.cancel' });
     return true;
   }),
-  readContext: jest.fn(() => '{}'),
+  readContext: jest.fn(() => mockContextRaw),
+  readAudio: jest.fn(() => 'file:///retained.wav'),
+  registerRetry: jest.fn(() => 1),
+  registerRetryWithContext: jest.fn(() => 1),
   retainAudio: jest.fn(async () => 'file:///retained.wav'),
   bindProvider: jest.fn(),
   classifyCloud: jest.fn(() => 'pending'),
   classifyProvider: jest.fn(() => 'pending'),
   recordVerdict: jest.fn((_id: string, ordinal: number, verdict: any) => {
+    if (verdict.kind !== 'success') return null;
     mockWinner = {
       ordinal,
       version: 'winner-1',
@@ -40,6 +51,9 @@ const mockAuthority = {
 const mockSaveWinner = jest.fn(async () => {
   mockWinner.historyAcknowledged = true;
   return true;
+});
+const mockAddFailed = jest.fn(async (row: any) => {
+  mockRows = [row];
 });
 const mockComplete = jest.fn();
 const mockError = jest.fn();
@@ -101,12 +115,12 @@ jest.mock('@/components/ui/PermissionAlert', () => ({ showPermissionAlert: jest.
 jest.mock('@/store/useTranscriptStore', () => ({
   createTranscriptId: () => '1731000000000-app',
   useTranscriptStore: Object.assign(
-    (selector: any) => selector({ addTranscript: jest.fn(), addFailedTranscript: jest.fn() }),
-    { getState: () => ({ saveTakeWinner: mockSaveWinner }) },
+    (selector: any) => selector({ addTranscript: jest.fn(), addFailedTranscript: mockAddFailed }),
+    { getState: () => ({ saveTakeWinner: mockSaveWinner, transcripts: mockRows }) },
   ),
 }));
 jest.mock('@/lib/inferenceRouting', () => ({
-  snapshotTranscriptionJob: () => ({ provider: 'cloud' }),
+  snapshotTranscriptionJob: () => ({ provider: mockProvider }),
   snapshotTextInference: () => ({}),
   getPickedLocalModel: () => null,
 }));
@@ -120,8 +134,17 @@ jest.mock('@/lib/transcribeAndCleanup', () => ({
     transcription: { provider: 'cloud', duration: 1 },
   })),
 }));
+const mockTranscribe = jest.mocked(transcribeAndCleanup);
+jest.mock('@/store/useAuthStore', () => ({
+  useAuthStore: {
+    getState: () => ({ isInitialized: true, user: { id: 'user-1', isAnonymous: false } }),
+  },
+}));
+jest.mock('@/store/useProcessingModeStore', () => ({
+  useProcessingModeStore: { getState: () => ({ activeMode: 'private' }) },
+}));
 jest.mock('@/services/transcription/TranscriptionService', () => ({
-  isLocalModelMissingError: () => false,
+  isLocalModelMissingError: (error: any) => error?.code === 'LOCAL_MISSING',
 }));
 jest.mock('@/lib/speechActivity', () => ({
   analyzeSpeechActivity: async () => null,
@@ -149,6 +172,9 @@ jest.mock('@/utils/expoAudio', () => ({
 beforeEach(() => {
   jest.clearAllMocks();
   mockWinner = null;
+  mockRows = [];
+  mockProvider = 'cloud';
+  mockContextRaw = '';
 });
 it('starts a native app take and delivers only after History acknowledges it', async () => {
   const hook = renderHook(() =>
@@ -219,6 +245,39 @@ it('saves an active recording when its view unmounts without inserting into the 
   await waitFor(() => expect(mockSaveWinner).toHaveBeenCalledWith('1731000000000-app'));
   expect(mockComplete).not.toHaveBeenCalled();
   expect(mockStop).toHaveBeenCalledWith('1731000000000-app');
+});
+
+it('offers a consented Cloud retry when the captured local model is missing', async () => {
+  mockProvider = 'local';
+  mockTranscribe.mockRejectedValueOnce(
+    Object.assign(new Error('Model missing'), { code: 'LOCAL_MISSING' }),
+  );
+  const prompt = jest.fn();
+  const hook = renderHook(() =>
+    useAudioRecording({
+      recordsDictation: true,
+      onComplete: mockComplete,
+      onLocalModelMissing: prompt,
+      onError: mockError,
+    }),
+  );
+  await act(async () => {
+    await hook.result.current.startRecording();
+    await hook.result.current.stopRecording();
+  });
+  expect(prompt).toHaveBeenCalledTimes(1);
+  expect(mockAddFailed).toHaveBeenCalled();
+  await act(async () => {
+    prompt.mock.calls[0][0]();
+  });
+  await waitFor(() =>
+    expect(mockAuthority.registerRetryWithContext).toHaveBeenCalledWith(
+      '1731000000000-app',
+      expect.stringContaining('"cloudFallbackConsent":true'),
+    ),
+  );
+  await waitFor(() => expect(mockSaveWinner).toHaveBeenCalledWith('1731000000000-app'));
+  expect(mockComplete).not.toHaveBeenCalled();
 });
 
 it('commits Cancel for the active owner without transcribing the stopped file', async () => {

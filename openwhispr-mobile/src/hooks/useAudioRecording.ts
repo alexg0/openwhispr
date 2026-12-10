@@ -51,8 +51,10 @@ import type { AppRecordingStoppedEvent } from '../../modules/app-group-storage/s
 import type { NativeTakeContext } from '../lib/nativeKeyboardContext';
 import { getPickedLocalModel } from '../lib/inferenceRouting';
 import { useConfigStore } from '../store/useConfigStore';
+import { useProcessingModeStore } from '../store/useProcessingModeStore';
 import { processNativeAppTake } from '../lib/processNativeAppTake';
 import { withActiveProviderJob } from '../lib/providerJobActivity';
+import { retryNativeKeyboardTake } from '../lib/retryNativeKeyboardTake';
 
 const ACTIVE_DICTATION_REFUSAL = 'Another recording is already in progress.';
 
@@ -446,6 +448,37 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
       return;
     }
     if (mountedRef.current) setIsProcessing(true);
+    const retryInCloud = async () => {
+      await withActiveProviderJob(job.id, async () => {
+        const { decodeNativeTakeContext } =
+          require('../lib/nativeKeyboardContext') as typeof import('../lib/nativeKeyboardContext');
+        const auth = require('../store/useAuthStore').useAuthStore.getState();
+        const row = useTranscriptStore.getState().transcripts.find((item) => item.id === job.id);
+        if (!row) throw new Error('The recording is unavailable for Retry.');
+        const fallback =
+          job.context.route.provider === 'local'
+            ? {
+                ...job.context,
+                route: cleanup
+                  ? { provider: 'cloud' as const, ...snapshotTextInference('cloud') }
+                  : { provider: 'cloud' as const, cleanupUnavailable: CLEANUP_OFF },
+                cloudFallbackConsent: true,
+              }
+            : undefined;
+        const outcome = await retryNativeKeyboardTake({
+          row,
+          authority: AppGroupStorage.takeAuthority,
+          decodeContext: decodeNativeTakeContext,
+          identity: auth.user ? { userId: auth.user.id, isAnonymous: auth.user.isAnonymous } : null,
+          initialized: auth.isInitialized,
+          localOnlyMode: useProcessingModeStore.getState().activeMode === 'private',
+          cloudFallback: fallback,
+          process: (request) => transcribeAndCleanup(request),
+          saveWinner: (id) => useTranscriptStore.getState().saveTakeWinner(id),
+        });
+        if (outcome === 'silent') throw new Error(NO_SPEECH_ERROR_MESSAGE);
+      });
+    };
     void withActiveProviderJob(job.id, async () => {
       if (!event.fileUri) throw new Error('No recording file is available.');
       const mayWrite = () => {
@@ -520,9 +553,38 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
     })
       .then(
         () => job.resolve(),
-        (error) => {
-          if (mountedRef.current && !job.cancelled)
-            options.onError?.(error instanceof Error ? error : new Error('Recording failed.'));
+        async (error) => {
+          if (!mountedRef.current || job.cancelled) {
+            job.reject(error);
+            return;
+          }
+          if (
+            job.context.route.provider === 'local' &&
+            isLocalModelMissingError(error) &&
+            options.onLocalModelMissing
+          ) {
+            options.onLocalModelMissing(
+              () => {
+                void retryInCloud().catch((retryError) => options.onError?.(retryError));
+              },
+              async () => undefined,
+            );
+            job.resolve();
+            return;
+          }
+          if (isUsageLimitError(error) && options.onUsageLimitReached) {
+            try {
+              await options.onUsageLimitReached(error, retryInCloud);
+              job.resolve();
+            } catch (retryError) {
+              options.onError?.(
+                retryError instanceof Error ? retryError : new Error('Retry failed.'),
+              );
+              job.reject(retryError);
+            }
+            return;
+          }
+          options.onError?.(error instanceof Error ? error : new Error('Recording failed.'));
           job.reject(error);
         },
       )
