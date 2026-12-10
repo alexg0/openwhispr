@@ -20,10 +20,37 @@ enum LegacyCloudRecovery {
     }
   }
 
+  static func retireCovered(authority: TakeAuthority, file: URL, cacheDirectory: URL) throws {
+    try authority.withCoveredLegacy(read: { try read(file: file, cacheDirectory: cacheDirectory).map(\.jobID) }) { covered in
+      guard !covered.isEmpty else { return }
+      guard let data = try contents(file: file),
+            let rows = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { throw RecoveryError.unreadable }
+      let entries = try decode(data: data, cacheDirectory: cacheDirectory)
+      let coveredIDs = Set(covered)
+      for entry in entries where coveredIDs.contains(entry.jobID) {
+        var metadata = stat()
+        if lstat(entry.audioURL.path, &metadata) == 0 { throw RecoveryError.unreadable }
+        guard errno == ENOENT else { throw RecoveryError.unreadable }
+      }
+      let kept = rows.filter { row in
+        guard let id = row["jobId"] as? String else { return true }
+        return !coveredIDs.contains(id)
+      }
+      let replacement = try JSONSerialization.data(withJSONObject: kept, options: [.sortedKeys])
+      try replacement.write(to: file, options: .atomic)
+      guard try contents(file: file) == replacement else { throw RecoveryError.unreadable }
+    }
+  }
+
   static func read(file: URL, cacheDirectory: URL) throws -> [Entry] {
+    guard let data = try contents(file: file) else { return [] }
+    return try decode(data: data, cacheDirectory: cacheDirectory)
+  }
+
+  private static func contents(file: URL) throws -> Data? {
     let fd = open(file.path, O_RDONLY | O_NOFOLLOW)
     if fd < 0 {
-      if errno == ENOENT { return [] }
+      if errno == ENOENT { return nil }
       throw RecoveryError.unreadable
     }
     let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
@@ -33,6 +60,10 @@ enum LegacyCloudRecovery {
           metadata.st_size >= 0, metadata.st_size <= 4_000_000 else { throw RecoveryError.unreadable }
     guard metadata.st_size > 0 else { throw RecoveryError.unreadable }
     guard let data = try handle.readToEnd(), data.count == metadata.st_size else { throw RecoveryError.unreadable }
+    return data
+  }
+
+  private static func decode(data: Data, cacheDirectory: URL) throws -> [Entry] {
     guard let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
       throw RecoveryError.unreadable
     }

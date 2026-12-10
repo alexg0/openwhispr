@@ -517,6 +517,10 @@ public final class TakeAuthority {
   }
 
   public func eraseCoveredDirectOutbox(read: () throws -> [String], erase: ([String]) throws -> Void) throws {
+    try withCoveredLegacy(read: read, erase: erase)
+  }
+
+  public func withCoveredLegacy(read: () throws -> [String], erase: ([String]) throws -> Void) throws {
     try journal.transaction { record, _ in
       guard let record else { throw AuthorityError.invalidState }
       let state: State

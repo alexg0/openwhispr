@@ -337,7 +337,9 @@ public class AppGroupStorageModule: Module {
           }
           let audio = NativeRetainedAudio(authority: authority, cacheDirectory: cache,
                                           directDirectory: group.appendingPathComponent("direct-dictations"))
-          promise.resolve(try audio.erasePending())
+          let refused = try audio.erasePending()
+          try LegacyCloudRecovery.retireCovered(authority: authority, file: legacyFile, cacheDirectory: cache)
+          promise.resolve(refused)
         } catch {
           promise.reject("TAKE_AUDIO_UNAVAILABLE", "Unable to erase covered recordings.")
         }
