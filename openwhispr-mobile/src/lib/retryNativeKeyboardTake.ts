@@ -43,7 +43,8 @@ export async function retryNativeKeyboardTake(input: {
       context.route.provider !== 'cloud' ||
       context.cloudFallbackConsent !== true ||
       context.usageIdentity?.userId !== captured?.userId ||
-      context.usageIdentity?.isAnonymous !== captured?.isAnonymous)
+      context.usageIdentity?.isAnonymous !== captured?.isAnonymous ||
+      context.usageId !== original.usageId)
   )
     throw new Error('The approved Cloud fallback settings are unavailable.');
   if (
@@ -76,6 +77,7 @@ export async function retryNativeKeyboardTake(input: {
       fileName: row.audioFileName,
       mimeType: row.audioMimeType,
       jobId: row.id,
+      clientTranscriptionId: context.usageId ?? row.id,
       guardedTake: { takeId: row.id, attempt: ordinal, usageIdentity: captured },
       requestContext:
         context.source === 'upload' ? 'file' : context.source === 'app' ? 'recording' : 'keyboard',

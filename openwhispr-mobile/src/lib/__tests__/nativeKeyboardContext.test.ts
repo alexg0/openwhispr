@@ -10,6 +10,21 @@ import {
   encodeNativeUploadContext,
 } from '../nativeKeyboardContext';
 
+it('keeps a migrated usage id and rejects an empty id', () => {
+  const encoded = encodeNativeAppContext({
+    route: { provider: 'cloud' },
+    language: 'en',
+    localModel: null,
+    cleanupEnabled: false,
+    usageIdentity: { userId: 'user-42', isAnonymous: false },
+    usageId: 'usage-42',
+  });
+  expect(decodeNativeTakeContext(encoded).usageId).toBe('usage-42');
+  expect(() =>
+    decodeNativeTakeContext(JSON.stringify({ ...JSON.parse(encoded), usageId: '' })),
+  ).toThrow();
+});
+
 it('captures an app recording route and account without a session cookie', () => {
   const encoded = encodeNativeAppContext({
     route: { provider: 'cloud', cleanupRoute: { mode: 'local', scope: 'cleanup' } },

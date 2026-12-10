@@ -14,6 +14,7 @@ export interface NativeTakeContext {
   localModel: LocalModelKey | null;
   cleanupEnabled: boolean;
   usageIdentity: { userId: string; isAnonymous: boolean } | null;
+  usageId?: string;
   cloudFallbackConsent?: boolean;
 }
 
@@ -43,6 +44,8 @@ export function decodeNativeTakeContext(raw: string): NativeTakeContext {
       (value.localModel !== null &&
         (typeof value.localModel !== 'string' || !isLocalModelKey(value.localModel))) ||
       typeof value.cleanupEnabled !== 'boolean' ||
+      (value.usageId !== undefined &&
+        (typeof value.usageId !== 'string' || !value.usageId || value.usageId.length > 128)) ||
       (identity !== null &&
         (!identity ||
           typeof identity !== 'object' ||
@@ -62,6 +65,7 @@ export function decodeNativeTakeContext(raw: string): NativeTakeContext {
       localModel: value.localModel as LocalModelKey | null,
       cleanupEnabled: value.cleanupEnabled,
       usageIdentity: owner && { userId: owner.userId, isAnonymous: owner.isAnonymous },
+      ...(typeof value.usageId === 'string' ? { usageId: value.usageId } : {}),
       ...(value.cloudFallbackConsent === true ? { cloudFallbackConsent: true } : {}),
     };
   } catch {
@@ -127,5 +131,6 @@ export function encodeNativeKeyboardContext(
       userId: input.usageIdentity.userId,
       isAnonymous: input.usageIdentity.isAnonymous,
     },
+    ...(input.usageId === undefined ? {} : { usageId: input.usageId }),
   } satisfies NativeKeyboardContext);
 }

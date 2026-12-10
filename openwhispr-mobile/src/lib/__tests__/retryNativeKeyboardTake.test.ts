@@ -79,6 +79,20 @@ function setup() {
   };
 }
 
+it('reuses the captured usage id for a migrated Cloud Retry', async () => {
+  const input = setup();
+  input.authority.readContext.mockReturnValue(
+    JSON.stringify({ ...JSON.parse(context), usageId: 'usage-42' }),
+  );
+  await retryNativeKeyboardTake(input);
+  expect(input.process).toHaveBeenCalledWith(
+    expect.objectContaining({
+      jobId: 'take-42',
+      clientTranscriptionId: 'usage-42',
+    }),
+  );
+});
+
 it('retries an app recording with its captured route and recording context', async () => {
   const input = setup();
   input.authority.readContext.mockReturnValue(
