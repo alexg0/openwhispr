@@ -24,9 +24,9 @@ final class DirectCaptureAdmission {
     try authority.writeDirectOutbox(takeID: takeID) { try lease.acquireLocked(takeID: takeID) }
   }
 
-  func stopped(takeID: String) throws {
+  func stopped(takeID: String, stop: () throws -> Void = {}) throws {
     guard currentTakeID == takeID else { return }
-    try lease.release()
+    try lease.release(stop: stop)
     currentTakeID = nil
   }
 

@@ -1,4 +1,5 @@
 from pathlib import Path
+import select
 import subprocess
 import tempfile
 
@@ -47,6 +48,27 @@ def main():
                 active.communicate()
         assert run("clear", "unused") == "CLEARED"
         assert run("read", "active-direct") == "BLOCKED", "A stopped capture kept its exemption"
+
+        stopping = start("stopping-direct")
+        clearing = None
+        try:
+            stopping.stdin.write("s")
+            stopping.stdin.flush()
+            assert stopping.stdout.readline().strip() == "STOPPING", "Capture did not enter stop"
+            clearing = subprocess.Popen([str(binary), str(journal), "clear", "unused"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            assert not select.select([clearing.stdout], [], [], 0.2)[0], "Clear crossed an unfinished stop"
+            stopping.stdin.write("x")
+            stopping.stdin.flush()
+            _, error = stopping.communicate(timeout=10)
+            assert stopping.returncode == 0, error
+            output, error = clearing.communicate(timeout=10)
+            assert clearing.returncode == 0 and output.strip() == "CLEARED", error
+            assert run("read", "stopping-direct") == "BLOCKED", "A stopped capture kept its exemption"
+        finally:
+            for child in (stopping, clearing):
+                if child is not None and child.poll() is None:
+                    child.kill()
+                    child.communicate()
 
         crashed = start("crashed-direct")
         crashed.kill()

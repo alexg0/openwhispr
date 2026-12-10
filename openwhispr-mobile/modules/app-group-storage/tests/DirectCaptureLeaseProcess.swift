@@ -19,7 +19,13 @@ struct DirectCaptureLeaseProcess {
       fflush(stdout)
       var byte: UInt8 = 0
       guard read(STDIN_FILENO, &byte, 1) == 1 else { throw POSIXError(.EIO) }
-      try admission.stopped(takeID: takeID)
+      try admission.stopped(takeID: takeID) {
+        if byte == 115 {
+          print("STOPPING")
+          fflush(stdout)
+          guard read(STDIN_FILENO, &byte, 1) == 1 else { throw POSIXError(.EIO) }
+        }
+      }
     case "clear-before-start":
       try admission.begin(takeID: takeID, context: Data("context".utf8), createRecord: {})
       try authority.clear(verifiedActiveTakeID: nil)

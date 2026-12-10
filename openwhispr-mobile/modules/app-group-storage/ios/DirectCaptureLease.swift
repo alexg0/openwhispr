@@ -65,9 +65,11 @@ final class DirectCaptureLease {
     descriptor = -1
   }
 
-  func release() throws {
-    guard descriptor >= 0 else { return }
-    try journal.transaction(afterCommit: { _ in try self.releaseLocked() }) { _, _ in () }
+  func release(stop: () throws -> Void = {}) throws {
+    try journal.transaction(afterCommit: { _ in
+      try stop()
+      try self.releaseLocked()
+    }) { _, _ in () }
   }
 
   deinit {
