@@ -277,6 +277,28 @@ describe('ProviderExecution batch transcription adapters', () => {
     expect(fileRequests[0]).toEqual(expect.objectContaining({ guardedTake }));
   });
 
+  test('checks the recording account after asynchronous preparation and before provider upload', async () => {
+    let account = 'user-42';
+    const requests: FileRequest[] = [];
+    const execution = createProviderExecution({
+      ...makeDependencies([], [], requests),
+      fileSize: async () => {
+        account = 'user-43';
+        return 1024;
+      },
+    });
+    await expect(
+      execution.transcribeWithProvider({
+        route: route({ scope: 'dictation', modelId: 'whisper-1' }),
+        audioUri: 'file:///recording.m4a',
+        verifyIdentity: () => {
+          if (account !== 'user-42') throw new Error('account changed');
+        },
+      }),
+    ).rejects.toThrow('account changed');
+    expect(requests).toHaveLength(0);
+  });
+
   test('does not classify native guarded admission refusal as a retryable network failure', async () => {
     const execution = createProviderExecution({
       ...makeDependencies([], []),

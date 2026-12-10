@@ -58,6 +58,7 @@ export interface ProviderTranscriptionInput {
   keywords?: string[];
   routeSnapshot?: string;
   guardedTake?: GuardedUploadIdentity;
+  verifyIdentity?: () => void;
   signal?: AbortSignal;
 }
 
@@ -596,6 +597,7 @@ async function transcribe(
   );
   const headers = authHeaders(apiKey, endpoint);
   const upload = async (requestParameters: Record<string, string>): Promise<Response> => {
+    input.verifyIdentity?.();
     try {
       return await dependencies.requestFile({
         url,

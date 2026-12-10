@@ -10,13 +10,12 @@ jest.mock('expo-constants', () => ({
   default: { expoConfig: { version: '1.2.1' } },
 }));
 jest.mock('expo/fetch', () => ({ fetch: jest.fn() }));
+const mockAuthState = {
+  sessionCookie: 'test-session-cookie',
+  user: { id: 'user-42', isAnonymous: false },
+};
 jest.mock('@/store/useAuthStore', () => ({
-  useAuthStore: {
-    getState: () => ({
-      sessionCookie: 'test-session-cookie',
-      user: { id: 'user-42', isAnonymous: false },
-    }),
-  },
+  useAuthStore: { getState: () => mockAuthState },
 }));
 jest.mock('expo-file-system/legacy', () => ({
   getInfoAsync: jest.fn(),
@@ -114,6 +113,7 @@ it('refuses a guarded retry before uploading under a different account', async (
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockAuthState.user.id = 'user-42';
   jest.mocked(BackgroundUploader.isAvailable).mockReturnValue(true);
   jest.mocked(BackgroundUploader.upload).mockResolvedValue(response);
   randomUUID.mockReset().mockReturnValueOnce('transfer-0').mockReturnValueOnce('transfer-1');
@@ -124,6 +124,23 @@ beforeEach(() => {
     size: 1024,
     modificationTime: 0,
   });
+});
+
+it('rechecks the captured account after own-key preparation', async () => {
+  transcribeWithProvider.mockImplementationOnce(
+    async ({ verifyIdentity }: { verifyIdentity: () => void }) => {
+      mockAuthState.user.id = 'user-43';
+      verifyIdentity();
+      return { text: 'Hello world.', duration: 1 };
+    },
+  );
+  await expect(
+    TranscriptionService.transcribe({
+      ...request,
+      provider: 'byok',
+      guardedTake: { ...guardedTake, usageIdentity: { userId: 'user-42', isAnonymous: false } },
+    }),
+  ).rejects.toThrow('account that recorded');
 });
 
 it('routes a guarded own-key recording through the declared native transfer', async () => {

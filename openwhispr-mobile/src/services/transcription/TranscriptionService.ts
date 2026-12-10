@@ -1360,8 +1360,20 @@ export class TranscriptionService {
           AppGroupStorage.takeAuthority.declareUnits(guarded.takeId, guarded.attempt, ['whole']);
           guardedTransfer = { ...guarded, transferId, unit: 'whole' };
         }
+        const verifyIdentity = () => {
+          const expected = guarded?.usageIdentity;
+          if (expected === undefined) return;
+          const auth = useAuthStore.getState();
+          if (
+            expected?.userId !== auth.user?.id ||
+            expected?.isAnonymous !== auth.user?.isAnonymous
+          )
+            throw new Error('Sign in with the account that recorded this take to retry it.');
+        };
+        verifyIdentity();
         const result = await transcribeWithProvider({
           route,
+          verifyIdentity,
           audioUri,
           fileName: request.fileName,
           mimeType: request.mimeType,
