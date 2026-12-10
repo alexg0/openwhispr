@@ -138,7 +138,7 @@ jest.mock('@/lib/transcribeAndCleanup', () => ({
 }));
 jest.mock('@/lib/keyboardToneSync', () => ({
   startKeyboardToneSync: () => () => undefined,
-  snapshotKeyboardTone: jest.fn(),
+  snapshotKeyboardTone: jest.fn(() => 'default'),
   readKeyboardToneSnapshot: jest.fn(() => null),
 }));
 const mockSnapshotKeyboardTranslation = jest.fn((..._args: unknown[]) => null);

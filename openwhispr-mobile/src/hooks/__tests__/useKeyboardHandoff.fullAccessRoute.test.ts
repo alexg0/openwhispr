@@ -1,6 +1,7 @@
 jest.mock('@/lib/authClient', () => ({ getCachedSession: () => null }));
 jest.mock('@/lib/keyboardInferenceRoute', () => ({
   snapshotKeyboardInferenceRoute: jest.fn(),
+  decodeKeyboardInferenceRoute: (route: unknown) => route,
   readKeyboardInferenceRoute: jest.fn(() => ({ provider: 'cloud' })),
   readKeyboardProviderResult: jest.fn(),
   clearKeyboardProviderRecovery: jest.fn(),
@@ -146,7 +147,7 @@ jest.mock('@/lib/transcribeAndCleanup', () => ({
   transcribeAndCleanup: (...args: unknown[]) => mockTranscribeAndCleanup(...args),
 }));
 jest.mock('@/lib/keyboardToneSync', () => ({
-  snapshotKeyboardTone: jest.fn(),
+  snapshotKeyboardTone: jest.fn(() => 'default'),
   readKeyboardToneSnapshot: jest.fn(() => null),
 }));
 // The translation sync reads the dictionary store through the direct-dictation inputs, which
@@ -953,6 +954,52 @@ describe('useKeyboardHandoff — hotkey readiness', () => {
     const { unmount } = mountWithInitialUrl('');
     unmount();
     expect(storage.removeItem).toHaveBeenCalledWith('hotkey_js_ready_at_ms');
+  });
+});
+
+describe('native keyboard capture context', () => {
+  it('uses the take settings after the running settings have changed', async () => {
+    storage.getItem.mockImplementation((key: string) =>
+      key === 'keyboard_recording_job_id' ? '100-job' : null,
+    );
+    storage.takeAuthority.readContext.mockReturnValue(
+      JSON.stringify({
+        version: 1,
+        source: 'keyboard',
+        route: { provider: 'cloud' },
+        tone: 'raw',
+        translationTarget: 'es',
+        language: 'fr',
+        localModel: null,
+        cleanupEnabled: false,
+        usageIdentity: null,
+      }),
+    );
+    (readKeyboardInferenceRoute as jest.Mock).mockReturnValue({ provider: 'local' });
+    (readKeyboardTranslationSnapshot as jest.Mock).mockReturnValue(null);
+    mountWithInitialUrl('openwhispr://ignored');
+    await act(async () => mockRecordingStoppedListener?.(stopEvent('100-job')));
+    expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: 'cloud',
+        keyboardTone: 'raw',
+        language: 'fr',
+        translationTarget: 'es',
+      }),
+      expect.anything(),
+    );
+  });
+
+  it('holds a stopped take when its saved settings cannot be read', async () => {
+    storage.getItem.mockImplementation((key: string) =>
+      key === 'keyboard_recording_job_id' ? '100-job' : null,
+    );
+    storage.takeAuthority.readContext.mockImplementation(() => {
+      throw new Error('journal unavailable');
+    });
+    mountWithInitialUrl('openwhispr://ignored');
+    await act(async () => mockRecordingStoppedListener?.(stopEvent('100-job')));
+    expect(mockTranscribeAndCleanup).not.toHaveBeenCalled();
   });
 });
 

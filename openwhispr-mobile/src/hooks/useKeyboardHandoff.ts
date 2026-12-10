@@ -16,7 +16,10 @@ import { useTranscriptStore } from '@/store/useTranscriptStore';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useConfigStore } from '@/store/useConfigStore';
 import { getPickedLocalModel } from '@/lib/inferenceRouting';
-import { encodeNativeKeyboardContext } from '@/lib/nativeKeyboardContext';
+import {
+  decodeNativeKeyboardContext,
+  encodeNativeKeyboardContext,
+} from '@/lib/nativeKeyboardContext';
 import type { AuthUser, CachedSession } from '@/lib/authClient';
 import {
   TranscriptionService,
@@ -920,6 +923,15 @@ export function useKeyboardHandoff(
           return;
         }
 
+        let nativeContext: ReturnType<typeof decodeNativeKeyboardContext> | null;
+        try {
+          const raw = AppGroupStorage.takeAuthority.readContext(jobId);
+          nativeContext = raw ? decodeNativeKeyboardContext(raw) : null;
+        } catch {
+          cleanup({ resetStatus: false });
+          return;
+        }
+
         // A recovered stop without an observed start has no trustworthy capture owner.
         const captureContext =
           dictationCaptureRef.current?.jobId === jobId ? dictationCaptureRef.current.context : null;
@@ -951,7 +963,7 @@ export function useKeyboardHandoff(
         const { addFailedTranscript, addTranscript } = useTranscriptStore.getState();
         let jobRoute: ReturnType<typeof readKeyboardInferenceRoute>;
         try {
-          jobRoute = readKeyboardInferenceRoute(jobId);
+          jobRoute = nativeContext?.route ?? readKeyboardInferenceRoute(jobId);
           if (!jobRoute) throw new Error('The recording route is unavailable.');
         } catch {
           setKeyboardStatus(
@@ -964,8 +976,10 @@ export function useKeyboardHandoff(
         }
         const provider = jobRoute.provider;
         const transcriptId = jobId;
-        const keyboardTone = readKeyboardToneSnapshot(jobId);
-        const translationTarget = readKeyboardTranslationSnapshot(jobId) ?? undefined;
+        const keyboardTone = nativeContext?.tone ?? readKeyboardToneSnapshot(jobId);
+        const translationTarget = nativeContext
+          ? (nativeContext.translationTarget ?? undefined)
+          : (readKeyboardTranslationSnapshot(jobId) ?? undefined);
         let retainedAudioUrl: string | null = null;
 
         const flagNoSpeech = () => {
@@ -1162,7 +1176,9 @@ export function useKeyboardHandoff(
               inferenceRoute: jobRoute.inferenceRoute,
               cleanupRoute: jobRoute.cleanupRoute,
               cleanupUnavailable: jobRoute.cleanupUnavailable,
-              language: getPreferredTranscriptionLanguage(),
+              language: nativeContext
+                ? (nativeContext.language ?? undefined)
+                : getPreferredTranscriptionLanguage(),
               fileName,
               mimeType,
               jobId,

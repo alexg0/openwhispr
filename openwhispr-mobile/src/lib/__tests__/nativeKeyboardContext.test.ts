@@ -1,4 +1,8 @@
-import { encodeNativeKeyboardContext } from '../nativeKeyboardContext';
+jest.mock('../../../modules/background-uploader/src', () => ({ BackgroundUploader: {} }));
+jest.mock('../../../modules/app-group-storage/src', () => ({ AppGroupStorage: {} }));
+jest.mock('../inferenceRouting', () => ({ snapshotTranscriptionJob: jest.fn() }));
+
+import { decodeNativeKeyboardContext, encodeNativeKeyboardContext } from '../nativeKeyboardContext';
 
 it('captures the keyboard take settings and usage identity without its session cookie', () => {
   const usage = { userId: 'user-42', isAnonymous: false, cookie: 'session=private' };
@@ -45,4 +49,19 @@ it('captures the keyboard take settings and usage identity without its session c
     usageIdentity: { userId: 'user-42', isAnonymous: false },
   });
   expect(encoded).not.toContain('session=private');
+  expect(decodeNativeKeyboardContext(encoded)).toMatchObject({
+    route: {
+      provider: 'byok',
+      inferenceRoute: { providerId: 'groq', modelId: 'whisper-large-v3-turbo' },
+    },
+    tone: 'formal',
+    translationTarget: 'es',
+    language: 'en',
+    cleanupEnabled: true,
+    usageIdentity: { userId: 'user-42', isAnonymous: false },
+  });
+  const damaged = { ...JSON.parse(encoded), route: { provider: 'byok' } };
+  expect(() => decodeNativeKeyboardContext(JSON.stringify(damaged))).toThrow(
+    'The original keyboard recording settings are unavailable.',
+  );
 });
