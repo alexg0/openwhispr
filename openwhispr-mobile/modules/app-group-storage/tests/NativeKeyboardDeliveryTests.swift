@@ -10,7 +10,7 @@ struct NativeKeyboardDeliveryTests {
     guard let defaults = UserDefaults(suiteName: domain) else { preconditionFailure("Cannot open defaults") }
     defer { defaults.removePersistentDomain(forName: domain); defaults.synchronize() }
     let authority = TakeAuthority(journal: TakeJournal(directory: root))
-    let payload = Data("{\"id\":\"take-1\",\"text\":\"The meeting starts at noon.\"}".utf8)
+    let payload = Data("{\"id\":\"take-1\",\"text\":\"The meeting starts at noon.\",\"originalText\":\"the meeting starts at noon\",\"keyboardTone\":\"formal\"}".utf8)
     _ = try authority.createTake(id: "take-1")
     _ = try authority.recordVerdict(takeID: "take-1", ordinal: 0, verdict: .success(payload))
     let version = try authority.winner(takeID: "take-1")!.version
@@ -31,9 +31,11 @@ struct NativeKeyboardDeliveryTests {
       preconditionFailure("Delivery ignored the current owner")
     } catch TakeAuthority.AuthorityError.blocked {}
     defaults.set("take-1", forKey: "keyboard_recording_job_id")
-    var inserted = ""
+    var inserted: NativeKeyboardDelivery.Content?
     let consumed = try NativeKeyboardDelivery.consume(authority: authority, defaults: defaults) { inserted = $0 }
-    precondition(consumed && inserted == "The meeting starts at noon.")
+    precondition(consumed && inserted?.text == "The meeting starts at noon.")
+    precondition(inserted?.originalText == "the meeting starts at noon" && inserted?.tone == "formal",
+                 "The original text and captured tone must accompany the same winner")
     precondition(defaults.data(forKey: NativeKeyboardDelivery.pendingKey) == nil)
     let consumedAgain = try NativeKeyboardDelivery.consume(authority: authority, defaults: defaults) { _ in }
     precondition(!consumedAgain)

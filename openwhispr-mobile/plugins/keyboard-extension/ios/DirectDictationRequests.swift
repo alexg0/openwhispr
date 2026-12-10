@@ -70,7 +70,7 @@ enum DirectDictationRequests {
     if let language = config.language { fields.append(("language", language)) }
     if !config.dictionary.prompt.isEmpty { fields.append(("prompt", config.dictionary.prompt)) }
     // The endpoint's cleanup takes flags only, so a custom prompt's cleanup is a request of its own.
-    guard config.cleanup.enabled, config.cleanup.customPrompt == nil, !context.isAssistantInstruction
+    guard config.cleanup.enabled, config.cleanup.customPrompt == nil, !context.isAssistantInstruction, context.tone != "raw"
     else { return fields }
 
     fields.append(("cleanup", "full"))
@@ -254,7 +254,8 @@ enum DirectDictationRequests {
   }
 
   private static func appliedTone(_ context: DirectRequestContext) -> String? {
-    guard context.config.cleanup.toneApplies, !context.tone.isEmpty, context.tone != "default" else { return nil }
+    guard context.config.cleanup.toneApplies, !context.tone.isEmpty,
+          context.tone != "default", context.tone != "raw" else { return nil }
     return context.tone
   }
 

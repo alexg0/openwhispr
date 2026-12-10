@@ -6,6 +6,12 @@ enum NativeKeyboardDelivery {
     let version: String
   }
 
+  struct Content {
+    let text: String
+    let originalText: String?
+    let tone: String
+  }
+
   static let pendingKey = "keyboard_guarded_delivery"
   private static let ownerKey = "keyboard_recording_job_id"
 
@@ -28,7 +34,7 @@ enum NativeKeyboardDelivery {
   }
 
   static func consume(authority: TakeAuthority, defaults: UserDefaults,
-                      insert: (String) throws -> Void) throws -> Bool {
+                      insert: (Content) throws -> Void) throws -> Bool {
     guard let data = defaults.data(forKey: pendingKey) else { return false }
     let envelope = try JSONDecoder().decode(Envelope.self, from: data)
     try authority.claimInitialDelivery(takeID: envelope.takeID, version: envelope.version, ownerIsCurrent: {
@@ -40,7 +46,8 @@ enum NativeKeyboardDelivery {
             let text = object["text"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
         throw TakeAuthority.AuthorityError.invalidState
       }
-      try insert(text)
+      try insert(Content(text: text, originalText: object["originalText"] as? String,
+                         tone: object["keyboardTone"] as? String ?? "default"))
       defaults.removeObject(forKey: pendingKey)
       guard defaults.synchronize(), defaults.data(forKey: pendingKey) == nil else {
         throw TakeAuthority.AuthorityError.invalidState

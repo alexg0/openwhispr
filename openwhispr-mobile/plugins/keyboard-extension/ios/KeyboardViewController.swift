@@ -1545,6 +1545,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   // in between, and reading its traits then crashes the keyboard.
   override func textDidChange(_ textInput: UITextInput?) {
     super.textDidChange(textInput)
+    retireTakeOnHostReport()
     noteFieldReport()
     syncTypingSessionWithField()
     syncShiftWithContextIfNeeded()
@@ -1560,6 +1561,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     if hasFullAccess {
       _ = consumePendingTranscriptIfAvailable(trigger: "textDidChange")
     }
+  }
+
+  override func selectionDidChange(_ textInput: UITextInput?) {
+    super.selectionDidChange(textInput)
+    Self.lastTake = nil
   }
 
   // The field's text and traits may not be known at viewDidLoad, and iOS needn't send
@@ -1649,6 +1655,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     super.viewWillDisappear(animated)
     isKeyboardOnScreen = false
     didDisappear = true
+    Self.lastTake = nil
     logRecordMarker("viewWillDisappear")
     heldLetters.removeAll()
     directKeyboardWillDisappear()
@@ -2822,11 +2829,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   /// Text the session doesn't decide on.
   private func insertUntracked(_ text: String) {
+    Self.lastTake = nil
     textDocumentProxy.insertText(text)
     typedDocument = currentDocumentID
   }
 
   private func performEdit(_ edit: TextEdit) {
+    Self.lastTake = nil
     for _ in 0..<edit.deleteCount { textDocumentProxy.deleteBackward() }
     if !edit.insert.isEmpty { textDocumentProxy.insertText(edit.insert) }
     typedDocument = currentDocumentID
@@ -2840,6 +2849,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       emojiPanel?.deleteSearchBackward()
       return
     }
+    Self.lastTake = nil
     lastKeystrokeAt = CACurrentMediaTime()
     let session = typing
     if let session, replaceSelection(with: "", session: session) { return }
@@ -3267,7 +3277,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     ("casual", "Casual"),
     ("very_casual", "Very Casual"),
     ("excited", "Excited"),
+    ("raw", "Raw"),
   ]
+
+  private static var lastTake: InsertedTake?
+  private static var takeEditedAt: CFTimeInterval = 0
 
   // slider.horizontal.3 reads as "settings for this" on every iOS the extension supports (15.1+).
   private static let optionsIcon = UIImage(systemName: "slider.horizontal.3")
@@ -3314,24 +3328,23 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let current = provider.currentTone()
     let applicable = provider.isToneApplicable()
 
-    // When tone isn't applicable (private mode, or cleanup off) the styled tones
-    // live behind Cloud. Lock every tone but Default so it reads as gated rather
-    // than broken, and say why in the submenu's title.
+    // Raw needs no cleanup, so it remains available when styled tones are off.
     let lockImage = applicable ? nil : UIImage(systemName: "lock.fill")
     let actions: [UIAction] = Self.toneMenuItems.map { item in
-      let locked = !applicable && item.value != "default"
+      let locked = !applicable && item.value != "default" && item.value != "raw"
       let action = UIAction(
         title: item.title,
         image: locked ? lockImage : nil,
         state: item.value == current ? .on : .off
       ) { [weak self] _ in
         KeyboardHandoffProvider.shared.setTone(item.value)
+        self?.swapLastTake(choosing: item.value)
         self?.refreshOptionsButton()
       }
       if locked { action.attributes = [.disabled] }
       return action
     }
-    return UIMenu(title: applicable ? "Tone" : "Tones are off in Local Mode", children: actions)
+    return UIMenu(title: applicable ? "Tone" : "Styled tones are off in Local Mode", children: actions)
   }
 
   private func makeTranslateMenu(_ section: KeyboardOptionsMenu.TranslateSection) -> UIMenu {
@@ -3819,7 +3832,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
           trackpadLeftKnownTextAt = now
         }
       }
-      if offset != 0 { textDocumentProxy.adjustTextPosition(byCharacterOffset: offset) }
+      if offset != 0 {
+        Self.lastTake = nil
+        textDocumentProxy.adjustTextPosition(byCharacterOffset: offset)
+      }
     case .ended:
       setKeyLabelsFaded(false)
       // The host reports the new cursor late; the drag's own model says where it is.
@@ -5725,8 +5741,36 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       .trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
-  private func insertSmartText(_ text: String) {
-    guard !text.isEmpty else { return }
+  private func retireTakeOnHostReport() {
+    guard let take = Self.lastTake else { return }
+    if CACurrentMediaTime() - Self.takeEditedAt >= Metrics.fieldReportSettleDelay ||
+      textDocumentProxy.selectedText?.isEmpty == false ||
+      textDocumentProxy.documentContextBeforeInput == nil ||
+      !take.isAtCaret(documentID: currentDocumentID,
+                      contextBefore: textDocumentProxy.documentContextBeforeInput,
+                      contextAfter: textDocumentProxy.documentContextAfterInput) {
+      Self.lastTake = nil
+    }
+  }
+
+  private func swapLastTake(choosing tone: String) {
+    guard let swap = KeyboardOptionsMenu.rawSwap(
+      choosing: tone, take: Self.lastTake, documentID: currentDocumentID,
+      contextBefore: textDocumentProxy.documentContextBeforeInput,
+      contextAfter: textDocumentProxy.documentContextAfterInput,
+      hasSelection: textDocumentProxy.selectedText?.isEmpty == false
+    ) else { return }
+    performEdit(TextEdit(deleteCount: swap.deleteCount, insert: swap.insert))
+    Self.lastTake = swap.take
+    Self.takeEditedAt = CACurrentMediaTime()
+    typing?.noteInserted(swap.insert)
+    syncShiftWithContextIfNeeded()
+    refreshAfterEdit()
+  }
+
+  @discardableResult
+  private func insertSmartText(_ text: String) -> String? {
+    guard !text.isEmpty else { return nil }
 
     let context = textDocumentProxy.documentContextBeforeInput ?? ""
     let needsLeadingSpace =
@@ -5743,12 +5787,24 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // Shift follows the text (it was synced before the text arrived).
     syncShiftWithContextIfNeeded()
     refreshAfterEdit()
+    return needsLeadingSpace ? " " : ""
   }
 
   @discardableResult
   private func consumePendingTranscriptIfAvailable(trigger: String) -> Bool {
     let guarded = KeyboardHandoffProvider.shared.consumeGuardedTranscript { pending in
-      self.insertSmartText(self.formatTranscription(pending))
+      let corrected = self.formatTranscription(pending.text)
+      let raw = pending.originalText.map(self.formatTranscription) ?? ""
+      let lead = self.insertSmartText(corrected)
+      if let lead, !raw.isEmpty, raw != corrected, let documentID = self.currentDocumentID,
+         let contextBefore = self.textDocumentProxy.documentContextBeforeInput {
+        Self.lastTake = InsertedTake(documentID: documentID, lead: lead, corrected: corrected,
+                                     raw: raw, tone: pending.tone, contextBefore: contextBefore,
+                                     contextAfter: self.textDocumentProxy.documentContextAfterInput ?? "")
+        Self.takeEditedAt = CACurrentMediaTime()
+      } else {
+        Self.lastTake = nil
+      }
     }
     if guarded == .inserted {
       showTransientRecordState(title: "Inserted", systemImage: "checkmark", background: Palette.accent, duration: 1.1)
@@ -7179,7 +7235,7 @@ private struct KeyboardHandoffProvider {
   private let agentActionKey = "keyboard_agent_action"
   private let agentActionAtMsKey = "keyboard_agent_action_at_ms"
   private let agentHintsHiddenUntilMsKey = "keyboard_agent_hints_hidden_until_ms"
-  static let toneValues = ["default", "formal", "casual", "very_casual", "excited"]
+  static let toneValues = ["default", "formal", "casual", "very_casual", "excited", "raw"]
   private static var darwinStartNotificationName: String {
     "\(resolvedContainingAppBundleID).startRecording"
   }
@@ -7237,7 +7293,7 @@ private struct KeyboardHandoffProvider {
   enum GuardedTranscriptResult { case none, inserted, held }
   static var guardedDeliveryTestStorage: (defaults: UserDefaults, container: URL)?
 
-  func consumeGuardedTranscript(insert: (String) -> Void) -> GuardedTranscriptResult {
+  func consumeGuardedTranscript(insert: (NativeKeyboardDelivery.Content) -> Void) -> GuardedTranscriptResult {
     guard let defaults = Self.guardedDeliveryTestStorage?.defaults ?? UserDefaults(suiteName: appGroupId),
           defaults.synchronize() else { return .held }
     guard defaults.object(forKey: NativeKeyboardDelivery.pendingKey) != nil else { return .none }

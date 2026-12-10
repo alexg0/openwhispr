@@ -1192,7 +1192,8 @@ final class DirectDictation {
       instructed(text, by: current)
     case let .success(text, original, applied):
       // As the app: a transcript that came back without cleanup gets one cleanup pass.
-      if current.config.cleanup.enabled && applied != true {
+      if case let .cloud(context) = current.engine,
+         current.config.cleanup.enabled && context.tone != "raw" && applied != true {
         cleanUp(raw: text, original: original ?? text, token: token)
       } else if let appleCleanup = current.config.appleCleanup, applied != true {
         cleanUpWithAppleIntelligence(

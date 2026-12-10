@@ -269,7 +269,7 @@ private extension KeyboardViewController {
     do {
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
       let authority = TakeAuthority(journal: TakeJournal(directory: directory))
-      let payload = Data("{\"id\":\"take-1\",\"text\":\"The meeting starts at noon.\"}".utf8)
+      let payload = Data("{\"id\":\"take-1\",\"text\":\"The meeting starts at noon.\",\"originalText\":\"the meeting starts at noon\",\"keyboardTone\":\"formal\"}".utf8)
       _ = try authority.createTake(id: "take-1")
       _ = try authority.recordVerdict(takeID: "take-1", ordinal: 0, verdict: .success(payload))
       let version = try authority.winner(takeID: "take-1")!.version
@@ -277,10 +277,21 @@ private extension KeyboardViewController {
       try NativeKeyboardDelivery.stage(authority: authority, defaults: defaults, takeID: "take-1", version: version)
       KeyboardHandoffProvider.guardedDeliveryTestStorage = (defaults, directory)
       TestEnvironment.proxy = TestTextProxy()
+      TestEnvironment.proxy.tracksText = true
+      TestEnvironment.proxy.documentContextBeforeInput = "Notes:"
+      TestEnvironment.proxy.documentContextAfterInput = ""
       let keyboard = KeyboardViewController.makeLaidOutKeyboard(width: 402)
       let inserted = keyboard.consumePendingTranscriptIfAvailable(trigger: "test")
-      checks.check("guarded delivery: inserts the winner", inserted && TestEnvironment.proxy.inserted == ["The meeting starts at noon."])
+      checks.check("guarded delivery: inserts the winner", inserted && TestEnvironment.proxy.documentContextBeforeInput == "Notes: The meeting starts at noon.")
       checks.check("guarded delivery: does not insert twice", !keyboard.consumePendingTranscriptIfAvailable(trigger: "test") && TestEnvironment.proxy.inserted.count == 1)
+      keyboard.swapLastTake(choosing: "raw")
+      checks.check("Raw replaces only the guarded insertion", TestEnvironment.proxy.documentContextBeforeInput == "Notes: the meeting starts at noon")
+      keyboard.swapLastTake(choosing: "formal")
+      checks.check("The captured tone restores the guarded insertion", TestEnvironment.proxy.documentContextBeforeInput == "Notes: The meeting starts at noon.")
+      keyboard.typeText("x")
+      keyboard.deleteBackwardOnce()
+      keyboard.swapLastTake(choosing: "raw")
+      checks.check("Raw retires after a typed edit even if text is restored", TestEnvironment.proxy.documentContextBeforeInput == "Notes: The meeting starts at noon.")
       _ = try authority.createTake(id: "take-2")
       let second = Data("{\"id\":\"take-2\",\"text\":\"A later message.\"}".utf8)
       _ = try authority.recordVerdict(takeID: "take-2", ordinal: 0, verdict: .success(second))
@@ -290,7 +301,7 @@ private extension KeyboardViewController {
       defaults.set("stale legacy text", forKey: "keyboard_pending_transcript")
       try authority.clear(verifiedActiveTakeID: nil)
       checks.check("guarded delivery: Clear blocks insertion and legacy fallback",
-        !keyboard.consumePendingTranscriptIfAvailable(trigger: "test") && TestEnvironment.proxy.inserted.count == 1)
+        !keyboard.consumePendingTranscriptIfAvailable(trigger: "test") && TestEnvironment.proxy.documentContextBeforeInput == "Notes: The meeting starts at noon.")
     } catch {
       checks.check("guarded delivery: setup and consumption succeed", false)
     }

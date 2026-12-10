@@ -168,6 +168,7 @@ function transcriptionRetry(lifecycle: DictationProcessingLifecycle): RetryOptio
 
 async function shouldAttemptFusedCloudCleanup(request: TranscriptionRequest): Promise<boolean> {
   if (
+    (request.requestContext === 'keyboard' && request.keyboardTone === 'raw') ||
     request.provider !== 'cloud' ||
     request.cleanupRoute?.mode !== 'openwhispr' ||
     request.cleanupUnavailable
@@ -256,6 +257,9 @@ async function runSerialTranscribeAndCleanup(
   // Cancelled while transcribing: skip the cleanup call entirely. The
   // caller discards this result, so cleaning it would only waste the work.
   if (lifecycle.shouldCancel?.()) {
+    return rawTranscriptResult(transcription);
+  }
+  if (request.requestContext === 'keyboard' && request.keyboardTone === 'raw') {
     return rawTranscriptResult(transcription);
   }
   if (await skipsLocalModeCleanup(request)) return rawTranscriptResult(transcription);

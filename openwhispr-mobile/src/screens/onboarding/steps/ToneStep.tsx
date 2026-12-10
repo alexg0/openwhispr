@@ -16,6 +16,7 @@ const EXAMPLES: Record<KeyboardTone, string> = {
   casual: 'Hey Sam, want to grab lunch tomorrow? Let’s do noon if that works for you.',
   very_casual: 'hey sam, lunch tomorrow? noon work for you?',
   excited: 'Hey Sam! Want to grab lunch tomorrow? Let’s meet at noon if that works for you!',
+  raw: 'hey sam are you free for lunch tomorrow lets meet at noon if that works for you',
 };
 
 export function ToneStep(): ReactElement {
@@ -54,10 +55,10 @@ export function ToneStep(): ReactElement {
         <View className="rounded-xl bg-secondarySystemGroupedBackground px-4 py-3">
           <Text className="text-[13px] font-semibold text-secondaryLabel">Compare the tones</Text>
           <Text className="mt-1 text-[15px] leading-[21px] text-label">
-            The same lunch invitation, written five different ways.
+            The same lunch invitation, shown in each tone.
           </Text>
           <Text className="mt-1.5 text-[12px] leading-[17px] text-secondaryLabel">
-            Live tones need Cloud, Text Cleanup, and an account.
+            Styled tones need Cloud, Text Cleanup, and an account. Raw needs none of these.
           </Text>
         </View>
         {KEYBOARD_TONES.map((tone) => (
