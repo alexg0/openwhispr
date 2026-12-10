@@ -71,7 +71,12 @@ struct TakeAuthorityTests {
     try scrubAuthority.declareUnits(takeID: "clear-payload", ordinal: 0, units: ["whole"])
     try scrubAuthority.admit(takeID: "clear-payload", ordinal: 0, transferID: "transfer-before-clear", unit: "whole") {}
     try scrubAuthority.retainCompletion(takeID: "clear-payload", ordinal: 0, transferID: "transfer-before-clear", completion: Data("private response".utf8))
-    _ = try scrubAuthority.recordVerdict(takeID: "clear-payload", ordinal: 0, verdict: .success(Data("private transcript".utf8)))
+    let privateTranscript = Data(String(repeating: "private transcript ", count: 3000).utf8)
+    _ = try scrubAuthority.recordVerdict(takeID: "clear-payload", ordinal: 0, verdict: .success(privateTranscript))
+    let databaseURL = scrubDirectory.appendingPathComponent("take-journal.sqlite")
+    let encodedTranscript = Data(privateTranscript.base64EncodedString().prefix(512).utf8)
+    let databaseBeforeErasure = try Data(contentsOf: databaseURL)
+    precondition(databaseBeforeErasure.range(of: encodedTranscript) != nil)
     try scrubAuthority.clear(verifiedActiveTakeID: nil)
     do {
       try scrubAuthority.confirmErasure(takeID: "clear-payload", verifyAbsent: { false })
@@ -85,6 +90,8 @@ struct TakeAuthorityTests {
     precondition(scrubbed.attempts[0].verdictPayload == nil && scrubbed.attempts[0].transfers[0].completion == nil,
                  "Confirmed Clear must remove retained transcript and response payloads")
     precondition(scrubbed.attempts[0].transfers[0].id == "transfer-before-clear", "The transfer identity must remain fenced")
+    let databaseAfterErasure = try Data(contentsOf: databaseURL)
+    precondition(databaseAfterErasure.range(of: encodedTranscript) == nil, "Confirmed erasure left the old transcript in the SQLite file")
 
     let journal = TakeJournal(directory: directory)
     let authority = TakeAuthority(journal: journal)

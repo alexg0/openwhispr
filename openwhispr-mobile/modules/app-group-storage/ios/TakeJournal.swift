@@ -43,6 +43,7 @@ public final class TakeJournal {
     }
     defer { sqlite3_close(db) }
     try execute(db, "PRAGMA synchronous=FULL")
+    try execute(db, "PRAGMA secure_delete=ON")
     try execute(db, "BEGIN IMMEDIATE")
     var committed = false
     defer { if !committed { sqlite3_exec(db, "ROLLBACK", nil, nil, nil) } }
