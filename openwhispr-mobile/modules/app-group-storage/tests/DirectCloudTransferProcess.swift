@@ -20,18 +20,17 @@ struct DirectCloudTransferProcess {
     if action == "blocked" { try authority.clear(verifiedActiveTakeID: nil) }
     let completed = DispatchSemaphore(value: 0)
     let retention = RetentionResult()
-    let task = URLSession.shared.dataTask(with: endpoint) { data, response, error in
-      let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-      do {
-        try direct.retain(takeID: "direct-take", transferID: "direct-transfer", status: status,
-                          body: data ?? Data(), error: error as NSError?)
-      } catch { retention.markFailed() }
-      completed.signal()
-    }
+    let upload = DirectCloudUpload(session: .shared, transfer: direct, deliver: { $0() })
+    let audio = root.appendingPathComponent("audio.m4a")
+    try Data("audio".utf8).write(to: audio)
+    var request = URLRequest(url: endpoint)
+    request.httpMethod = "POST"
     do {
-      try direct.admit(takeID: "direct-take", transferID: "direct-transfer", fused: false) { task.resume() }
+      _ = try upload.upload(request, fromFile: audio, takeID: "direct-take", transferID: "direct-transfer", fused: false) { status, body in
+        if status == 0 && body.isEmpty { retention.markFailed() }
+        completed.signal()
+      }
     } catch {
-      task.cancel()
       if action == "blocked" { print("BLOCKED"); return }
       throw error
     }

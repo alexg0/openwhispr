@@ -31,3 +31,37 @@ final class DirectCloudTransfer {
                                    completion: encoder.encode(completion))
   }
 }
+
+final class DirectCloudUpload {
+  private let session: URLSession
+  private let transfer: DirectCloudTransfer
+  private let deliver: (@escaping () -> Void) -> Void
+
+  init(session: URLSession, transfer: DirectCloudTransfer, deliver: @escaping (@escaping () -> Void) -> Void) {
+    self.session = session
+    self.transfer = transfer
+    self.deliver = deliver
+  }
+
+  func upload(_ request: URLRequest, fromFile: URL, takeID: String, transferID: String, fused: Bool,
+              completion: @escaping (Int, Data) -> Void) throws -> URLSessionTask {
+    let task = session.uploadTask(with: request, fromFile: fromFile) { data, response, error in
+      let status = error == nil ? ((response as? HTTPURLResponse)?.statusCode ?? 0) : 0
+      let body = data ?? Data()
+      do {
+        try self.transfer.retain(takeID: takeID, transferID: transferID, status: status,
+                                 body: body, error: error as NSError?)
+        self.deliver { completion(status, body) }
+      } catch {
+        self.deliver { completion(0, Data()) }
+      }
+    }
+    do {
+      try transfer.admit(takeID: takeID, transferID: transferID, fused: fused) { task.resume() }
+    } catch {
+      task.cancel()
+      throw error
+    }
+    return task
+  }
+}

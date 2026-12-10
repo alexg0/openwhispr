@@ -11,7 +11,9 @@ def main():
     release = threading.Event()
 
     class Handler(BaseHTTPRequestHandler):
-        def do_GET(self):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            assert self.rfile.read(length) == b"audio"
             requests.append(self.path)
             arrived.set()
             if self.path == "/held":
