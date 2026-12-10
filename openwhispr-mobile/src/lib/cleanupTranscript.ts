@@ -76,7 +76,6 @@ export function createTimeoutSignal(
   cancel: () => void;
 } {
   const controller = new AbortController();
-  if (shouldCancel?.()) controller.abort();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   const poll = shouldCancel
     ? setInterval(() => {
@@ -330,7 +329,7 @@ export async function cleanupTranscript(
       async () => {
         const { signal, cancel } = createTimeoutSignal(timeoutMs, options.shouldCancel);
         try {
-          if (signal.aborted) throw new Error('Cleanup cancelled');
+          if (options.shouldCancel?.()) throw new Error('Cleanup cancelled');
           return await ReasoningService.processText({ ...finalRequest, signal, timeoutMs });
         } finally {
           cancel();
