@@ -7,6 +7,7 @@ import {
   encodeNativeKeyboardContext,
   decodeNativeTakeContext,
   encodeNativeAppContext,
+  encodeNativeUploadContext,
 } from '../nativeKeyboardContext';
 
 it('captures an app recording route and account without a session cookie', () => {
@@ -31,6 +32,29 @@ it('captures an app recording route and account without a session cookie', () =>
   expect(() => decodeNativeKeyboardContext(encoded)).toThrow();
   const invalid = { ...JSON.parse(encoded), translationTarget: 'es' };
   expect(() => decodeNativeTakeContext(JSON.stringify(invalid))).toThrow();
+});
+
+it('captures file upload settings and the account without a session cookie', () => {
+  const encoded = encodeNativeUploadContext({
+    route: { provider: 'cloud', cleanupRoute: { mode: 'local', scope: 'cleanup' } },
+    language: 'es',
+    localModel: null,
+    cleanupEnabled: true,
+    usageIdentity: { userId: 'user-42', isAnonymous: false, cookie: 'session=private' } as {
+      userId: string;
+      isAnonymous: boolean;
+    },
+  });
+  expect(decodeNativeTakeContext(encoded)).toMatchObject({
+    source: 'upload',
+    language: 'es',
+    usageIdentity: { userId: 'user-42', isAnonymous: false },
+  });
+  expect(encoded).not.toContain('session=private');
+  expect(() => decodeNativeKeyboardContext(encoded)).toThrow();
+  expect(() =>
+    decodeNativeTakeContext(JSON.stringify({ ...JSON.parse(encoded), translationTarget: 'es' })),
+  ).toThrow();
 });
 
 it('captures the keyboard take settings and usage identity without its session cookie', () => {

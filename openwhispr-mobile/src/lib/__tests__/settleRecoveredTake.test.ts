@@ -2,7 +2,7 @@ jest.mock('../../../modules/background-uploader/src', () => ({ BackgroundUploade
 jest.mock('../../../modules/app-group-storage/src', () => ({ AppGroupStorage: {} }));
 jest.mock('../inferenceRouting', () => ({ snapshotTranscriptionJob: jest.fn() }));
 import { Buffer } from 'buffer';
-import { encodeNativeAppContext } from '../nativeKeyboardContext';
+import { encodeNativeAppContext, encodeNativeUploadContext } from '../nativeKeyboardContext';
 import { settleRecoveredTake } from '../settleRecoveredTake';
 import type { Transcript } from '@/types';
 import type { TakeRecoveryAttempt } from '../../../modules/app-group-storage/src';
@@ -107,6 +107,26 @@ it('settles the exact recovered upload and saves the native winner without copyi
     run: { transcribeMs: 120, cleanupMs: 30 },
   });
   expect(input.saveWinner).toHaveBeenCalledWith(row.id);
+});
+
+it('recovers a selected file under its captured upload scope', async () => {
+  const input = setup();
+  input.authority.readContext.mockReturnValue(
+    encodeNativeUploadContext({
+      route: { provider: 'cloud' },
+      language: 'es',
+      localModel: null,
+      cleanupEnabled: false,
+      usageIdentity: { userId: 'user-42', isAnonymous: false },
+    }),
+  );
+  await expect(
+    settleRecoveredTake({ ...input, row: { ...row, requestContext: 'file' } }),
+  ).resolves.toBe('saved');
+  expect(input.finish).toHaveBeenCalledWith(
+    expect.objectContaining({ requestContext: 'file', purpose: 'upload', language: 'es' }),
+    expect.anything(),
+  );
 });
 
 it('leaves another account, local-only mode and changed identity pending', async () => {

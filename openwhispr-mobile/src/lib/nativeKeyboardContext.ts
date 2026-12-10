@@ -6,7 +6,7 @@ import { isLocalModelKey, type LocalModelKey } from '@/lib/localModelCatalog';
 
 export interface NativeTakeContext {
   version: 1;
-  source: 'keyboard' | 'app';
+  source: 'keyboard' | 'app' | 'upload';
   route: TranscriptionJobRoute;
   tone: KeyboardTone;
   translationTarget: string | null;
@@ -26,11 +26,12 @@ export function decodeNativeTakeContext(raw: string): NativeTakeContext {
     const identity = value.usageIdentity;
     if (
       value.version !== 1 ||
-      (value.source !== 'keyboard' && value.source !== 'app') ||
-      (value.source === 'app' && (value.tone !== 'default' || value.translationTarget !== null)) ||
+      (value.source !== 'keyboard' && value.source !== 'app' && value.source !== 'upload') ||
+      (value.source !== 'keyboard' &&
+        (value.tone !== 'default' || value.translationTarget !== null)) ||
       (value.cloudFallbackConsent !== undefined &&
         (value.cloudFallbackConsent !== true ||
-          value.source !== 'app' ||
+          (value.source !== 'app' && value.source !== 'upload') ||
           (route as Record<string, unknown> | null)?.provider !== 'cloud')) ||
       !route ||
       typeof route !== 'object' ||
@@ -53,7 +54,7 @@ export function decodeNativeTakeContext(raw: string): NativeTakeContext {
     const owner = identity as { userId: string; isAnonymous: boolean } | null;
     return {
       version: 1,
-      source: value.source as 'keyboard' | 'app',
+      source: value.source as 'keyboard' | 'app' | 'upload',
       route: decodeKeyboardInferenceRoute(route as Record<string, unknown>),
       tone: value.tone as KeyboardTone,
       translationTarget: value.translationTarget as string | null,
@@ -89,6 +90,22 @@ export function encodeNativeAppContext(
     },
     version: 1,
     source: 'app',
+    tone: 'default',
+    translationTarget: null,
+  } satisfies NativeTakeContext);
+}
+
+export function encodeNativeUploadContext(
+  input: Omit<NativeTakeContext, 'version' | 'source' | 'tone' | 'translationTarget'>,
+): string {
+  return JSON.stringify({
+    ...input,
+    usageIdentity: input.usageIdentity && {
+      userId: input.usageIdentity.userId,
+      isAnonymous: input.usageIdentity.isAnonymous,
+    },
+    version: 1,
+    source: 'upload',
     tone: 'default',
     translationTarget: null,
   } satisfies NativeTakeContext);

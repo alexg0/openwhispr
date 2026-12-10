@@ -434,7 +434,12 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
                   inferenceRoute: context.route.inferenceRoute,
                   cleanupRoute: context.route.cleanupRoute,
                   cleanupUnavailable: context.route.cleanupUnavailable,
-                  requestContext: context.source === 'app' ? 'recording' : 'keyboard',
+                  requestContext:
+                    context.source === 'upload'
+                      ? 'file'
+                      : context.source === 'app'
+                        ? 'recording'
+                        : 'keyboard',
                   keyboardTone: context.source === 'keyboard' ? context.tone : undefined,
                   translationTarget:
                     context.source === 'keyboard'

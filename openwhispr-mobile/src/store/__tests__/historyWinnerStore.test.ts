@@ -257,6 +257,45 @@ it('reconstructs a pending app recording for Retry after restart', async () => {
   ]);
 });
 
+it('reconstructs a selected file for Retry with its file context after restart', async () => {
+  const id = '1731000000000-file';
+  mockListLive.mockReturnValue([id]);
+  mockReadWinner.mockReturnValue(null);
+  mockListRecoveryAttempts.mockReturnValue([
+    {
+      ordinal: 0,
+      provider: 'cloud',
+      expectedUnits: ['whole'],
+      transfers: [{ unit: 'whole', transferId: 'transfer-42', completed: false }],
+    },
+  ]);
+  mockReadAudio.mockReturnValue('file:///retained/selected.m4a');
+  mockReadContext.mockReturnValue(
+    JSON.stringify({
+      version: 1,
+      source: 'upload',
+      route: { provider: 'cloud' },
+      tone: 'default',
+      translationTarget: null,
+      language: 'es',
+      localModel: null,
+      cleanupEnabled: false,
+      usageIdentity: null,
+    }),
+  );
+  useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+  await useTranscriptStore.getState().loadTranscripts();
+  expect(useTranscriptStore.getState().transcripts).toEqual([
+    expect.objectContaining({
+      id,
+      takeTracked: true,
+      requestContext: 'file',
+      audioUrl: 'file:///retained/selected.m4a',
+      status: 'failed',
+    }),
+  ]);
+});
+
 it('settles a decoded background upload after History loads, then saves and acknowledges it', async () => {
   const id = '1731000000000-app';
   mockListLive.mockReturnValue([id]);

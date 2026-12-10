@@ -51,9 +51,9 @@ export async function settleRecoveredTake(input: {
   const context = attempt.context ? decodeNativeTakeContext(attempt.context) : original;
   if (
     attempt.context &&
-    (original.source !== 'app' ||
+    (original.source === 'keyboard' ||
       original.route.provider !== 'local' ||
-      context.source !== 'app' ||
+      context.source !== original.source ||
       context.route.provider !== 'cloud' ||
       context.cloudFallbackConsent !== true ||
       context.usageIdentity?.userId !== original.usageIdentity?.userId ||
@@ -94,8 +94,9 @@ export async function settleRecoveredTake(input: {
     mimeType: row.audioMimeType,
     jobId: row.id,
     guardedTake: { takeId: row.id, attempt: attempt.ordinal, usageIdentity: context.usageIdentity },
-    requestContext: context.source === 'app' ? 'recording' : 'keyboard',
-    purpose: 'dictation',
+    requestContext:
+      context.source === 'upload' ? 'file' : context.source === 'app' ? 'recording' : 'keyboard',
+    purpose: context.source === 'upload' ? 'upload' : 'dictation',
     localModel: context.localModel,
     cleanupEnabled: context.cleanupEnabled,
     keyboardTone: context.source === 'keyboard' ? context.tone : undefined,

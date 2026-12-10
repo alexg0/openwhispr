@@ -7,6 +7,7 @@ import {
   encodeNativeKeyboardContext,
   decodeNativeTakeContext,
   encodeNativeAppContext,
+  encodeNativeUploadContext,
 } from '../nativeKeyboardContext';
 import { retryNativeKeyboardTake } from '../retryNativeKeyboardTake';
 import type { Transcript } from '@/types';
@@ -100,6 +101,27 @@ it('retries an app recording with its captured route and recording context', asy
         usageIdentity: { userId: 'user-42', isAnonymous: false },
       },
     }),
+  );
+});
+
+it('retries a file upload under its captured upload scope', async () => {
+  const input = setup();
+  input.authority.readContext.mockReturnValue(
+    encodeNativeUploadContext({
+      route: { provider: 'cloud' },
+      language: 'es',
+      localModel: null,
+      cleanupEnabled: false,
+      usageIdentity: input.identity,
+    }),
+  );
+  await retryNativeKeyboardTake({
+    ...input,
+    decodeContext: decodeNativeTakeContext,
+    row: { ...row, requestContext: 'file' },
+  });
+  expect(input.process).toHaveBeenCalledWith(
+    expect.objectContaining({ requestContext: 'file', purpose: 'upload', language: 'es' }),
   );
 });
 
