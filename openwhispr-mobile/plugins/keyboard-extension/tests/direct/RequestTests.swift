@@ -154,8 +154,12 @@ extension DirectDictationTests {
 
     // Responses.
     typealias R = DirectDictationRequests
-    expect(R.parseTranscribe(status: 200, body: json(#"{"text":"Hello.","originalText":"hello","cleanupApplied":true}"#)),
-           .success(text: "Hello.", originalText: "hello", cleanupApplied: true), "200 cleaned")
+    expect(R.parseTranscribe(status: 200, body: json(#"{"text":"Hello.","originalText":"hello","cleanupApplied":true,"cleanupMs":250}"#)),
+           .success(text: "Hello.", originalText: "hello", cleanupApplied: true, cleanupMs: 250), "200 cleaned with reported cleanup time")
+    for value in ["true", "-1", "1e100", "\"250\""] {
+      expect(R.parseTranscribe(status: 200, body: json("{\"text\":\"Hello.\",\"cleanupMs\":\(value)}")),
+             .success(text: "Hello.", originalText: nil, cleanupApplied: nil), "invalid cleanup time is omitted")
+    }
     expect(R.parseTranscribe(status: 200, body: json(#"{"cleaned_text":"Hi.","raw_text":"hi","cleanup_applied":false}"#)),
            .success(text: "Hi.", originalText: "hi", cleanupApplied: false), "200 snake_case aliases")
     expect(R.parseTranscribe(status: 200, body: json(#"{"originalText":"only raw"}"#)),

@@ -514,9 +514,9 @@ extension DirectDictationTests {
     expect(harness.capture.stopCount, 1, "direct stop closes its capture")
     expect(harness.guardedUploads, 1, "tracked direct recording uses guarded Cloud upload")
     harness.clock.ms += 1200
-    harness.transport.uploads.first?.complete(200, sentText)
+    harness.transport.uploads.first?.complete(200, #"{"text":"send it to my email","cleanupApplied":true,"cleanupMs":250}"#)
     expect(harness.store.record(jobId: "job-1")?.transcribeMs, 1200, "the recorded run measures the actual Cloud upload")
-    expect(harness.store.record(jobId: "job-1")?.cleanupMs == nil, true, "fused cleanup is not assigned a separate measured time")
+    expect(harness.store.record(jobId: "job-1")?.cleanupMs, 250, "the fused cleanup keeps its provider-reported time")
     expect(harness.files().contains("job-1.m4a"), true, "direct success retains audio for History acknowledgement")
     expect(harness.store.record(jobId: "job-1")?.status, .completed, "direct success records its result")
     expect(harness.directSettlements, 1, "tracked direct success settles before delivery")

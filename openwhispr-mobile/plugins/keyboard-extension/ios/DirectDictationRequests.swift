@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 
 /// What one dictation sends: the snapshot it started with, its job id, the tone and translation
 /// target the user picked in the keyboard, and the session cookie read from the shared Keychain item.
@@ -24,7 +25,7 @@ enum DirectRequestError: Error, Equatable {
 }
 
 enum TranscribeOutcome: Equatable {
-  case success(text: String, originalText: String?, cleanupApplied: Bool?)
+  case success(text: String, originalText: String?, cleanupApplied: Bool?, cleanupMs: Int? = nil)
   /// 422 NO_SPEECH_DETECTED.
   case noSpeech
   case unclassified
@@ -193,7 +194,13 @@ enum DirectDictationRequests {
         return .unclassified
       }
       let applied = (object["cleanupApplied"] ?? object["cleanup_applied"]) as? Bool
-      return .success(text: text, originalText: original, cleanupApplied: applied)
+      let reported = object["cleanupMs"] as? NSNumber
+      let cleanupMs = reported.flatMap { value -> Int? in
+        guard CFGetTypeID(value) != CFBooleanGetTypeID(), value.doubleValue.isFinite,
+              value.doubleValue >= 0 else { return nil }
+        return Int(exactly: value.doubleValue.rounded())
+      }
+      return .success(text: text, originalText: original, cleanupApplied: applied, cleanupMs: cleanupMs)
     case 422:
       let code = ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["code"] as? String
       return code == "NO_SPEECH_DETECTED" ? .noSpeech : .rejected
