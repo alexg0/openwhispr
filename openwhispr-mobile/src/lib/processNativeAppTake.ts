@@ -1,0 +1,143 @@
+import type { NativeTakeContext } from './nativeKeyboardContext';
+import type { DictationProcessingResult } from './transcribeAndCleanup';
+import { settleAppTake } from './settleAppTake';
+import type {
+  TakeAttemptProvider,
+  TakeVerdict,
+  TakeWinner,
+} from '../../modules/app-group-storage/src';
+import type { Transcript, TranscriptionRequest } from '@/types';
+
+interface Authority {
+  retainAudio(id: string, source: string, extension: string): Promise<string>;
+  bindProvider(id: string, ordinal: number, provider: TakeAttemptProvider): void;
+  classifyCloud(id: string, ordinal: number): string;
+  classifyProvider(id: string, ordinal: number): string;
+  recordVerdict(id: string, ordinal: number, verdict: TakeVerdict): number | null;
+  readWinner(id: string): TakeWinner | null;
+  releaseAudio(id: string, version: string): Promise<boolean>;
+  copyAppInitial(id: string, version: string): Promise<boolean>;
+  claimAppDelivery(id: string, version: string): string | null;
+}
+
+export async function processNativeAppTake(input: {
+  id: string;
+  context: NativeTakeContext;
+  fileUri: string;
+  fileName?: string;
+  mimeType?: string;
+  duration?: number;
+  authority: Authority;
+  analyze: (uri: string) => Promise<{ noSpeechLikely: boolean } | null>;
+  process: (request: TranscriptionRequest) => Promise<DictationProcessingResult>;
+  saveWinner: (id: string) => Promise<boolean>;
+  onFailed: (row: Transcript, mayWrite: () => boolean) => Promise<void>;
+  isCurrent: () => boolean;
+  mayWrite: () => boolean;
+  delivery: 'copy' | 'insert';
+  insert: (text: string) => void;
+}): Promise<'waiting' | 'saved' | 'delivered' | 'silent'> {
+  const { id, context, authority } = input;
+  const ext = input.fileName?.split('.').pop()?.toLowerCase() || 'm4a';
+  const audioUrl = await authority.retainAudio(id, input.fileUri, ext);
+  const provider = context.route.provider;
+  authority.bindProvider(id, 0, provider);
+  const speech = await input.analyze(input.fileUri);
+  if (speech?.noSpeechLikely && provider === 'local') {
+    authority.recordVerdict(id, 0, { kind: 'silence' });
+    const winner = authority.readWinner(id);
+    if (winner?.silent) await authority.releaseAudio(id, winner.version);
+    return winner?.silent ? 'silent' : 'waiting';
+  }
+  const request: TranscriptionRequest = {
+    audioUri: audioUrl,
+    provider,
+    inferenceRoute: context.route.inferenceRoute,
+    cleanupRoute: context.route.cleanupRoute,
+    cleanupUnavailable: context.route.cleanupUnavailable,
+    language: context.language ?? undefined,
+    fileName: input.fileName,
+    mimeType: input.mimeType,
+    requestContext: 'recording',
+    purpose: 'dictation',
+    jobId: id,
+    clientTranscriptionId: `recording-${id}`,
+    localModel: context.localModel,
+    cleanupEnabled: context.cleanupEnabled,
+    guardedTake: { takeId: id, attempt: 0, usageIdentity: context.usageIdentity },
+  };
+  let result: DictationProcessingResult;
+  try {
+    result = await input.process(request);
+  } catch (error) {
+    const disposition =
+      provider === 'cloud'
+        ? authority.classifyCloud(id, 0)
+        : provider === 'byok'
+          ? authority.classifyProvider(id, 0)
+          : 'failure';
+    if (disposition === 'silence' || disposition === 'failure') {
+      authority.recordVerdict(id, 0, { kind: disposition });
+      const winner = authority.readWinner(id);
+      if (winner?.silent) {
+        await authority.releaseAudio(id, winner.version);
+        return 'silent';
+      }
+    }
+    const timestamp = Number(id.split('-')[0]);
+    const failed: Transcript = {
+      id,
+      jobId: id,
+      takeTracked: true,
+      text: '',
+      status: 'failed',
+      provider,
+      localOnly: provider === 'local',
+      inferenceRoute: context.route.inferenceRoute,
+      cleanupRoute: context.route.cleanupRoute,
+      cleanupUnavailable: context.route.cleanupUnavailable,
+      requestContext: 'recording',
+      audioUrl,
+      audioFileName: input.fileName,
+      audioMimeType: input.mimeType,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      errorMessage: error instanceof Error ? error.message : 'Transcription failed.',
+    };
+    if (input.mayWrite()) await input.onFailed(failed, input.mayWrite);
+    throw error;
+  }
+  if (!result.originalText.trim() || !result.text.trim())
+    throw new Error('The take has no confirmed transcript.');
+  const createdAt = Number(id.split('-')[0]);
+  const row: Transcript = {
+    id,
+    jobId: id,
+    takeTracked: true,
+    text: result.text,
+    originalText: result.originalText,
+    run: result.transcription.run,
+    duration: result.transcription.duration,
+    provider: result.transcription.provider,
+    localOnly: provider === 'local',
+    audioFileName: input.fileName,
+    audioMimeType: input.mimeType,
+    inferenceRoute: result.transcription.inferenceRoute,
+    cleanupRoute: result.transcription.cleanupRoute,
+    cleanupUnavailable: result.transcription.cleanupUnavailable,
+    cleanupWarning: result.transcription.cleanupWarning,
+    requestContext: 'recording',
+    createdAt,
+    updatedAt: Date.now(),
+    status: 'completed',
+  };
+  return settleAppTake({
+    authority,
+    row,
+    ordinal: 0,
+    saveWinner: input.saveWinner,
+    isCurrent: input.isCurrent,
+    delivery: input.delivery,
+    insert: input.insert,
+  });
+}

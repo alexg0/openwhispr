@@ -1,0 +1,128 @@
+import { processNativeAppTake } from '../processNativeAppTake';
+import type { TakeVerdict, TakeWinner } from '../../../modules/app-group-storage/src';
+import type { NativeTakeContext } from '../nativeKeyboardContext';
+
+const context: NativeTakeContext = {
+  version: 1,
+  source: 'app',
+  route: { provider: 'cloud', cleanupRoute: { mode: 'openwhispr', scope: 'cleanup' } },
+  tone: 'default',
+  translationTarget: null,
+  language: 'en',
+  localModel: null,
+  cleanupEnabled: true,
+  usageIdentity: { userId: 'user-42', isAnonymous: false },
+};
+function setup() {
+  let winner: TakeWinner | null = null;
+  const authority = {
+    retainAudio: jest.fn(async () => 'file:///cache/retained.m4a'),
+    bindProvider: jest.fn(),
+    classifyCloud: jest.fn(() => 'pending'),
+    classifyProvider: jest.fn(() => 'pending'),
+    recordVerdict: jest.fn((_id: string, ordinal: number, verdict: TakeVerdict): number | null => {
+      if (verdict.kind === 'success')
+        winner = {
+          ordinal,
+          version: 'winner-42',
+          silent: false,
+          historyAcknowledged: false,
+          payload: verdict.payload,
+        };
+      if (verdict.kind === 'silence')
+        winner = { ordinal, version: 'silent-42', silent: true, historyAcknowledged: false };
+      return winner?.ordinal ?? null;
+    }),
+    readWinner: jest.fn(() => winner),
+    releaseAudio: jest.fn(async () => true),
+    copyAppInitial: jest.fn(async () => true),
+    claimAppDelivery: jest.fn(() => 'We met Monday.'),
+  };
+  const saveWinner = jest.fn(async () => {
+    if (winner) winner = { ...winner, historyAcknowledged: true };
+    return true;
+  });
+  const process = jest.fn(async () => ({
+    text: 'We met Monday.',
+    originalText: 'we met monday',
+    cleanupApplied: true,
+    fusedCleanup: false,
+    transcription: {
+      text: 'We met Monday.',
+      provider: 'cloud' as const,
+      duration: 2,
+      run: { transcribeMs: 120 },
+    },
+  }));
+  return {
+    id: '1731000000000-take',
+    context,
+    fileUri: 'file:///tmp/recording.m4a',
+    fileName: 'recording.m4a',
+    mimeType: 'audio/m4a',
+    authority,
+    analyze: jest.fn(async () => ({ noSpeechLikely: true })),
+    process,
+    saveWinner,
+    onFailed: jest.fn(async () => {}),
+    isCurrent: () => true,
+    mayWrite: () => true,
+    delivery: 'insert' as const,
+    insert: jest.fn(),
+  };
+}
+it('retains audio before VAD and sends a quiet Cloud take through its captured guarded route', async () => {
+  const input = setup();
+  await expect(processNativeAppTake(input)).resolves.toBe('delivered');
+  expect(input.authority.retainAudio.mock.invocationCallOrder[0]).toBeLessThan(
+    input.analyze.mock.invocationCallOrder[0],
+  );
+  expect(input.process).toHaveBeenCalledWith(
+    expect.objectContaining({
+      audioUri: 'file:///cache/retained.m4a',
+      requestContext: 'recording',
+      cleanupEnabled: true,
+      guardedTake: { takeId: input.id, attempt: 0, usageIdentity: context.usageIdentity },
+    }),
+  );
+  expect(input.insert).toHaveBeenCalledWith('We met Monday.');
+  expect(input.authority.recordVerdict).toHaveBeenCalledWith(
+    input.id,
+    0,
+    expect.objectContaining({ kind: 'success', payload: expect.stringContaining('we met monday') }),
+  );
+});
+it('settles local VAD silence without an upload', async () => {
+  const input = setup();
+  await expect(
+    processNativeAppTake({ ...input, context: { ...context, route: { provider: 'local' } } }),
+  ).resolves.toBe('silent');
+  expect(input.process).not.toHaveBeenCalled();
+  expect(input.authority.recordVerdict).toHaveBeenCalledWith(input.id, 0, { kind: 'silence' });
+  expect(input.authority.releaseAudio).toHaveBeenCalledWith(input.id, 'silent-42');
+});
+it('keeps incomplete remote failure pending and does not write after Clear', async () => {
+  const input = setup();
+  input.process.mockRejectedValueOnce(new Error('Network interrupted'));
+  await expect(processNativeAppTake({ ...input, mayWrite: () => false })).rejects.toThrow(
+    'Network interrupted',
+  );
+  expect(input.authority.recordVerdict).not.toHaveBeenCalled();
+  expect(input.onFailed).not.toHaveBeenCalled();
+});
+it('records a confirmed remote failure and offers its retained recording for Retry', async () => {
+  const input = setup();
+  input.authority.classifyCloud.mockReturnValueOnce('failure');
+  input.process.mockRejectedValueOnce(new Error('Server unavailable'));
+  await expect(processNativeAppTake(input)).rejects.toThrow('Server unavailable');
+  expect(input.authority.recordVerdict).toHaveBeenCalledWith(input.id, 0, { kind: 'failure' });
+  expect(input.onFailed).toHaveBeenCalledWith(
+    expect.objectContaining({
+      id: input.id,
+      takeTracked: true,
+      audioUrl: 'file:///cache/retained.m4a',
+      status: 'failed',
+    }),
+    expect.any(Function),
+  );
+});
