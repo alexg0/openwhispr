@@ -1,11 +1,12 @@
 import Foundation
 import CoreFoundation
+import Darwin
 
 struct LegacyAudioInventory {
   enum InventoryError: Error { case unreadable }
 
   static func read(history: Data, defaults: UserDefaults, directory: URL, appGroupID: String,
-                   cacheDirectory: URL) throws -> [LegacyAudioReference] {
+                   cacheDirectory: URL, directDirectory: URL) throws -> [LegacyAudioReference] {
     guard defaults.synchronize(), let historyRows = try JSONSerialization.jsonObject(with: history) as? [[String: Any]] else {
       throw InventoryError.unreadable
     }
@@ -15,6 +16,8 @@ struct LegacyAudioInventory {
       guard let value, !(value is NSNull) else { return }
       guard let uri = value as? String else { throw InventoryError.unreadable }
       guard !uri.isEmpty else { return }
+      guard let url = URL(string: uri), url.isFileURL, url.query == nil, url.fragment == nil else { throw InventoryError.unreadable }
+      guard url.deletingLastPathComponent().lastPathComponent == "transcript-audio" else { return }
       _ = try LegacyAudioOwnership.managedName(uri)
       _ = try LegacyAudioOwnership.owner(id)
       references.append(LegacyAudioReference(id: id, uri: uri, unsettled: unsettled, retryableHistory: retryable))
@@ -82,6 +85,23 @@ struct LegacyAudioInventory {
     let cloud = directory.appendingPathComponent("\(appGroupID).keyboard_cloud_recovery")
     for entry in try LegacyCloudRecovery.read(file: cloud, cacheDirectory: cacheDirectory) {
       try append(id: entry.jobID, value: entry.audioURL.absoluteString, unsettled: pending.contains(entry.jobID))
+    }
+    var metadata = stat()
+    if lstat(directDirectory.path, &metadata) == 0 {
+      guard metadata.st_mode & S_IFMT == S_IFDIR else { throw InventoryError.unreadable }
+      for name in try FileManager.default.contentsOfDirectory(atPath: directDirectory.path) where name.hasSuffix(".json") {
+        let id = String(name.dropLast(5))
+        guard !id.isEmpty, id.utf8.count <= 80,
+              id.unicodeScalars.allSatisfy({ CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-").contains($0) }),
+              let data = try LegacyCloudRecovery.contents(file: directDirectory.appendingPathComponent(name)), !data.isEmpty,
+              let row = try JSONSerialization.jsonObject(with: data) as? [String: Any], row["jobId"] as? String == id,
+              let status = row["status"] as? String, ["pending", "failed", "completed"].contains(status) else { throw InventoryError.unreadable }
+        if status == "pending" { pending.insert(id) }
+        try append(id: id, value: row["audioUrl"], unsettled: status == "pending")
+        try append(id: id, value: row["audioUri"], unsettled: status == "pending")
+      }
+    } else if errno != ENOENT {
+      throw InventoryError.unreadable
     }
     let pendingOwners = try Set(pending.map { try LegacyAudioOwnership.owner($0) })
     return try references.map { reference in

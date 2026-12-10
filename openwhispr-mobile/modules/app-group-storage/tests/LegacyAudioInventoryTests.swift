@@ -17,14 +17,17 @@ struct LegacyAudioInventoryTests {
     let retry = "\(id)-retry-1700000001234"
     let uri = "file:///old/Library/Caches/transcript-audio/\(id).m4a"
     let cache = root.appendingPathComponent("Caches")
+    let direct = root.appendingPathComponent("direct-dictations")
     func data(_ object: Any) throws -> Data { try JSONSerialization.data(withJSONObject: object) }
-    let history = try data([["id": retry, "status": "failed", "audioUrl": uri]])
+    let history = try data([["id": retry, "status": "failed", "audioUrl": uri],
+                            ["id": "direct-job", "status": "failed", "audioUrl": "file:///app-group/direct-dictations/direct-job.m4a"]])
     try data([["jobId": id, "row": ["id": id, "audioUrl": uri]]]).write(to: root.appendingPathComponent("\(suite).keyboard_unsaved_takes"))
     try data([["version": 1, "jobId": id, "audioUri": uri, "discarded": false]]).write(to: root.appendingPathComponent("\(suite).keyboard_cloud_recovery"))
     defaults.set(uri, forKey: "keyboard_upload_audio.\(retry)")
     defaults.set(String(data: try data(["version": 1, "jobIds": [retry]]), encoding: .utf8)!, forKey: "provider_pending_jobs")
-    let result = try LegacyAudioInventory.read(history: history, defaults: defaults, directory: root, appGroupID: suite, cacheDirectory: cache)
+    let result = try LegacyAudioInventory.read(history: history, defaults: defaults, directory: root, appGroupID: suite, cacheDirectory: cache, directDirectory: direct)
     precondition(result.filter { $0.id == id }.count == 2, "Unsaved and Cloud references were not both inventoried")
+    precondition(!result.contains { $0.id == "direct-job" }, "An unrelated direct recording was treated as a managed cache file")
     precondition(result.contains { $0.id == retry && $0.retryableHistory }, "The recovered Retry History reference was missed")
     precondition(result.contains { $0.id == retry && $0.unsettled && !$0.retryableHistory }, "The pending Retry provider reference was missed")
     do {
@@ -33,17 +36,24 @@ struct LegacyAudioInventoryTests {
     } catch LegacyAudioOwnership.ProofError.inUse {}
     defaults.removeObject(forKey: "keyboard_upload_audio.\(retry)")
     let completedHistory = try data([["id": id, "status": "completed", "audioUrl": uri]])
-    let held = try LegacyAudioInventory.read(history: completedHistory, defaults: defaults, directory: root, appGroupID: suite, cacheDirectory: cache)
+    let held = try LegacyAudioInventory.read(history: completedHistory, defaults: defaults, directory: root, appGroupID: suite, cacheDirectory: cache, directDirectory: direct)
     do {
       _ = try LegacyAudioOwnership.verify(owner: id, uri: uri, references: held)
       preconditionFailure("A pending Retry without a readable audio key did not hold its original")
     } catch LegacyAudioOwnership.ProofError.inUse {}
     defaults.removeObject(forKey: "provider_pending_jobs")
-    let settled = try LegacyAudioInventory.read(history: completedHistory, defaults: defaults, directory: root, appGroupID: suite, cacheDirectory: cache)
+    let settled = try LegacyAudioInventory.read(history: completedHistory, defaults: defaults, directory: root, appGroupID: suite, cacheDirectory: cache, directDirectory: direct)
     let owned = try LegacyAudioOwnership.verify(owner: id, uri: uri, references: settled)
     precondition(owned == [id], "The shared references did not resolve to one owner")
+    try FileManager.default.createDirectory(at: direct, withIntermediateDirectories: true)
+    try data(["jobId": id, "status": "pending"]).write(to: direct.appendingPathComponent("\(id).json"))
+    let pendingDirect = try LegacyAudioInventory.read(history: completedHistory, defaults: defaults, directory: root, appGroupID: suite, cacheDirectory: cache, directDirectory: direct)
     do {
-      _ = try LegacyAudioInventory.read(history: history, defaults: UnreadableDefaults(suiteName: suite)!, directory: root, appGroupID: suite, cacheDirectory: cache)
+      _ = try LegacyAudioOwnership.verify(owner: id, uri: uri, references: pendingDirect)
+      preconditionFailure("An active direct recording did not hold its owner")
+    } catch LegacyAudioOwnership.ProofError.inUse {}
+    do {
+      _ = try LegacyAudioInventory.read(history: history, defaults: UnreadableDefaults(suiteName: suite)!, directory: root, appGroupID: suite, cacheDirectory: cache, directDirectory: direct)
       preconditionFailure("Unreadable defaults were accepted")
     } catch LegacyAudioInventory.InventoryError.unreadable {}
     print("Legacy inventory reads History, unsaved, Cloud and pending Retry references")
