@@ -382,6 +382,24 @@ public final class TakeAuthority {
     }
   }
 
+  public func eraseCoveredDirectOutbox(read: () throws -> [String], erase: ([String]) throws -> Void) throws {
+    try journal.transaction { record, _ in
+      guard let record else { throw AuthorityError.invalidState }
+      let state: State
+      do { state = try JSONDecoder().decode(State.self, from: record.payload) }
+      catch { throw AuthorityError.invalidState }
+      try state.validate()
+      guard state.clearThrough != nil else { throw AuthorityError.blocked }
+      let ids = try read()
+      guard Set(ids).count == ids.count, ids.allSatisfy({ !$0.isEmpty }) else { throw AuthorityError.invalidState }
+      let covered = ids.filter { id in
+        guard let take = state.takes.first(where: { $0.id == id }) else { return true }
+        return take.cancelled || state.covers(take)
+      }
+      try erase(covered)
+    }
+  }
+
   public func pendingErasures() throws -> [String] {
     try journal.transaction { record, _ in
       guard let record else { return [] }
