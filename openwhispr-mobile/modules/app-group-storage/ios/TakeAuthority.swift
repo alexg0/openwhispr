@@ -257,6 +257,7 @@ public final class TakeAuthority {
 
   public func writeLegacyRecovery(takeID: String?, write: () throws -> Void) throws {
     try change(afterCommit: { _ in try write() }) { state in
+      guard try journal.legacyRecoveryAllowed(takeID: takeID) else { throw AuthorityError.blocked }
       if let id = takeID, !id.isEmpty, let take = state.takes.first(where: { $0.id == id }) {
         guard take.legacyMigrated == true, !take.cancelled, !state.covers(take), take.winnerOrdinal == nil else {
           throw AuthorityError.blocked

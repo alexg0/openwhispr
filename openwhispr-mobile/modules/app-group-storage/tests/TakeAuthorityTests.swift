@@ -33,6 +33,30 @@ struct TakeAuthorityTests {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
+    let markers = directory.appendingPathComponent("legacy-markers")
+    try FileManager.default.createDirectory(at: markers, withIntermediateDirectories: true)
+    let legacyAuthority = TakeAuthority(journal: TakeJournal(directory: markers))
+    let cutoff = markers.appendingPathComponent("group.example.keyboard_cleared_before")
+    let cancelled = markers.appendingPathComponent("group.example.keyboard_cancel_job_id")
+    try "1700000001000,1700000000000-active".write(to: cutoff, atomically: true, encoding: .utf8)
+    try "1700000002000-cancelled".write(to: cancelled, atomically: true, encoding: .utf8)
+    var published = [String]()
+    for id in ["1700000000000-old", "1700000000000-old-retry-1700000003000", "1700000002000-cancelled"] {
+      do {
+        try legacyAuthority.writeLegacyRecovery(takeID: id) { published.append(id) }
+        preconditionFailure("A legacy Clear or Cancel marker did not fence its completion")
+      } catch TakeAuthority.AuthorityError.blocked {}
+    }
+    try legacyAuthority.writeLegacyRecovery(takeID: "1700000000000-active") { published.append("active") }
+    try legacyAuthority.writeLegacyRecovery(takeID: "1700000003000-new") { published.append("new") }
+    precondition(published == ["active", "new"], "Legacy recovery did not preserve its exemption and newer take")
+    try "unreadable".write(to: cutoff, atomically: true, encoding: .utf8)
+    do {
+      try legacyAuthority.writeLegacyRecovery(takeID: "1700000003000-new") { published.append("unsafe") }
+      preconditionFailure("An unreadable legacy cutoff was accepted")
+    } catch TakeJournal.JournalError.invalidRecord {}
+    precondition(published == ["active", "new"])
+    try FileManager.default.removeItem(at: markers)
     let outboxDirectory = directory.appendingPathComponent("direct-outbox-test")
     try FileManager.default.createDirectory(at: outboxDirectory, withIntermediateDirectories: true)
     let outboxAuthority = TakeAuthority(journal: TakeJournal(directory: outboxDirectory))

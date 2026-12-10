@@ -21,6 +21,33 @@ public final class TakeJournal {
     self.directory = directory
   }
 
+  func legacyRecoveryAllowed(takeID: String?) throws -> Bool {
+    let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+    func marker(_ suffix: String) throws -> String? {
+      let matching = names.filter { $0.hasSuffix("." + suffix) }
+      guard matching.count <= 1 else { throw JournalError.invalidRecord }
+      guard let name = matching.first else { return nil }
+      do { return try String(contentsOf: directory.appendingPathComponent(name), encoding: .utf8) }
+      catch { throw JournalError.invalidRecord }
+    }
+    let cancelled = try marker("keyboard_cancel_job_id")
+    let discarded = try marker("keyboard_cloud_discarded")
+    let cutoff = try marker("keyboard_cleared_before")
+    guard let takeID, !takeID.isEmpty else { return cancelled == nil && discarded == nil && cutoff == nil }
+    let originalID = takeID.replacingOccurrences(of: "-retry-[0-9]+$", with: "", options: .regularExpression)
+    for raw in [cancelled, discarded].compactMap({ $0 }) {
+      let ids = raw.split(separator: ",").map(String.init)
+      if ids.contains(takeID) || ids.contains(originalID) { return false }
+    }
+    if let cutoff {
+      let parts = cutoff.split(separator: ",", omittingEmptySubsequences: false)
+      guard parts.count <= 2, let first = parts.first, let threshold = Int64(first), threshold >= 0,
+            let birth = Int64(originalID.prefix { $0 != "-" }) else { throw JournalError.invalidRecord }
+      if birth <= threshold && (parts.count != 2 || String(parts[1]) != originalID) { return false }
+    }
+    return true
+  }
+
   func transaction<T>(
     afterCommit: (T) throws -> Void = { _ in },
     _ body: (Record?, (Data) throws -> Void) throws -> T
