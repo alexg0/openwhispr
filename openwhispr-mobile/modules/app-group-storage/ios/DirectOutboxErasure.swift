@@ -48,6 +48,12 @@ final class DirectOutboxErasure {
           do { try self.remove(self.directory.appendingPathComponent(name)) }
           catch { audioFailed = true }
         }
+        for name in audio {
+          var metadata = stat()
+          if lstat(self.directory.appendingPathComponent(name).path, &metadata) == 0 || errno != ENOENT {
+            audioFailed = true
+          }
+        }
         if audioFailed { failed = true; continue }
         for name in names.filter({ $0.hasSuffix(".json") }) {
           do { try self.remove(self.directory.appendingPathComponent(name)) }

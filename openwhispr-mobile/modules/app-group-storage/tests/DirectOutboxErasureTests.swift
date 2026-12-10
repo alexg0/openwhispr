@@ -28,6 +28,15 @@ struct DirectOutboxErasureTests {
     precondition(afterRefusal.contains("old.pcm") && afterRefusal.contains("old.json"), "A refused audio deletion lost its manifest")
     precondition(!afterRefusal.contains("legacy.json") && !afterRefusal.contains("legacy.m4a"), "A covered legacy record survived")
     precondition(afterRefusal.contains("active.pcm") && afterRefusal.contains("new.m4a"), "Erasure touched a live or new capture")
+    let unconfirmed = DirectOutboxErasure(directory: directory, authority: authority, remove: { url in
+      if url.lastPathComponent != "old.pcm" { try FileManager.default.removeItem(at: url) }
+    })
+    do {
+      try unconfirmed.eraseCovered()
+      preconditionFailure("An unconfirmed direct-audio deletion was accepted")
+    } catch DirectOutboxErasure.ErasureError.incomplete {}
+    precondition(FileManager.default.fileExists(atPath: directory.appendingPathComponent("old.json").path),
+                 "An unconfirmed audio deletion lost its manifest")
     let eraser = DirectOutboxErasure(directory: directory, authority: authority)
     try eraser.eraseCovered()
     let afterRetry = Set(try FileManager.default.contentsOfDirectory(atPath: directory.path))
