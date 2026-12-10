@@ -30,6 +30,13 @@ interface AppGroupStorageModule {
     preserveSource: boolean,
   ): Promise<string>;
   releaseTakeAudio?(id: string, version: string): Promise<boolean>;
+  beginVerifiedAudioErasure?(
+    id: string,
+    version: string | null,
+    history: string,
+    revision: string,
+  ): Promise<{ uri: string; referenceIDs: string[] }>;
+  finishVerifiedAudioErasure?(id: string, history: string, revision: string): Promise<boolean>;
   erasePendingTakeAudio?(): Promise<string[]>;
   readTakeAudio?(id: string): string | null;
   readTakeContext?(id: string): string | null;
@@ -244,15 +251,18 @@ export const AppGroupStorage = {
       return NativeModule.listLegacyRecoveryIDs();
     },
     migrateLegacyHandoffWinner(id: string): 'absent' | 'imported' | 'existing' | 'blocked' {
-      if (!NativeModule?.migrateLegacyHandoffWinner) throw new Error('Take authority is unavailable.');
+      if (!NativeModule?.migrateLegacyHandoffWinner)
+        throw new Error('Take authority is unavailable.');
       return NativeModule.migrateLegacyHandoffWinner(id);
     },
     isLegacyUnattributed(id: string): boolean {
-      if (!NativeModule?.isLegacyUnattributedTake) throw new Error('Take authority is unavailable.');
+      if (!NativeModule?.isLegacyUnattributedTake)
+        throw new Error('Take authority is unavailable.');
       return NativeModule.isLegacyUnattributedTake(id);
     },
     retireLegacyHandoffWinner(id: string, version: string): void {
-      if (!NativeModule?.retireLegacyHandoffWinner) throw new Error('Take authority is unavailable.');
+      if (!NativeModule?.retireLegacyHandoffWinner)
+        throw new Error('Take authority is unavailable.');
       NativeModule.retireLegacyHandoffWinner(id, version);
     },
     migrateLegacyDirectWinner(
@@ -279,6 +289,21 @@ export const AppGroupStorage = {
     releaseAudio(id: string, version: string): Promise<boolean> {
       if (!NativeModule?.releaseTakeAudio) throw new Error('Take authority is unavailable.');
       return NativeModule.releaseTakeAudio(id, version);
+    },
+    beginVerifiedAudioErasure(
+      id: string,
+      version: string | null,
+      history: string,
+      revision: string,
+    ): Promise<{ uri: string; referenceIDs: string[] }> {
+      if (!NativeModule?.beginVerifiedAudioErasure)
+        throw new Error('Take authority is unavailable.');
+      return NativeModule.beginVerifiedAudioErasure(id, version, history, revision);
+    },
+    finishVerifiedAudioErasure(id: string, history: string, revision: string): Promise<boolean> {
+      if (!NativeModule?.finishVerifiedAudioErasure)
+        throw new Error('Take authority is unavailable.');
+      return NativeModule.finishVerifiedAudioErasure(id, history, revision);
     },
     erasePendingAudio(): Promise<string[]> {
       if (!NativeModule?.erasePendingTakeAudio) throw new Error('Take authority is unavailable.');

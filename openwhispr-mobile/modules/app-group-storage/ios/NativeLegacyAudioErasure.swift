@@ -43,12 +43,13 @@ struct NativeLegacyAudioErasure {
     return try body()
   }
 
-  private func verify(id: String, uri: String, history: Data, native: [(id: String, uri: String)]) throws -> [String] {
+  private func verify(id: String, uri: String, history: Data, native: [(id: String, uri: String)],
+                      requireHistoryRemoved: Bool = false) throws -> [String] {
     let refs = try references(history: history, native: native)
     let ids = try LegacyAudioOwnership.verify(owner: id, uri: uri, references: refs)
     let name = try LegacyAudioOwnership.managedName(uri).lowercased()
     for reference in refs where try LegacyAudioOwnership.managedName(reference.uri).lowercased() == name {
-      guard reference.source == "history" || reference.source == "native" else { throw TakeAuthority.AuthorityError.blocked }
+      guard reference.source == "native" || (reference.source == "history" && !requireHistoryRemoved) else { throw TakeAuthority.AuthorityError.blocked }
     }
     return ids
   }
@@ -69,7 +70,7 @@ struct NativeLegacyAudioErasure {
     guard revision == Self.revision(history) else { throw TakeAuthority.AuthorityError.blocked }
     try withLegacyLock {
       try authority.finishAudioErasure(takeID: id, historyRevision: revision, proof: { uri, native in
-        try verify(id: id, uri: uri, history: history, native: native)
+        try verify(id: id, uri: uri, history: history, native: native, requireHistoryRemoved: true)
       }, retire: retire, verifyAbsent: verifyAbsent)
     }
   }

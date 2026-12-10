@@ -75,6 +75,12 @@ struct NativeLegacyAudioErasureTests {
     let restarted = TakeAuthority(journal: TakeJournal(directory: root))
     let recovered = NativeLegacyAudioErasure(authority: restarted, defaults: defaults, directory: root,
                                             appGroupID: suite, cacheDirectory: cache, directDirectory: direct)
+    do {
+      try recovered.finish(id: id, history: history, revision: beforeRevision, retire: { _, _ in
+        preconditionFailure("A remaining History audio reference was retired")
+      }, verifyAbsent: { _, _ in true })
+      preconditionFailure("History still names the erased recording")
+    } catch TakeAuthority.AuthorityError.blocked {}
     var retired: [String] = []
     let historyAfter = try json([["id": id, "status": "completed"]])
     try recovered.finish(id: id, history: historyAfter, revision: NativeLegacyAudioErasure.revision(historyAfter), retire: { ids, _ in

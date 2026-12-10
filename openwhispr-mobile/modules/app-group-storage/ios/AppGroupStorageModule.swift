@@ -19,6 +19,19 @@ public class AppGroupStorageModule: Module {
     return TakeAuthority(journal: TakeJournal(directory: container))
   }
 
+  private func verifiedAudioErasure() throws -> (NativeLegacyAudioErasure, NativeRetainedAudio) {
+    guard let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId),
+          let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first,
+          let defaults = UserDefaults(suiteName: appGroupId) else {
+      throw TakeAuthority.AuthorityError.blocked
+    }
+    let authority = try takeAuthority()
+    let direct = group.appendingPathComponent("direct-dictations", isDirectory: true)
+    return (NativeLegacyAudioErasure(authority: authority, defaults: defaults, directory: group,
+                                    appGroupID: appGroupId, cacheDirectory: cache, directDirectory: direct),
+            NativeRetainedAudio(authority: authority, cacheDirectory: cache, directDirectory: direct))
+  }
+
   private func legacyRecoveryIDs() throws -> [String] {
     guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId),
           let defaults = UserDefaults(suiteName: appGroupId) else {
@@ -333,6 +346,36 @@ public class AppGroupStorageModule: Module {
           promise.resolve(try audio.retain(takeID: id, source: url, extension: ext, preserveSource: preserveSource))
         } catch {
           promise.reject("TAKE_AUDIO_UNAVAILABLE", "Unable to retain the recording for recovery.")
+        }
+      }
+    }
+
+    AsyncFunction("beginVerifiedAudioErasure") { (id: String, version: String?, history: String, revision: String, promise: Promise) in
+      DispatchQueue.global(qos: .userInitiated).async {
+        do {
+          guard let bytes = history.data(using: .utf8) else { throw TakeAuthority.AuthorityError.invalidState }
+          let (guarder, audio) = try self.verifiedAudioErasure()
+          let intent = try guarder.begin(id: id, version: version, history: bytes, revision: revision) { uri, source in
+            guard try audio.removeAudio(uri: uri, source: source) else { throw TakeAuthority.AuthorityError.blocked }
+          }
+          promise.resolve(["uri": intent.uri, "referenceIDs": intent.referenceIDs] as [String: Any])
+        } catch {
+          promise.reject("TAKE_AUDIO_UNAVAILABLE", "Unable to verify and erase the recording.")
+        }
+      }
+    }
+
+    AsyncFunction("finishVerifiedAudioErasure") { (id: String, history: String, revision: String, promise: Promise) in
+      DispatchQueue.global(qos: .userInitiated).async {
+        do {
+          guard let bytes = history.data(using: .utf8) else { throw TakeAuthority.AuthorityError.invalidState }
+          let (guarder, audio) = try self.verifiedAudioErasure()
+          try guarder.finish(id: id, history: bytes, revision: revision, retire: { _, _ in }, verifyAbsent: { uri, source in
+            try audio.audioAbsent(uri: uri, source: source)
+          })
+          promise.resolve(true)
+        } catch {
+          promise.reject("TAKE_AUDIO_UNAVAILABLE", "Unable to finish recording erasure.")
         }
       }
     }

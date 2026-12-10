@@ -20,6 +20,8 @@ jest.mock('expo', () => {
     listBlockedTakes: jest.fn(() => ['cleared-take-42']),
     retainTakeAudio: jest.fn(),
     releaseTakeAudio: jest.fn(),
+    beginVerifiedAudioErasure: jest.fn(),
+    finishVerifiedAudioErasure: jest.fn(),
     erasePendingTakeAudio: jest.fn(),
     readTakeAudio: jest.fn(),
     readTakeContext: jest.fn(),
@@ -51,6 +53,48 @@ jest.mock('expo', () => {
 const { __native: native } = jest.requireMock('expo');
 
 beforeEach(() => jest.clearAllMocks());
+
+it('passes each History snapshot and revision to the verified audio erasure boundary', async () => {
+  const before =
+    '[{"id":"1700000000000-abc","audioUrl":"file:///cache/transcript-audio/1700000000000-abc.m4a"}]';
+  const after = '[{"id":"1700000000000-abc"}]';
+  await AppGroupStorage.takeAuthority.beginVerifiedAudioErasure(
+    '1700000000000-abc',
+    'winner-42',
+    before,
+    'revision-before',
+  );
+  expect(native.beginVerifiedAudioErasure).toHaveBeenCalledWith(
+    '1700000000000-abc',
+    'winner-42',
+    before,
+    'revision-before',
+  );
+  await AppGroupStorage.takeAuthority.finishVerifiedAudioErasure(
+    '1700000000000-abc',
+    after,
+    'revision-after',
+  );
+  expect(native.finishVerifiedAudioErasure).toHaveBeenCalledWith(
+    '1700000000000-abc',
+    after,
+    'revision-after',
+  );
+  const begin = native.beginVerifiedAudioErasure;
+  native.beginVerifiedAudioErasure = undefined;
+  try {
+    expect(() =>
+      AppGroupStorage.takeAuthority.beginVerifiedAudioErasure(
+        '1700000000000-abc',
+        'winner-42',
+        before,
+        'revision-before',
+      ),
+    ).toThrow('Take authority is unavailable.');
+  } finally {
+    native.beginVerifiedAudioErasure = begin;
+  }
+});
 
 it('passes the legacy direct record and its owner to the native migration boundary', () => {
   expect(
