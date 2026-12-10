@@ -351,12 +351,58 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         )
         .map(normalizeTranscript);
       let hasUnsettledTake = Platform.OS === 'ios' && live === null;
+      const recoveredNativeIds = new Set<string>();
       let removedSilentTake = false;
+      const activeKeyboardJobId = AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_RECORDING_JOB_ID);
       for (const id of live ?? []) {
         try {
           const winner = AppGroupStorage.takeAuthority.readWinner(id);
           if (!winner) {
             hasUnsettledTake = true;
+            const handoffOwnsTake =
+              id === activeKeyboardJobId &&
+              (useHandoffStore.getState().isActive ||
+                AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_RECORDING_ACTIVE) === '1');
+            if (
+              !loaded.some((row) => row.id === id) &&
+              !handoffOwnsTake &&
+              !isProviderJobActive(id)
+            ) {
+              const attempts = AppGroupStorage.takeAuthority.listRecoveryAttempts(id);
+              const rawContext = AppGroupStorage.takeAuthority.readContext(id);
+              const audioUrl = AppGroupStorage.takeAuthority.readAudio(id);
+              const startedAt = Number(id.split('-')[0]);
+              if (
+                attempts.some((attempt) => attempt.provider) &&
+                rawContext &&
+                audioUrl &&
+                Number.isFinite(startedAt) &&
+                startedAt > 0
+              ) {
+                const context = decodeNativeKeyboardContext(rawContext);
+                loaded.push({
+                  id,
+                  jobId: id,
+                  takeTracked: true,
+                  text: '',
+                  status: 'failed',
+                  createdAt: startedAt,
+                  updatedAt: startedAt,
+                  audioUrl,
+                  provider: context.route.provider,
+                  inferenceRoute: context.route.inferenceRoute,
+                  cleanupRoute: context.route.cleanupRoute,
+                  cleanupUnavailable: context.route.cleanupUnavailable,
+                  requestContext: 'keyboard',
+                  keyboardTone: context.tone,
+                  translationTarget: context.translationTarget ?? undefined,
+                  errorMessage:
+                    'This recording is waiting for its earlier attempt. Retry is available.',
+                  retryCount: 0,
+                });
+                recoveredNativeIds.add(id);
+              }
+            }
           } else if (winner.silent) {
             const index = loaded.findIndex(
               (row) => row.id === id && row.takeTracked && row.status === 'failed',
@@ -381,7 +427,6 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       ) {
         for (const id of AppGroupStorage.takeAuthority.listBlocked()) covered.add(id);
       }
-      const activeKeyboardJobId = AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_RECORDING_JOB_ID);
       const recoveredJobIds: string[] = [];
       for (const job of pendingJobs) {
         const owner = RETRY_JOB_ID.exec(job.jobId)?.[1] ?? job.jobId;
@@ -446,18 +491,23 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
 
       // Expire retained audio for failed rows past the retention window: drop the
       // uri so the row becomes non-retryable, and let the GC below delete the file.
-      let mutated = removedSilentTake || recoveredJobIds.length > 0;
-      const transcripts = loaded.map((transcript) => {
-        if (
-          transcript.status === 'failed' &&
-          isManagedTranscriptAudioUri(transcript.audioUrl) &&
-          now - transcript.updatedAt > RETAINED_AUDIO_MAX_AGE_MS
-        ) {
-          mutated = true;
-          return { ...transcript, audioUrl: undefined };
-        }
-        return transcript;
-      });
+      let mutated = recoveredNativeIds.size > 0 || removedSilentTake || recoveredJobIds.length > 0;
+      const stillLive = recoveredNativeIds.size
+        ? new Set(AppGroupStorage.takeAuthority.listLive())
+        : null;
+      const transcripts = loaded
+        .filter((row) => !recoveredNativeIds.has(row.id) || stillLive?.has(row.id))
+        .map((transcript) => {
+          if (
+            transcript.status === 'failed' &&
+            isManagedTranscriptAudioUri(transcript.audioUrl) &&
+            now - transcript.updatedAt > RETAINED_AUDIO_MAX_AGE_MS
+          ) {
+            mutated = true;
+            return { ...transcript, audioUrl: undefined };
+          }
+          return transcript;
+        });
       if (mutated) {
         await StorageService.saveTranscripts(transcripts);
       }

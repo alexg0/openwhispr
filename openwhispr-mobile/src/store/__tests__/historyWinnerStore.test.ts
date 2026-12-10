@@ -3,10 +3,13 @@ jest.mock('expo-secure-store', () => ({}));
 jest.mock('@/services/providers/ProviderCredentials', () => ({
   clearProviderCredentials: jest.fn(),
 }));
+jest.mock('../../../modules/background-uploader/src', () => ({ BackgroundUploader: {} }));
 const mockListPendingProviderRecoveryJobs = jest.fn((): unknown[] => []);
 jest.mock('@/lib/keyboardInferenceRoute', () => ({
   listPendingProviderRecoveryJobs: () => mockListPendingProviderRecoveryJobs(),
   clearKeyboardProviderRecovery: jest.fn(),
+  decodeKeyboardInferenceRoute: jest.requireActual('@/lib/keyboardInferenceRoute')
+    .decodeKeyboardInferenceRoute,
 }));
 jest.mock('@/lib/transcribeAndCleanup', () => ({ transcribeAndCleanup: jest.fn() }));
 jest.mock('@/lib/transcriptAudio', () => ({
@@ -25,6 +28,9 @@ const mockAcknowledgeHistory = jest.fn();
 const mockReleaseAudio = jest.fn(async (_id: string, _version: string) => true);
 const mockListLive = jest.fn((): string[] => []);
 const mockListBlocked = jest.fn((): string[] => []);
+const mockListRecoveryAttempts = jest.fn();
+const mockReadContext = jest.fn();
+const mockReadAudio = jest.fn();
 jest.mock('../../../modules/app-group-storage/src', () => ({
   APP_GROUP_KEYS: {},
   AppGroupStorage: {
@@ -32,6 +38,9 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
     takeAuthority: {
       listLive: () => mockListLive(),
       listBlocked: () => mockListBlocked(),
+      listRecoveryAttempts: (...args: unknown[]) => mockListRecoveryAttempts(...args),
+      readContext: (...args: unknown[]) => mockReadContext(...args),
+      readAudio: (...args: unknown[]) => mockReadAudio(...args),
       readWinner: (...args: unknown[]) => mockReadWinner(...args),
       acknowledgeHistory: (...args: unknown[]) => mockAcknowledgeHistory(...args),
       releaseAudio: (id: string, version: string) => mockReleaseAudio(id, version),
@@ -86,6 +95,97 @@ beforeEach(() => {
     isLoaded: true,
     error: null,
   });
+});
+
+it('reconstructs a native pending keyboard take for Retry after restart', async () => {
+  const id = '1731000000000-recording';
+  mockListLive.mockReturnValue([id]);
+  mockReadWinner.mockReturnValue(null);
+  mockListRecoveryAttempts.mockReturnValue([
+    {
+      ordinal: 0,
+      provider: 'cloud',
+      expectedUnits: ['whole'],
+      transfers: [{ unit: 'whole', transferId: 'transfer-42', completed: false }],
+    },
+  ]);
+  mockReadAudio.mockReturnValue('file:///retained/recording.m4a');
+  mockReadContext.mockReturnValue(
+    JSON.stringify({
+      version: 1,
+      source: 'keyboard',
+      route: { provider: 'cloud' },
+      tone: 'raw',
+      translationTarget: null,
+      language: 'en',
+      localModel: null,
+      cleanupEnabled: false,
+      usageIdentity: null,
+    }),
+  );
+  useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+  await useTranscriptStore.getState().loadTranscripts();
+  expect(useTranscriptStore.getState().transcripts).toEqual([
+    expect.objectContaining({
+      id,
+      jobId: id,
+      takeTracked: true,
+      audioUrl: 'file:///retained/recording.m4a',
+      status: 'failed',
+      provider: 'cloud',
+      createdAt: 1731000000000,
+    }),
+  ]);
+  expect(await StorageService.getTranscripts()).toEqual(useTranscriptStore.getState().transcripts);
+});
+
+it('does not invent a failed take for an unfinished capture with no attempt', async () => {
+  const id = '1731000000000-recording';
+  mockListLive.mockReturnValue([id]);
+  mockReadWinner.mockReturnValue(null);
+  mockListRecoveryAttempts.mockReturnValue([{ ordinal: 0, transfers: [] }]);
+  mockReadAudio.mockReturnValue('file:///retained/recording.m4a');
+  mockReadContext.mockReturnValue(
+    JSON.stringify({
+      version: 1,
+      source: 'keyboard',
+      route: { provider: 'cloud' },
+      tone: 'raw',
+      translationTarget: null,
+      language: 'en',
+      localModel: null,
+      cleanupEnabled: false,
+      usageIdentity: null,
+    }),
+  );
+  useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+  await useTranscriptStore.getState().loadTranscripts();
+  expect(useTranscriptStore.getState().transcripts).toEqual([]);
+});
+
+it('does not restore a pending take covered while its restart row is being built', async () => {
+  const id = '1731000000000-recording';
+  mockListLive.mockReturnValueOnce([id]).mockReturnValueOnce([]);
+  mockReadWinner.mockReturnValue(null);
+  mockListRecoveryAttempts.mockReturnValue([{ ordinal: 0, provider: 'cloud', transfers: [] }]);
+  mockReadAudio.mockReturnValue('file:///retained/recording.m4a');
+  mockReadContext.mockReturnValue(
+    JSON.stringify({
+      version: 1,
+      source: 'keyboard',
+      route: { provider: 'cloud' },
+      tone: 'raw',
+      translationTarget: null,
+      language: 'en',
+      localModel: null,
+      cleanupEnabled: false,
+      usageIdentity: null,
+    }),
+  );
+  useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+  await useTranscriptStore.getState().loadTranscripts();
+  expect(useTranscriptStore.getState().transcripts).toEqual([]);
+  expect(await StorageService.getTranscripts()).toEqual([]);
 });
 
 it('commits the winner through the History store and publishes the readback', async () => {
