@@ -39,18 +39,21 @@ final class DirectCaptureLease {
 
   /// Called while the authority holds the take lock. A dead process cannot retain flock.
   func activeTakeLocked() throws -> String? {
-    let data: Data
-    do { data = try Data(contentsOf: ownerURL) }
-    catch CocoaError.fileReadNoSuchFile { return nil }
-    guard let id = String(data: data, encoding: .utf8), Self.valid(id) else { throw LeaseError.invalidOwner }
     let fd = open(lockURL.path, O_RDWR | O_CLOEXEC | O_NOFOLLOW)
-    guard fd >= 0 else { throw LeaseError.unavailable }
+    if fd < 0 {
+      guard errno == ENOENT else { throw LeaseError.unavailable }
+      var metadata = stat()
+      guard lstat(ownerURL.path, &metadata) != 0, errno == ENOENT else { throw LeaseError.unavailable }
+      return nil
+    }
     defer { close(fd) }
     if flock(fd, LOCK_EX | LOCK_NB) == 0 {
       flock(fd, LOCK_UN)
       return nil
     }
     guard errno == EWOULDBLOCK else { throw LeaseError.unavailable }
+    let data = try Data(contentsOf: ownerURL)
+    guard let id = String(data: data, encoding: .utf8), Self.valid(id) else { throw LeaseError.invalidOwner }
     return id
   }
 

@@ -30,6 +30,12 @@ def main():
         try:
             assert run("clear", "unused") == "CLEARED"
             assert run("read", "active-direct") == "LIVE", "Clear covered the verified active capture"
+            owner = journal / "direct-capture-owner"
+            owner.unlink()
+            refused = subprocess.run([str(binary), str(journal), "clear", "unused"], capture_output=True, text=True)
+            assert refused.returncode != 0, "Clear accepted a live capture with no owner"
+            owner.write_text("active-direct")
+            assert run("read", "active-direct") == "LIVE", "A refused Clear covered the active capture"
             output, error = active.communicate(input="x", timeout=10)
             assert active.returncode == 0, error
         finally:
