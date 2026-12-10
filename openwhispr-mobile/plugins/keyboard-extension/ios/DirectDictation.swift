@@ -132,7 +132,7 @@ struct DirectDependencies {
   var dropHeldOtherAudio: () -> Void = {}
   var takeCaptureAuthority: DirectTakeCaptureAuthority? = nil
   var guardedCloudUpload: ((_ context: DirectRequestContext, _ request: URLRequest, _ body: URL,
-                            _ completion: @escaping (Int, Data) -> Void) throws -> DirectCancellable)? = nil
+                            _ transferID: String, _ completion: @escaping (Int, Data) -> Void) throws -> DirectCancellable)? = nil
 }
 
 /// A dictation the keyboard records and transcribes itself when the app isn't running: uploaded
@@ -252,6 +252,7 @@ final class DirectDictation {
     var captureRetries = 0
     var attempt = 0
     var durationMs = 0
+    var transferID: String?
     /// Set for a spoken instruction: its text goes to the assistant and is never typed.
     var assistant: AssistantTake?
   }
@@ -1282,7 +1283,9 @@ final class DirectDictation {
       let bodyURL = store.bodyURL(jobId: current.jobId)
       if current.assistant == nil && deps.takeCaptureAuthority != nil {
         guard let guarded = deps.guardedCloudUpload else { throw CocoaError(.fileWriteUnknown) }
-        inFlight = try guarded(context, request, bodyURL, completion)
+        let transferID = UUID().uuidString
+        job?.transferID = transferID
+        inFlight = try guarded(context, request, bodyURL, transferID, completion)
       } else {
         inFlight = deps.transport.upload(request, fromFile: bodyURL, completion: completion)
       }

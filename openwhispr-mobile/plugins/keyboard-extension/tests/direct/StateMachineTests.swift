@@ -326,6 +326,7 @@ final class Harness {
   var takeCaptureAuthority: DirectTakeCaptureAuthority?
   var guardedCloudAvailable = true
   var guardedUploads = 0
+  var guardedTransferIDs: [String] = []
   var encodeError: Error?
   var encodeGains: [Float] = []
   var texts: [String] = []
@@ -390,8 +391,9 @@ final class Harness {
         self.holdingOtherAudio = false
       },
       takeCaptureAuthority: takeCaptureAuthority,
-      guardedCloudUpload: guardedCloudAvailable ? { [unowned self] _, request, body, completion in
+      guardedCloudUpload: guardedCloudAvailable ? { [unowned self] _, request, body, transferID, completion in
         self.guardedUploads += 1
+        self.guardedTransferIDs.append(transferID)
         return self.transport.upload(request, fromFile: body, completion: completion)
       } : nil
     ))
@@ -471,6 +473,14 @@ extension DirectDictationTests {
     harness.transport.uploads.first?.complete(200, sentText)
     expect(harness.files().contains("job-1.m4a"), true, "direct success retains audio for History acknowledgement")
     expect(harness.store.record(jobId: "job-1")?.status, .completed, "direct success records its result")
+
+    let retried = Harness()
+    retried.takeCaptureAuthority = FakeTakeCaptureAuthority()
+    retried.record()
+    retried.dictation.confirm()
+    retried.transport.uploads.first?.complete(503)
+    expect(retried.guardedTransferIDs.count, 2, "each direct upload admission receives a transfer identity")
+    expect(Set(retried.guardedTransferIDs).count, 2, "a retry never reuses the earlier transfer identity")
 
     let missingGuard = Harness()
     missingGuard.takeCaptureAuthority = FakeTakeCaptureAuthority()
