@@ -56,6 +56,12 @@ const EXTENSION_FILES = [
     phase: 'Sources',
   },
   {
+    name: 'DirectCaptureLease.swift',
+    source: '../../../modules/app-group-storage/ios/DirectCaptureLease.swift',
+    fileType: 'sourcecode.swift',
+    phase: 'Sources',
+  },
+  {
     name: 'NativeKeyboardDelivery.swift',
     source: '../../../modules/app-group-storage/ios/NativeKeyboardDelivery.swift',
     fileType: 'sourcecode.swift',

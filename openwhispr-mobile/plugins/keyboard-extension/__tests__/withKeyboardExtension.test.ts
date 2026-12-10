@@ -340,6 +340,7 @@ function phaseCount(project: Project, targetUuid: string, isa: string) {
 }
 
 const SHARED_AUTHORITY_SOURCES = [
+  'DirectCaptureLease.swift',
   'NativeKeyboardDelivery.swift',
   'TakeAuthority.swift',
   'TakeJournal.swift',
@@ -352,6 +353,7 @@ const KEYBOARD_SOURCES = [
   'DirectAssistant.swift',
   'DirectAudioEncoder.swift',
   'DirectAudioRoute.swift',
+  SHARED_AUTHORITY_SOURCES[0],
   'DirectDictation.swift',
   'DirectDictationAudio.swift',
   'DirectDictationConfig.swift',
@@ -372,11 +374,11 @@ const KEYBOARD_SOURCES = [
   'KeyboardParakeetTranscriber.swift',
   'KeyboardViewController.swift',
   'MeetingCaptureLease.swift',
-  SHARED_AUTHORITY_SOURCES[0],
+  SHARED_AUTHORITY_SOURCES[1],
   'SnippetExpander.swift',
   'SuggestionBarView.swift',
   'SwipeDecoder.swift',
-  ...SHARED_AUTHORITY_SOURCES.slice(1),
+  ...SHARED_AUTHORITY_SOURCES.slice(2),
   'TrackpadModel.swift',
   'TypingEngine.swift',
   'TypingLexicon.swift',
