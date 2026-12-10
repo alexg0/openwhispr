@@ -91,6 +91,20 @@ struct TakeAuthorityTests {
     } catch TakeAuthority.AuthorityError.blocked {}
     let audioDirectory = directory.appendingPathComponent("audio-test")
     try FileManager.default.createDirectory(at: audioDirectory, withIntermediateDirectories: true)
+    let collisionDirectory = directory.appendingPathComponent("audio-collision")
+    try FileManager.default.createDirectory(at: collisionDirectory, withIntermediateDirectories: true)
+    let collisionAuthority = TakeAuthority(journal: TakeJournal(directory: collisionDirectory))
+    _ = try collisionAuthority.createTake(id: "original-job")
+    _ = try collisionAuthority.createTake(id: "other-job")
+    try collisionAuthority.retainAudio(takeID: "original-job", uri: "file:///old/cache/transcript-audio/original-job.m4a") {}
+    var copiedConflictingAudio = false
+    do {
+      try collisionAuthority.retainAudio(takeID: "other-job", uri: "file:///new/cache/transcript-audio/original-job.m4a") {
+        copiedConflictingAudio = true
+      }
+      preconditionFailure("Different takes accepted the same managed recording filename")
+    } catch TakeAuthority.AuthorityError.invalidState {}
+    precondition(!copiedConflictingAudio, "A conflicting recording was copied before its owner was checked")
     let audioAuthority = TakeAuthority(journal: TakeJournal(directory: audioDirectory))
     _ = try audioAuthority.createTake(id: "audio-take")
     enum CopyFailure: Error { case refused }

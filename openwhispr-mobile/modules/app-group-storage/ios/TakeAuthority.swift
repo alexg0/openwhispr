@@ -101,7 +101,16 @@ public final class TakeAuthority {
             Set(takes.map(\.id)).count == takes.count,
             Set(takes.map(\.birth)).count == takes.count else { throw AuthorityError.invalidState }
       var transferIDs = Set<String>()
+      var audioOwners: [String: String] = [:]
       for take in takes {
+        for raw in [take.retainedAudio, take.retainedSourceAudio].compactMap({ $0 }) {
+          guard let url = URL(string: raw), url.isFileURL else { throw AuthorityError.invalidState }
+          let directory = url.deletingLastPathComponent().lastPathComponent
+          guard directory == "transcript-audio" || directory == "direct-dictations" else { continue }
+          let key = "\(directory)/\(url.lastPathComponent)"
+          if let owner = audioOwners[key], owner != take.id { throw AuthorityError.invalidState }
+          audioOwners[key] = take.id
+        }
         guard !take.id.isEmpty, take.birth > 0, take.birth < nextBirth,
               take.context?.isEmpty != true, !take.attempts.isEmpty,
               take.legacyUnattributed != true || (take.legacyMigrated == true && take.directOutbox != true),
