@@ -41,6 +41,12 @@ enum DirectHistoryWinner {
     return try authority.winner(takeID: record.jobId)
   }
 
+  static func silence(takeID: String, local: Bool, authority: TakeAuthority) throws -> TakeAuthority.Winner? {
+    if local { try authority.bindAttemptProvider(takeID: takeID, ordinal: 0, provider: .local) }
+    guard try authority.recordVerdict(takeID: takeID, ordinal: 0, verdict: .silence) != nil else { return nil }
+    return try authority.winner(takeID: takeID)
+  }
+
   static func deliver(takeID: String, version: String, authority: TakeAuthority,
                       ownerIsCurrent: () throws -> Bool, insert: (String, String?, String) throws -> Void) throws {
     try authority.claimInitialDelivery(takeID: takeID, version: version, ownerIsCurrent: ownerIsCurrent) { data in

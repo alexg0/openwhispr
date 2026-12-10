@@ -61,6 +61,24 @@ struct DirectHistoryWinnerProcess {
     let localRow = try JSONSerialization.jsonObject(with: local.payload!) as! [String: Any]
     precondition(localRow["provider"] as? String == "local" && localRow["localOnly"] as? Bool == true,
                  "The local winner lost its local-only route")
+    let silentID = "1795005602000-58CB9D95-0418-43A8-8705-5884A1F3DBE0"
+    _ = try authority.createTake(id: silentID)
+    try authority.bindAttemptProvider(takeID: silentID, ordinal: 0, provider: .cloud)
+    try authority.declareUnits(takeID: silentID, ordinal: 0, units: ["whole"])
+    try authority.admit(takeID: silentID, ordinal: 0, transferID: "silent-transfer", unit: "whole") {}
+    do {
+      _ = try DirectHistoryWinner.silence(takeID: silentID, local: false, authority: authority)
+      preconditionFailure("Unfinished Cloud audio became silence")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    let silenceBody = Data("{\"code\":\"NO_SPEECH_DETECTED\"}".utf8)
+    let silenceCompletion = try JSONSerialization.data(withJSONObject: ["status": 422, "body": silenceBody.base64EncodedString()])
+    try authority.retainCompletion(takeID: silentID, ordinal: 0, transferID: "silent-transfer", completion: silenceCompletion)
+    let silent = try DirectHistoryWinner.silence(takeID: silentID, local: false, authority: authority)
+    precondition(silent?.silent == true && silent?.ordinal == 0, "A confirmed whole Cloud take did not settle as silence")
+    let localSilentID = "1795005603000-58CB9D95-0418-43A8-8705-5884A1F3DBE0"
+    _ = try authority.createTake(id: localSilentID)
+    let localSilent = try DirectHistoryWinner.silence(takeID: localSilentID, local: true, authority: authority)
+    precondition(localSilent?.silent == true, "A silent local take did not settle")
     try authority.clear(verifiedActiveTakeID: nil)
     do {
       try DirectHistoryWinner.deliver(takeID: localID, version: local.version, authority: authority,
