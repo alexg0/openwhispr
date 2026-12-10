@@ -70,6 +70,28 @@ it('retains both texts and reported stage times from a fused Cloud completion', 
   ).toBeNull();
 });
 
+it('preserves a whole Cloud transcription and its reported time', () => {
+  const attempt: TakeRecoveryAttempt = {
+    ordinal: 0,
+    provider: 'cloud',
+    expectedUnits: ['whole'],
+    transfers: [
+      { unit: 'whole', transferId: 'cloud', completed: true, purpose: 'cloudTranscribe' },
+    ],
+  };
+  expect(
+    recoverNativeTranscription('take-42', attempt, () =>
+      cloud(200, JSON.stringify({ transcript: 'Hello,\nworld.', processing_ms: 420 })),
+    ),
+  ).toEqual({
+    text: 'Hello,\nworld.',
+    originalText: 'Hello,\nworld.',
+    fusedCleanup: false,
+    cleanupApplied: false,
+    processingMs: 420,
+  });
+});
+
 it('recovers a successful whole-file own-key provider completion', () => {
   const attempt: TakeRecoveryAttempt = {
     ordinal: 0,

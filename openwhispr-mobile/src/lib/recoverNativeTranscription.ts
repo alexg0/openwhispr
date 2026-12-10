@@ -135,7 +135,23 @@ export function recoverNativeTranscription(
       ),
     };
   }
-  const texts = responses.map((response) => response.text);
+  const wholeCloud = purpose === 'cloudTranscribe' && attempt.expectedUnits[0] === 'whole';
+  const texts = responses.map((response) =>
+    wholeCloud
+      ? text(
+          response.text,
+          response.cleanedText,
+          response.cleaned_text,
+          response.transcript,
+          response.originalText,
+          response.original_text,
+          response.rawText,
+          response.raw_text,
+          response.rawTranscript,
+          response.raw_transcript,
+        )
+      : response.text,
+  );
   if (texts.some((value) => typeof value !== 'string')) return null;
   const transcript =
     purpose === 'providerTranscribe'
@@ -153,7 +169,7 @@ export function recoverNativeTranscription(
     ...(purpose === 'providerTranscribe' && finiteTime(first.duration) !== undefined
       ? { duration: finiteTime(first.duration) }
       : {}),
-    ...(purpose === 'cloudTranscribe' && attempt.expectedUnits[0] === 'whole'
+    ...(wholeCloud
       ? {
           processingMs: finiteTime(
             first.processingMs,
