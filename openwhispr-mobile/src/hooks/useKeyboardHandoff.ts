@@ -628,14 +628,6 @@ export function useKeyboardHandoff(
           return;
         }
 
-        // The native uploader already delivered the raw text to the pending
-        // slot. Upgrade it to the cleaned text only if the keyboard hasn't
-        // consumed it yet; otherwise the raw text was already inserted and
-        // re-writing pending would paste a second time.
-        const pendingUndelivered = !!AppGroupStorage.getItem(
-          APP_GROUP_KEYS.KEYBOARD_PENDING_TRANSCRIPT,
-        );
-        // History retains the destination even when the keyboard already consumed the text.
         await useTranscriptStore.getState().addTranscript({
           id: rawJobId,
           audioUrl: AppGroupStorage.getItem(`keyboard_upload_audio.${rawJobId}`) ?? undefined,
@@ -651,14 +643,6 @@ export function useKeyboardHandoff(
           translatedTo,
         });
         recoverySaved = true;
-        if (
-          providerResult ||
-          (pendingUndelivered &&
-            AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_PENDING_TRANSCRIPT))
-        ) {
-          writePendingTranscript(finalText, rawJobId);
-          await Clipboard.setStringAsync(finalText);
-        }
         clearKeyboardProviderRecovery(rawJobId);
       } catch (error) {
         if (isCurrentJob(rawJobId)) {

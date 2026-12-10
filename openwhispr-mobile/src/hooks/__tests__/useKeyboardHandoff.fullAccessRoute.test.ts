@@ -59,6 +59,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
       classifyCloud: jest.fn(),
       classifyProvider: jest.fn(),
       recordVerdict: jest.fn(),
+      recordRecoveredSuccess: jest.fn(),
       readWinner: jest.fn(),
       stageKeyboardDelivery: jest.fn(),
       copyInitial: jest.fn(),
@@ -246,6 +247,7 @@ const storage = AppGroupStorage as unknown as {
     classifyCloud: jest.Mock;
     classifyProvider: jest.Mock;
     recordVerdict: jest.Mock;
+    recordRecoveredSuccess: jest.Mock;
     readWinner: jest.Mock;
     stageKeyboardDelivery: jest.Mock;
     copyInitial: jest.Mock;
@@ -296,6 +298,12 @@ beforeEach(() => {
     winners.set(id, verdict.payload);
     return 0;
   });
+  storage.takeAuthority.recordRecoveredSuccess
+    .mockReset()
+    .mockImplementation((id, _ordinal, _transfers, payload) => {
+      winners.set(id, payload);
+      return 0;
+    });
   storage.takeAuthority.readWinner.mockReset().mockImplementation((id) =>
     winners.has(id)
       ? {
@@ -328,7 +336,12 @@ beforeEach(() => {
   mockTranscribeAndCleanup.mockResolvedValue({
     text: 'clean transcript',
     originalText: 'raw transcript',
-    transcription: { text: 'raw transcript', duration: 1, provider: 'cloud' },
+    transcription: {
+      text: 'raw transcript',
+      duration: 1,
+      provider: 'cloud',
+      guardedTransferIds: ['transfer-1'],
+    },
   });
   mockRetainTranscriptAudio.mockResolvedValue('file://retained.m4a');
   storage.takeAuthority.retainAudio.mockResolvedValue('file://retained.m4a');
@@ -393,6 +406,23 @@ describe('useKeyboardHandoff — keyboard-settings route', () => {
 });
 
 describe('useKeyboardHandoff — orphaned keyboard transcript', () => {
+  it('does not replay a legacy orphan into the keyboard or clipboard', async () => {
+    storage.getItem.mockImplementation((key: string) => {
+      if (key === 'keyboard_orphaned_raw_transcript') return 'raw transcript';
+      if (key === 'keyboard_orphaned_raw_transcript_job_id') return '100-job';
+      if (key === 'keyboard_recording_job_id') return '100-job';
+      if (key === 'keyboard_pending_transcript') return 'raw transcript';
+      return null;
+    });
+    mountWithInitialUrl('openwhispr://ignored');
+    await waitFor(() => expect(mockAddTranscript).toHaveBeenCalled());
+    expect(storage.setItem).not.toHaveBeenCalledWith(
+      'keyboard_pending_transcript',
+      expect.anything(),
+    );
+    expect(jest.requireMock('expo-clipboard').setStringAsync).not.toHaveBeenCalled();
+  });
+
   it('keeps a recovered Raw take uncleaned', async () => {
     (readKeyboardToneSnapshot as jest.Mock).mockReturnValueOnce('raw');
     storage.getItem.mockImplementation((key: string) => {
@@ -1089,10 +1119,11 @@ describe('native keyboard capture context', () => {
       }),
       expect.anything(),
     );
-    expect(storage.takeAuthority.recordVerdict).toHaveBeenCalledWith(
+    expect(storage.takeAuthority.recordRecoveredSuccess).toHaveBeenCalledWith(
       '100-job',
       0,
-      expect.objectContaining({ kind: 'success' }),
+      ['transfer-1'],
+      expect.any(String),
     );
     expect(mockSaveTakeWinner).toHaveBeenCalledWith('100-job');
     expect(storage.takeAuthority.stageKeyboardDelivery).toHaveBeenCalledWith('100-job', 'winner-1');
@@ -1180,10 +1211,11 @@ describe('native keyboard capture context', () => {
       }),
       expect.anything(),
     );
-    expect(storage.takeAuthority.recordVerdict).toHaveBeenCalledWith(
+    expect(storage.takeAuthority.recordRecoveredSuccess).toHaveBeenCalledWith(
       '100-job',
       0,
-      expect.objectContaining({ kind: 'success' }),
+      ['transfer-1'],
+      expect.any(String),
     );
   });
 
@@ -1353,7 +1385,12 @@ describe('useKeyboardHandoff — dictation fact', () => {
     mockTranscribeAndCleanup.mockResolvedValueOnce({
       text: 'Raw transcript, cleaned and much longer than it was spoken.',
       originalText: 'raw transcript',
-      transcription: { text: 'raw transcript', duration: 1, provider: 'byok' },
+      transcription: {
+        text: 'raw transcript',
+        duration: 1,
+        provider: 'byok',
+        guardedTransferIds: ['transfer-1'],
+      },
     });
     await finishJob();
 
@@ -1384,7 +1421,12 @@ describe('useKeyboardHandoff — dictation fact', () => {
       return {
         text: 'clean transcript',
         originalText: 'raw transcript',
-        transcription: { text: 'raw transcript', duration: 1, provider: 'cloud' },
+        transcription: {
+          text: 'raw transcript',
+          duration: 1,
+          provider: 'cloud',
+          guardedTransferIds: ['transfer-1'],
+        },
       };
     });
     storage.getItem.mockImplementation((key: string) =>
@@ -1447,7 +1489,12 @@ describe('keyboard capture identity through the real product-event queue', () =>
       const transcription = deferred<{
         text: string;
         originalText: string;
-        transcription: { text: string; duration: number; provider: string };
+        transcription: {
+          text: string;
+          duration: number;
+          provider: string;
+          guardedTransferIds: string[];
+        };
       }>();
       mockTranscribeAndCleanup.mockReturnValueOnce(transcription.promise);
       let stopped!: Promise<void>;
@@ -1459,7 +1506,12 @@ describe('keyboard capture identity through the real product-event queue', () =>
         transcription.resolve({
           text: 'Delivered.',
           originalText: 'spoken before signup',
-          transcription: { text: 'spoken before signup', duration: 1, provider: 'cloud' },
+          transcription: {
+            text: 'spoken before signup',
+            duration: 1,
+            provider: 'cloud',
+            guardedTransferIds: ['transfer-1'],
+          },
         });
         await stopped;
       });

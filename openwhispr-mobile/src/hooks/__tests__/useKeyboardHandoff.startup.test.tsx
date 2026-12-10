@@ -49,6 +49,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
       listBlocked: jest.fn(() => []),
       bindProvider: jest.fn(),
       recordVerdict: jest.fn(),
+      recordRecoveredSuccess: jest.fn(),
       readWinner: jest.fn(),
       stageKeyboardDelivery: jest.fn(),
       copyInitial: jest.fn(),
@@ -215,6 +216,7 @@ const storage = AppGroupStorage as unknown as {
     readContext: jest.Mock;
     bindProvider: jest.Mock;
     recordVerdict: jest.Mock;
+    recordRecoveredSuccess: jest.Mock;
     readWinner: jest.Mock;
     stageKeyboardDelivery: jest.Mock;
     copyInitial: jest.Mock;
@@ -455,6 +457,12 @@ beforeEach(async () => {
     winners.set(id, verdict.payload);
     return 0;
   });
+  storage.takeAuthority.recordRecoveredSuccess.mockImplementation(
+    (id, _ordinal, _transfers, payload) => {
+      winners.set(id, payload);
+      return 0;
+    },
+  );
   storage.takeAuthority.readWinner.mockImplementation((id) =>
     winners.has(id)
       ? {
@@ -478,7 +486,12 @@ beforeEach(async () => {
   mockTranscribeAndCleanup.mockResolvedValue({
     text: 'clean transcript',
     originalText: 'raw transcript',
-    transcription: { text: 'raw transcript', duration: 1, provider: 'cloud' },
+    transcription: {
+      text: 'raw transcript',
+      duration: 1,
+      provider: 'cloud',
+      guardedTransferIds: ['transfer-1'],
+    },
   });
   mockRetainTranscriptAudio.mockResolvedValue('file://retained.m4a');
   mockAnalyzeSpeechActivity.mockResolvedValue(null);
