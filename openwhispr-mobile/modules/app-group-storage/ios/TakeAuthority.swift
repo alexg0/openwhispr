@@ -499,6 +499,23 @@ public final class TakeAuthority {
     }
   }
 
+  public func stageLegacyAudioErasure(read: () throws -> [(id: String, uri: String)]) throws {
+    try change { state in
+      let entries = try read()
+      guard Set(entries.map(\.id)).count == entries.count,
+            entries.allSatisfy({ !$0.id.isEmpty && !$0.uri.isEmpty }) else { throw AuthorityError.invalidState }
+      for entry in entries {
+        guard let index = state.takes.firstIndex(where: { $0.id == entry.id }) else { continue }
+        let take = state.takes[index]
+        guard take.cancelled || state.covers(take) else { continue }
+        guard take.legacyMigrated == true, take.directOutbox != true,
+              take.retainedAudio == nil || take.retainedAudio == entry.uri else { throw AuthorityError.invalidState }
+        state.takes[index].retainedAudio = entry.uri
+        state.takes[index].erasurePending = true
+      }
+    }
+  }
+
   public func eraseCoveredDirectOutbox(read: () throws -> [String], erase: ([String]) throws -> Void) throws {
     try journal.transaction { record, _ in
       guard let record else { throw AuthorityError.invalidState }

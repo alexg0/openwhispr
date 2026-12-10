@@ -12,6 +12,14 @@ enum LegacyCloudRecovery {
     let discarded: Bool
   }
 
+  static func stageCovered(authority: TakeAuthority, file: URL, cacheDirectory: URL,
+                           inventory: () throws -> [String]) throws {
+    _ = try NativeLegacyFence.blocked(authority: authority, historyIDs: [], inventory: inventory)
+    try authority.stageLegacyAudioErasure {
+      try read(file: file, cacheDirectory: cacheDirectory).map { (id: $0.jobID, uri: $0.audioURL.absoluteString) }
+    }
+  }
+
   static func read(file: URL, cacheDirectory: URL) throws -> [Entry] {
     let fd = open(file.path, O_RDONLY | O_NOFOLLOW)
     if fd < 0 {

@@ -1296,7 +1296,20 @@ struct TakeAuthorityTests {
     let legacyPendingErasure = try reopenedLegacy.pendingErasures()
     precondition(legacyPendingErasure == ["legacy-take", "legacy-found-after-clear"],
                  "Clear did not track legacy recoveries for erasure")
+    _ = try reopenedLegacy.createTake(id: "new-after-legacy-clear")
+    try reopenedLegacy.stageLegacyAudioErasure {
+      [(id: "legacy-take", uri: "file:///cache/transcript-audio/legacy-take.m4a"),
+       (id: "new-after-legacy-clear", uri: "file:///cache/transcript-audio/new.m4a")]
+    }
     let migratedAfterClear = TakeAuthority(journal: TakeJournal(directory: legacyDirectory))
+    let stagedLegacyAudio = try migratedAfterClear.erasureAudio(takeID: "legacy-take")
+    precondition(stagedLegacyAudio == "file:///cache/transcript-audio/legacy-take.m4a", "A covered legacy recording was lost from the durable erasure queue")
+    let newAudio = try migratedAfterClear.retainedAudio(takeID: "new-after-legacy-clear")
+    precondition(newAudio == nil, "Legacy erasure covered a new take")
+    do {
+      try migratedAfterClear.stageLegacyAudioErasure { [(id: "legacy-take", uri: "file:///cache/transcript-audio/different.m4a")] }
+      preconditionFailure("A conflicting legacy recording replaced the erasure obligation")
+    } catch TakeAuthority.AuthorityError.invalidState {}
     let blockedLegacyIDs = try migratedAfterClear.blockedTakeIDs()
     precondition(blockedLegacyIDs.contains("legacy-found-after-clear"), "A blocked legacy identity was lost on reopen")
     do {

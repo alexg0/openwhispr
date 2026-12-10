@@ -330,7 +330,12 @@ public class AppGroupStorageModule: Module {
           guard let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: self.appGroupId) else {
             throw NativeRetainedAudio.AudioError.invalidPath
           }
-          let audio = NativeRetainedAudio(authority: try self.takeAuthority(), cacheDirectory: cache,
+          let authority = try self.takeAuthority()
+          let legacyFile = group.appendingPathComponent("\(self.appGroupId).keyboard_cloud_recovery")
+          try LegacyCloudRecovery.stageCovered(authority: authority, file: legacyFile, cacheDirectory: cache) {
+            try self.legacyRecoveryIDs()
+          }
+          let audio = NativeRetainedAudio(authority: authority, cacheDirectory: cache,
                                           directDirectory: group.appendingPathComponent("direct-dictations"))
           promise.resolve(try audio.erasePending())
         } catch {
