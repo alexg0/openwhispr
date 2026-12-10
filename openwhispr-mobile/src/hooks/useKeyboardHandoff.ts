@@ -472,6 +472,13 @@ export function useKeyboardHandoff(
           return;
         }
       }
+      const mayRecoverLegacy = (id: string) => {
+        try {
+          return !AppGroupStorage.takeAuthority.listBlocked([id]).includes(id);
+        } catch {
+          return false;
+        }
+      };
       const raw = AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT);
       const rawText = providerResult?.text.trim() || raw?.trim();
       if (!rawText) {
@@ -480,23 +487,28 @@ export function useKeyboardHandoff(
         if (
           providerJobId &&
           audioUrl &&
+          mayRecoverLegacy(providerJobId) &&
           !useTranscriptStore.getState().transcripts.some((entry) => entry.id === providerJobId)
         ) {
           const route = readKeyboardInferenceRoute(providerJobId);
           if (route) {
             orphanCleanupInFlightRef.current = true;
             try {
-              await useTranscriptStore.getState().addFailedTranscript({
-                id: providerJobId,
-                audioUrl,
-                ...route,
-                requestContext: 'keyboard',
-                jobId: providerJobId,
-                keyboardTone: readKeyboardToneSnapshot(providerJobId),
-                translationTarget: readKeyboardTranslationSnapshot(providerJobId) ?? undefined,
-                errorMessage:
-                  'The provider upload was interrupted. Retry uses the original provider.',
-              });
+              await useTranscriptStore.getState().addFailedTranscript(
+                {
+                  id: providerJobId,
+                  audioUrl,
+                  ...route,
+                  requestContext: 'keyboard',
+                  jobId: providerJobId,
+                  keyboardTone: readKeyboardToneSnapshot(providerJobId),
+                  translationTarget: readKeyboardTranslationSnapshot(providerJobId) ?? undefined,
+                  errorMessage:
+                    'The provider upload was interrupted. Retry uses the original provider.',
+                },
+                { mayWrite: () => mayRecoverLegacy(providerJobId) },
+              );
+              if (!mayRecoverLegacy(providerJobId)) return;
               clearKeyboardProviderRecovery(providerJobId);
               setKeyboardStatus('error', 'Provider upload interrupted. Retry from history.');
             } finally {
@@ -511,6 +523,8 @@ export function useKeyboardHandoff(
         (providerResult ? providerJobId : undefined) ||
         AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT_JOB_ID);
       if (!rawJobId) return;
+      const mayRecover = () => mayRecoverLegacy(rawJobId);
+      if (!mayRecover()) return;
       const activeJobId = readActiveJobId();
       if (!isCurrentJob(rawJobId)) {
         if (__DEV__) {
@@ -569,6 +583,7 @@ export function useKeyboardHandoff(
                 tone,
                 includeSnippetTriggers: true,
                 context: 'keyboard',
+                shouldCancel: () => !mayRecover() || isCancelRequested(),
               });
         const expanded = expandSnippets(cleaned, useSnippetsStore.getState().entries);
         markTiming('cleanup_done');
@@ -582,6 +597,7 @@ export function useKeyboardHandoff(
           translationTarget &&
           shouldTranslate(getPreferredTranscriptionLanguage(), translationTarget) &&
           !isCancelRequested() &&
+          mayRecover() &&
           expanded.trim()
         ) {
           markTiming('translate_start');
@@ -592,7 +608,7 @@ export function useKeyboardHandoff(
             onSkipped: (reason): void => {
               cleanupWarning = withTranslationWarning(cleanupWarning, reason);
             },
-            shouldCancel: isCancelRequested,
+            shouldCancel: () => !mayRecover() || isCancelRequested(),
           });
           if (translation.translated) {
             finalText = translation.text;
@@ -608,6 +624,7 @@ export function useKeyboardHandoff(
           return;
         }
 
+        if (!mayRecover()) return;
         if (!isCurrentJob(rawJobId)) {
           if (__DEV__) {
             console.warn(`[keyboard-handoff] keeping stale orphan cleanup jobId=${rawJobId}`);
@@ -622,20 +639,24 @@ export function useKeyboardHandoff(
           return;
         }
 
-        await useTranscriptStore.getState().addTranscript({
-          id: rawJobId,
-          audioUrl: AppGroupStorage.getItem(`keyboard_upload_audio.${rawJobId}`) ?? undefined,
-          jobId: rawJobId,
-          text: finalText,
-          originalText: rawText,
-          provider: recoveredRoute?.provider ?? 'cloud',
-          inferenceRoute: recoveredRoute?.inferenceRoute,
-          cleanupRoute: recoveredRoute?.cleanupRoute,
-          cleanupUnavailable: recoveredRoute?.cleanupUnavailable,
-          cleanupWarning,
-          requestContext: 'keyboard',
-          translatedTo,
-        });
+        await useTranscriptStore.getState().addTranscript(
+          {
+            id: rawJobId,
+            audioUrl: AppGroupStorage.getItem(`keyboard_upload_audio.${rawJobId}`) ?? undefined,
+            jobId: rawJobId,
+            text: finalText,
+            originalText: rawText,
+            provider: recoveredRoute?.provider ?? 'cloud',
+            inferenceRoute: recoveredRoute?.inferenceRoute,
+            cleanupRoute: recoveredRoute?.cleanupRoute,
+            cleanupUnavailable: recoveredRoute?.cleanupUnavailable,
+            cleanupWarning,
+            requestContext: 'keyboard',
+            translatedTo,
+          },
+          mayRecover,
+        );
+        if (!mayRecover()) return;
         recoverySaved = true;
         clearKeyboardProviderRecovery(rawJobId);
       } catch (error) {
