@@ -673,7 +673,7 @@ extension DirectDictationTests {
     expect(record?.cleanupApplied == nil, true, "local: cleanupApplied nil")
     expect(record?.originalText, "send it to my email", "local: original is the raw text")
     expect(record?.durationMs, 1_000, "local: duration")
-    expect(h.files(), ["job-1.json"], "local: .pcm and .wav gone")
+    expect(h.files(), ["job-1.json", "job-1.pcm"], "local: original audio stays until History saves")
     expect(h.networkCalls, 0, "local: no network at all, cleanup on in the snapshot or not")
   }
 
@@ -1378,7 +1378,7 @@ extension DirectDictationTests {
     h.transport.uploads.first?.complete(200, sentText)
     expect(h.texts, ["send it to a@b.co"], "recover: text inserted")
     expect(h.store.record(jobId: "job-1")?.durationMs, 2_000, "recovery measures the PCM written before interruption")
-    expect(h.files(), ["job-1.json"], "recover: only the record is left")
+    expect(h.files(), ["job-1.json", "job-1.m4a"], "recover: audio stays until History saves")
   }
 
   static func testUnclassifiedCloudResponse() {
@@ -1461,7 +1461,7 @@ extension DirectDictationTests {
     let record = h.store.record(jobId: "job-1")
     expect(record?.status, .completed, "happy: record completed")
     expect(record?.text, "send it to a@b.co", "happy: record has the inserted text")
-    expect(h.files(), ["job-1.json"], "happy: only the record is left")
+    expect(h.files(), ["job-1.json", "job-1.m4a"], "happy: audio stays until History saves")
   }
 
   static func machinePrepareCaptureAndInstantStart() {

@@ -157,7 +157,6 @@ final class DirectDictationRuntime {
     let folder = (container ?? FileManager.default.temporaryDirectory)
       .appendingPathComponent(DirectDictationStore.folderName, isDirectory: true)
     let store = DirectDictationStore(directory: folder, now: { Int64(Date().timeIntervalSince1970 * 1000) })
-    store.prune()
     #if canImport(FluidAudio)
     let parakeet = KeyboardParakeetTranscriber(appGroupContainer: container)
     self.parakeet = parakeet

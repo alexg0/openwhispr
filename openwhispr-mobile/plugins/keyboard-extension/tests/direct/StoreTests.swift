@@ -134,7 +134,6 @@ extension DirectDictationTests {
     expect(resumeStore.record(jobId: "broken") == nil, true, "corrupt record reads as nil")
     expect(resumeStore.resumable(userId: "u1", documentID: documentID) == nil, true, "corrupt record ignored")
 
-    // prune: 502 completed → 500 newest.
     let many = tempFolder("prune")
     defer { try? FileManager.default.removeItem(at: many) }
     let pruneClock = TestClock()
@@ -147,12 +146,10 @@ extension DirectDictationTests {
                                translationFailed: false, durationMs: 1)
       pruneClock.advance(seconds: 1)
     }
-    pruneStore.prune()
     let kept = ((try? FileManager.default.contentsOfDirectory(atPath: many.path)) ?? []).filter { $0.hasSuffix(".json") }
-    expect(kept.count, 500, "prune keeps 500 records")
-    expect(kept.contains("p000.json") || kept.contains("p001.json"), false, "prune drops the oldest")
+    expect(kept.count, 502, "completed records stay until History acknowledges them")
+    expect(kept.contains("p000.json") && kept.contains("p001.json"), true, "the oldest unsaved records remain")
 
-    // prune: 12 failed → 12 records, 10 newest audio files.
     let failed = tempFolder("prune-failed")
     defer { try? FileManager.default.removeItem(at: failed) }
     let failedStore = DirectDictationStore(directory: failed, now: { pruneClock.ms })
@@ -167,8 +164,8 @@ extension DirectDictationTests {
     }
     let files = (try? FileManager.default.contentsOfDirectory(atPath: failed.path)) ?? []
     expect(files.filter { $0.hasSuffix(".json") }.count, 12, "failed records all kept")
-    expect(files.filter { $0.hasSuffix(".m4a") || $0.hasSuffix(".pcm") }.count, 10, "only 10 failed audio files kept")
-    expect(files.contains("f00.pcm") || files.contains("f01.m4a"), false, "oldest failed audio dropped")
+    expect(files.filter { $0.hasSuffix(".m4a") || $0.hasSuffix(".pcm") }.count, 12, "failed audio stays available for Retry")
+    expect(files.contains("f00.pcm") && files.contains("f01.m4a"), true, "the oldest failed audio remains")
     testResumableSkipsLocalRecords()
     testOldRecordDecodesAsCloud()
     testLocalFilesCleanedUp()

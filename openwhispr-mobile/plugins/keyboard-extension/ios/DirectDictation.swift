@@ -1437,7 +1437,7 @@ final class DirectDictation {
         try deps.store.complete(
           jobId: current.jobId, text: text, originalText: original, cleanupApplied: cleanupApplied,
           translatedTo: translatedTo, translationFailed: translationFailed, durationMs: current.durationMs,
-          preserveAudio: current.assistant == nil && deps.takeCaptureAuthority != nil
+          preserveAudio: current.assistant == nil
         )
       }
     } catch {

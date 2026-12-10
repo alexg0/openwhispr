@@ -47,8 +47,6 @@ struct DirectDictationRecord: Codable, Equatable {
 final class DirectDictationStore {
   static let folderName = "direct-dictations"
   static let resumeWindowMs: Int64 = 10 * 60 * 1000
-  static let maxRecords = 500
-  static let maxFailedAudio = 10
 
   private let directory: URL
   /// Epoch milliseconds; the state machine reads it too, so its tests share the store's clock.
@@ -126,7 +124,6 @@ final class DirectDictationStore {
     try write(record)
     remove([bodyURL(jobId: jobId), partialURL(jobId: jobId), wavURL(jobId: jobId)])
     if fileManager.fileExists(atPath: audioURL(jobId: jobId).path) { remove([pcmURL(jobId: jobId)]) }
-    prune()
   }
 
   func cancel(jobId: String) {
@@ -154,16 +151,6 @@ final class DirectDictationStore {
             || fileManager.fileExists(atPath: pcmURL(jobId: record.jobId).path))
       }
       .max { order($0, $1) }
-  }
-
-  /// Keeps the 500 newest records and the audio of the 10 newest failed ones.
-  func prune() {
-    let records = allRecords().sorted { order($1, $0) }  // newest first
-    for record in records.dropFirst(Self.maxRecords) { cancel(jobId: record.jobId) }
-    let failed = records.prefix(Self.maxRecords).filter { $0.status == .failed }
-    for record in failed.dropFirst(Self.maxFailedAudio) {
-      remove([audioURL(jobId: record.jobId), pcmURL(jobId: record.jobId), wavURL(jobId: record.jobId)])
-    }
   }
 
   private func allRecords() -> [DirectDictationRecord] {
