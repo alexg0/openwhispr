@@ -33,6 +33,34 @@ struct TakeAuthorityTests {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
+    let audioDirectory = directory.appendingPathComponent("audio-test")
+    try FileManager.default.createDirectory(at: audioDirectory, withIntermediateDirectories: true)
+    let audioAuthority = TakeAuthority(journal: TakeJournal(directory: audioDirectory))
+    _ = try audioAuthority.createTake(id: "audio-take")
+    enum CopyFailure: Error { case refused }
+    do {
+      try audioAuthority.retainAudio(takeID: "audio-take", uri: "file:///cache/audio-take.m4a") { throw CopyFailure.refused }
+      preconditionFailure("A refused audio copy succeeded")
+    } catch CopyFailure.refused {}
+    let reopenedAudio = TakeAuthority(journal: TakeJournal(directory: audioDirectory))
+    let retained = try reopenedAudio.retainedAudio(takeID: "audio-take")
+    precondition(retained == "file:///cache/audio-take.m4a", "The audio identity must commit before copying")
+    var audioCopies = 0
+    try reopenedAudio.retainAudio(takeID: "audio-take", uri: "file:///cache/audio-take.m4a") { audioCopies += 1 }
+    try reopenedAudio.clear(verifiedActiveTakeID: nil)
+    do {
+      try reopenedAudio.retainAudio(takeID: "audio-take", uri: "file:///cache/audio-take.m4a") { audioCopies += 1 }
+      preconditionFailure("Clear permitted a new audio copy")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    precondition(audioCopies == 1)
+    let erasureAudio = try reopenedAudio.erasureAudio(takeID: "audio-take")
+    precondition(erasureAudio == "file:///cache/audio-take.m4a")
+    try reopenedAudio.confirmErasure(takeID: "audio-take", verifyAbsent: { true })
+    do {
+      _ = try reopenedAudio.erasureAudio(takeID: "audio-take")
+      preconditionFailure("Completed erasure retained its audio identity")
+    } catch TakeAuthority.AuthorityError.blocked {}
+
     let journal = TakeJournal(directory: directory)
     let authority = TakeAuthority(journal: journal)
     let birth = try authority.createTake(id: "keyboard-take-42")
