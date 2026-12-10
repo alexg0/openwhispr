@@ -178,23 +178,36 @@ public final class TakeAuthority {
   }
 
   public func migrateLegacyTake(id: String, readContext: () throws -> Data?) throws -> LegacyMigration {
+    guard !id.isEmpty else { throw AuthorityError.invalidState }
+    let results = try migrateLegacyInventory {
+      guard let context = try readContext() else { return [] }
+      return [(id: id, context: context)]
+    }
+    return results[id] ?? .absent
+  }
+
+  public func migrateLegacyInventory(read: () throws -> [(id: String, context: Data)]) throws -> [String: LegacyMigration] {
     try change { state in
-      guard !id.isEmpty else { throw AuthorityError.invalidState }
-      guard let context = try readContext() else { return .absent }
-      guard !context.isEmpty else { throw AuthorityError.invalidState }
-      if let take = state.takes.first(where: { $0.id == id }) {
-        if take.cancelled || state.covers(take) { return .blocked }
-        guard take.context == context else { throw AuthorityError.invalidState }
-        return .existing
+      let entries = try read()
+      guard Set(entries.map(\.id)).count == entries.count else { throw AuthorityError.invalidState }
+      var results: [String: LegacyMigration] = [:]
+      for entry in entries {
+        guard !entry.id.isEmpty, !entry.context.isEmpty else { throw AuthorityError.invalidState }
+        if let take = state.takes.first(where: { $0.id == entry.id }) {
+          if take.cancelled || state.covers(take) { results[entry.id] = .blocked; continue }
+          guard take.context == entry.context else { throw AuthorityError.invalidState }
+          results[entry.id] = .existing
+          continue
+        }
+        guard state.nextBirth < Int64.max else { throw AuthorityError.invalidState }
+        let blocked = state.clearThrough != nil
+        state.takes.append(Take(id: entry.id, birth: state.nextBirth, context: blocked ? nil : entry.context,
+                                cancelled: blocked, captureAdmitted: true, legacyMigrated: true,
+                                erasurePending: blocked, attempts: [Attempt(ordinal: 0, state: .pending, transfers: [])]))
+        state.nextBirth += 1
+        results[entry.id] = blocked ? .blocked : .imported
       }
-      guard state.nextBirth < Int64.max else { throw AuthorityError.invalidState }
-      let birth = state.nextBirth
-      state.nextBirth += 1
-      let blocked = state.clearThrough != nil
-      state.takes.append(Take(id: id, birth: birth, context: blocked ? nil : context, cancelled: blocked,
-                              captureAdmitted: true, legacyMigrated: true, erasurePending: blocked,
-                              attempts: [Attempt(ordinal: 0, state: .pending, transfers: [])]))
-      return blocked ? .blocked : .imported
+      return results
     }
   }
 

@@ -1063,6 +1063,42 @@ struct TakeAuthorityTests {
     }
     precondition(keyboardStarts == 1, "A keyboard capture with an unconfirmed owner started")
 
+    let inventoryDirectory = directory.appendingPathComponent("legacy-inventory")
+    try FileManager.default.createDirectory(at: inventoryDirectory, withIntermediateDirectories: true)
+    let inventory = TakeAuthority(journal: TakeJournal(directory: inventoryDirectory))
+    let one = Data("first captured route".utf8), two = Data("second captured route".utf8)
+    do {
+      _ = try inventory.migrateLegacyInventory { [(id: "first", context: one), (id: "", context: two)] }
+      preconditionFailure("An invalid legacy inventory was accepted")
+    } catch TakeAuthority.AuthorityError.invalidState {}
+    let afterInvalidInventory = try inventory.liveTakeIDs()
+    precondition(afterInvalidInventory.isEmpty, "An invalid inventory was partially imported")
+    do {
+      _ = try inventory.migrateLegacyInventory { throw NSError(domain: "inventory-read", code: 1) }
+      preconditionFailure("An unreadable inventory was treated as empty")
+    } catch let error as NSError where error.domain == "inventory-read" {}
+    do {
+      _ = try inventory.migrateLegacyInventory { [(id: "first", context: one), (id: "first", context: two)] }
+      preconditionFailure("A duplicate legacy identity was accepted")
+    } catch TakeAuthority.AuthorityError.invalidState {}
+    let importedInventory = try inventory.migrateLegacyInventory { [(id: "first", context: one), (id: "second", context: two)] }
+    precondition(importedInventory["first"] == .imported && importedInventory["second"] == .imported,
+                 "The complete legacy inventory was not imported")
+    let reopenedInventory = TakeAuthority(journal: TakeJournal(directory: inventoryDirectory))
+    let repeatedInventory = try reopenedInventory.migrateLegacyInventory { [(id: "first", context: one), (id: "second", context: two)] }
+    precondition(repeatedInventory["first"] == .existing && repeatedInventory["second"] == .existing,
+                 "A restarted inventory import was not idempotent")
+    do {
+      _ = try reopenedInventory.migrateLegacyInventory { [(id: "first", context: two), (id: "new", context: one)] }
+      preconditionFailure("A changed legacy identity was accepted")
+    } catch TakeAuthority.AuthorityError.invalidState {}
+    let afterMismatch = try reopenedInventory.liveTakeIDs()
+    precondition(!afterMismatch.contains("new"), "A conflicting inventory was partially imported")
+    try reopenedInventory.clear(verifiedActiveTakeID: nil)
+    let coveredInventory = try reopenedInventory.migrateLegacyInventory { [(id: "first", context: one), (id: "late", context: two)] }
+    precondition(coveredInventory["first"] == .blocked && coveredInventory["late"] == .blocked,
+                 "An inventory discovered after Clear escaped the fence")
+
     let legacyDirectory = directory.appendingPathComponent("legacy")
     try FileManager.default.createDirectory(at: legacyDirectory, withIntermediateDirectories: true)
     let legacy = TakeAuthority(journal: TakeJournal(directory: legacyDirectory))
