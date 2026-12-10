@@ -15,7 +15,11 @@ jest.mock('expo-file-system/legacy', () => ({
   FileSystemSessionType: { FOREGROUND: 0 },
 }));
 jest.mock('../LocalWhisperService', () => ({ LocalWhisperService: {} }));
-const mockLocalTranscribe = jest.fn(async () => ({ text: 'local text', duration: 1 }));
+const mockLocalTranscribe = jest.fn(async () => ({
+  text: 'local text',
+  duration: 1,
+  provider: 'local',
+}));
 const mockPrepare = jest.fn(async () => undefined);
 jest.mock('../LocalTranscriptionService', () => ({
   LocalTranscriptionService: {
@@ -94,6 +98,22 @@ test('a keyboard take keeps its captured local model, including Automatic', asyn
     'file:///dictation.wav',
     expect.objectContaining({ model: undefined }),
   );
+});
+
+test('a guarded keyboard take still transcribes on device without a network upload', async () => {
+  await TranscriptionService.transcribe({
+    audioUri: 'file:///dictation.wav',
+    provider: 'local',
+    requestContext: 'keyboard',
+    localModel: 'whisper-base',
+    guardedTake: { takeId: 'take-42', attempt: 0 },
+  });
+  expect(mockLocalTranscribe).toHaveBeenCalledWith(
+    'file:///dictation.wav',
+    expect.objectContaining({ model: 'whisper-base' }),
+  );
+  const { BackgroundUploader } = jest.requireMock('../../../../modules/background-uploader/src');
+  expect(BackgroundUploader.upload).not.toHaveBeenCalled();
 });
 
 test('pre-warming loads the Dictation model', async () => {

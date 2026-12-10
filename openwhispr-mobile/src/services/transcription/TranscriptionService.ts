@@ -1254,7 +1254,12 @@ export class TranscriptionService {
 
   static async transcribe(request: TranscriptionRequest): Promise<TranscriptionResponse> {
     const { audioUri, provider, language } = request;
-    if (request.guardedTake && provider !== 'cloud' && provider !== 'byok') {
+    if (
+      request.guardedTake &&
+      provider !== 'cloud' &&
+      provider !== 'byok' &&
+      provider !== 'local'
+    ) {
       throw Object.assign(
         new Error('This transcription route does not support guarded transfers'),
         {
