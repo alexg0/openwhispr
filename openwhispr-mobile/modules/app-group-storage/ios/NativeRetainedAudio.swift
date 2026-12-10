@@ -5,6 +5,7 @@ final class NativeRetainedAudio {
   enum AudioError: Error { case invalidPath, conflictingAudio }
   private let authority: TakeAuthority
   private let root: URL
+  private let pickerRoot: URL
   private let temporaryDirectory: URL
   private let files: FileManager
   private let remove: (URL) throws -> Void
@@ -13,6 +14,7 @@ final class NativeRetainedAudio {
        temporaryDirectory: URL? = nil, remove: ((URL) throws -> Void)? = nil) {
     self.authority = authority
     self.root = cacheDirectory.appendingPathComponent("transcript-audio", isDirectory: true)
+    self.pickerRoot = cacheDirectory.appendingPathComponent("DocumentPicker", isDirectory: true)
     self.temporaryDirectory = temporaryDirectory ?? files.temporaryDirectory
     self.files = files
     self.remove = remove ?? { try files.removeItem(at: $0) }
@@ -26,8 +28,11 @@ final class NativeRetainedAudio {
           source.isFileURL else { throw AudioError.invalidPath }
     let destination = root.appendingPathComponent("\(takeID).\(ext)")
     let temporary = root.appendingPathComponent("\(takeID).\(ext).pending")
-    let ownedSource = !preserveSource && source.deletingLastPathComponent().standardizedFileURL == temporaryDirectory.standardizedFileURL &&
-      source.lastPathComponent.hasPrefix("openwhispr_recording_") ? source.absoluteString : nil
+    let sourceDirectory = source.deletingLastPathComponent().standardizedFileURL
+    let ownedRecording = !preserveSource && sourceDirectory == temporaryDirectory.standardizedFileURL &&
+      source.lastPathComponent.hasPrefix("openwhispr_recording_")
+    let ownedPickerCopy = preserveSource && sourceDirectory == pickerRoot.standardizedFileURL
+    let ownedSource = ownedRecording || ownedPickerCopy ? source.absoluteString : nil
     try authority.retainAudio(takeID: takeID, uri: destination.absoluteString, sourceURI: ownedSource) {
       try files.createDirectory(at: root, withIntermediateDirectories: true)
       if files.fileExists(atPath: destination.path) {
@@ -81,9 +86,10 @@ final class NativeRetainedAudio {
     let temporary = URL(fileURLWithPath: destination.path + ".pending")
     var paths = [destination, temporary]
     if let source {
-      guard let sourceURL = URL(string: source), sourceURL.isFileURL,
-            sourceURL.deletingLastPathComponent().standardizedFileURL == temporaryDirectory.standardizedFileURL,
-            sourceURL.lastPathComponent.hasPrefix("openwhispr_recording_") else { throw AudioError.invalidPath }
+      guard let sourceURL = URL(string: source), sourceURL.isFileURL else { throw AudioError.invalidPath }
+      let directory = sourceURL.deletingLastPathComponent().standardizedFileURL
+      guard (directory == temporaryDirectory.standardizedFileURL && sourceURL.lastPathComponent.hasPrefix("openwhispr_recording_")) ||
+            directory == pickerRoot.standardizedFileURL else { throw AudioError.invalidPath }
       paths.append(sourceURL)
     }
     for url in paths where try exists(url) {
