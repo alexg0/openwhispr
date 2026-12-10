@@ -46,15 +46,29 @@ final class NativeRetainedAudio {
     return destination.absoluteString
   }
 
+  func release(takeID: String, version: String) throws -> Bool {
+    var removed = false
+    try authority.releaseAcknowledgedAudio(takeID: takeID, version: version) { uri, source in
+      removed = try self.removeAudio(uri: uri, source: source)
+    }
+    return removed
+  }
+
   func erase(takeID: String) throws -> Bool {
-    guard let uri = try authority.erasureAudio(takeID: takeID) else { return true }
+    let uri = try authority.erasureAudio(takeID: takeID)
+    let source = try authority.erasureSourceAudio(takeID: takeID)
+    return try removeAudio(uri: uri, source: source)
+  }
+
+  private func removeAudio(uri: String?, source: String?) throws -> Bool {
+    guard let uri else { return source == nil }
     guard let destination = URL(string: uri), destination.isFileURL,
           destination.deletingLastPathComponent().standardizedFileURL == root.standardizedFileURL else {
       throw AudioError.invalidPath
     }
     let temporary = URL(fileURLWithPath: destination.path + ".pending")
     var paths = [destination, temporary]
-    if let source = try authority.erasureSourceAudio(takeID: takeID) {
+    if let source {
       guard let sourceURL = URL(string: source), sourceURL.isFileURL,
             sourceURL.deletingLastPathComponent().standardizedFileURL == temporaryDirectory.standardizedFileURL,
             sourceURL.lastPathComponent.hasPrefix("openwhispr_recording_") else { throw AudioError.invalidPath }

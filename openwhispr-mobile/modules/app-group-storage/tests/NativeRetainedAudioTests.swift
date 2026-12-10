@@ -31,6 +31,27 @@ struct NativeRetainedAudioTests {
     let ownedAudio = NativeRetainedAudio(authority: authority, cacheDirectory: root, temporaryDirectory: temp)
     _ = try authority.createTake(id: "owned-take")
     let ownedRetained = try ownedAudio.retain(takeID: "owned-take", source: ownedSource, extension: "m4a")
+    let releaseSource = temp.appendingPathComponent("openwhispr_recording_43.m4a")
+    try FileManager.default.copyItem(at: source, to: releaseSource)
+    _ = try authority.createTake(id: "released-take")
+    let releaseRetained = try ownedAudio.retain(takeID: "released-take", source: releaseSource, extension: "m4a")
+    _ = try authority.recordVerdict(takeID: "released-take", ordinal: 0, verdict: .success(Data("transcript".utf8)))
+    let winner = try authority.winner(takeID: "released-take")!
+    do {
+      _ = try ownedAudio.release(takeID: "released-take", version: winner.version)
+      preconditionFailure("Audio was released before History acknowledged the winner")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    try authority.acknowledgeHistory(takeID: "released-take", version: winner.version)
+    do {
+      _ = try ownedAudio.release(takeID: "released-take", version: "another-version")
+      preconditionFailure("A different winner released the audio")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    precondition(FileManager.default.fileExists(atPath: releaseSource.path))
+    let released = try ownedAudio.release(takeID: "released-take", version: winner.version)
+    precondition(released && !FileManager.default.fileExists(atPath: releaseSource.path))
+    precondition(!FileManager.default.fileExists(atPath: URL(string: releaseRetained)!.path))
+    let releasedAgain = try ownedAudio.release(takeID: "released-take", version: winner.version)
+    precondition(releasedAgain)
     try authority.clear(verifiedActiveTakeID: nil)
     let erasedOwned = try ownedAudio.erase(takeID: "owned-take")
     precondition(erasedOwned && !FileManager.default.fileExists(atPath: ownedSource.path))

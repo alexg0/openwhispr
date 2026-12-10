@@ -318,6 +318,21 @@ public final class TakeAuthority {
     }
   }
 
+  public func releaseAcknowledgedAudio(takeID: String, version: String,
+                                       release: (String?, String?) throws -> Void) throws {
+    _ = try journal.transaction(afterCommit: { paths in try release(paths.0, paths.1) }) { record, _ in
+      guard let record else { throw AuthorityError.unknownTake }
+      let state: State
+      do { state = try JSONDecoder().decode(State.self, from: record.payload) }
+      catch { throw AuthorityError.invalidState }
+      try state.validate()
+      guard let take = state.takes.first(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
+      guard !take.cancelled, !state.covers(take), take.winnerVersion == version, take.historyAcknowledged
+      else { throw AuthorityError.blocked }
+      return (take.retainedAudio, take.retainedSourceAudio)
+    }
+  }
+
   public func clear(verifiedActiveTakeID: String?) throws {
     try change { state in
       var exemption: String?
