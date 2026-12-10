@@ -241,6 +241,20 @@ public class AppGroupStorageModule: Module {
       }
     }
 
+    AsyncFunction("releaseTakeAudio") { (id: String, version: String, promise: Promise) in
+      DispatchQueue.global(qos: .userInitiated).async {
+        do {
+          guard let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+            throw NativeRetainedAudio.AudioError.invalidPath
+          }
+          let audio = NativeRetainedAudio(authority: try self.takeAuthority(), cacheDirectory: cache)
+          promise.resolve(try audio.release(takeID: id, version: version))
+        } catch {
+          promise.reject("TAKE_AUDIO_UNAVAILABLE", "Unable to release the recording.")
+        }
+      }
+    }
+
     Function("readTakeAudio") { (id: String) throws -> String? in
       try self.takeAuthority().retainedAudio(takeID: id)
     }

@@ -310,6 +310,16 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
     if (!get().isLoaded) throw new Error('Transcript history is unavailable. Try again.');
   };
 
+  const releaseWinnerAudio = async (id: string): Promise<void> => {
+    try {
+      const winner = AppGroupStorage.takeAuthority.readWinner(id);
+      if (!winner?.historyAcknowledged) return;
+      await AppGroupStorage.takeAuthority.releaseAudio(id, winner.version);
+    } catch (error) {
+      if (__DEV__) console.warn('[transcripts] could not release retained take audio:', error);
+    }
+  };
+
   const readHistory = async (): Promise<void> => {
     set({ isLoading: true, error: null });
     try {
@@ -347,6 +357,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             const recovered = await saveHistoryWinner(AppGroupStorage.takeAuthority, id, loaded);
             if (recovered) loaded.splice(0, loaded.length, ...recovered);
           }
+          if (winner && !winner.silent) await releaseWinnerAudio(id);
         } catch {
           hasUnsettledTake = true;
         }
@@ -525,6 +536,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         );
         if (!saved) return false;
         set({ transcripts: saved, error: null });
+        await releaseWinnerAudio(takeId);
         return true;
       });
     },

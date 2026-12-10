@@ -10,6 +10,7 @@ jest.mock('expo', () => {
     listLiveTakes: jest.fn(),
     listBlockedTakes: jest.fn(() => ['cleared-take-42']),
     retainTakeAudio: jest.fn(),
+    releaseTakeAudio: jest.fn(),
     readTakeAudio: jest.fn(),
     readTakeContext: jest.fn(),
     replaceTakeManifestAfterFallback: jest.fn(),
@@ -98,6 +99,11 @@ it('retains and reads audio through the exact take authority', async () => {
   ).resolves.toBe('file:///cache/take-42.m4a');
   expect(native.retainTakeAudio).toHaveBeenCalledWith('take-42', 'file:///recording.m4a', 'm4a');
   expect(AppGroupStorage.takeAuthority.readAudio('take-42')).toBe('file:///cache/take-42.m4a');
+  native.releaseTakeAudio.mockResolvedValueOnce(true);
+  await expect(AppGroupStorage.takeAuthority.releaseAudio('take-42', 'winner-42')).resolves.toBe(
+    true,
+  );
+  expect(native.releaseTakeAudio).toHaveBeenCalledWith('take-42', 'winner-42');
 });
 
 it('reads blocked take identities through the native authority', () => {

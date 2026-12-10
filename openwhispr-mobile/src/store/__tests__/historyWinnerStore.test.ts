@@ -22,6 +22,7 @@ jest.mock('@/lib/appsflyer', () => ({ logTranscriptionCompleted: jest.fn() }));
 jest.mock('../../../modules/audio-tools/src', () => ({ AudioTools: {} }));
 const mockReadWinner = jest.fn();
 const mockAcknowledgeHistory = jest.fn();
+const mockReleaseAudio = jest.fn(async (_id: string, _version: string) => true);
 const mockListLive = jest.fn((): string[] => []);
 const mockListBlocked = jest.fn((): string[] => []);
 jest.mock('../../../modules/app-group-storage/src', () => ({
@@ -33,6 +34,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
       listBlocked: () => mockListBlocked(),
       readWinner: (...args: unknown[]) => mockReadWinner(...args),
       acknowledgeHistory: (...args: unknown[]) => mockAcknowledgeHistory(...args),
+      releaseAudio: (id: string, version: string) => mockReleaseAudio(id, version),
     },
   },
 }));
@@ -92,6 +94,27 @@ it('commits the winner through the History store and publishes the readback', as
   expect(await StorageService.getTranscripts()).toEqual(expected);
   expect(useTranscriptStore.getState().transcripts).toEqual(expected);
   expect(mockAcknowledgeHistory).toHaveBeenCalledWith('take-42', 'winner-42');
+});
+
+it('releases the exact winning audio only after History acknowledges it', async () => {
+  mockAcknowledgeHistory.mockImplementationOnce(() => {
+    mockReadWinner.mockReturnValue({ ...winner, historyAcknowledged: true });
+  });
+  expect(await useTranscriptStore.getState().saveTakeWinner('take-42')).toBe(true);
+  expect(mockReleaseAudio).toHaveBeenCalledWith('take-42', 'winner-42');
+  expect(mockReleaseAudio.mock.invocationCallOrder[0]).toBeGreaterThan(
+    mockAcknowledgeHistory.mock.invocationCallOrder[0],
+  );
+});
+
+it('retries retained audio release when an acknowledged winner is loaded again', async () => {
+  await StorageService.saveTranscripts([{ ...row, takeWinnerVersion: 'winner-42' }]);
+  mockListLive.mockReturnValue(['take-42']);
+  mockReadWinner.mockReturnValue({ ...winner, historyAcknowledged: true });
+  useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+  await useTranscriptStore.getState().loadTranscripts();
+  expect(mockReleaseAudio).toHaveBeenCalledWith('take-42', 'winner-42');
+  expect(useTranscriptStore.getState().transcripts.map(({ id }) => id)).toEqual(['take-42']);
 });
 
 it('leaves the visible History unchanged when readback refuses the winner', async () => {
