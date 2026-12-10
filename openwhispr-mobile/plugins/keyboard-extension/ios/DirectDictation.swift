@@ -53,6 +53,11 @@ protocol DirectTransport {
   func stream(_ request: URLRequest, completion: @escaping (DirectAssistantOutcome) -> Void) -> DirectCancellable
 }
 
+struct DirectWinnerRef {
+  let ordinal: Int
+  let version: String
+}
+
 protocol DirectScheduler {
   func after(_ seconds: TimeInterval, _ work: @escaping () -> Void) -> DirectCancellable
 }
@@ -133,6 +138,9 @@ struct DirectDependencies {
   var takeCaptureAuthority: DirectTakeCaptureAuthority? = nil
   var guardedCloudUpload: ((_ context: DirectRequestContext, _ request: URLRequest, _ body: URL,
                             _ transferID: String, _ completion: @escaping (Int, Data) -> Void) throws -> DirectCancellable)? = nil
+  var settleDirectTake: ((_ record: DirectDictationRecord, _ transferID: String?) throws -> DirectWinnerRef?)? = nil
+  var deliverDirectTake: ((_ id: String, _ version: String, _ ownerIsCurrent: () -> Bool,
+                           _ insert: (String) -> Void) throws -> Void)? = nil
 }
 
 /// A dictation the keyboard records and transcribes itself when the app isn't running: uploaded
@@ -323,6 +331,8 @@ final class DirectDictation {
   private struct ResultForInsertion {
     let text: String
     let place: Place
+    let takeID: String?
+    let winnerVersion: String?
   }
 
   /// A Cloud take encoded when the keyboard was covered, not yet sent.
@@ -708,7 +718,7 @@ final class DirectDictation {
     }
     if let result = undeliveredText {
       undeliveredText = nil
-      onText?(result.text)
+      deliver(result)
       return
     }
     guard let take = suspendedTake else { return }
@@ -739,7 +749,7 @@ final class DirectDictation {
         undeliveredText = nil
       } else if isPlace(result.place, documentID: documentID), deliverableUserId() == result.place.userId {
         undeliveredText = nil
-        onText?(result.text)
+        deliver(result)
       }
     }
     switch state {
@@ -1457,10 +1467,30 @@ final class DirectDictation {
       state = .failed(.tryAgain)
       return
     }
+    var winner: DirectWinnerRef?
+    if current.assistant == nil && deps.takeCaptureAuthority != nil {
+      do {
+        guard let settle = deps.settleDirectTake, let record = deps.store.record(jobId: current.jobId) else {
+          throw CocoaError(.fileWriteUnknown)
+        }
+        winner = try settle(record, current.transferID)
+      } catch {
+        job = nil
+        state = .failed(.tryAgain)
+        return
+      }
+      guard winner?.ordinal == 0 else {
+        job = nil
+        state = .idle
+        return
+      }
+    }
     let place = Place(
       userId: current.config.userId, documentID: current.documentID, contextBefore: current.contextBefore,
       atMs: deps.store.now()
     )
+    let result = ResultForInsertion(text: text, place: place, takeID: winner == nil ? nil : current.jobId,
+                                    winnerVersion: winner?.version)
     let deliverNow = keyboardVisible
       && readDocumentID?().map { isPlace(place, documentID: $0) } == true
       && deliverableUserId() == place.userId
@@ -1468,11 +1498,27 @@ final class DirectDictation {
     if !deliverNow {
       // Set before returning to .idle so onStateChange(.idle) sees `hasHeldDictation` immediately
       // and doesn't flash "Tap to speak" or re-warm a model while hidden.
-      undeliveredText = ResultForInsertion(text: text, place: place)
+      undeliveredText = result
     }
     state = .idle
     if deliverNow {
-      onText?(text)
+      deliver(result)
+    }
+  }
+
+  private func deliver(_ result: ResultForInsertion) {
+    guard let id = result.takeID, let version = result.winnerVersion else {
+      onText?(result.text)
+      return
+    }
+    guard let deliver = deps.deliverDirectTake, let insert = onText else { return }
+    do {
+      try deliver(id, version, {
+        guard self.keyboardVisible, let documentID = self.readDocumentID?() else { return false }
+        return self.isPlace(result.place, documentID: documentID) && self.deliverableUserId() == result.place.userId
+      }, insert)
+    } catch {
+      state = .failed(.tryAgain)
     }
   }
 

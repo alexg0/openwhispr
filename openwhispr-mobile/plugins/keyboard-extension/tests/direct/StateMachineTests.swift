@@ -327,6 +327,12 @@ final class Harness {
   var guardedCloudAvailable = true
   var guardedUploads = 0
   var guardedTransferIDs: [String] = []
+  var directWinner: DirectWinnerRef? = DirectWinnerRef(ordinal: 0, version: "winner-1")
+  var directSettlements = 0
+  var settledTransferID: String?
+  var settledText = ""
+  var directDeliveries = 0
+  var refuseDirectDelivery = false
   var encodeError: Error?
   var encodeGains: [Float] = []
   var texts: [String] = []
@@ -395,7 +401,18 @@ final class Harness {
         self.guardedUploads += 1
         self.guardedTransferIDs.append(transferID)
         return self.transport.upload(request, fromFile: body, completion: completion)
-      } : nil
+      } : nil,
+      settleDirectTake: { [unowned self] record, transferID in
+        self.directSettlements += 1
+        self.settledTransferID = transferID
+        self.settledText = record.text ?? ""
+        return self.directWinner
+      },
+      deliverDirectTake: { [unowned self] _, _, owner, insert in
+        guard !self.refuseDirectDelivery && owner() else { throw CocoaError(.fileWriteNoPermission) }
+        self.directDeliveries += 1
+        insert(self.settledText)
+      }
     ))
     machine.readDocumentID = { [unowned self] in self.documentID }
     machine.readContextBefore = { [unowned self] in self.contextBefore }
@@ -473,6 +490,35 @@ extension DirectDictationTests {
     harness.transport.uploads.first?.complete(200, sentText)
     expect(harness.files().contains("job-1.m4a"), true, "direct success retains audio for History acknowledgement")
     expect(harness.store.record(jobId: "job-1")?.status, .completed, "direct success records its result")
+    expect(harness.directSettlements, 1, "tracked direct success settles before delivery")
+    expect(harness.settledTransferID, harness.guardedTransferIDs.first, "settlement names the admitted transfer")
+    expect(harness.directDeliveries, 1, "tracked direct success claims its insertion")
+
+    let provisional = Harness()
+    provisional.takeCaptureAuthority = FakeTakeCaptureAuthority()
+    provisional.directWinner = nil
+    provisional.record()
+    provisional.dictation.confirm()
+    provisional.transport.uploads.first?.complete(200, sentText)
+    expect(provisional.texts, [], "an unsettled direct success is never inserted")
+    expect(provisional.directDeliveries, 0, "an unsettled direct success has no delivery claim")
+
+    let retryWinner = Harness()
+    retryWinner.takeCaptureAuthority = FakeTakeCaptureAuthority()
+    retryWinner.directWinner = DirectWinnerRef(ordinal: 1, version: "retry-winner")
+    retryWinner.record()
+    retryWinner.dictation.confirm()
+    retryWinner.transport.uploads.first?.complete(200, sentText)
+    expect(retryWinner.texts, [], "a History Retry winner is never typed by the keyboard")
+    expect(retryWinner.directDeliveries, 0, "a History Retry winner has no direct delivery claim")
+
+    let refusedDelivery = Harness()
+    refusedDelivery.takeCaptureAuthority = FakeTakeCaptureAuthority()
+    refusedDelivery.refuseDirectDelivery = true
+    refusedDelivery.record()
+    refusedDelivery.dictation.confirm()
+    refusedDelivery.transport.uploads.first?.complete(200, sentText)
+    expect(refusedDelivery.texts, [], "a refused direct claim cannot insert")
 
     let retried = Harness()
     retried.takeCaptureAuthority = FakeTakeCaptureAuthority()
@@ -481,6 +527,8 @@ extension DirectDictationTests {
     retried.transport.uploads.first?.complete(503)
     expect(retried.guardedTransferIDs.count, 2, "each direct upload admission receives a transfer identity")
     expect(Set(retried.guardedTransferIDs).count, 2, "a retry never reuses the earlier transfer identity")
+    retried.transport.uploads.last?.complete(200, sentText)
+    expect(retried.settledTransferID, retried.guardedTransferIDs.last, "settlement names the latest admitted transfer")
 
     let missingGuard = Harness()
     missingGuard.takeCaptureAuthority = FakeTakeCaptureAuthority()
