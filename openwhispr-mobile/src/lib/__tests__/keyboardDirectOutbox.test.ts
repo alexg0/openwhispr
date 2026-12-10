@@ -271,19 +271,27 @@ describe('drainKeyboardDirectOutbox', () => {
     expect(h.disk).toEqual({});
   });
 
-  it("drops another account's dictations with their audio", async () => {
-    const h = harness({
+  it("keeps another account's recording until its owner returns", async () => {
+    const files = {
       'job-1.json': JSON.stringify(record({ userId: 'u2', status: 'failed' })),
       'job-1.m4a': 'audio',
-    });
+    };
+    const h = harness(files);
     expect(await drainKeyboardDirectOutbox(h.deps)).toEqual({
       completed: 0,
       failed: 0,
-      dropped: 1,
+      dropped: 0,
     });
     expect(h.added).toEqual([]);
     expect(h.failed).toEqual([]);
-    expect(h.disk).toEqual({});
+    expect(h.disk).toEqual(files);
+    const owner = harness(h.disk, { userId: 'u2' });
+    expect(await drainKeyboardDirectOutbox(owner.deps)).toEqual({
+      completed: 0,
+      failed: 1,
+      dropped: 0,
+    });
+    expect(owner.failed).toHaveLength(1);
   });
 
   it('reads and deletes nothing when nobody is signed in', async () => {

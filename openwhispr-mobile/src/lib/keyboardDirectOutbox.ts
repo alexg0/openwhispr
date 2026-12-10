@@ -170,11 +170,7 @@ export async function drainKeyboardDirectOutbox(
     )
       continue;
 
-    if (record.userId !== userId) {
-      await removeJob(record.jobId);
-      result.dropped += 1;
-      continue;
-    }
+    if (record.userId !== userId) continue;
     // The keyboard may still send it when it next appears.
     if (record.status === 'pending' && deps.now() - record.startedAtMs < RESUME_WINDOW_MS) continue;
 
