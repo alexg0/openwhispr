@@ -21,20 +21,27 @@ final class DirectCaptureLease {
     return !id.isEmpty && id.utf8.count <= 80 && id.unicodeScalars.allSatisfy { allowed.contains($0) }
   }
 
-  /// Called after capture starts, while the authority holds the take lock.
-  func acquireLocked(takeID: String) throws {
+  func acquireLocked(takeID: String, starting: Bool = false) throws {
     guard descriptor < 0, Self.valid(takeID) else { throw LeaseError.invalidOwner }
     let fd = open(lockURL.path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, S_IRUSR | S_IWUSR)
     guard fd >= 0 else { throw LeaseError.unavailable }
     guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { close(fd); throw LeaseError.unavailable }
     do {
-      try Data(takeID.utf8).write(to: ownerURL, options: .atomic)
+      try Data((starting ? "starting:" + takeID : takeID).utf8).write(to: ownerURL, options: .atomic)
       descriptor = fd
     } catch {
       flock(fd, LOCK_UN)
       close(fd)
       throw error
     }
+  }
+
+  func activateLocked(takeID: String) throws {
+    guard descriptor >= 0, Self.valid(takeID),
+          try String(contentsOf: ownerURL, encoding: .utf8) == "starting:" + takeID else {
+      throw LeaseError.invalidOwner
+    }
+    try Data(takeID.utf8).write(to: ownerURL, options: .atomic)
   }
 
   /// Called while the authority holds the take lock. A dead process cannot retain flock.

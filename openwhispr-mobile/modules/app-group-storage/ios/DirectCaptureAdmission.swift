@@ -14,14 +14,20 @@ final class DirectCaptureAdmission {
   func begin(takeID: String, context: Data, createRecord: () throws -> Void) throws {
     guard currentTakeID == nil else { throw TakeAuthority.AuthorityError.blocked }
     _ = try authority.createTake(id: takeID, context: context, afterCreate: {
-      try createRecord()
-      self.currentTakeID = takeID
+      try self.lease.acquireLocked(takeID: takeID, starting: true)
+      do {
+        try createRecord()
+        self.currentTakeID = takeID
+      } catch {
+        try self.lease.releaseLocked()
+        throw error
+      }
     })
   }
 
   func started(takeID: String) throws {
     guard currentTakeID == takeID else { throw TakeAuthority.AuthorityError.blocked }
-    try authority.writeDirectOutbox(takeID: takeID) { try lease.acquireLocked(takeID: takeID) }
+    try authority.writeDirectOutbox(takeID: takeID) { try lease.activateLocked(takeID: takeID) }
   }
 
   func stopped(takeID: String, stop: () throws -> Void = {}) throws {

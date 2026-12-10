@@ -30,6 +30,25 @@ def main():
             assert child.stdout.readline().strip() == "CAPTURING", "Capture failed to acquire its lease"
             return child
 
+        starting = subprocess.Popen([str(binary), str(journal), "starting", "starting-direct"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            assert starting.stdout.readline().strip() == "STARTING", "Capture did not enter startup"
+            refused = subprocess.run([str(binary), str(journal), "clear", "unused"], capture_output=True, text=True)
+            assert refused.returncode != 0, "Clear accepted a capture whose start is unresolved"
+            starting.stdin.write("x")
+            starting.stdin.flush()
+            assert starting.stdout.readline().strip() == "CAPTURING", "Capture did not activate"
+            assert run("clear", "unused") == "CLEARED"
+            assert run("read", "starting-direct") == "LIVE", "Clear covered the capture once it started"
+            _, error = starting.communicate(input="x", timeout=10)
+            assert starting.returncode == 0, error
+        finally:
+            if starting.poll() is None:
+                starting.kill()
+                starting.communicate()
+        assert run("clear", "unused") == "CLEARED"
+        assert run("read", "starting-direct") == "BLOCKED", "A completed capture kept its exemption"
+
         active = start("active-direct")
         try:
             assert run("clear", "unused") == "CLEARED"
