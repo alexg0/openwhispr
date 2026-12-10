@@ -17,6 +17,10 @@ interface AppGroupStorageModule {
     id: string,
     userId: string,
   ): 'absent' | 'imported' | 'existing' | 'blocked';
+  migrateLegacyHandoffWinner?(id: string): 'absent' | 'imported' | 'existing' | 'blocked';
+  isLegacyUnattributedTake?(id: string): boolean;
+  retireLegacyHandoffWinner?(id: string, version: string): void;
+  listLegacyRecoveryIDs?(): string[];
   listLiveTakes?(): string[];
   listBlockedTakes?(historyIds: string[]): string[];
   retainTakeAudio?(
@@ -234,6 +238,22 @@ export const AppGroupStorage = {
     listLive(): string[] {
       if (!NativeModule?.listLiveTakes) throw new Error('Take authority is unavailable.');
       return NativeModule.listLiveTakes();
+    },
+    listLegacyRecoveryIDs(): string[] {
+      if (!NativeModule?.listLegacyRecoveryIDs) throw new Error('Take authority is unavailable.');
+      return NativeModule.listLegacyRecoveryIDs();
+    },
+    migrateLegacyHandoffWinner(id: string): 'absent' | 'imported' | 'existing' | 'blocked' {
+      if (!NativeModule?.migrateLegacyHandoffWinner) throw new Error('Take authority is unavailable.');
+      return NativeModule.migrateLegacyHandoffWinner(id);
+    },
+    isLegacyUnattributed(id: string): boolean {
+      if (!NativeModule?.isLegacyUnattributedTake) throw new Error('Take authority is unavailable.');
+      return NativeModule.isLegacyUnattributedTake(id);
+    },
+    retireLegacyHandoffWinner(id: string, version: string): void {
+      if (!NativeModule?.retireLegacyHandoffWinner) throw new Error('Take authority is unavailable.');
+      NativeModule.retireLegacyHandoffWinner(id, version);
     },
     migrateLegacyDirectWinner(
       id: string,

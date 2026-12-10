@@ -36,6 +36,10 @@ const mockReadWinner = jest.fn();
 const mockAcknowledgeHistory = jest.fn();
 const mockReleaseAudio = jest.fn(async (_id: string, _version: string) => true);
 const mockListLive = jest.fn((): string[] => []);
+const mockLegacyIDs = jest.fn((): string[] => []);
+const mockMigrateLegacy = jest.fn();
+const mockLegacyUnattributed = jest.fn(() => false);
+const mockRetireLegacy = jest.fn();
 const mockListBlocked = jest.fn((_historyIds: string[] = []): string[] => []);
 const mockListRecoveryAttempts = jest.fn();
 const mockReadContext = jest.fn();
@@ -53,6 +57,10 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
     getItem: () => null,
     takeAuthority: {
       listLive: () => mockListLive(),
+      listLegacyRecoveryIDs: () => mockLegacyIDs(),
+      migrateLegacyHandoffWinner: (id: string) => mockMigrateLegacy(id),
+      isLegacyUnattributed: () => mockLegacyUnattributed(),
+      retireLegacyHandoffWinner: (id: string, version: string) => mockRetireLegacy(id, version),
       listBlocked: (historyIds: string[] = []) => mockListBlocked(historyIds),
       listRecoveryAttempts: (...args: unknown[]) => mockListRecoveryAttempts(...args),
       readContext: (...args: unknown[]) => mockReadContext(...args),
@@ -100,6 +108,8 @@ let values: Map<string, string>;
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockLegacyIDs.mockReset().mockReturnValue([]);
+  mockLegacyUnattributed.mockReset().mockReturnValue(false);
   mockAcknowledgeHistory.mockReset();
   mockRecordRecoveredSuccess.mockReset();
   mockReadCompletion.mockReset();
@@ -144,6 +154,30 @@ beforeEach(() => {
     isLoaded: true,
     error: null,
   });
+});
+
+it('imports an unattributed legacy handoff without replacing an existing History row', async () => {
+  const id = 'take-42';
+  mockLegacyIDs.mockReturnValue([id]);
+  mockListLive.mockReturnValue([id]);
+  mockLegacyUnattributed.mockReturnValue(true);
+  mockReadContext.mockReturnValue('{"legacyUnattributed":true}');
+  mockReadWinner.mockReturnValue({ ...winner, historyAcknowledged: false });
+  mockAcknowledgeHistory.mockImplementation(() => {
+    mockReadWinner.mockReturnValue({ ...winner, historyAcknowledged: true });
+  });
+  useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+  await useTranscriptStore.getState().loadTranscripts();
+  expect(mockMigrateLegacy).toHaveBeenCalledWith(id);
+  expect(useTranscriptStore.getState().transcripts).toEqual([
+    expect.objectContaining({ id, text: 'We met Monday.', originalText: 'we met monday' }),
+  ]);
+  expect(mockRetireLegacy).toHaveBeenCalledWith(id, 'winner-42');
+
+  mockMigrateLegacy.mockClear();
+  useTranscriptStore.setState({ isLoaded: false });
+  await useTranscriptStore.getState().loadTranscripts();
+  expect(mockMigrateLegacy).not.toHaveBeenCalled();
 });
 
 it('reconciles interrupted attempts but keeps an admitted in-flight transfer pending', async () => {

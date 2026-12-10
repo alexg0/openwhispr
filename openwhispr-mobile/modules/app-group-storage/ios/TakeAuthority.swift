@@ -58,6 +58,7 @@ public final class TakeAuthority {
     var captureAdmitted: Bool? = nil
     var capturePublished: Bool? = nil
     var legacyMigrated: Bool? = nil
+    var legacyUnattributed: Bool? = nil
     var erasurePending: Bool? = nil
     var attempts: [Attempt]
     var winnerOrdinal: Int? = nil
@@ -103,6 +104,7 @@ public final class TakeAuthority {
       for take in takes {
         guard !take.id.isEmpty, take.birth > 0, take.birth < nextBirth,
               take.context?.isEmpty != true, !take.attempts.isEmpty,
+              take.legacyUnattributed != true || (take.legacyMigrated == true && take.directOutbox != true),
               take.erasurePending != true || take.cancelled || covers(take) else { throw AuthorityError.invalidState }
         let eligible = take.attempts.firstIndex(where: { $0.state != .failed })
         let expectedWinner = eligible.flatMap { index in
@@ -268,7 +270,8 @@ public final class TakeAuthority {
                             verdictPayload: blocked ? nil : source.payload)
       state.takes.append(Take(id: id, birth: state.nextBirth, context: blocked ? nil : source.context,
                               retainedAudio: source.audioURI, directOutbox: directOutbox ? true : nil, cancelled: blocked, captureAdmitted: true,
-                              legacyMigrated: true, erasurePending: blocked, attempts: [attempt],
+                              legacyMigrated: true, legacyUnattributed: directOutbox ? nil : true,
+                              erasurePending: blocked, attempts: [attempt],
                               winnerOrdinal: blocked ? nil : 0, winnerVersion: blocked ? nil : UUID().uuidString))
       state.nextBirth += 1
       return blocked ? .blocked : .imported
@@ -394,6 +397,19 @@ public final class TakeAuthority {
       guard let take = state.takes.first(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
       guard !take.cancelled, !state.covers(take) else { throw AuthorityError.blocked }
       return take.context
+    }
+  }
+
+  public func isLegacyUnattributed(takeID: String) throws -> Bool {
+    try journal.transaction { record, _ in
+      guard let record else { throw AuthorityError.unknownTake }
+      let state: State
+      do { state = try JSONDecoder().decode(State.self, from: record.payload) }
+      catch { throw AuthorityError.invalidState }
+      try state.validate()
+      guard let take = state.takes.first(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
+      guard !take.cancelled, !state.covers(take) else { throw AuthorityError.blocked }
+      return take.legacyUnattributed == true
     }
   }
 
@@ -1146,6 +1162,24 @@ public final class TakeAuthority {
       guard !state.takes[index].cancelled, !state.covers(state.takes[index]), state.takes[index].winnerVersion == version,
             state.takes[index].winnerOrdinal != nil else { throw AuthorityError.blocked }
       state.takes[index].historyAcknowledged = true
+    }
+  }
+
+  public func withAcknowledgedLegacyHandoff(takeID: String, version: String,
+                                            retire: (Data) throws -> Void) throws {
+    try journal.transaction { record, _ in
+      guard let record else { throw AuthorityError.unknownTake }
+      let state: State
+      do { state = try JSONDecoder().decode(State.self, from: record.payload) }
+      catch { throw AuthorityError.invalidState }
+      try state.validate()
+      guard let take = state.takes.first(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
+      guard !take.cancelled, !state.covers(take), take.legacyUnattributed == true,
+            take.historyAcknowledged, take.winnerVersion == version,
+            let ordinal = take.winnerOrdinal, let payload = take.attempts[ordinal].verdictPayload else {
+        throw AuthorityError.blocked
+      }
+      try retire(payload)
     }
   }
 

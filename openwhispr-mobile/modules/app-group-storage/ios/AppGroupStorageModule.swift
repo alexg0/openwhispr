@@ -278,6 +278,40 @@ public class AppGroupStorageModule: Module {
       }
     }
 
+    Function("migrateLegacyHandoffWinner") { (id: String) throws -> String in
+      guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: self.appGroupId),
+            let defaults = UserDefaults(suiteName: self.appGroupId) else { throw TakeAuthority.AuthorityError.invalidState }
+      let file = container.appendingPathComponent("\(self.appGroupId).keyboard_unsaved_takes")
+      switch try self.takeAuthority().migrateLegacyHandoffWinner(id: id, read: {
+        guard defaults.synchronize() else { throw TakeAuthority.AuthorityError.invalidState }
+        let fallback = defaults.object(forKey: "keyboard_unsaved_fallback")
+        guard fallback == nil || fallback is String else { throw TakeAuthority.AuthorityError.invalidState }
+        return try LegacyHandoffWinner.read(id: id, unsavedFile: file, fallback: fallback as? String)
+      }) {
+      case .absent: return "absent"
+      case .imported: return "imported"
+      case .existing: return "existing"
+      case .blocked: return "blocked"
+      }
+    }
+
+    Function("isLegacyUnattributedTake") { (id: String) throws -> Bool in
+      try self.takeAuthority().isLegacyUnattributed(takeID: id)
+    }
+
+    Function("retireLegacyHandoffWinner") { (id: String, version: String) throws in
+      guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: self.appGroupId),
+            let defaults = UserDefaults(suiteName: self.appGroupId) else { throw TakeAuthority.AuthorityError.invalidState }
+      let file = container.appendingPathComponent("\(self.appGroupId).keyboard_unsaved_takes")
+      try self.takeAuthority().withAcknowledgedLegacyHandoff(takeID: id, version: version) { payload in
+        try LegacyHandoffWinner.retire(id: id, expected: payload, unsavedFile: file, defaults: defaults)
+      }
+    }
+
+    Function("listLegacyRecoveryIDs") { () throws -> [String] in
+      try self.legacyRecoveryIDs()
+    }
+
     Function("listLiveTakes") { () throws -> [String] in
       try self.takeAuthority().liveTakeIDs()
     }

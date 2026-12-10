@@ -1226,6 +1226,9 @@ struct TakeAuthorityTests {
       let importedHandoff = try winnerAuthority.migrateLegacyHandoffWinner(id: handoffID) { (context: legacyContext, payload: handoffPayload) }
       precondition(importedHandoff == .imported, "A completed legacy handoff without audio was not imported")
       let handoffWinner = try winnerAuthority.winner(takeID: handoffID)!
+      let handoffUnattributed = try winnerAuthority.isLegacyUnattributed(takeID: handoffID)
+      let directUnattributed = try winnerAuthority.isLegacyUnattributed(takeID: legacyID)
+      precondition(handoffUnattributed && !directUnattributed, "The source's unrecorded account provenance was lost")
       let repeatedHandoff = try winnerAuthority.migrateLegacyHandoffWinner(id: handoffID) { (context: legacyContext, payload: handoffPayload) }
       let repeatedHandoffVersion = try winnerAuthority.winner(takeID: handoffID)?.version
       precondition(repeatedHandoff == .existing && repeatedHandoffVersion == handoffWinner.version,
