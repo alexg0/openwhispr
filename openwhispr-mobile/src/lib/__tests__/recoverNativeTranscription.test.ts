@@ -1,5 +1,8 @@
 import { Buffer } from 'buffer';
-import { recoverNativeTranscription as recover } from '../recoverNativeTranscription';
+import {
+  recoverNativeTranscription as recover,
+  recoveryTransferIds,
+} from '../recoverNativeTranscription';
 import type { TakeRecoveryAttempt } from '../../../modules/app-group-storage/src';
 
 const cloud = (status: number, body: string) =>
@@ -21,6 +24,8 @@ it('recovers only the latest exact completion of each ordered Cloud unit after r
       { unit: 'chunk-1', transferId: 'second', completed: true, purpose: 'cloudTranscribe' },
     ],
   };
+  expect(recoveryTransferIds(attempt)).toEqual(['retry', 'second']);
+  expect(recoveryTransferIds({ ...attempt, transfers: attempt.transfers.slice(0, 2) })).toBeNull();
   const completions: Record<string, string> = {
     first: cloud(503, '{"error":"Service unavailable"}'),
     retry: cloud(200, '{"text":"We met"}'),

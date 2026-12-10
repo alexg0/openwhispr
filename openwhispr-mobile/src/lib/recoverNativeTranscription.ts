@@ -27,6 +27,15 @@ function text(...values: unknown[]): string | undefined {
   return values.find((value): value is string => typeof value === 'string');
 }
 
+export function recoveryTransferIds(attempt: TakeRecoveryAttempt): string[] | null {
+  if (!attempt.expectedUnits?.length) return null;
+  const selected = attempt.expectedUnits.map((unit) =>
+    attempt.transfers.filter((transfer) => transfer.unit === unit).at(-1),
+  );
+  if (selected.some((transfer) => !transfer?.completed || !transfer.purpose)) return null;
+  return selected.map((transfer) => transfer!.transferId);
+}
+
 export function recoverNativeTranscription(
   takeId: string,
   attempt: TakeRecoveryAttempt,
@@ -36,10 +45,11 @@ export function recoverNativeTranscription(
   if (classify(takeId, attempt.ordinal) !== 'needsProcessing') return null;
   if (!attempt.expectedUnits?.length || !['cloud', 'byok'].includes(attempt.provider ?? ''))
     return null;
-  const selected = attempt.expectedUnits.map((unit) =>
-    attempt.transfers.filter((transfer) => transfer.unit === unit).at(-1),
+  const transferIds = recoveryTransferIds(attempt);
+  if (!transferIds) return null;
+  const selected = transferIds.map((id) =>
+    attempt.transfers.find((transfer) => transfer.transferId === id),
   );
-  if (selected.some((transfer) => !transfer?.completed || !transfer.purpose)) return null;
   const purpose = selected[0]?.purpose;
   if (
     selected.some((transfer) => transfer?.purpose !== purpose) ||
