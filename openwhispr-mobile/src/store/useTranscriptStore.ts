@@ -385,6 +385,15 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
               if (disposition === 'needsProcessing') {
                 recoveryCandidates.push({ id, ordinal: attempt.ordinal });
               }
+              if (disposition === 'pending' && attempt.provider) {
+                try {
+                  AppGroupStorage.takeAuthority.abandonInterruptedAttempt(id, attempt.ordinal);
+                  winner = AppGroupStorage.takeAuthority.readWinner(id);
+                  if (winner) break;
+                } catch {
+                  // A transfer still in flight, or an unconfirmed authority, keeps its place.
+                }
+              }
               if (disposition === 'failure' || disposition === 'silence') {
                 AppGroupStorage.takeAuthority.recordVerdict(id, attempt.ordinal, {
                   kind: disposition,

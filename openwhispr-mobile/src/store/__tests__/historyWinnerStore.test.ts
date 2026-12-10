@@ -43,6 +43,7 @@ const mockReadAudio = jest.fn();
 const mockClassifyCloud = jest.fn();
 const mockClassifyProvider = jest.fn();
 const mockRecordVerdict = jest.fn();
+const mockAbandonInterruptedAttempt = jest.fn();
 const mockReadCompletion = jest.fn();
 const mockRecordRecoveredSuccess = jest.fn();
 const mockErasePendingAudio = jest.fn(async (): Promise<string[]> => []);
@@ -59,6 +60,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
       classifyCloud: (...args: unknown[]) => mockClassifyCloud(...args),
       classifyProvider: (...args: unknown[]) => mockClassifyProvider(...args),
       recordVerdict: (...args: unknown[]) => mockRecordVerdict(...args),
+      abandonInterruptedAttempt: (...args: unknown[]) => mockAbandonInterruptedAttempt(...args),
       readCompletion: (...args: unknown[]) => mockReadCompletion(...args),
       recordRecoveredSuccess: (...args: unknown[]) => mockRecordRecoveredSuccess(...args),
       erasePendingAudio: () => mockErasePendingAudio(),
@@ -118,6 +120,9 @@ beforeEach(() => {
   mockClassifyCloud.mockReset().mockReturnValue('pending');
   mockClassifyProvider.mockReset().mockReturnValue('pending');
   mockRecordVerdict.mockReset();
+  mockAbandonInterruptedAttempt.mockReset().mockImplementation(() => {
+    throw new Error('transfer still active');
+  });
   mockListPendingProviderRecoveryJobs.mockReturnValue([]);
   useTranscriptStore.setState({
     transcripts: [],
@@ -126,6 +131,47 @@ beforeEach(() => {
     isLoaded: true,
     error: null,
   });
+});
+
+it('reconciles interrupted attempts but keeps an admitted in-flight transfer pending', async () => {
+  const id = '1731000000000-recording';
+  mockListLive.mockReturnValue([id]);
+  mockReadWinner.mockReturnValue(null);
+  mockListRecoveryAttempts.mockReturnValue([
+    {
+      ordinal: 0,
+      provider: 'cloud',
+      expectedUnits: ['whole'],
+      transfers: [{ unit: 'whole', transferId: 'transfer-42', completed: false }],
+    },
+  ]);
+  mockReadAudio.mockReturnValue(null);
+  useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+  await useTranscriptStore.getState().loadTranscripts();
+  expect(mockAbandonInterruptedAttempt).toHaveBeenCalledWith(id, 0);
+  expect(mockRecordVerdict).not.toHaveBeenCalled();
+  expect(useTranscriptStore.getState().transcripts).toEqual([]);
+});
+
+it('unlocks and saves a later winner after an interrupted earlier attempt is abandoned', async () => {
+  const id = row.id;
+  mockListLive.mockReturnValue([id]);
+  mockReadWinner.mockReturnValue(null);
+  mockListRecoveryAttempts.mockReturnValue([
+    { ordinal: 0, provider: 'local', expectedUnits: null, transfers: [] },
+  ]);
+  mockAbandonInterruptedAttempt.mockImplementation(() => {
+    mockReadWinner.mockReturnValue(winner);
+    return 1;
+  });
+  mockAcknowledgeHistory.mockReturnValue(undefined);
+  useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+  await useTranscriptStore.getState().loadTranscripts();
+  expect(mockAbandonInterruptedAttempt).toHaveBeenCalledWith(id, 0);
+  expect(useTranscriptStore.getState().transcripts).toEqual([
+    expect.objectContaining({ id, text: 'We met Monday.' }),
+  ]);
+  expect(mockAcknowledgeHistory).toHaveBeenCalledWith(id, 'winner-42');
 });
 
 it('reconstructs a native pending keyboard take for Retry after restart', async () => {
@@ -382,6 +428,7 @@ it('does not settle a transfer while its take is still processing in this app', 
   useTranscriptStore.setState({ transcripts: [], isLoaded: false });
   await withActiveProviderJob(id, () => useTranscriptStore.getState().loadTranscripts());
   expect(mockClassifyCloud).not.toHaveBeenCalled();
+  expect(mockAbandonInterruptedAttempt).not.toHaveBeenCalled();
   expect(mockRecordVerdict).not.toHaveBeenCalled();
 });
 
