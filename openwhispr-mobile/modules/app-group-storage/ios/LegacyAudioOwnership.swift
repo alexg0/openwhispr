@@ -19,7 +19,8 @@ enum LegacyAudioOwnership {
   }
 
   static func managedName(_ raw: String) throws -> String {
-    guard let url = URL(string: raw), url.isFileURL, url.query == nil, url.fragment == nil,
+    let parsed = raw.hasPrefix("/") ? URL(fileURLWithPath: raw) : URL(string: raw)
+    guard let url = parsed, url.isFileURL, url.query == nil, url.fragment == nil,
           !raw.contains("/../"),
           url.deletingLastPathComponent().lastPathComponent == "transcript-audio",
           ["Cache", "Caches", "cache", "caches"].contains(url.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent) else {

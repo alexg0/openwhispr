@@ -16,7 +16,8 @@ struct LegacyAudioInventory {
       guard let value, !(value is NSNull) else { return }
       guard let uri = value as? String else { throw InventoryError.unreadable }
       guard !uri.isEmpty else { return }
-      guard let url = URL(string: uri), url.isFileURL, url.query == nil, url.fragment == nil else { throw InventoryError.unreadable }
+      let parsed = uri.hasPrefix("/") ? URL(fileURLWithPath: uri) : URL(string: uri)
+      guard let url = parsed, url.isFileURL, url.query == nil, url.fragment == nil else { throw InventoryError.unreadable }
       guard url.deletingLastPathComponent().lastPathComponent == "transcript-audio" else { return }
       _ = try LegacyAudioOwnership.managedName(uri)
       _ = try LegacyAudioOwnership.owner(id)

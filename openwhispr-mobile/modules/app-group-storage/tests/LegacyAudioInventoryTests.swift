@@ -23,7 +23,7 @@ struct LegacyAudioInventoryTests {
                             ["id": "direct-job", "status": "failed", "audioUrl": "file:///app-group/direct-dictations/direct-job.m4a"]])
     try data([["jobId": id, "row": ["id": id, "audioUrl": uri]]]).write(to: root.appendingPathComponent("\(suite).keyboard_unsaved_takes"))
     try data([["version": 1, "jobId": id, "audioUri": uri, "discarded": false]]).write(to: root.appendingPathComponent("\(suite).keyboard_cloud_recovery"))
-    defaults.set(uri, forKey: "keyboard_upload_audio.\(retry)")
+    defaults.set(URL(string: uri)!.path, forKey: "keyboard_upload_audio.\(retry)")
     defaults.set(String(data: try data(["version": 1, "jobIds": [retry]]), encoding: .utf8)!, forKey: "provider_pending_jobs")
     let result = try LegacyAudioInventory.read(history: history, defaults: defaults, directory: root, appGroupID: suite, cacheDirectory: cache, directDirectory: direct)
     precondition(result.filter { $0.id == id }.count == 2, "Unsaved and Cloud references were not both inventoried")
