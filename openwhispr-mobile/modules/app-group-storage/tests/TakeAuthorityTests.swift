@@ -1182,6 +1182,22 @@ struct TakeAuthorityTests {
     precondition(coveredInventory["first"] == .blocked && coveredInventory["late"] == .blocked,
                  "An inventory discovered after Clear escaped the fence")
 
+    let markerInventoryDirectory = directory.appendingPathComponent("marker-inventory")
+    try FileManager.default.createDirectory(at: markerInventoryDirectory, withIntermediateDirectories: true)
+    let markerInventory = TakeAuthority(journal: TakeJournal(directory: markerInventoryDirectory))
+    let oldID = "1700000000000-old", laterID = "1700000002000-later"
+    _ = try markerInventory.migrateLegacyInventory { [(id: oldID, context: one)] }
+    let oldCutoff = markerInventoryDirectory.appendingPathComponent("group.example.keyboard_cleared_before")
+    try "1700000001000,".write(to: oldCutoff, atomically: true, encoding: .utf8)
+    let afterMarker = try markerInventory.migrateLegacyInventory {
+      [(id: oldID, context: one), (id: "1700000000001-late", context: one), (id: laterID, context: two)]
+    }
+    precondition(afterMarker[oldID] == .blocked && afterMarker["1700000000001-late"] == .blocked && afterMarker[laterID] == .imported,
+                 "Legacy migration did not honor the historical Clear for existing and newly discovered takes")
+    try FileManager.default.removeItem(at: oldCutoff)
+    let persistedMarker = try markerInventory.migrateLegacyInventory { [(id: "1700000000002-after", context: one)] }
+    precondition(persistedMarker["1700000000002-after"] == .blocked, "A removed historical marker reopened legacy migration")
+
     let legacyDirectory = directory.appendingPathComponent("legacy")
     try FileManager.default.createDirectory(at: legacyDirectory, withIntermediateDirectories: true)
     let legacy = TakeAuthority(journal: TakeJournal(directory: legacyDirectory))

@@ -191,19 +191,28 @@ public final class TakeAuthority {
 
   public func migrateLegacyInventory(read: () throws -> [(id: String, context: Data)]) throws -> [String: LegacyMigration] {
     try change { state in
+      var markers = state.legacyMarkers ?? TakeJournal.LegacyMarkers(cutoff: nil, exemption: nil, dropped: [])
+      try markers.merge(journal.legacyMarkers())
+      state.legacyMarkers = markers
       let entries = try read()
       guard Set(entries.map(\.id)).count == entries.count else { throw AuthorityError.invalidState }
       var results: [String: LegacyMigration] = [:]
       for entry in entries {
         guard !entry.id.isEmpty, !entry.context.isEmpty else { throw AuthorityError.invalidState }
-        if let take = state.takes.first(where: { $0.id == entry.id }) {
+        let markerAllowed = try markers.allows(entry.id)
+        if let index = state.takes.firstIndex(where: { $0.id == entry.id }) {
+          if state.takes[index].legacyMigrated == true && !markerAllowed {
+            state.takes[index].cancelled = true
+            state.takes[index].erasurePending = true
+          }
+          let take = state.takes[index]
           if take.cancelled || state.covers(take) { results[entry.id] = .blocked; continue }
           guard take.context == entry.context else { throw AuthorityError.invalidState }
           results[entry.id] = .existing
           continue
         }
         guard state.nextBirth < Int64.max else { throw AuthorityError.invalidState }
-        let blocked = state.clearThrough != nil
+        let blocked = state.clearThrough != nil || !markerAllowed
         state.takes.append(Take(id: entry.id, birth: state.nextBirth, context: blocked ? nil : entry.context,
                                 cancelled: blocked, captureAdmitted: true, legacyMigrated: true,
                                 erasurePending: blocked, attempts: [Attempt(ordinal: 0, state: .pending, transfers: [])]))
