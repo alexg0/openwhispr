@@ -11,7 +11,9 @@ export async function saveHistoryWinner(
   authority: HistoryWinnerAuthority,
   takeId: string,
   existing: Transcript[],
+  mayWrite: () => boolean = () => true,
 ): Promise<Transcript[] | null> {
+  if (!mayWrite()) return null;
   const winner = authority.readWinner(takeId);
   if (!winner || winner.silent || winner.historyAcknowledged) return null;
   if (!winner.payload || !winner.version) throw new Error('The winning take is incomplete.');
@@ -48,8 +50,11 @@ export async function saveHistoryWinner(
     throw new Error('History already contains a different completed take.');
   }
   const next = [candidate, ...existing.filter((item) => item.id !== takeId)];
+  if (!mayWrite()) return null;
   if (!current || current.status === 'failed') await StorageService.saveTranscripts(next);
+  if (!mayWrite()) return null;
   const readback = await StorageService.getTranscripts();
+  if (!mayWrite()) return null;
   const saved = readback.filter((item) => item.id === takeId);
   if (saved.length !== 1 || JSON.stringify(saved[0]) !== JSON.stringify(candidate)) {
     throw new Error('History did not retain the winning take.');
@@ -62,6 +67,7 @@ export async function saveHistoryWinner(
   ) {
     throw new Error('The winning take is no longer available.');
   }
+  if (!mayWrite()) return null;
   authority.acknowledgeHistory(takeId, winner.version);
   return readback;
 }

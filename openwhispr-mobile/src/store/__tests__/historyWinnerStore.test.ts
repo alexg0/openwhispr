@@ -113,6 +113,21 @@ beforeEach(() => {
       removeItem: (key: string) => values.delete(key),
     },
   });
+  mockReadContext
+    .mockReset()
+    .mockReturnValue(
+      JSON.stringify({
+        version: 1,
+        source: 'keyboard',
+        route: { provider: 'cloud' },
+        tone: 'default',
+        translationTarget: null,
+        language: 'en',
+        localModel: null,
+        cleanupEnabled: false,
+        usageIdentity: { userId: 'user-42', isAnonymous: false },
+      }),
+    );
   mockReadWinner.mockReturnValue(winner);
   mockListLive.mockReset().mockReturnValue([]);
   mockListBlocked.mockReset().mockReturnValue([]);
@@ -174,6 +189,29 @@ it('unlocks and saves a later winner after an interrupted earlier attempt is aba
   expect(mockAcknowledgeHistory).toHaveBeenCalledWith(id, 'winner-42');
 });
 
+it('keeps another account’s native winner and pending recording out of History', async () => {
+  mockListLive.mockReturnValue(['take-42']);
+  mockReadContext.mockReturnValue(
+    JSON.stringify({
+      version: 1,
+      source: 'keyboard',
+      route: { provider: 'cloud' },
+      tone: 'default',
+      translationTarget: null,
+      language: 'en',
+      localModel: null,
+      cleanupEnabled: false,
+      usageIdentity: { userId: 'other-account', isAnonymous: false },
+    }),
+  );
+  await useTranscriptStore.getState().loadTranscripts();
+  expect(useTranscriptStore.getState().transcripts).toEqual([]);
+  expect(mockReadWinner).not.toHaveBeenCalled();
+  expect(mockAcknowledgeHistory).not.toHaveBeenCalled();
+  expect(mockReleaseAudio).not.toHaveBeenCalled();
+  expect(await useTranscriptStore.getState().saveTakeWinner('take-42')).toBe(false);
+});
+
 it('reconstructs a native pending keyboard take for Retry after restart', async () => {
   const id = '1731000000000-recording';
   mockListLive.mockReturnValue([id]);
@@ -197,7 +235,7 @@ it('reconstructs a native pending keyboard take for Retry after restart', async 
       language: 'en',
       localModel: null,
       cleanupEnabled: false,
-      usageIdentity: null,
+      usageIdentity: { userId: 'user-42', isAnonymous: false },
     }),
   );
   useTranscriptStore.setState({ transcripts: [], isLoaded: false });
@@ -240,7 +278,7 @@ it('reconstructs a pending app recording for Retry after restart', async () => {
       language: 'en',
       localModel: null,
       cleanupEnabled: false,
-      usageIdentity: null,
+      usageIdentity: { userId: 'user-42', isAnonymous: false },
     }),
   );
   useTranscriptStore.setState({ transcripts: [], isLoaded: false });
@@ -280,7 +318,7 @@ it('reconstructs a selected file for Retry with its file context after restart',
       language: 'es',
       localModel: null,
       cleanupEnabled: false,
-      usageIdentity: null,
+      usageIdentity: { userId: 'user-42', isAnonymous: false },
     }),
   );
   useTranscriptStore.setState({ transcripts: [], isLoaded: false });
@@ -487,7 +525,7 @@ it('does not invent a failed take for an unfinished capture with no attempt', as
       language: 'en',
       localModel: null,
       cleanupEnabled: false,
-      usageIdentity: null,
+      usageIdentity: { userId: 'user-42', isAnonymous: false },
     }),
   );
   useTranscriptStore.setState({ transcripts: [], isLoaded: false });
@@ -511,7 +549,7 @@ it('does not restore a pending take covered while its restart row is being built
       language: 'en',
       localModel: null,
       cleanupEnabled: false,
-      usageIdentity: null,
+      usageIdentity: { userId: 'user-42', isAnonymous: false },
     }),
   );
   useTranscriptStore.setState({ transcripts: [], isLoaded: false });

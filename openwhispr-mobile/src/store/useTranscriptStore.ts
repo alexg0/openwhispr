@@ -331,6 +331,22 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
   let recoveryCandidates: { id: string; ordinal: number }[] = [];
   const recovering = new Set<string>();
 
+  const mayReadTake = (id: string): boolean => {
+    try {
+      const auth = require('@/store/useAuthStore').useAuthStore.getState();
+      if (!auth.isInitialized) return false;
+      const raw = AppGroupStorage.takeAuthority.readContext(id);
+      if (!raw) return false;
+      const captured = decodeNativeTakeContext(raw).usageIdentity;
+      const current = auth.user
+        ? { userId: auth.user.id, isAnonymous: auth.user.isAnonymous }
+        : null;
+      return captured?.userId === current?.userId && captured?.isAnonymous === current?.isAnonymous;
+    } catch {
+      return false;
+    }
+  };
+
   const readHistory = async (): Promise<void> => {
     recoveryCandidates = [];
     set({ isLoading: true, error: null });
@@ -365,6 +381,10 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       const activeKeyboardJobId = AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_RECORDING_JOB_ID);
       for (const id of live ?? []) {
         try {
+          if (!mayReadTake(id)) {
+            hasUnsettledTake = true;
+            continue;
+          }
           const handoffOwnsTake =
             id === activeKeyboardJobId &&
             (useHandoffStore.getState().isActive ||
@@ -461,10 +481,15 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
               removedSilentTake = true;
             }
           } else if (!winner.historyAcknowledged) {
-            const recovered = await saveHistoryWinner(AppGroupStorage.takeAuthority, id, loaded);
+            const recovered = await saveHistoryWinner(
+              AppGroupStorage.takeAuthority,
+              id,
+              loaded,
+              () => mayReadTake(id),
+            );
             if (recovered) loaded.splice(0, loaded.length, ...recovered);
           }
-          if (winner) await releaseWinnerAudio(id);
+          if (winner && mayReadTake(id)) await releaseWinnerAudio(id);
         } catch {
           hasUnsettledTake = true;
         }
@@ -685,8 +710,9 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           AppGroupStorage.takeAuthority,
           takeId,
           get().transcripts,
+          () => mayReadTake(takeId),
         );
-        if (!saved) return false;
+        if (!saved || !mayReadTake(takeId)) return false;
         set({ transcripts: saved, error: null });
         await releaseWinnerAudio(takeId);
         return true;

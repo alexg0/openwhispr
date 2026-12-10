@@ -68,6 +68,21 @@ it('saves and reads the immutable winning History row before acknowledgement', a
   expect(acknowledgements).toEqual(['take-42:winner-42']);
 });
 
+it('does not acknowledge a winner when its account changes after the History write', async () => {
+  let current = true;
+  const save = StorageService.saveTranscripts.bind(StorageService);
+  const spy = jest.spyOn(StorageService, 'saveTranscripts').mockImplementation(async (rows) => {
+    await save(rows);
+    current = false;
+  });
+  try {
+    expect(await saveHistoryWinner(authority, 'take-42', [], () => current)).toBeNull();
+    expect(acknowledgements).toEqual([]);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
 it('keeps the winner available when the History write is refused', async () => {
   refuseWrite = true;
   await expect(saveHistoryWinner(authority, 'take-42', [])).rejects.toThrow('Storage refused');
