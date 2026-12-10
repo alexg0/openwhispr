@@ -144,6 +144,7 @@ struct DirectDependencies {
   var takeCaptureAuthority: DirectTakeCaptureAuthority? = nil
   var guardedCloudUpload: ((_ context: DirectRequestContext, _ request: URLRequest, _ body: URL,
                             _ transferID: String, _ completion: @escaping (Int, Data) -> Void) throws -> DirectCancellable)? = nil
+  var readDirectContext: ((_ id: String) throws -> Data?)? = nil
   var settleDirectTake: ((_ record: DirectDictationRecord, _ transferID: String?) throws -> DirectWinnerRef?)? = nil
   var settleDirectSilence: ((_ id: String, _ local: Bool) throws -> DirectWinnerRef?)? = nil
   var deliverDirectTake: ((_ id: String, _ version: String, _ ownerIsCurrent: () -> Bool,
@@ -813,14 +814,26 @@ final class DirectDictation {
     guard job == nil, let documentID = readDocumentID?(), let (config, cookie) = cloudContext(forCapture: false),
       let record = deps.store.resumable(userId: config.userId, documentID: recordedIn), record.isCloud
     else { return false }
+    var captured = config
+    if record.takeTracked == true {
+      do {
+        guard let read = deps.readDirectContext, let data = try read(record.jobId),
+              let saved = DirectTakeContext.decodeConfig(data), saved.userId == config.userId,
+              case .cloud = saved.engine else { throw CocoaError(.fileReadCorruptFile) }
+        captured = saved
+      } catch {
+        state = .failed(.setUpInApp)
+        return true
+      }
+    }
     nextToken += 1
     job = Job(
       token: nextToken,
       jobId: record.jobId,
-      config: config,
+      config: captured,
       // The target the take started with, not today's.
       engine: .cloud(DirectRequestContext(
-        config: config, jobId: record.jobId, tone: record.tone, cookie: cookie,
+        config: captured, jobId: record.jobId, tone: record.tone, cookie: cookie,
         translationTarget: record.translationTarget, translationLabel: record.translationLabel
       )),
       tone: record.tone,

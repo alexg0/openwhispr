@@ -255,12 +255,14 @@ final class FakeScheduler: DirectScheduler {
 
 final class FakeTakeCaptureAuthority: DirectTakeCaptureAuthority {
   var events: [String] = []
+  var contexts: [String: Data] = [:]
   var refuseStart = false
   var refuseStop = false
   var refuseWrite = false
 
   func begin(takeID: String, context: Data, createRecord: () throws -> Void) throws {
     events.append("begin:\(takeID)")
+    contexts[takeID] = context
     try createRecord()
   }
   func started(takeID: String) throws {
@@ -405,6 +407,9 @@ final class Harness {
         self.guardedTransferIDs.append(transferID)
         return self.transport.upload(request, fromFile: body, completion: completion)
       } : nil,
+      readDirectContext: { [unowned self] id in
+        (self.takeCaptureAuthority as? FakeTakeCaptureAuthority)?.contexts[id]
+      },
       settleDirectTake: { [unowned self] record, transferID in
         self.directSettlements += 1
         self.settledTransferID = transferID
@@ -503,6 +508,28 @@ extension DirectDictationTests {
     expect(harness.directSettlements, 1, "tracked direct success settles before delivery")
     expect(harness.settledTransferID, harness.guardedTransferIDs.first, "settlement names the admitted transfer")
     expect(harness.directDeliveries, 1, "tracked direct success claims its insertion")
+
+    let resumed = Harness()
+    resumed.takeCaptureAuthority = FakeTakeCaptureAuthority()
+    resumed.record(seconds: 2)
+    resumed.configJSON = validConfig.replacingOccurrences(of: "Kubernetes, Gizmo", with: "Different words")
+    resumed.restartProcess()
+    resumed.dictation.keyboardDidAppear()
+    expect(resumed.state, .transcribing, "tracked recovery starts the captured take")
+    expect(resumed.transport.uploads.count, 1, "tracked recovery admits its upload")
+    let resumedBody = (try? Data(contentsOf: resumed.store.bodyURL(jobId: "job-1"))).map { String(decoding: $0, as: UTF8.self) }
+    expect(resumedBody?.contains("Kubernetes, Gizmo"), true, "tracked recovery uses its captured dictionary")
+    expect(resumedBody?.contains("Different words"), false, "tracked recovery ignores later dictionary changes")
+
+    let missingContext = Harness()
+    let lostAuthority = FakeTakeCaptureAuthority()
+    missingContext.takeCaptureAuthority = lostAuthority
+    missingContext.record(seconds: 2)
+    lostAuthority.contexts.removeAll()
+    missingContext.restartProcess()
+    missingContext.dictation.keyboardDidAppear()
+    expect(missingContext.transport.uploads.count, 0, "tracked recovery never sends without its captured settings")
+    expect(missingContext.state, .failed(.setUpInApp), "unreadable tracked settings need the app")
 
     let provisional = Harness()
     provisional.takeCaptureAuthority = FakeTakeCaptureAuthority()
