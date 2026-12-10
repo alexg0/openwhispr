@@ -244,6 +244,15 @@ public final class TakeAuthority {
     }
   }
 
+  public func writeDirectOutbox(takeID: String, write: () throws -> Void) throws {
+    try change(afterCommit: { _ in try write() }) { state in
+      guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
+      let take = state.takes[index]
+      guard !take.cancelled, !state.covers(take), take.winnerOrdinal == nil,
+            take.attempts[0].state == .pending else { throw AuthorityError.blocked }
+    }
+  }
+
   public func admitCapture(takeID: String, ownerIsCurrent: () throws -> Bool, start: () throws -> Void) throws {
     try change(afterCommit: { _ in try start() }) { state in
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }

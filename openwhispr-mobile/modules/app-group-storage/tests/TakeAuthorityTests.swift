@@ -33,6 +33,25 @@ struct TakeAuthorityTests {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
+    let outboxDirectory = directory.appendingPathComponent("direct-outbox-test")
+    try FileManager.default.createDirectory(at: outboxDirectory, withIntermediateDirectories: true)
+    let outboxAuthority = TakeAuthority(journal: TakeJournal(directory: outboxDirectory))
+    _ = try outboxAuthority.createTake(id: "direct-take")
+    let outbox = outboxDirectory.appendingPathComponent("direct-record.json")
+    try outboxAuthority.writeDirectOutbox(takeID: "direct-take") { try Data("pending".utf8).write(to: outbox) }
+    try outboxAuthority.clear(verifiedActiveTakeID: nil)
+    do {
+      try outboxAuthority.writeDirectOutbox(takeID: "direct-take") { try Data("completed".utf8).write(to: outbox) }
+      preconditionFailure("A direct record was written after Clear")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    let outboxAfterClear = try Data(contentsOf: outbox)
+    precondition(outboxAfterClear == Data("pending".utf8))
+    _ = try outboxAuthority.createTake(id: "direct-winner")
+    _ = try outboxAuthority.recordVerdict(takeID: "direct-winner", ordinal: 0, verdict: .success(Data("text".utf8)))
+    do {
+      try outboxAuthority.writeDirectOutbox(takeID: "direct-winner") { try Data("replaced".utf8).write(to: outbox) }
+      preconditionFailure("A direct record was written after the take settled")
+    } catch TakeAuthority.AuthorityError.blocked {}
     let audioDirectory = directory.appendingPathComponent("audio-test")
     try FileManager.default.createDirectory(at: audioDirectory, withIntermediateDirectories: true)
     let audioAuthority = TakeAuthority(journal: TakeJournal(directory: audioDirectory))
