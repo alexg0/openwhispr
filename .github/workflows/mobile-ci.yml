@@ -143,6 +143,7 @@ jobs:
           bash openwhispr-mobile/modules/app-group-storage/tests/run-native-keyboard-delivery-tests.sh
           bash openwhispr-mobile/modules/app-group-storage/tests/run-capture-cancellation-tests.sh
           bash openwhispr-mobile/plugins/keyboard-extension/tests/run-keyboard-capture-publisher-tests.sh
+          python3 openwhispr-mobile/plugins/keyboard-extension/tests/run-direct-history-winner-tests.py
           bash openwhispr-mobile/plugins/hotkey-dictation/tests/run-hotkey-capture-publisher-tests.sh
       - name: Run hotkey dictation logic tests
         run: python3 openwhispr-mobile/plugins/hotkey-dictation/tests/run-hotkey-logic-tests.py

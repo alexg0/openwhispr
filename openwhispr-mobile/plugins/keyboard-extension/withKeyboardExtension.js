@@ -85,6 +85,7 @@ const EXTENSION_FILES = [
   { name: 'DirectDictation.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'KeyboardCredentialStore.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'DirectDictationStore.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
+  { name: 'DirectHistoryWinner.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'DirectDictationRequests.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'DirectAssistant.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'SnippetExpander.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
