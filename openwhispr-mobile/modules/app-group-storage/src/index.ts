@@ -64,6 +64,13 @@ interface AppGroupStorageModule {
   returnToPreviousApp(): Promise<unknown>;
   openHostApp(): Promise<unknown>;
   startNativeRecording(jobId: string): boolean;
+  startAppRecording?(takeId: string): Promise<boolean>;
+  stopAppRecording?(takeId: string): Promise<boolean>;
+  cancelAppCapture?(takeId: string): Promise<boolean>;
+  getAppRecordingLevel?(): number | null;
+  createAppCapture?(id: string, context: string): number;
+  copyAppInitial?(id: string, version: string): Promise<boolean>;
+  claimAppDelivery?(id: string, version: string): string | null;
   stopNativeRecording(): void;
   endProcessingTask(): void;
   armWarmMic(): void;
@@ -128,6 +135,17 @@ export interface RecordingConversionResult {
   fileSizeBytes?: number;
 }
 
+export interface AppRecordingStoppedEvent {
+  takeId: string;
+  reason: string;
+  fileUri?: string;
+  fileName?: string;
+  mimeType?: string;
+  recordingFormat?: string;
+  fileSizeBytes?: number;
+  recordingDurationMs?: number;
+}
+
 type AppGroupStorageEvents = {
   onRecordingStopped: (event: {
     fileUri: string;
@@ -138,6 +156,7 @@ type AppGroupStorageEvents = {
     fileSizeBytes?: number;
     recordingDurationMs?: number;
   }) => void;
+  onAppRecordingStopped: (event: AppRecordingStoppedEvent) => void;
   onRecordingError: (event: { message: string }) => void;
   onBackgroundRecordingStarted: () => void;
   onKeyboardStatusChanged: (event: {
@@ -165,6 +184,22 @@ export const AppGroupStorage = {
     create(id: string): number {
       if (!NativeModule?.createTakeRecord) throw new Error('Take authority is unavailable.');
       return NativeModule.createTakeRecord(id);
+    },
+    createAppCapture(id: string, context: string): number {
+      if (!NativeModule?.createAppCapture) throw new Error('App capture authority is unavailable.');
+      return NativeModule.createAppCapture(id, context);
+    },
+    async cancelAppCapture(id: string): Promise<boolean> {
+      if (!NativeModule?.cancelAppCapture) throw new Error('App capture authority is unavailable.');
+      return NativeModule.cancelAppCapture(id);
+    },
+    async copyAppInitial(id: string, version: string): Promise<boolean> {
+      if (!NativeModule?.copyAppInitial) throw new Error('App capture authority is unavailable.');
+      return NativeModule.copyAppInitial(id, version);
+    },
+    claimAppDelivery(id: string, version: string): string | null {
+      if (!NativeModule?.claimAppDelivery) throw new Error('App capture authority is unavailable.');
+      return NativeModule.claimAppDelivery(id, version);
     },
     createKeyboardCapture(id: string): number {
       if (!NativeModule?.createKeyboardCapture)
@@ -407,6 +442,20 @@ export const AppGroupStorage = {
     }
   },
 
+  async startAppRecording(takeId: string): Promise<boolean> {
+    if (!NativeModule?.startAppRecording) throw new Error('App capture authority is unavailable.');
+    return NativeModule.startAppRecording(takeId);
+  },
+
+  async stopAppRecording(takeId: string): Promise<boolean> {
+    if (!NativeModule?.stopAppRecording) throw new Error('App capture authority is unavailable.');
+    return NativeModule.stopAppRecording(takeId);
+  },
+
+  getAppRecordingLevel(): number | null {
+    return NativeModule?.getAppRecordingLevel?.() ?? null;
+  },
+
   startNativeRecording(jobId: string): boolean {
     if (!NativeModule) return false;
     return NativeModule.startNativeRecording(jobId);
@@ -471,6 +520,13 @@ export const AppGroupStorage = {
     NativeModule.markHotkeyJsReady();
   },
 };
+
+export function addAppRecordingStoppedListener(
+  callback: (event: AppRecordingStoppedEvent) => void,
+): EventSubscription | null {
+  if (!NativeModuleEvents) return null;
+  return NativeModuleEvents.addListener('onAppRecordingStopped', callback);
+}
 
 export function addRecordingStoppedListener(
   callback: (event: {

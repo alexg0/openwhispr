@@ -4,6 +4,13 @@ jest.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 jest.mock('expo', () => {
   const native = {
     createKeyboardCapture: jest.fn(),
+    createAppCapture: jest.fn(),
+    startAppRecording: jest.fn(),
+    stopAppRecording: jest.fn(),
+    cancelAppCapture: jest.fn(),
+    copyAppInitial: jest.fn(),
+    claimAppDelivery: jest.fn(),
+    getAppRecordingLevel: jest.fn(),
     startNativeRecording: jest.fn(),
     createTakeWithContext: jest.fn(),
     bindTakeContext: jest.fn(),
@@ -41,6 +48,43 @@ jest.mock('expo', () => {
 const { __native: native } = jest.requireMock('expo');
 
 beforeEach(() => jest.clearAllMocks());
+
+it('binds app capture, controls and delivery to the exact take and winner', async () => {
+  native.createAppCapture.mockReturnValueOnce(42);
+  native.startAppRecording.mockResolvedValueOnce(true);
+  native.stopAppRecording.mockResolvedValueOnce(true);
+  native.cancelAppCapture.mockResolvedValueOnce(true);
+  native.copyAppInitial.mockResolvedValueOnce(true);
+  native.claimAppDelivery.mockReturnValueOnce('We met Monday.');
+  native.getAppRecordingLevel.mockReturnValueOnce(0.4);
+  expect(AppGroupStorage.takeAuthority.createAppCapture('app-42', '{"source":"app"}')).toBe(42);
+  expect(await AppGroupStorage.startAppRecording('app-42')).toBe(true);
+  expect(AppGroupStorage.getAppRecordingLevel()).toBe(0.4);
+  expect(await AppGroupStorage.stopAppRecording('app-42')).toBe(true);
+  expect(await AppGroupStorage.takeAuthority.copyAppInitial('app-42', 'winner-1')).toBe(true);
+  expect(AppGroupStorage.takeAuthority.claimAppDelivery('app-42', 'winner-1')).toBe(
+    'We met Monday.',
+  );
+  expect(await AppGroupStorage.takeAuthority.cancelAppCapture('app-42')).toBe(true);
+  expect(native.createAppCapture).toHaveBeenCalledWith('app-42', '{"source":"app"}');
+  expect(native.startAppRecording).toHaveBeenCalledWith('app-42');
+  expect(native.stopAppRecording).toHaveBeenCalledWith('app-42');
+  expect(native.cancelAppCapture).toHaveBeenCalledWith('app-42');
+  expect(native.copyAppInitial).toHaveBeenCalledWith('app-42', 'winner-1');
+  expect(native.claimAppDelivery).toHaveBeenCalledWith('app-42', 'winner-1');
+});
+
+it('refuses app recording when the native capture bridge is unavailable', async () => {
+  const start = native.startAppRecording;
+  native.startAppRecording = undefined;
+  try {
+    await expect(AppGroupStorage.startAppRecording('app-42')).rejects.toThrow(
+      'App capture authority is unavailable.',
+    );
+  } finally {
+    native.startAppRecording = start;
+  }
+});
 
 it('passes the interrupted take and ordinal to native authority', () => {
   expect(AppGroupStorage.takeAuthority.abandonInterruptedAttempt('take-42', 1)).toBeNull();

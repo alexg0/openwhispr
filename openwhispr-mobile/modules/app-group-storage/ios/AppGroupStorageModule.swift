@@ -94,7 +94,10 @@ public class AppGroupStorageModule: Module {
   private var clipStartedUptime: TimeInterval = 0
   private var clipWrittenFrames: AVAudioFramePosition = 0
   private var clipTargetSampleRate: Double = 16_000
+  private enum CaptureOwner { case keyboard, app }
   private var currentRecordingJobId: String?
+  private var currentCaptureOwner: CaptureOwner?
+  private var appCaptureOwnerTakeID: String?
   private var latestAudioLevel: Float = 0
   private var didLogFileWriteError: Bool = false
   // Liveness proof for the audio engine. audioEngine.isRunning lies after the
@@ -161,6 +164,7 @@ public class AppGroupStorageModule: Module {
 
     Events(
       "onRecordingStopped",
+      "onAppRecordingStopped",
       "onRecordingError",
       "onBackgroundRecordingStarted",
       "onKeyboardStatusChanged",
@@ -200,6 +204,22 @@ public class AppGroupStorageModule: Module {
         throw TakeAuthority.AuthorityError.blocked
       }
       return Double(try self.takeAuthority().createPublishedKeyboardCapture(takeID: id, defaults: defaults))
+    }
+
+    Function("createAppCapture") { (id: String, context: String) throws -> Double in
+      let data = Data(context.utf8)
+      guard (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else {
+        throw TakeAuthority.AuthorityError.invalidState
+      }
+      self.audioPipelineLock.lock()
+      defer { self.audioPipelineLock.unlock() }
+      self.audioStateLock.lock()
+      let alreadyRecording = self.isClipRecording
+      self.audioStateLock.unlock()
+      guard !alreadyRecording else { throw TakeAuthority.AuthorityError.blocked }
+      return Double(try self.takeAuthority().createPublishedCapture(takeID: id, context: data, publish: {
+        self.appCaptureOwnerTakeID = id
+      }, ownerIsCurrent: { self.appCaptureOwnerTakeID == id }))
     }
 
     Function("createTakeWithContext") { (id: String, context: String) throws -> Double in
@@ -298,6 +318,37 @@ public class AppGroupStorageModule: Module {
 
     Function("replaceTakeManifestAfterFallback") { (id: String, ordinal: Int, sourceTransferID: String, units: [String]) throws in
       try self.takeAuthority().replaceManifestAfterFallback(takeID: id, ordinal: ordinal, sourceTransferID: sourceTransferID, units: units)
+    }
+
+    AsyncFunction("copyAppInitial") { (id: String, version: String, promise: Promise) in
+      DispatchQueue.main.async {
+        self.audioPipelineLock.lock()
+        defer { self.audioPipelineLock.unlock() }
+        do {
+          try self.clipboardDelivery.copyInitial(authority: self.takeAuthority(), takeID: id, version: version,
+            ownerIsCurrent: { self.appCaptureOwnerTakeID == id }, readChangeCount: {
+              UIPasteboard.general.changeCount
+            }) { text in UIPasteboard.general.string = text }
+          promise.resolve(true)
+        } catch { promise.reject("TAKE_COPY_FAILED", error.localizedDescription) }
+      }
+    }
+
+    Function("claimAppDelivery") { (id: String, version: String) throws -> String? in
+      self.audioPipelineLock.lock()
+      defer { self.audioPipelineLock.unlock() }
+      var text: String?
+      try self.takeAuthority().claimInitialDelivery(takeID: id, version: version, ownerIsCurrent: {
+        self.appCaptureOwnerTakeID == id
+      }, deliver: { payload in
+        guard let object = try JSONSerialization.jsonObject(with: payload) as? [String: Any],
+              object["id"] as? String == id, let value = object["text"] as? String,
+              !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+          throw TakeAuthority.AuthorityError.invalidState
+        }
+        text = value
+      })
+      return text
     }
 
     AsyncFunction("copyInitialTake") { (id: String, version: String, promise: Promise) in
@@ -536,6 +587,51 @@ public class AppGroupStorageModule: Module {
           promise.resolve(outcome.payload)
         }
       }
+    }
+
+    AsyncFunction("cancelAppCapture") { (takeId: String, promise: Promise) in
+      DispatchQueue.main.async {
+        self.audioPipelineLock.lock()
+        defer { self.audioPipelineLock.unlock() }
+        do {
+          try self.takeAuthority().cancelCurrentCapture(takeID: takeId, ownerIsCurrent: {
+            self.appCaptureOwnerTakeID == takeId
+          }, afterCommit: {})
+          self.audioStateLock.lock()
+          let matches = self.isClipRecording && self.currentCaptureOwner == .app && self.currentRecordingJobId == takeId
+          self.audioStateLock.unlock()
+          if matches { self.stopRecording(reason: "app.cancel") }
+          if self.appCaptureOwnerTakeID == takeId { self.appCaptureOwnerTakeID = nil }
+          promise.resolve(true)
+        } catch {
+          promise.reject("TAKE_CANCEL_UNAVAILABLE", "Unable to cancel the recording safely.")
+        }
+      }
+    }
+
+    AsyncFunction("startAppRecording") { (takeId: String, promise: Promise) in
+      DispatchQueue.main.async {
+        promise.resolve(self.startAppRecording(takeId: takeId))
+      }
+    }
+
+    AsyncFunction("stopAppRecording") { (takeId: String, promise: Promise) in
+      DispatchQueue.main.async {
+        self.audioPipelineLock.lock()
+        defer { self.audioPipelineLock.unlock() }
+        self.audioStateLock.lock()
+        let matches = self.isClipRecording && self.currentCaptureOwner == .app && self.currentRecordingJobId == takeId
+        self.audioStateLock.unlock()
+        guard matches else { promise.resolve(false); return }
+        self.stopRecording(reason: "app.user")
+        promise.resolve(true)
+      }
+    }
+
+    Function("getAppRecordingLevel") { () -> Double? in
+      self.audioStateLock.lock()
+      defer { self.audioStateLock.unlock() }
+      return self.isClipRecording && self.currentCaptureOwner == .app ? Double(self.latestAudioLevel) : nil
     }
 
     Function("startNativeRecording") { (jobId: String) -> Bool in
@@ -1152,6 +1248,49 @@ public class AppGroupStorageModule: Module {
 
   // MARK: - Recording Lifecycle
 
+  private func startAppRecording(takeId: String) -> Bool {
+    audioPipelineLock.lock()
+    defer { audioPipelineLock.unlock() }
+    audioStateLock.lock()
+    let alreadyRecording = isClipRecording
+    audioStateLock.unlock()
+    guard !alreadyRecording, !isCaptureLeaseHeld(), appCaptureOwnerTakeID == takeId,
+          let authority = try? takeAuthority() else { return false }
+    if !(isAudioEngineRunning() && isInputFlowing()) {
+      do { try configureAudioSessionForCapture() }
+      catch { return false }
+    }
+    guard ensureAudioEngineRunning(reason: "startAppRecording") else { return false }
+    let target: (AVAudioFile, URL)
+    do { target = try createRecordingFile() }
+    catch { return false }
+    let started = NativeCaptureAdmission.start(expectedTakeID: takeId, ownerIsCurrent: {
+      self.appCaptureOwnerTakeID == takeId
+    }, authority: authority) { id in
+      self.audioStateLock.lock()
+      self.recordingFile = target.0
+      self.recordingFileUrl = target.1
+      self.isClipRecording = true
+      self.clipStartedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
+      self.currentRecordingJobId = id
+      self.currentCaptureOwner = .app
+      self.latestAudioLevel = 0
+      self.didLogFileWriteError = false
+      self.audioStateLock.unlock()
+      return true
+    }
+    guard started else {
+      do { try FileManager.default.removeItem(at: target.1) }
+      catch { logMarker("startAppRecording.cleanupFailed", extra: "\(error)") }
+      return false
+    }
+    startMeteringTimer()
+    startKeepAliveHeartbeat()
+    updateKeepAliveHeartbeat()
+    resetWarmMicIdleTimer()
+    return true
+  }
+
   private func startRecording(trigger: String, expectedJobId: String) -> Bool {
     audioPipelineLock.lock()
     defer { audioPipelineLock.unlock() }
@@ -1319,6 +1458,7 @@ public class AppGroupStorageModule: Module {
     clipWrittenFrames = 0
     clipTargetSampleRate = recordingTarget.0.processingFormat.sampleRate
     currentRecordingJobId = jobId
+    currentCaptureOwner = .keyboard
     latestAudioLevel = 0
     didLogFileWriteError = false
     audioStateLock.unlock()
@@ -1356,6 +1496,7 @@ public class AppGroupStorageModule: Module {
     let startedUptime = clipStartedUptime
     let writtenFrames = clipWrittenFrames
     let targetSampleRate = clipTargetSampleRate
+    let owner = currentCaptureOwner
     let jobId = currentRecordingJobId ?? sharedRecordingJobId()
     if wasRecording {
       isClipRecording = false
@@ -1368,6 +1509,7 @@ public class AppGroupStorageModule: Module {
       clipWrittenFrames = 0
       clipTargetSampleRate = 16_000
       currentRecordingJobId = nil
+      currentCaptureOwner = nil
       latestAudioLevel = 0
       didLogFileWriteError = false
     }
@@ -1379,6 +1521,36 @@ public class AppGroupStorageModule: Module {
     }
 
     stopMeteringTimer()
+    if owner == .app {
+      let appDurationMs = max(0, Int64((ProcessInfo.processInfo.systemUptime - startedUptime) * 1000))
+      if let fileUrl {
+        rewriteAsCanonicalWav(at: fileUrl)
+        let fileSize = fileSizeBytes(for: fileUrl)
+        logMarker(
+          "stopRecording.fileReady",
+          extra: "bytes=\(fileSize ?? -1) durationMs=\(appDurationMs)"
+        )
+        sendEvent("onAppRecordingStopped", [
+          "takeId": jobId ?? "",
+          "reason": reason,
+          "fileUri": fileUrl.absoluteString,
+          "fileName": fileUrl.lastPathComponent,
+          "mimeType": recordingMimeType(for: fileUrl),
+          "recordingFormat": fileUrl.pathExtension.lowercased(),
+          "jobId": jobId ?? "",
+          "fileSizeBytes": fileSize ?? 0,
+          "recordingDurationMs": appDurationMs
+        ])
+      } else {
+        sendEvent("onAppRecordingStopped", ["takeId": jobId ?? "", "reason": "missingFile"])
+        logMarker("stopRecording.missingFileUrl", extra: "reason=\(reason)")
+      }
+      if !isDictationModeEnabled() {
+        shutdownAudioPipeline(reason: "appRecordingStopped")
+      }
+      return
+    }
+
     removeDarwinStopObserver()
 
     // Clear any start stamp written while the start observer was off and re-arm

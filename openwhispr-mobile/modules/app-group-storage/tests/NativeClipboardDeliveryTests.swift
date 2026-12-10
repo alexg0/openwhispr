@@ -22,6 +22,14 @@ struct NativeClipboardDeliveryTests {
       do { try body(); preconditionFailure("A blocked clipboard action ran") }
       catch TakeAuthority.AuthorityError.blocked {}
     }
+    let appVersion = try create("app-take")
+    var appOwner = "newer-app-take"
+    try blocked { try delivery.copyInitial(authority: authority, takeID: "app-take", version: appVersion, ownerIsCurrent: { appOwner == "app-take" }, readChangeCount: { count }) { clipboard = $0 } }
+    precondition(clipboard == "previous text", "An old app take cannot copy")
+    appOwner = "app-take"
+    try delivery.copyInitial(authority: authority, takeID: "app-take", version: appVersion, ownerIsCurrent: { appOwner == "app-take" }, readChangeCount: { count }) { clipboard = $0 }
+    precondition(clipboard == "A finished dictation.", "The current app owner copies its winner")
+    try blocked { try delivery.copyInitial(authority: authority, takeID: "app-take", version: appVersion, ownerIsCurrent: { appOwner == "app-take" }, readChangeCount: { count }) { clipboard = $0 } }
     let initial = try create("initial-take")
     defaults.set("another-take", forKey: "keyboard_recording_job_id")
     try blocked { try delivery.copyInitial(authority: authority, defaults: defaults, takeID: "initial-take", version: initial, readChangeCount: { count }) { clipboard = $0 } }

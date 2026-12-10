@@ -19,17 +19,27 @@ final class NativeClipboardDelivery {
 
   func copyInitial(authority: TakeAuthority, defaults: UserDefaults, takeID: String, version: String,
                    readChangeCount: () throws -> Int, write: (String) throws -> Void) throws {
+    try copyInitial(authority: authority, takeID: takeID, version: version,
+                    ownerIsCurrent: { self.owns(takeID, defaults: defaults) },
+                    readChangeCount: readChangeCount, write: write)
+  }
+
+  func copyInitial(authority: TakeAuthority, takeID: String, version: String,
+                   ownerIsCurrent: () -> Bool, readChangeCount: () throws -> Int,
+                   write: (String) throws -> Void) throws {
     let baseline = try? readChangeCount()
     do {
-      try authority.claimInitialCopy(takeID: takeID, version: version, ownerIsCurrent: {
-        self.owns(takeID, defaults: defaults)
-      }) { payload in
+      try authority.claimInitialCopy(takeID: takeID, version: version, ownerIsCurrent: ownerIsCurrent) { payload in
         try write(self.text(payload, takeID: takeID))
       }
     } catch {
       if let baseline, baseline >= 0 {
-        try? prepareDeferred(authority: authority, defaults: defaults, takeID: takeID, version: version,
-                             readChangeCount: { baseline })
+        let captured = TakeAuthority.PasteboardBaseline(changeCount: baseline, continuity: continuity)
+        do {
+          try authority.prepareDeferredCopy(takeID: takeID, version: version, baseline: captured, ownerIsCurrent: ownerIsCurrent)
+        } catch {
+          // The initial write may already have committed; its original error controls replay.
+        }
       }
       throw error
     }
