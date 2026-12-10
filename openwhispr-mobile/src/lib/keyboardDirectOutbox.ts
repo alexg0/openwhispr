@@ -62,6 +62,7 @@ interface DirectDictationRecord {
   translatedTo?: string | null;
   /** The take had a target and `text` was left untranslated (an unchanged reply doesn't count). */
   translationFailed?: boolean | null;
+  transferUncertain?: boolean;
 }
 
 export interface OutboxFiles {
@@ -155,6 +156,13 @@ export async function drainKeyboardDirectOutbox(
     const record = parseRecord(await files.read(name));
     if (!mayWrite()) break;
     if (!record || name !== `${record.jobId}.json`) continue;
+    // An admitted transfer may still answer even after its keyboard process disappears.
+    if (
+      record.status === 'pending' &&
+      record.transferUncertain !== false &&
+      record.transferUncertain != null
+    )
+      continue;
 
     if (record.userId !== userId) {
       await removeJob(record.jobId);

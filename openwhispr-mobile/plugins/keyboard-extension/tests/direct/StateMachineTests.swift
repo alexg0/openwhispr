@@ -458,7 +458,7 @@ extension DirectDictationTests {
     harness.takeCaptureAuthority = authority
     harness.record()
     harness.dictation.confirm()
-    expect(authority.events, ["begin:job-1", "started:job-1", "stopping:job-1", "stopped:job-1", "write:job-1"],
+    expect(authority.events, ["begin:job-1", "started:job-1", "stopping:job-1", "stopped:job-1", "write:job-1", "write:job-1"],
            "direct recording orders capture through its take authority")
     expect(harness.capture.stopCount, 1, "direct stop closes its capture")
     harness.transport.uploads.first?.complete(200, sentText)
@@ -1379,6 +1379,23 @@ extension DirectDictationTests {
     expect(h.texts, ["send it to a@b.co"], "recover: text inserted")
     expect(h.store.record(jobId: "job-1")?.durationMs, 2_000, "recovery measures the PCM written before interruption")
     expect(h.files(), ["job-1.json"], "recover: only the record is left")
+  }
+
+  static func testUnclassifiedCloudResponse() {
+    for body in [#"{}"#, #"{"text":"  "}"#, "<html>"] {
+      let h = Harness()
+      defer { h.cleanup() }
+      h.record()
+      h.dictation.confirm()
+      h.transport.uploads.first?.complete(200, body)
+      expect(h.transport.uploads.count, 1, "unclassified Cloud response is not resent")
+      expect(h.state, .failed(.setUpInApp), "unclassified Cloud response is held for the app")
+      expect(h.store.record(jobId: "job-1")?.status, .pending, "unclassified Cloud response stays pending")
+      expect(h.files().contains("job-1.m4a"), true, "unclassified Cloud response retains audio")
+      h.restartProcess()
+      h.dictation.keyboardDidAppear()
+      expect(h.transport.uploads.count, 1, "a replacement keyboard does not resend an uncertain transfer")
+    }
   }
 
   static func machineRecoverSilenceAfterKill() {

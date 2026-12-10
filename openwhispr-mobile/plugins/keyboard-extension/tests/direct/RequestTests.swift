@@ -160,7 +160,8 @@ extension DirectDictationTests {
            .success(text: "Hi.", originalText: "hi", cleanupApplied: false), "200 snake_case aliases")
     expect(R.parseTranscribe(status: 200, body: json(#"{"originalText":"only raw"}"#)),
            .success(text: "only raw", originalText: "only raw", cleanupApplied: nil), "200 with only originalText")
-    expect(R.parseTranscribe(status: 200, body: json(#"{"text":"  "}"#)), .noSpeech, "200 blank text")
+    expect(R.parseTranscribe(status: 200, body: json(#"{"text":"  "}"#)), .unclassified, "200 blank text is not a silence verdict")
+    expect(R.parseTranscribe(status: 200, body: json(#"{}"#)), .unclassified, "200 missing text is not a silence verdict")
     for key in ["original_text", "rawText", "raw_text", "rawTranscript", "raw_transcript"] {
       let body = try! JSONSerialization.data(withJSONObject: [key: "spoken words"])
       expect(R.parseTranscribe(status: 200, body: body),
@@ -177,7 +178,7 @@ extension DirectDictationTests {
     expect(R.parseTranscribe(status: 408, body: Data()), .retryable, "408")
     expect(R.parseTranscribe(status: 0, body: Data()), .retryable, "transport error")
     expect(R.parseTranscribe(status: 413, body: Data()), .rejected, "413")
-    expect(R.parseTranscribe(status: 200, body: json("<html>")), .retryable, "200 that isn't JSON")
+    expect(R.parseTranscribe(status: 200, body: json("<html>")), .unclassified, "200 that isn't JSON is not automatically resent")
     expect(R.parseReason(status: 200, body: json(#"{"text":"Cleaned."}"#)), "Cleaned.", "reason 200")
     expect(R.parseReason(status: 200, body: json(#"{"text":""}"#)) == nil, true, "reason empty text")
     expect(R.parseReason(status: 403, body: json(#"{"text":"x"}"#)) == nil, true, "reason refused")

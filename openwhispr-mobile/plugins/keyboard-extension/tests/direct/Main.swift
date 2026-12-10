@@ -26,6 +26,7 @@ enum DirectDictationTests {
     testStore()
     testStateMachine()
     testTakeCaptureAuthority()
+    testUnclassifiedCloudResponse()
     testRoute()
     testCredential()
     testLocal()

@@ -25,8 +25,9 @@ enum DirectRequestError: Error, Equatable {
 
 enum TranscribeOutcome: Equatable {
   case success(text: String, originalText: String?, cleanupApplied: Bool?)
-  /// 422 NO_SPEECH_DETECTED, or a 200 with empty text.
+  /// 422 NO_SPEECH_DETECTED.
   case noSpeech
+  case unclassified
   /// 401
   case unauthorized
   /// 403, 426
@@ -185,11 +186,11 @@ enum DirectDictationRequests {
     switch status {
     case 200..<300:
       guard let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else {
-        return .retryable
+        return .unclassified
       }
       let original = firstText(object, ["originalText", "original_text", "rawText", "raw_text", "rawTranscript", "raw_transcript"])
       guard let text = firstText(object, ["text", "cleanedText", "cleaned_text", "transcript"]) ?? original else {
-        return .noSpeech
+        return .unclassified
       }
       let applied = (object["cleanupApplied"] ?? object["cleanup_applied"]) as? Bool
       return .success(text: text, originalText: original, cleanupApplied: applied)

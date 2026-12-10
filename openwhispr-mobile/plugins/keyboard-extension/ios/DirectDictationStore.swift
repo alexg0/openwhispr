@@ -28,6 +28,7 @@ struct DirectDictationRecord: Codable, Equatable {
   /// The take had a target and `text` was left untranslated for a reason other than an unchanged
   /// reply, so History can say so. Optional: records written before it still decode.
   var translationFailed: Bool?
+  var transferUncertain: Bool? = nil
 
   static let cloudEngine = "cloud"
   /// The spoken instruction of a voice assistant request. Never resumed as a dictation and never
@@ -81,6 +82,14 @@ final class DirectDictationStore {
     ))
   }
 
+  func markTransferUncertain(jobId: String) throws {
+    guard var record = record(jobId: jobId), record.status == .pending else {
+      throw CocoaError(.fileReadNoSuchFile)
+    }
+    record.transferUncertain = true
+    try write(record)
+  }
+
   func setDuration(jobId: String, durationMs: Int) throws {
     guard var record = record(jobId: jobId) else { throw CocoaError(.fileReadNoSuchFile) }
     record.durationMs = durationMs
@@ -93,6 +102,7 @@ final class DirectDictationStore {
   ) throws {
     guard var record = record(jobId: jobId) else { throw CocoaError(.fileReadNoSuchFile) }
     record.status = .completed
+    record.transferUncertain = nil
     record.completedAtMs = now()
     record.durationMs = durationMs
     record.text = text
@@ -138,7 +148,7 @@ final class DirectDictationStore {
     let cutoff = now() - Self.resumeWindowMs
     return allRecords()
       .filter { record in
-        record.status == .pending && record.isCloud && record.userId == userId && record.documentID == documentID
+        record.status == .pending && record.transferUncertain != true && record.isCloud && record.userId == userId && record.documentID == documentID
           && record.startedAtMs > cutoff
           && (fileManager.fileExists(atPath: audioURL(jobId: record.jobId).path)
             || fileManager.fileExists(atPath: pcmURL(jobId: record.jobId).path))

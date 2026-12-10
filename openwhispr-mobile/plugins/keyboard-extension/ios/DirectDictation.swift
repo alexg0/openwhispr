@@ -1262,12 +1262,17 @@ final class DirectDictation {
     state = .transcribing
     let store = deps.store
     do {
-      let request = try DirectDictationRequests.makeTranscribeRequest(
-        context,
-        audioURL: store.audioURL(jobId: current.jobId),
-        bodyURL: store.bodyURL(jobId: current.jobId),
-        boundary: deps.makeBoundary()
-      )
+      var request: URLRequest?
+      try writeTake(jobId: current.jobId, assistant: current.assistant != nil) {
+        request = try DirectDictationRequests.makeTranscribeRequest(
+          context,
+          audioURL: store.audioURL(jobId: current.jobId),
+          bodyURL: store.bodyURL(jobId: current.jobId),
+          boundary: deps.makeBoundary()
+        )
+        if current.assistant == nil { try store.markTransferUncertain(jobId: current.jobId) }
+      }
+      guard let request else { throw CocoaError(.fileWriteUnknown) }
       let token = current.token
       inFlight = deps.transport.upload(request, fromFile: store.bodyURL(jobId: current.jobId)) { [weak self] status, body in
         self?.transcribed(token: token, status: status, body: body)
@@ -1304,6 +1309,13 @@ final class DirectDictation {
         rememberHiddenAssistantFailure(.noSpeech, context: context)
       }
       state = .failed(.noSpeech)
+    case .unclassified:
+      if current.assistant != nil {
+        failJob(.tryAgain, turnOff: false)
+      } else {
+        job = nil
+        state = .failed(.setUpInApp)
+      }
     case .unauthorized:
       failJob(.signInAgain, turnOff: true)
     case .policyBlocked:

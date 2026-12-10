@@ -357,6 +357,21 @@ describe('drainKeyboardDirectOutbox', () => {
     expect(h.disk).toEqual(files);
   });
 
+  it('keeps an uncertain direct upload pending after the resume window', async () => {
+    const files = {
+      'job-1.json': JSON.stringify(record({ status: 'pending', transferUncertain: true })),
+      'job-1.m4a': 'audio',
+    };
+    const h = harness(files);
+    await drainKeyboardDirectOutbox(h.deps);
+    expect(h.failed).toEqual([]);
+    expect(h.added).toEqual([]);
+    expect(h.disk).toEqual(files);
+    const switched = harness(files, { userId: 'u2' });
+    await drainKeyboardDirectOutbox(switched.deps);
+    expect(switched.disk).toEqual(files);
+  });
+
   it('treats a pending dictation older than 10 minutes as failed', async () => {
     const h = harness({
       'job-1.json': JSON.stringify(record({ status: 'pending', startedAtMs: NOW - 11 * MINUTE })),
