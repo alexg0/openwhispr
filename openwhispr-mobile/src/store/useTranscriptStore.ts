@@ -10,7 +10,7 @@ import { AudioTools } from '../../modules/audio-tools/src';
 import { transcribeAndCleanup } from '@/lib/transcribeAndCleanup';
 import { saveHistoryWinner } from '@/lib/historyWinner';
 import { retryNativeKeyboardTake } from '@/lib/retryNativeKeyboardTake';
-import { decodeNativeKeyboardContext } from '@/lib/nativeKeyboardContext';
+import { decodeNativeTakeContext } from '@/lib/nativeKeyboardContext';
 import {
   getPreferredTranscriptionLanguage,
   getUploadAndMeetingLanguage,
@@ -403,7 +403,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
                 Number.isFinite(startedAt) &&
                 startedAt > 0
               ) {
-                const context = decodeNativeKeyboardContext(rawContext);
+                const context = decodeNativeTakeContext(rawContext);
                 loaded.push({
                   id,
                   jobId: id,
@@ -417,9 +417,12 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
                   inferenceRoute: context.route.inferenceRoute,
                   cleanupRoute: context.route.cleanupRoute,
                   cleanupUnavailable: context.route.cleanupUnavailable,
-                  requestContext: 'keyboard',
-                  keyboardTone: context.tone,
-                  translationTarget: context.translationTarget ?? undefined,
+                  requestContext: context.source === 'app' ? 'recording' : 'keyboard',
+                  keyboardTone: context.source === 'keyboard' ? context.tone : undefined,
+                  translationTarget:
+                    context.source === 'keyboard'
+                      ? (context.translationTarget ?? undefined)
+                      : undefined,
                   errorMessage:
                     'This recording is waiting for its earlier attempt. Retry is available.',
                   retryCount: 0,
@@ -772,7 +775,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           const outcome = await retryNativeKeyboardTake({
             row: current,
             authority: AppGroupStorage.takeAuthority,
-            decodeContext: decodeNativeKeyboardContext,
+            decodeContext: decodeNativeTakeContext,
             identity,
             initialized: auth.isInitialized,
             localOnlyMode: useProcessingModeStore.getState().activeMode === 'private',

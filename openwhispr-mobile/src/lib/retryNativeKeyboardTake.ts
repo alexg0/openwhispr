@@ -3,7 +3,7 @@ import type {
   TakeVerdict,
   TakeWinner,
 } from '../../modules/app-group-storage/src';
-import type { NativeKeyboardContext } from '@/lib/nativeKeyboardContext';
+import type { NativeTakeContext } from '@/lib/nativeKeyboardContext';
 import type { DictationProcessingResult } from '@/lib/transcribeAndCleanup';
 import type { TranscriptionRequest, Transcript } from '@/types';
 
@@ -24,7 +24,7 @@ type Identity = { userId: string; isAnonymous: boolean } | null;
 export async function retryNativeKeyboardTake(input: {
   row: Transcript;
   authority: Authority;
-  decodeContext: (value: string) => NativeKeyboardContext;
+  decodeContext: (value: string) => NativeTakeContext;
   identity: Identity;
   initialized: boolean;
   localOnlyMode: boolean;
@@ -64,12 +64,13 @@ export async function retryNativeKeyboardTake(input: {
       mimeType: row.audioMimeType,
       jobId: row.id,
       guardedTake: { takeId: row.id, attempt: ordinal, usageIdentity: captured },
-      requestContext: 'keyboard',
+      requestContext: context.source === 'app' ? 'recording' : 'keyboard',
       purpose: 'dictation',
       localModel: context.localModel,
       cleanupEnabled: context.cleanupEnabled,
-      keyboardTone: context.tone,
-      translationTarget: context.translationTarget ?? undefined,
+      keyboardTone: context.source === 'keyboard' ? context.tone : undefined,
+      translationTarget:
+        context.source === 'keyboard' ? (context.translationTarget ?? undefined) : undefined,
     });
   } catch (error) {
     const silence =

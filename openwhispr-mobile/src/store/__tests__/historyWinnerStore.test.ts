@@ -153,6 +153,46 @@ it('reconstructs a native pending keyboard take for Retry after restart', async 
   expect(mockErasePendingAudio).toHaveBeenCalled();
 });
 
+it('reconstructs a pending app recording for Retry after restart', async () => {
+  const id = '1731000000000-app';
+  mockListLive.mockReturnValue([id]);
+  mockReadWinner.mockReturnValue(null);
+  mockListRecoveryAttempts.mockReturnValue([
+    {
+      ordinal: 0,
+      provider: 'cloud',
+      expectedUnits: ['whole'],
+      transfers: [{ unit: 'whole', transferId: 'transfer-42', completed: false }],
+    },
+  ]);
+  mockReadAudio.mockReturnValue('file:///retained/recording.m4a');
+  mockReadContext.mockReturnValue(
+    JSON.stringify({
+      version: 1,
+      source: 'app',
+      route: { provider: 'cloud' },
+      tone: 'default',
+      translationTarget: null,
+      language: 'en',
+      localModel: null,
+      cleanupEnabled: false,
+      usageIdentity: null,
+    }),
+  );
+  useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+  await useTranscriptStore.getState().loadTranscripts();
+  expect(useTranscriptStore.getState().transcripts).toEqual([
+    expect.objectContaining({
+      id,
+      takeTracked: true,
+      requestContext: 'recording',
+      keyboardTone: undefined,
+      audioUrl: 'file:///retained/recording.m4a',
+      status: 'failed',
+    }),
+  ]);
+});
+
 it('settles a confirmed original failure and saves the earlier eligible Retry after restart', async () => {
   const id = '1731000000000-recording';
   const recovered = { ...winner, ordinal: 1, payload: JSON.stringify({ ...row, id }) };

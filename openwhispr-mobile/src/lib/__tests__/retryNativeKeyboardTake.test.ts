@@ -2,7 +2,12 @@ jest.mock('../../../modules/background-uploader/src', () => ({ BackgroundUploade
 jest.mock('../../../modules/app-group-storage/src', () => ({ AppGroupStorage: {} }));
 jest.mock('../inferenceRouting', () => ({ snapshotTranscriptionJob: jest.fn() }));
 
-import { decodeNativeKeyboardContext, encodeNativeKeyboardContext } from '../nativeKeyboardContext';
+import {
+  decodeNativeKeyboardContext,
+  encodeNativeKeyboardContext,
+  decodeNativeTakeContext,
+  encodeNativeAppContext,
+} from '../nativeKeyboardContext';
 import { retryNativeKeyboardTake } from '../retryNativeKeyboardTake';
 import type { Transcript } from '@/types';
 import type { TakeVerdict, TakeWinner } from '../../../modules/app-group-storage/src';
@@ -63,6 +68,39 @@ function setup() {
     saveWinner,
   };
 }
+
+it('retries an app recording with its captured route and recording context', async () => {
+  const input = setup();
+  input.authority.readContext.mockReturnValue(
+    encodeNativeAppContext({
+      route: { provider: 'cloud', cleanupRoute: { mode: 'openwhispr', scope: 'cleanup' } },
+      language: 'en',
+      localModel: null,
+      cleanupEnabled: false,
+      usageIdentity: { userId: 'user-42', isAnonymous: false },
+    }),
+  );
+  await expect(
+    retryNativeKeyboardTake({
+      ...input,
+      decodeContext: decodeNativeTakeContext,
+      row: { ...row, requestContext: 'recording' },
+    }),
+  ).resolves.toBe('waiting');
+  expect(input.process).toHaveBeenCalledWith(
+    expect.objectContaining({
+      requestContext: 'recording',
+      keyboardTone: undefined,
+      translationTarget: undefined,
+      cleanupEnabled: false,
+      guardedTake: {
+        takeId: 'take-42',
+        attempt: 1,
+        usageIdentity: { userId: 'user-42', isAnonymous: false },
+      },
+    }),
+  );
+});
 
 it('keeps a later success provisional and does not save, copy or release it while the original is unresolved', async () => {
   const input = setup();
