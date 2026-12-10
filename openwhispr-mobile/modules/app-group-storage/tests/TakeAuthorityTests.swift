@@ -95,6 +95,25 @@ struct TakeAuthorityTests {
 
     let journal = TakeJournal(directory: directory)
     let authority = TakeAuthority(journal: journal)
+    let fallbackDirectory = directory.appendingPathComponent("fallback")
+    try FileManager.default.createDirectory(at: fallbackDirectory, withIntermediateDirectories: true)
+    let fallbackAuthority = TakeAuthority(journal: TakeJournal(directory: fallbackDirectory))
+    _ = try fallbackAuthority.createTake(id: "app-fallback")
+    let fallbackContext = Data("{\"provider\":\"cloud\",\"consented\":true}".utf8)
+    let fallbackOrdinal = try fallbackAuthority.registerRetry(takeID: "app-fallback", context: fallbackContext)
+    let restoredFallback = try TakeAuthority(journal: TakeJournal(directory: fallbackDirectory)).recoveryAttempts(takeID: "app-fallback")
+    precondition(fallbackOrdinal == 1 && restoredFallback[1].context == fallbackContext, "An explicit retry route survives restart")
+    do {
+      _ = try fallbackAuthority.registerRetry(takeID: "app-fallback", context: Data())
+      preconditionFailure("Empty retry context was accepted")
+    } catch TakeAuthority.AuthorityError.invalidState {}
+    try fallbackAuthority.clear(verifiedActiveTakeID: nil)
+    try fallbackAuthority.confirmErasure(takeID: "app-fallback", verifyAbsent: { true })
+    try TakeJournal(directory: fallbackDirectory).transaction { record, _ in
+      guard let record else { preconditionFailure("Missing cleared journal") }
+      let state = try JSONDecoder().decode(TakeAuthority.State.self, from: record.payload)
+      precondition(state.takes[0].attempts[1].context == nil, "Clear scrubs retry settings after erasure")
+    }
     let birth = try authority.createTake(id: "keyboard-take-42")
     let retry = try authority.registerRetry(takeID: "keyboard-take-42")
     precondition(birth == 1 && retry == 1)

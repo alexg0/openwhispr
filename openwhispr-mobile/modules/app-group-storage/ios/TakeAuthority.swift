@@ -41,6 +41,7 @@ public final class TakeAuthority {
     var transfers: [Transfer]
     var verdictPayload: Data? = nil
     var provider: AttemptProvider? = nil
+    var context: Data? = nil
     var expectedUnits: [String]? = nil
     var previousManifests: [[String]]? = nil
     var previousFallbackTransfers: [String]? = nil
@@ -122,7 +123,7 @@ public final class TakeAuthority {
                 take.attempts[0].state == .success else { throw AuthorityError.invalidState }
         }
         for (index, attempt) in take.attempts.enumerated() {
-          guard attempt.ordinal == index,
+          guard attempt.ordinal == index, attempt.context?.isEmpty != true,
                 (attempt.state == .success) == (attempt.verdictPayload?.isEmpty == false) else {
             throw AuthorityError.invalidState
           }
@@ -412,6 +413,7 @@ public final class TakeAuthority {
       for attempt in state.takes[index].attempts.indices {
         state.takes[index].attempts[attempt].state = .failed
         state.takes[index].attempts[attempt].verdictPayload = nil
+        state.takes[index].attempts[attempt].context = nil
         for transfer in state.takes[index].attempts[attempt].transfers.indices {
           state.takes[index].attempts[attempt].transfers[transfer].completion = nil
         }
@@ -437,15 +439,16 @@ public final class TakeAuthority {
     }
   }
 
-  public func registerRetry(takeID: String) throws -> Int {
-    try change { state in
+  public func registerRetry(takeID: String, context: Data? = nil) throws -> Int {
+    guard context?.isEmpty != true else { throw AuthorityError.invalidState }
+    return try change { state in
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
       guard !state.takes[index].cancelled, !state.covers(state.takes[index]),
             !state.takes[index].attempts.contains(where: { $0.state == .success || $0.state == .silence }) else {
         throw AuthorityError.blocked
       }
       let ordinal = state.takes[index].attempts.count
-      state.takes[index].attempts.append(Attempt(ordinal: ordinal, state: .pending, transfers: []))
+      state.takes[index].attempts.append(Attempt(ordinal: ordinal, state: .pending, transfers: [], context: context))
       return ordinal
     }
   }
@@ -769,6 +772,7 @@ public final class TakeAuthority {
   public struct RecoveryAttempt {
     public let ordinal: Int
     public let provider: AttemptProvider?
+    public let context: Data?
     public let expectedUnits: [String]?
     public let transfers: [RecoveryTransfer]
   }
@@ -785,7 +789,7 @@ public final class TakeAuthority {
       return take.attempts.filter { $0.state == .pending && (take.winnerOrdinal == nil || take.winnerOrdinal == $0.ordinal) }.map { attempt in
         let generation = attempt.previousManifests?.count ?? 0
         let transfers = attempt.transfers.filter { ($0.manifest ?? 0) == generation }
-        return RecoveryAttempt(ordinal: attempt.ordinal, provider: attempt.provider,
+        return RecoveryAttempt(ordinal: attempt.ordinal, provider: attempt.provider, context: attempt.context,
           expectedUnits: attempt.expectedUnits,
           transfers: transfers.map { RecoveryTransfer(unit: $0.unit, transferID: $0.id, completed: $0.completion != nil, purpose: $0.purpose) })
       }

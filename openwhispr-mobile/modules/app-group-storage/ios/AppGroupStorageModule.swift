@@ -307,6 +307,10 @@ public class AppGroupStorageModule: Module {
       try self.takeAuthority().registerRetry(takeID: id)
     }
 
+    Function("registerTakeRetryWithContext") { (id: String, context: String) throws -> Int in
+      try self.takeAuthority().registerRetry(takeID: id, context: Data(context.utf8))
+    }
+
     Function("bindTakeProvider") { (id: String, ordinal: Int, provider: String) throws in
       guard let value = TakeAuthority.AttemptProvider(rawValue: provider) else { throw TakeAuthority.AuthorityError.invalidState }
       try self.takeAuthority().bindAttemptProvider(takeID: id, ordinal: ordinal, provider: value)
@@ -445,6 +449,10 @@ public class AppGroupStorageModule: Module {
           }
         ]
         if let provider = attempt.provider { result["provider"] = provider.rawValue }
+        if let context = attempt.context {
+          guard let text = String(data: context, encoding: .utf8) else { throw TakeAuthority.AuthorityError.invalidState }
+          result["context"] = text
+        }
         if let units = attempt.expectedUnits { result["expectedUnits"] = units }
         return result
       }

@@ -46,6 +46,7 @@ function setup() {
     readContext: jest.fn(() => context),
     readAudio: jest.fn(() => row.audioUrl!),
     registerRetry: jest.fn(() => 1),
+    registerRetryWithContext: jest.fn(() => 1),
     bindProvider: jest.fn(),
     classifyCloud: jest.fn(() => 'pending'),
     classifyProvider: jest.fn(() => 'pending'),
@@ -100,6 +101,59 @@ it('retries an app recording with its captured route and recording context', asy
       },
     }),
   );
+});
+
+it('persists the expressly approved app Cloud fallback before upload, without delivering Retry', async () => {
+  const input = setup();
+  const original = encodeNativeAppContext({
+    route: { provider: 'local' },
+    language: 'en',
+    localModel: null,
+    cleanupEnabled: true,
+    usageIdentity: input.identity,
+  });
+  input.authority.readContext.mockReturnValue(original);
+  const fallback = decodeNativeTakeContext(
+    encodeNativeAppContext({
+      route: { provider: 'cloud' },
+      language: 'en',
+      localModel: null,
+      cleanupEnabled: true,
+      usageIdentity: input.identity,
+      cloudFallbackConsent: true,
+    }),
+  );
+  await expect(
+    retryNativeKeyboardTake({
+      ...input,
+      decodeContext: decodeNativeTakeContext,
+      row: { ...row, requestContext: 'recording' },
+      localOnlyMode: true,
+      cloudFallback: fallback,
+    }),
+  ).resolves.toBe('waiting');
+  expect(input.authority.registerRetryWithContext).toHaveBeenCalledWith(
+    row.id,
+    JSON.stringify(fallback),
+  );
+  expect(input.authority.registerRetryWithContext.mock.invocationCallOrder[0]).toBeLessThan(
+    input.process.mock.invocationCallOrder[0],
+  );
+  expect(input.process).toHaveBeenCalledWith(
+    expect.objectContaining({
+      provider: 'cloud',
+      requestContext: 'recording',
+      guardedTake: expect.objectContaining({ attempt: 1 }),
+    }),
+  );
+  expect(input.saveWinner).not.toHaveBeenCalled();
+  await expect(
+    retryNativeKeyboardTake({
+      ...input,
+      decodeContext: decodeNativeTakeContext,
+      cloudFallback: { ...fallback, usageIdentity: { userId: 'other', isAnonymous: false } },
+    }),
+  ).rejects.toThrow('fallback settings');
 });
 
 it('keeps a later success provisional and does not save, copy or release it while the original is unresolved', async () => {

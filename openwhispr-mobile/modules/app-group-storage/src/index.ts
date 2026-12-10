@@ -22,6 +22,7 @@ interface AppGroupStorageModule {
   readTakeContext?(id: string): string | null;
   cancelTake?(id: string): void;
   registerTakeRetry?(id: string): number;
+  registerTakeRetryWithContext?(id: string, context: string): number;
   bindTakeProvider?(id: string, ordinal: number, provider: TakeAttemptProvider): void;
   declareTakeUnits?(id: string, ordinal: number, units: string[]): void;
   replaceTakeManifestAfterFallback?(
@@ -97,6 +98,7 @@ export type TakeVerdict = { kind: 'failure' | 'silence' } | { kind: 'success'; p
 export interface TakeRecoveryAttempt {
   ordinal: number;
   provider?: TakeAttemptProvider;
+  context?: string;
   expectedUnits?: string[];
   transfers: {
     unit: string;
@@ -249,6 +251,11 @@ export const AppGroupStorage = {
     registerRetry(id: string): number {
       if (!NativeModule?.registerTakeRetry) throw new Error('Take authority is unavailable.');
       return NativeModule.registerTakeRetry(id);
+    },
+    registerRetryWithContext(id: string, context: string): number {
+      if (!NativeModule?.registerTakeRetryWithContext)
+        throw new Error('Take authority is unavailable.');
+      return NativeModule.registerTakeRetryWithContext(id, context);
     },
     bindProvider(id: string, ordinal: number, provider: TakeAttemptProvider): void {
       if (!NativeModule?.bindTakeProvider) throw new Error('Take authority is unavailable.');

@@ -14,6 +14,7 @@ export interface NativeTakeContext {
   localModel: LocalModelKey | null;
   cleanupEnabled: boolean;
   usageIdentity: { userId: string; isAnonymous: boolean } | null;
+  cloudFallbackConsent?: boolean;
 }
 
 export type NativeKeyboardContext = NativeTakeContext & { source: 'keyboard' };
@@ -27,6 +28,10 @@ export function decodeNativeTakeContext(raw: string): NativeTakeContext {
       value.version !== 1 ||
       (value.source !== 'keyboard' && value.source !== 'app') ||
       (value.source === 'app' && (value.tone !== 'default' || value.translationTarget !== null)) ||
+      (value.cloudFallbackConsent !== undefined &&
+        (value.cloudFallbackConsent !== true ||
+          value.source !== 'app' ||
+          (route as Record<string, unknown> | null)?.provider !== 'cloud')) ||
       !route ||
       typeof route !== 'object' ||
       Array.isArray(route) ||
@@ -56,6 +61,7 @@ export function decodeNativeTakeContext(raw: string): NativeTakeContext {
       localModel: value.localModel as LocalModelKey | null,
       cleanupEnabled: value.cleanupEnabled,
       usageIdentity: owner && { userId: owner.userId, isAnonymous: owner.isAnonymous },
+      ...(value.cloudFallbackConsent === true ? { cloudFallbackConsent: true } : {}),
     };
   } catch {
     throw new Error('The original recording settings are unavailable.');

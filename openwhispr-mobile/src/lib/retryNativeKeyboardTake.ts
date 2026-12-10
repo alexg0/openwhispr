@@ -11,6 +11,7 @@ interface Authority {
   readContext(id: string): string | null;
   readAudio(id: string): string | null;
   registerRetry(id: string): number;
+  registerRetryWithContext?(id: string, context: string): number;
   bindProvider(id: string, ordinal: number, provider: TakeAttemptProvider): void;
   classifyCloud(id: string, ordinal: number): string;
   classifyProvider(id: string, ordinal: number): string;
@@ -28,14 +29,27 @@ export async function retryNativeKeyboardTake(input: {
   identity: Identity;
   initialized: boolean;
   localOnlyMode: boolean;
+  cloudFallback?: NativeTakeContext;
   process: (request: TranscriptionRequest) => Promise<DictationProcessingResult>;
   saveWinner: (id: string) => Promise<boolean>;
 }): Promise<'saved' | 'waiting' | 'silent'> {
   const { row, authority } = input;
   const rawContext = authority.readContext(row.id);
   if (!rawContext) throw new Error('The original recording settings are unavailable.');
-  const context = input.decodeContext(rawContext);
-  const captured = context.usageIdentity;
+  const original = input.decodeContext(rawContext);
+  const context = input.cloudFallback ?? original;
+  const captured = original.usageIdentity;
+  if (
+    input.cloudFallback &&
+    (original.source !== 'app' ||
+      original.route.provider !== 'local' ||
+      context.source !== 'app' ||
+      context.route.provider !== 'cloud' ||
+      context.cloudFallbackConsent !== true ||
+      context.usageIdentity?.userId !== captured?.userId ||
+      context.usageIdentity?.isAnonymous !== captured?.isAnonymous)
+  )
+    throw new Error('The approved Cloud fallback settings are unavailable.');
   if (
     !input.initialized ||
     captured?.userId !== input.identity?.userId ||
@@ -43,13 +57,16 @@ export async function retryNativeKeyboardTake(input: {
   )
     throw new Error('Sign in with the account that recorded this take to retry it.');
   const provider = context.route.provider;
-  if (input.localOnlyMode && provider !== 'local')
+  if (input.localOnlyMode && provider !== 'local' && !input.cloudFallback)
     throw new Error('Change Dictation from On-Device to retry the original remote route.');
   const audioUri = authority.readAudio(row.id);
   if (!audioUri || (row.audioUrl && audioUri !== row.audioUrl))
     throw new Error('The original recording is unavailable.');
 
-  const ordinal = authority.registerRetry(row.id);
+  const ordinal = input.cloudFallback
+    ? authority.registerRetryWithContext?.(row.id, JSON.stringify(context))
+    : authority.registerRetry(row.id);
+  if (ordinal === undefined) throw new Error('The retry settings could not be saved.');
   authority.bindProvider(row.id, ordinal, provider);
   let processed: DictationProcessingResult;
   try {

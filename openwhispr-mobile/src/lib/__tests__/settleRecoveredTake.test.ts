@@ -5,6 +5,7 @@ import { Buffer } from 'buffer';
 import { encodeNativeAppContext } from '../nativeKeyboardContext';
 import { settleRecoveredTake } from '../settleRecoveredTake';
 import type { Transcript } from '@/types';
+import type { TakeRecoveryAttempt } from '../../../modules/app-group-storage/src';
 
 const row: Transcript = {
   id: '1731000000000-take',
@@ -27,7 +28,7 @@ const context = encodeNativeAppContext({
 function setup() {
   const authority = {
     readContext: jest.fn(() => context),
-    listRecoveryAttempts: jest.fn(() => [
+    listRecoveryAttempts: jest.fn((): TakeRecoveryAttempt[] => [
       {
         ordinal: 0,
         provider: 'cloud' as const,
@@ -139,6 +140,56 @@ it('leaves another account, local-only mode and changed identity pending', async
     };
   });
   await expect(settleRecoveredTake(input)).resolves.toBe('waiting');
+  expect(input.authority.recordRecoveredSuccess).not.toHaveBeenCalled();
+});
+
+it('recovers an expressly approved Cloud fallback in On-Device mode without widening its account', async () => {
+  const input = setup();
+  const original = encodeNativeAppContext({
+    route: { provider: 'local' },
+    language: 'en',
+    localModel: null,
+    cleanupEnabled: true,
+    usageIdentity: { userId: 'user-42', isAnonymous: false },
+  });
+  const fallback = encodeNativeAppContext({
+    route: { provider: 'cloud' },
+    language: 'en',
+    localModel: null,
+    cleanupEnabled: true,
+    usageIdentity: { userId: 'user-42', isAnonymous: false },
+    cloudFallbackConsent: true,
+  });
+  input.authority.readContext.mockReturnValue(original);
+  const attempts = input.authority.listRecoveryAttempts();
+  input.authority.listRecoveryAttempts.mockReturnValue([
+    { ...attempts[0], ordinal: 1, context: fallback },
+  ]);
+  input.currentIdentity.mockReturnValue({
+    initialized: true,
+    identity: { userId: 'user-42', isAnonymous: false },
+    localOnlyMode: true,
+  });
+  await expect(settleRecoveredTake({ ...input, ordinal: 1 })).resolves.toBe('saved');
+  expect(input.authority.recordRecoveredSuccess).toHaveBeenCalledWith(
+    row.id,
+    1,
+    ['transfer-42'],
+    expect.any(String),
+  );
+  const wrong = encodeNativeAppContext({
+    route: { provider: 'cloud' },
+    language: 'en',
+    localModel: null,
+    cleanupEnabled: true,
+    usageIdentity: { userId: 'other', isAnonymous: false },
+    cloudFallbackConsent: true,
+  });
+  input.authority.listRecoveryAttempts.mockReturnValue([
+    { ...attempts[0], ordinal: 1, context: wrong },
+  ]);
+  input.authority.recordRecoveredSuccess.mockClear();
+  await expect(settleRecoveredTake({ ...input, ordinal: 1 })).resolves.toBe('waiting');
   expect(input.authority.recordRecoveredSuccess).not.toHaveBeenCalled();
 });
 

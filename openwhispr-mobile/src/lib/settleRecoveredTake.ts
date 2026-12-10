@@ -35,21 +35,42 @@ export async function settleRecoveredTake(input: {
   const { row, authority } = input;
   const rawContext = authority.readContext(row.id);
   if (!rawContext) return 'waiting';
-  const context = decodeNativeTakeContext(rawContext);
+  const original = decodeNativeTakeContext(rawContext);
+  const initialIdentity = input.currentIdentity();
+  if (
+    !initialIdentity.initialized ||
+    original.usageIdentity?.userId !== initialIdentity.identity?.userId ||
+    original.usageIdentity?.isAnonymous !== initialIdentity.identity?.isAnonymous ||
+    (initialIdentity.localOnlyMode && original.route.provider !== 'local')
+  )
+    return 'waiting';
+  const attempt = authority
+    .listRecoveryAttempts(row.id)
+    .find((item) => item.ordinal === input.ordinal);
+  if (!attempt) return 'waiting';
+  const context = attempt.context ? decodeNativeTakeContext(attempt.context) : original;
+  if (
+    attempt.context &&
+    (original.source !== 'app' ||
+      original.route.provider !== 'local' ||
+      context.source !== 'app' ||
+      context.route.provider !== 'cloud' ||
+      context.cloudFallbackConsent !== true ||
+      context.usageIdentity?.userId !== original.usageIdentity?.userId ||
+      context.usageIdentity?.isAnonymous !== original.usageIdentity?.isAnonymous)
+  )
+    return 'waiting';
   const sameIdentity = () => {
     const current = input.currentIdentity();
     return (
       current.initialized &&
-      !current.localOnlyMode &&
+      (!current.localOnlyMode || context.cloudFallbackConsent === true) &&
       context.usageIdentity?.userId === current.identity?.userId &&
       context.usageIdentity?.isAnonymous === current.identity?.isAnonymous
     );
   };
   if (!sameIdentity() || context.route.provider === 'local') return 'waiting';
-  const attempt = authority
-    .listRecoveryAttempts(row.id)
-    .find((item) => item.ordinal === input.ordinal);
-  if (!attempt || attempt.provider !== context.route.provider) return 'waiting';
+  if (attempt.provider !== context.route.provider) return 'waiting';
   const ids = recoveryTransferIds(attempt);
   if (!ids) return 'waiting';
   const recovered = recoverNativeTranscription(
@@ -107,6 +128,7 @@ export async function settleRecoveredTake(input: {
     run: processed.transcription.run,
     duration: processed.transcription.duration,
     provider: processed.transcription.provider,
+    localOnly: processed.transcription.provider === 'local',
     inferenceRoute: processed.transcription.inferenceRoute,
     cleanupRoute: processed.transcription.cleanupRoute,
     cleanupUnavailable: processed.transcription.cleanupUnavailable,
