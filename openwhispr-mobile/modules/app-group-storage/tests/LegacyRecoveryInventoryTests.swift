@@ -48,6 +48,10 @@ struct LegacyRecoveryInventoryTests {
       _ = try inventory()
       preconditionFailure("An unreadable legacy handoff file was accepted")
     } catch LegacyRecoveryInventory.InventoryError.unreadable {}
+    try Data().write(to: oldRecovery)
+    defaults.set("", forKey: "keyboard_unsaved_fallback")
+    let afterEmpty = try inventory()
+    precondition(!afterEmpty.contains("old-upload") && !afterEmpty.contains("fallback-result"), "An empty legacy value was not retired")
     try FileManager.default.removeItem(at: oldRecovery)
     try Data("recording".utf8).write(to: direct.appendingPathComponent("bad name.m4a"))
     do {

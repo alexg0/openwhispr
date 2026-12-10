@@ -35,13 +35,16 @@ enum LegacyRecoveryInventory {
       for id in jobs { try include(id) }
     }
     if let fallback = snapshot["keyboard_unsaved_fallback"] {
-      guard let raw = fallback as? String, let data = raw.data(using: .utf8),
-            let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
-        throw InventoryError.unreadable
-      }
-      for row in rows {
-        guard let id = row["jobId"] as? String else { throw InventoryError.unreadable }
-        try include(id)
+      guard let raw = fallback as? String else { throw InventoryError.unreadable }
+      if !raw.isEmpty {
+        guard let data = raw.data(using: .utf8),
+              let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+          throw InventoryError.unreadable
+        }
+        for row in rows {
+          guard let id = row["jobId"] as? String else { throw InventoryError.unreadable }
+          try include(id)
+        }
       }
     }
     if let handoffDirectory, let appGroupID {
@@ -53,6 +56,7 @@ enum LegacyRecoveryInventory {
           if (error as NSError).domain == NSCocoaErrorDomain && (error as NSError).code == NSFileReadNoSuchFileError { continue }
           throw InventoryError.unreadable
         }
+        if data.isEmpty { continue }
         guard let json = try? JSONSerialization.jsonObject(with: data) else { throw InventoryError.unreadable }
         let rows: [[String: Any]]
         if let array = json as? [[String: Any]] { rows = array }
