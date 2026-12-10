@@ -315,6 +315,9 @@ export async function transcriptAudioExists(uri: string): Promise<boolean> {
 export async function deleteManagedTranscriptAudio(uri?: string | null): Promise<void> {
   if (!isManagedTranscriptAudioUri(uri)) return;
   await FileSystem.deleteAsync(uri as string, { idempotent: true });
+  if ((await FileSystem.getInfoAsync(uri as string)).exists) {
+    throw new Error('The retained recording could not be erased.');
+  }
 }
 
 // Failed rows keep their audio so they can be retried; after this window the

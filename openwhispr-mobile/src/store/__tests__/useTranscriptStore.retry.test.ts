@@ -1398,6 +1398,16 @@ describe('clearing history', () => {
     },
   );
 
+  it('reports a retained recording deletion failure after committing Clear', async () => {
+    useTranscriptStore.setState({ transcripts: [failedTranscript()], isLoaded: true });
+    mockDeleteManagedTranscriptAudio.mockRejectedValueOnce(new Error('recording locked'));
+    await expect(useTranscriptStore.getState().clearTranscripts()).rejects.toThrow(
+      'History was cleared, but some recovery data could not be erased.',
+    );
+    expect(mockClearTranscripts).toHaveBeenCalled();
+    expect(useTranscriptStore.getState().transcripts).toEqual([]);
+  });
+
   it('reports an outbox erasure refusal after committing Clear', async () => {
     useTranscriptStore.setState({ transcripts: [failedTranscript()], isLoaded: true });
     mockClearKeyboardDirectOutbox.mockRejectedValueOnce(new Error('outbox refused'));

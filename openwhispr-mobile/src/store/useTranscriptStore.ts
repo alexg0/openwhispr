@@ -1207,12 +1207,12 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
               }
             });
 
-            // Best effort: a file left behind is collected by the next startup load.
-            await Promise.all(
-              [...audioToDelete].map((uri) =>
-                deleteAudioBestEffort(uri, 'failed to release cleared audio'),
-              ),
+            const deletions = await Promise.allSettled(
+              [...audioToDelete].map((uri) => deleteManagedTranscriptAudio(uri)),
             );
+            if (deletions.some((deletion) => deletion.status === 'rejected')) {
+              erasureIncomplete = true;
+            }
           } finally {
             set({ isLoading: false });
           }
