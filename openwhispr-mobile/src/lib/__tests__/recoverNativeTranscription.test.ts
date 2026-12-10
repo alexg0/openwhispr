@@ -1,9 +1,14 @@
 import { Buffer } from 'buffer';
-import { recoverNativeTranscription } from '../recoverNativeTranscription';
+import { recoverNativeTranscription as recover } from '../recoverNativeTranscription';
 import type { TakeRecoveryAttempt } from '../../../modules/app-group-storage/src';
 
 const cloud = (status: number, body: string) =>
   JSON.stringify({ status, body: Buffer.from(body).toString('base64') });
+const recoverNativeTranscription = (
+  id: string,
+  attempt: TakeRecoveryAttempt,
+  read: (id: string, ordinal: number, transfer: string) => string | null,
+) => recover(id, attempt, read, () => 'needsProcessing');
 
 it('recovers only the latest exact completion of each ordered Cloud unit after restart', () => {
   const attempt: TakeRecoveryAttempt = {
@@ -74,12 +79,25 @@ it('recovers a successful whole-file own-key provider completion', () => {
       { unit: 'whole', transferId: 'provider', completed: true, purpose: 'providerTranscribe' },
     ],
   };
-  const completion = JSON.stringify({ version: 1, status: 200, body: '{"text":"Good morning."}' });
+  const completion = JSON.stringify({
+    version: 1,
+    status: 200,
+    body: '{"text":"Good morning.","duration":4.5}',
+  });
+  expect(
+    recover(
+      'take-43',
+      attempt,
+      () => completion,
+      () => 'unclassified',
+    ),
+  ).toBeNull();
   expect(recoverNativeTranscription('take-43', attempt, () => completion)).toEqual({
     text: 'Good morning.',
     originalText: 'Good morning.',
     fusedCleanup: false,
     cleanupApplied: false,
+    duration: 4.5,
   });
   const refused = JSON.stringify({ version: 1, status: 401, body: '{"text":"Good morning."}' });
   expect(recoverNativeTranscription('take-43', attempt, () => refused)).toBeNull();

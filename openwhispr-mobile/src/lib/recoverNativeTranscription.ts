@@ -8,6 +8,7 @@ export interface RecoveredNativeTranscription {
   cleanupApplied: boolean;
   processingMs?: number;
   cleanupMs?: number;
+  duration?: number;
 }
 
 function finiteTime(...values: unknown[]): number | undefined {
@@ -30,7 +31,9 @@ export function recoverNativeTranscription(
   takeId: string,
   attempt: TakeRecoveryAttempt,
   readCompletion: (takeId: string, ordinal: number, transferId: string) => string | null,
+  classify: (takeId: string, ordinal: number) => string,
 ): RecoveredNativeTranscription | null {
+  if (classify(takeId, attempt.ordinal) !== 'needsProcessing') return null;
   if (!attempt.expectedUnits?.length || !['cloud', 'byok'].includes(attempt.provider ?? ''))
     return null;
   const selected = attempt.expectedUnits.map((unit) =>
@@ -141,5 +144,26 @@ export function recoverNativeTranscription(
         ? (texts[0] as string)
         : (texts as string[]).join(' ').replace(/\s+/g, ' ').trim();
   if (!transcript.trim()) return null;
-  return { text: transcript, originalText: transcript, fusedCleanup: false, cleanupApplied: false };
+  const first = responses[0];
+  return {
+    text: transcript,
+    originalText: transcript,
+    fusedCleanup: false,
+    cleanupApplied: false,
+    ...(purpose === 'providerTranscribe' && finiteTime(first.duration) !== undefined
+      ? { duration: finiteTime(first.duration) }
+      : {}),
+    ...(purpose === 'cloudTranscribe' && attempt.expectedUnits[0] === 'whole'
+      ? {
+          processingMs: finiteTime(
+            first.processingMs,
+            first.processing_ms,
+            first.transcriptionMs,
+            first.transcription_ms,
+            first.sttProcessingMs,
+            first.stt_processing_ms,
+          ),
+        }
+      : {}),
+  };
 }
