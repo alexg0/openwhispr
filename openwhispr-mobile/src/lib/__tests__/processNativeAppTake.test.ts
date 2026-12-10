@@ -103,6 +103,7 @@ it('processes a selected file with its captured upload scope and no automatic in
       analyze: jest.fn(async () => null),
     }),
   ).resolves.toBe('saved');
+  expect(input.authority.retainAudio).toHaveBeenCalledWith(input.id, input.fileUri, 'm4a', true);
   expect(input.process).toHaveBeenCalledWith(
     expect.objectContaining({
       requestContext: 'file',

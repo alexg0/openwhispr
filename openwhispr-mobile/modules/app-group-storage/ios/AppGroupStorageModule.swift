@@ -246,7 +246,7 @@ public class AppGroupStorageModule: Module {
       try self.takeAuthority().blockedTakeIDs()
     }
 
-    AsyncFunction("retainTakeAudio") { (id: String, source: String, ext: String, promise: Promise) in
+    AsyncFunction("retainTakeAudio") { (id: String, source: String, ext: String, preserveSource: Bool, promise: Promise) in
       DispatchQueue.global(qos: .userInitiated).async {
         do {
           guard let url = URL(string: source), url.isFileURL,
@@ -254,7 +254,7 @@ public class AppGroupStorageModule: Module {
             throw NativeRetainedAudio.AudioError.invalidPath
           }
           let audio = NativeRetainedAudio(authority: try self.takeAuthority(), cacheDirectory: cache)
-          promise.resolve(try audio.retain(takeID: id, source: url, extension: ext))
+          promise.resolve(try audio.retain(takeID: id, source: url, extension: ext, preserveSource: preserveSource))
         } catch {
           promise.reject("TAKE_AUDIO_UNAVAILABLE", "Unable to retain the recording for recovery.")
         }

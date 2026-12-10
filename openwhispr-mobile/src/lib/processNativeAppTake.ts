@@ -9,7 +9,12 @@ import type {
 import type { Transcript, TranscriptionRequest } from '@/types';
 
 interface Authority {
-  retainAudio(id: string, source: string, extension: string): Promise<string>;
+  retainAudio(
+    id: string,
+    source: string,
+    extension: string,
+    preserveSource?: boolean,
+  ): Promise<string>;
   bindProvider(id: string, ordinal: number, provider: TakeAttemptProvider): void;
   classifyCloud(id: string, ordinal: number): string;
   classifyProvider(id: string, ordinal: number): string;
@@ -43,7 +48,7 @@ export async function processNativeAppTake(input: {
   const { id, context, authority } = input;
   if (context.source === 'keyboard') throw new Error('The take is not an app or file upload.');
   const ext = input.fileName?.split('.').pop()?.toLowerCase() || 'm4a';
-  const audioUrl = await authority.retainAudio(id, input.fileUri, ext);
+  const audioUrl = await authority.retainAudio(id, input.fileUri, ext, context.source === 'upload');
   const provider = context.route.provider;
   authority.bindProvider(id, 0, provider);
   const speech = await input.analyze(input.fileUri);

@@ -15,7 +15,12 @@ interface AppGroupStorageModule {
   bindTakeContext?(id: string, context: string): void;
   listLiveTakes?(): string[];
   listBlockedTakes?(): string[];
-  retainTakeAudio?(id: string, source: string, extension: string): Promise<string>;
+  retainTakeAudio?(
+    id: string,
+    source: string,
+    extension: string,
+    preserveSource: boolean,
+  ): Promise<string>;
   releaseTakeAudio?(id: string, version: string): Promise<boolean>;
   erasePendingTakeAudio?(): Promise<string[]>;
   readTakeAudio?(id: string): string | null;
@@ -224,9 +229,14 @@ export const AppGroupStorage = {
       if (!NativeModule?.listBlockedTakes) throw new Error('Take authority is unavailable.');
       return NativeModule.listBlockedTakes();
     },
-    retainAudio(id: string, source: string, extension: string): Promise<string> {
+    retainAudio(
+      id: string,
+      source: string,
+      extension: string,
+      preserveSource = false,
+    ): Promise<string> {
       if (!NativeModule?.retainTakeAudio) throw new Error('Take authority is unavailable.');
-      return NativeModule.retainTakeAudio(id, source, extension);
+      return NativeModule.retainTakeAudio(id, source, extension, preserveSource);
     },
     releaseAudio(id: string, version: string): Promise<boolean> {
       if (!NativeModule?.releaseTakeAudio) throw new Error('Take authority is unavailable.');

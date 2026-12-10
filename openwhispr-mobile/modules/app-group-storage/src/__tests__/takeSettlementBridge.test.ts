@@ -184,7 +184,19 @@ it('retains and reads audio through the exact take authority', async () => {
   await expect(
     AppGroupStorage.takeAuthority.retainAudio('take-42', 'file:///recording.m4a', 'm4a'),
   ).resolves.toBe('file:///cache/take-42.m4a');
-  expect(native.retainTakeAudio).toHaveBeenCalledWith('take-42', 'file:///recording.m4a', 'm4a');
+  expect(native.retainTakeAudio).toHaveBeenCalledWith(
+    'take-42',
+    'file:///recording.m4a',
+    'm4a',
+    false,
+  );
+  await AppGroupStorage.takeAuthority.retainAudio('take-42', 'file:///selected.m4a', 'm4a', true);
+  expect(native.retainTakeAudio).toHaveBeenCalledWith(
+    'take-42',
+    'file:///selected.m4a',
+    'm4a',
+    true,
+  );
   expect(AppGroupStorage.takeAuthority.readAudio('take-42')).toBe('file:///cache/take-42.m4a');
   native.releaseTakeAudio.mockResolvedValueOnce(true);
   await expect(AppGroupStorage.takeAuthority.releaseAudio('take-42', 'winner-42')).resolves.toBe(

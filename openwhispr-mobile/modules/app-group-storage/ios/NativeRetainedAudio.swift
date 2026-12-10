@@ -18,7 +18,7 @@ final class NativeRetainedAudio {
     self.remove = remove ?? { try files.removeItem(at: $0) }
   }
 
-  func retain(takeID: String, source: URL, extension ext: String) throws -> String {
+  func retain(takeID: String, source: URL, extension ext: String, preserveSource: Bool = false) throws -> String {
     let allowedID = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
     let allowedExtension = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789")
     guard !takeID.isEmpty, takeID.utf8.count <= 80, takeID.unicodeScalars.allSatisfy({ allowedID.contains($0) }),
@@ -26,7 +26,7 @@ final class NativeRetainedAudio {
           source.isFileURL else { throw AudioError.invalidPath }
     let destination = root.appendingPathComponent("\(takeID).\(ext)")
     let temporary = root.appendingPathComponent("\(takeID).\(ext).pending")
-    let ownedSource = source.deletingLastPathComponent().standardizedFileURL == temporaryDirectory.standardizedFileURL &&
+    let ownedSource = !preserveSource && source.deletingLastPathComponent().standardizedFileURL == temporaryDirectory.standardizedFileURL &&
       source.lastPathComponent.hasPrefix("openwhispr_recording_") ? source.absoluteString : nil
     try authority.retainAudio(takeID: takeID, uri: destination.absoluteString, sourceURI: ownedSource) {
       try files.createDirectory(at: root, withIntermediateDirectories: true)

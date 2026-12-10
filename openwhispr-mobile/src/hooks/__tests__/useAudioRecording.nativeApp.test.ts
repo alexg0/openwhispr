@@ -195,6 +195,7 @@ it('starts a native app take and delivers only after History acknowledges it', a
     '1731000000000-app',
     'file:///recorded.wav',
     'wav',
+    false,
   );
   expect(mockSaveWinner).toHaveBeenCalledWith('1731000000000-app');
   expect(mockComplete).toHaveBeenCalledWith('Hello world.', { nativeCopied: false });
