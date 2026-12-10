@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import CryptoKit
 
 struct NativeLegacyAudioErasure {
   let authority: TakeAuthority
@@ -22,6 +23,10 @@ struct NativeLegacyAudioErasure {
     return refs
   }
 
+  static func revision(_ history: Data) -> String {
+    SHA256.hash(data: history).map { String(format: "%02x", $0) }.joined()
+  }
+
   private func withLegacyLock<T>(_ body: () throws -> T) throws -> T {
     let url = directory.appendingPathComponent("\(appGroupID).handoff.lock")
     let fd = open(url.path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, S_IRUSR | S_IWUSR)
@@ -40,6 +45,7 @@ struct NativeLegacyAudioErasure {
 
   func begin(id: String, version: String?, history: Data, revision: String,
              erase: (String, String?) throws -> Void) throws {
+    guard revision == Self.revision(history) else { throw TakeAuthority.AuthorityError.blocked }
     try withLegacyLock {
       try authority.beginAudioErasure(takeID: id, winnerVersion: version, historyRevision: revision, proof: { uri, native in
         try LegacyAudioOwnership.verify(owner: id, uri: uri, references: references(history: history, native: native))
@@ -49,6 +55,7 @@ struct NativeLegacyAudioErasure {
 
   func finish(id: String, history: Data, revision: String, retire: ([String], String) throws -> Void,
               verifyAbsent: (String, String?) throws -> Bool) throws {
+    guard revision == Self.revision(history) else { throw TakeAuthority.AuthorityError.blocked }
     try withLegacyLock {
       try authority.finishAudioErasure(takeID: id, historyRevision: revision, proof: { uri, native in
         try LegacyAudioOwnership.verify(owner: id, uri: uri, references: references(history: history, native: native))

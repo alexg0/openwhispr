@@ -19,6 +19,7 @@ struct NativeLegacyAudioErasureTests {
     try Data("recording".utf8).write(to: file)
     func json(_ value: Any) throws -> Data { try JSONSerialization.data(withJSONObject: value) }
     let history = try json([["id": id, "status": "completed", "audioUrl": file.absoluteString]])
+    let beforeRevision = NativeLegacyAudioErasure.revision(history)
     defaults.set(file.absoluteString, forKey: "keyboard_upload_audio.\(retry)")
     defaults.set(String(data: try json(["version": 1, "jobIds": [retry]]), encoding: .utf8)!, forKey: "provider_pending_jobs")
     let authority = TakeAuthority(journal: TakeJournal(directory: root))
@@ -29,10 +30,16 @@ struct NativeLegacyAudioErasureTests {
     try authority.acknowledgeHistory(takeID: id, version: winner.version)
     let guarder = NativeLegacyAudioErasure(authority: authority, defaults: defaults, directory: root,
                                           appGroupID: suite, cacheDirectory: cache, directDirectory: direct)
+    do {
+      try guarder.begin(id: id, version: winner.version, history: history, revision: "stale-revision") { _, _ in
+        preconditionFailure("A stale History revision reached deletion")
+      }
+      preconditionFailure("A stale History revision passed the ownership proof")
+    } catch TakeAuthority.AuthorityError.blocked {}
     let lock = open(root.appendingPathComponent("\(suite).handoff.lock").path, O_CREAT | O_RDWR, 0o600)
     precondition(lock >= 0 && flock(lock, LOCK_EX) == 0)
     do {
-      try guarder.begin(id: id, version: winner.version, history: history, revision: "before") { _, _ in
+      try guarder.begin(id: id, version: winner.version, history: history, revision: beforeRevision) { _, _ in
         preconditionFailure("Deletion ran while the legacy handoff lock was held")
       }
       preconditionFailure("The legacy handoff lock was ignored")
@@ -40,7 +47,7 @@ struct NativeLegacyAudioErasureTests {
     flock(lock, LOCK_UN)
     close(lock)
     do {
-      try guarder.begin(id: id, version: winner.version, history: history, revision: "before") { _, _ in
+      try guarder.begin(id: id, version: winner.version, history: history, revision: beforeRevision) { _, _ in
         preconditionFailure("An active Retry reached recording deletion")
       }
       preconditionFailure("An active Retry passed its ownership proof")
@@ -50,7 +57,7 @@ struct NativeLegacyAudioErasureTests {
     defaults.removeObject(forKey: "provider_pending_jobs")
     enum Interruption: Error { case afterDelete }
     do {
-      try guarder.begin(id: id, version: winner.version, history: history, revision: "before") { uri, _ in
+      try guarder.begin(id: id, version: winner.version, history: history, revision: beforeRevision) { uri, _ in
         try FileManager.default.removeItem(at: URL(string: uri)!)
         throw Interruption.afterDelete
       }
@@ -60,7 +67,8 @@ struct NativeLegacyAudioErasureTests {
     let recovered = NativeLegacyAudioErasure(authority: restarted, defaults: defaults, directory: root,
                                             appGroupID: suite, cacheDirectory: cache, directDirectory: direct)
     var retired: [String] = []
-    try recovered.finish(id: id, history: try json([["id": id, "status": "completed"]]), revision: "after", retire: { ids, _ in
+    let historyAfter = try json([["id": id, "status": "completed"]])
+    try recovered.finish(id: id, history: historyAfter, revision: NativeLegacyAudioErasure.revision(historyAfter), retire: { ids, _ in
       retired = ids
     }, verifyAbsent: { uri, _ in !FileManager.default.fileExists(atPath: URL(string: uri)!.path) })
     let remaining = try restarted.retainedAudio(takeID: id)
