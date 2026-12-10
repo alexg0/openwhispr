@@ -177,7 +177,8 @@ jest.mock('@/lib/keyboardAgentSync', () => ({
 jest.mock('@/lib/snippets', () => ({ expandSnippets: (text: string) => text }));
 jest.mock('@/lib/speechActivity', () => ({
   analyzeSpeechActivity: (...args: unknown[]) => mockAnalyzeSpeechActivity(...args),
-  serializeSpeechActivityMetrics: jest.fn(() => ({})),
+  serializeSpeechActivityMetrics:
+    jest.requireActual('@/lib/speechActivity').serializeSpeechActivityMetrics,
 }));
 jest.mock('@/lib/transcriptionLanguage', () => ({
   getPreferredTranscriptionLanguage: () => 'en',
@@ -1106,6 +1107,80 @@ describe('native keyboard capture context', () => {
         kind: 'silence',
       });
       expect(storage.takeAuthority.stageKeyboardDelivery).not.toHaveBeenCalled();
+      act(() => jest.runOnlyPendingTimers());
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not let a local VAD guess settle a guarded Cloud take', async () => {
+    storage.getItem.mockImplementation((key: string) =>
+      key === 'keyboard_recording_job_id' ? '100-job' : null,
+    );
+    mockAnalyzeSpeechActivity.mockResolvedValueOnce({
+      noSpeechLikely: true,
+      reason: 'quiet',
+      durationMs: 1000,
+      analyzedMs: 1000,
+      speechActivityMs: 0,
+      speechRatio: 0,
+      peakDb: -60,
+      averageDb: -72,
+      noiseFloorDb: -75,
+      thresholdDb: -45,
+      confidence: 0.98,
+    });
+    mountWithInitialUrl('openwhispr://ignored');
+    await act(async () => {
+      mockBackgroundStartedListener?.();
+      await mockRecordingStoppedListener?.(stopEvent('100-job'));
+    });
+    expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
+      expect.objectContaining({ guardedTake: { takeId: '100-job', attempt: 0 } }),
+      expect.anything(),
+    );
+    expect(storage.takeAuthority.recordVerdict).toHaveBeenCalledWith(
+      '100-job',
+      0,
+      expect.objectContaining({ kind: 'success' }),
+    );
+  });
+
+  it('settles an on-device VAD silence without starting a provider transfer', async () => {
+    storage.getItem.mockImplementation((key: string) =>
+      key === 'keyboard_recording_job_id' ? '100-job' : null,
+    );
+    (readKeyboardInferenceRoute as jest.Mock).mockReturnValue({ provider: 'local' });
+    mockAnalyzeSpeechActivity.mockResolvedValueOnce({
+      noSpeechLikely: true,
+      reason: 'quiet',
+      durationMs: 1000,
+      analyzedMs: 1000,
+      speechActivityMs: 0,
+      speechRatio: 0,
+      peakDb: -60,
+      averageDb: -72,
+      noiseFloorDb: -75,
+      thresholdDb: -45,
+      confidence: 0.98,
+    });
+    storage.takeAuthority.readWinner.mockReturnValue({
+      ordinal: 0,
+      version: 'winner-1',
+      silent: true,
+    });
+    mountWithInitialUrl('openwhispr://ignored');
+    jest.useFakeTimers();
+    try {
+      await act(async () => {
+        mockBackgroundStartedListener?.();
+        await mockRecordingStoppedListener?.(stopEvent('100-job'));
+      });
+      expect(storage.takeAuthority.bindProvider).toHaveBeenCalledWith('100-job', 0, 'local');
+      expect(storage.takeAuthority.recordVerdict).toHaveBeenCalledWith('100-job', 0, {
+        kind: 'silence',
+      });
+      expect(mockTranscribeAndCleanup).not.toHaveBeenCalled();
       act(() => jest.runOnlyPendingTimers());
     } finally {
       jest.useRealTimers();

@@ -1162,7 +1162,10 @@ export function useKeyboardHandoff(
                 writeTimingMetric(key, value);
               },
             );
-            if (speechAnalysis.noSpeechLikely) {
+            if (
+              speechAnalysis.noSpeechLikely &&
+              (!nativeContext || agentJob || provider === 'local')
+            ) {
               if (__DEV__) {
                 console.log(
                   `[keyboard-handoff] local VAD skipped transcription reason=${
@@ -1171,7 +1174,13 @@ export function useKeyboardHandoff(
                 );
               }
               if (agentJob && readKeyboardAgentJob(jobId)) clearKeyboardAgentJob();
-              flagNoSpeech();
+              if (nativeContext && !agentJob) {
+                AppGroupStorage.takeAuthority.bindProvider(jobId, 0, provider);
+                if (!settleNativeSilence())
+                  throw new Error('The silent take is not yet confirmed.');
+              } else {
+                flagNoSpeech();
+              }
               return;
             }
           }
