@@ -32,6 +32,7 @@ jest.mock('expo', () => {
     classifyTakeCloud: jest.fn(() => 'pending'),
     classifyTakeProvider: jest.fn(() => 'unclassified'),
     clearTakeRecords: jest.fn(),
+    eraseCoveredDirectOutbox: jest.fn(),
     stageKeyboardTake: jest.fn(),
     copyInitialTake: jest.fn().mockResolvedValue(undefined),
     copyDeferredTake: jest.fn().mockResolvedValue(false),
@@ -84,6 +85,24 @@ it('refuses app recording when the native capture bridge is unavailable', async 
     );
   } finally {
     native.startAppRecording = start;
+  }
+});
+
+it('requires native fenced direct-outbox erasure', () => {
+  AppGroupStorage.takeAuthority.eraseCoveredDirectOutbox();
+  expect(native.eraseCoveredDirectOutbox).toHaveBeenCalledTimes(1);
+  native.eraseCoveredDirectOutbox.mockImplementationOnce(() => {
+    throw new Error('erasure refused');
+  });
+  expect(() => AppGroupStorage.takeAuthority.eraseCoveredDirectOutbox()).toThrow('erasure refused');
+  const erase = native.eraseCoveredDirectOutbox;
+  native.eraseCoveredDirectOutbox = undefined;
+  try {
+    expect(() => AppGroupStorage.takeAuthority.eraseCoveredDirectOutbox()).toThrow(
+      'Direct outbox erasure is unavailable.',
+    );
+  } finally {
+    native.eraseCoveredDirectOutbox = erase;
   }
 });
 

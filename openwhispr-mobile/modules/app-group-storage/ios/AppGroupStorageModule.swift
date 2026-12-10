@@ -417,6 +417,14 @@ public class AppGroupStorageModule: Module {
       }
     }
 
+    Function("eraseCoveredDirectOutbox") { () throws in
+      guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: self.appGroupId) else {
+        throw NSError(domain: "TakeAuthority", code: 1, userInfo: [NSLocalizedDescriptionKey: "Take storage is unavailable."])
+      }
+      try DirectOutboxErasure(directory: container.appendingPathComponent("direct-dictations", isDirectory: true),
+                              authority: self.takeAuthority()).eraseCovered()
+    }
+
     Function("classifyTakeCloud") { (id: String, ordinal: Int) throws -> String in
       switch try self.takeAuthority().classifyCloud(takeID: id, ordinal: ordinal) {
       case .pending: return "pending"
