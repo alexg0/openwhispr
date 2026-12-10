@@ -1,5 +1,5 @@
 import { TranscriptionService } from '@/services/transcription/TranscriptionService';
-import { transcribeAndCleanup } from '@/lib/transcribeAndCleanup';
+import { finishRecoveredTranscription, transcribeAndCleanup } from '@/lib/transcribeAndCleanup';
 import { cleanupTranscript } from '@/lib/cleanupTranscript';
 import { isProviderJobActive } from '@/lib/providerJobActivity';
 
@@ -83,6 +83,62 @@ beforeEach(() => {
 });
 
 describe('transcribeAndCleanup tone', () => {
+  it('finishes a recovered serial transcript with the same cleanup as the live route', async () => {
+    const request = {
+      audioUri: 'file:///recording.m4a',
+      provider: 'cloud' as const,
+      requestContext: 'keyboard' as const,
+      cleanupRoute: PROVIDER_ROUTE,
+      cleanupEnabled: true,
+    };
+    const transcription = {
+      text: 'We met Monday',
+      provider: 'cloud' as const,
+      duration: 1,
+      processingMs: 120,
+    };
+    mockTranscribe.mockResolvedValueOnce(transcription);
+    const live = await transcribeAndCleanup(request);
+    mockTranscribe.mockClear();
+    const recovered = await finishRecoveredTranscription(request, {
+      transcription,
+      fusedCleanup: false,
+    });
+    expect(recovered).toEqual(live);
+    expect(recovered.text).toBe('cleaned:We met Monday');
+    expect(recovered.originalText).toBe('We met Monday');
+    expect(mockTranscribe).not.toHaveBeenCalled();
+  });
+
+  it('keeps both texts from a recovered fused response without another upload', async () => {
+    const request = {
+      audioUri: 'file:///recording.m4a',
+      provider: 'cloud' as const,
+      requestContext: 'recording' as const,
+      cleanupEnabled: true,
+    };
+    const transcription = {
+      text: 'We met Monday.',
+      originalText: 'we met monday',
+      provider: 'cloud' as const,
+      duration: 1,
+      processingMs: 120,
+      cleanupMs: 30,
+      cleanupApplied: true,
+      fusedCleanup: true,
+    };
+    mockFused.mockResolvedValueOnce(transcription);
+    const live = await transcribeAndCleanup(request);
+    mockFused.mockClear();
+    const recovered = await finishRecoveredTranscription(request, {
+      transcription,
+      fusedCleanup: true,
+    });
+    expect(recovered).toEqual(live);
+    expect(recovered.text).toBe('We met Monday.');
+    expect(recovered.originalText).toBe('we met monday');
+    expect(mockFused).not.toHaveBeenCalled();
+  });
   it('keeps a guarded Cloud take active until processing finishes', async () => {
     let finish!: (value: { text: string; provider: string; duration: number }) => void;
     mockTranscribe.mockImplementationOnce(
