@@ -92,6 +92,35 @@ it('retains audio before VAD and sends a quiet Cloud take through its captured g
     expect.objectContaining({ kind: 'success', payload: expect.stringContaining('we met monday') }),
   );
 });
+it('processes a selected file with its captured upload scope and no automatic insertion', async () => {
+  const input = setup();
+  const upload = { ...context, source: 'upload' as const, language: 'es' };
+  await expect(
+    processNativeAppTake({
+      ...input,
+      context: upload,
+      isCurrent: () => false,
+      analyze: jest.fn(async () => null),
+    }),
+  ).resolves.toBe('saved');
+  expect(input.process).toHaveBeenCalledWith(
+    expect.objectContaining({
+      requestContext: 'file',
+      purpose: 'upload',
+      language: 'es',
+      clientTranscriptionId: `file-${input.id}`,
+    }),
+  );
+  const verdict = input.authority.recordVerdict.mock.calls[0][2];
+  expect(verdict.kind).toBe('success');
+  if (verdict.kind !== 'success') throw new Error('Expected success');
+  expect(JSON.parse(verdict.payload)).toMatchObject({
+    requestContext: 'file',
+    originalText: 'we met monday',
+  });
+  expect(input.insert).not.toHaveBeenCalled();
+});
+
 it('settles local VAD silence without an upload', async () => {
   const input = setup();
   await expect(

@@ -41,6 +41,7 @@ export async function processNativeAppTake(input: {
   insert: (text: string) => void;
 }): Promise<'waiting' | 'saved' | 'delivered' | 'silent'> {
   const { id, context, authority } = input;
+  if (context.source === 'keyboard') throw new Error('The take is not an app or file upload.');
   const ext = input.fileName?.split('.').pop()?.toLowerCase() || 'm4a';
   const audioUrl = await authority.retainAudio(id, input.fileUri, ext);
   const provider = context.route.provider;
@@ -52,6 +53,7 @@ export async function processNativeAppTake(input: {
     if (winner?.silent) await authority.releaseAudio(id, winner.version);
     return winner?.silent ? 'silent' : 'waiting';
   }
+  const requestContext = context.source === 'upload' ? 'file' : 'recording';
   const request: TranscriptionRequest = {
     audioUri: audioUrl,
     provider,
@@ -61,10 +63,10 @@ export async function processNativeAppTake(input: {
     language: context.language ?? undefined,
     fileName: input.fileName,
     mimeType: input.mimeType,
-    requestContext: 'recording',
-    purpose: 'dictation',
+    requestContext,
+    purpose: context.source === 'upload' ? 'upload' : 'dictation',
     jobId: id,
-    clientTranscriptionId: `recording-${id}`,
+    clientTranscriptionId: `${context.source === 'upload' ? 'file' : 'recording'}-${id}`,
     localModel: context.localModel,
     cleanupEnabled: context.cleanupEnabled,
     guardedTake: { takeId: id, attempt: 0, usageIdentity: context.usageIdentity },
@@ -99,7 +101,7 @@ export async function processNativeAppTake(input: {
       inferenceRoute: context.route.inferenceRoute,
       cleanupRoute: context.route.cleanupRoute,
       cleanupUnavailable: context.route.cleanupUnavailable,
-      requestContext: 'recording',
+      requestContext,
       audioUrl,
       audioFileName: input.fileName,
       audioMimeType: input.mimeType,
@@ -129,7 +131,7 @@ export async function processNativeAppTake(input: {
     cleanupRoute: result.transcription.cleanupRoute,
     cleanupUnavailable: result.transcription.cleanupUnavailable,
     cleanupWarning: result.transcription.cleanupWarning,
-    requestContext: 'recording',
+    requestContext,
     createdAt,
     updatedAt: Date.now(),
     status: 'completed',
