@@ -32,6 +32,16 @@ struct NativeRetainedAudioTests {
       preconditionFailure("A cleared take copied audio")
     } catch TakeAuthority.AuthorityError.blocked {}
     precondition(FileManager.default.fileExists(atPath: retainedURL.path))
-    print("Native retained audio copies atomically under the take fence")
+    enum DeleteFailure: Error { case refused }
+    let refused = NativeRetainedAudio(authority: authority, cacheDirectory: root, remove: { _ in throw DeleteFailure.refused })
+    let removedWhenRefused = try refused.erase(takeID: "take-42")
+    precondition(!removedWhenRefused && FileManager.default.fileExists(atPath: retainedURL.path))
+    let stillPending = try authority.pendingErasures()
+    precondition(stillPending.contains("take-42"))
+    let removed = try audio.erase(takeID: "take-42")
+    precondition(removed && !FileManager.default.fileExists(atPath: retainedURL.path))
+    let stillUnconfirmed = try authority.pendingErasures()
+    precondition(stillUnconfirmed.contains("take-42"), "Audio removal alone must not acknowledge all erasure obligations")
+    print("Native retained audio copies and erases under the take fence")
   }
 }

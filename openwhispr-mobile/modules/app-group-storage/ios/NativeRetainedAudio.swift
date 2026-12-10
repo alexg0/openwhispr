@@ -1,15 +1,19 @@
 import Foundation
+import Darwin
 
 final class NativeRetainedAudio {
   enum AudioError: Error { case invalidPath, conflictingAudio }
   private let authority: TakeAuthority
   private let root: URL
   private let files: FileManager
+  private let remove: (URL) throws -> Void
 
-  init(authority: TakeAuthority, cacheDirectory: URL, files: FileManager = .default) {
+  init(authority: TakeAuthority, cacheDirectory: URL, files: FileManager = .default,
+       remove: ((URL) throws -> Void)? = nil) {
     self.authority = authority
     self.root = cacheDirectory.appendingPathComponent("transcript-audio", isDirectory: true)
     self.files = files
+    self.remove = remove ?? { try files.removeItem(at: $0) }
   }
 
   func retain(takeID: String, source: URL, extension ext: String) throws -> String {
@@ -36,5 +40,25 @@ final class NativeRetainedAudio {
       }
     }
     return destination.absoluteString
+  }
+
+  func erase(takeID: String) throws -> Bool {
+    guard let uri = try authority.erasureAudio(takeID: takeID) else { return true }
+    guard let destination = URL(string: uri), destination.isFileURL,
+          destination.deletingLastPathComponent().standardizedFileURL == root.standardizedFileURL else {
+      throw AudioError.invalidPath
+    }
+    let temporary = URL(fileURLWithPath: destination.path + ".pending")
+    for url in [destination, temporary] where try exists(url) {
+      do { try remove(url) } catch { return false }
+    }
+    return try !exists(destination) && !exists(temporary)
+  }
+
+  private func exists(_ url: URL) throws -> Bool {
+    var metadata = stat()
+    if lstat(url.path, &metadata) == 0 { return true }
+    guard errno == ENOENT else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    return false
   }
 }
