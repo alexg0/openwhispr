@@ -105,6 +105,58 @@ struct TakeAuthorityTests {
       preconditionFailure("Different takes accepted the same managed recording filename")
     } catch TakeAuthority.AuthorityError.invalidState {}
     precondition(!copiedConflictingAudio, "A conflicting recording was copied before its owner was checked")
+    let proofDirectory = directory.appendingPathComponent("proof-test")
+    let proofAudio = proofDirectory.appendingPathComponent("transcript-audio", isDirectory: true)
+    try FileManager.default.createDirectory(at: proofAudio, withIntermediateDirectories: true)
+    let proofFile = proofAudio.appendingPathComponent("1700000000000-abc.m4a")
+    try Data("recording".utf8).write(to: proofFile)
+    let proofAuthority = TakeAuthority(journal: TakeJournal(directory: proofDirectory))
+    let proofID = "1700000000000-abc"
+    _ = try proofAuthority.createTake(id: proofID)
+    try proofAuthority.retainAudio(takeID: proofID, uri: proofFile.absoluteString) {}
+    _ = try proofAuthority.recordVerdict(takeID: proofID, ordinal: 0, verdict: .success(Data("finished".utf8)))
+    let proofWinner = try proofAuthority.winner(takeID: proofID)!
+    try proofAuthority.acknowledgeHistory(takeID: proofID, version: proofWinner.version)
+    enum InterruptedErasure: Error { case interrupted }
+    do {
+      try proofAuthority.beginAudioErasure(takeID: proofID, winnerVersion: proofWinner.version, historyRevision: "history-before", proof: { _, refs in
+        refs.map(\.id)
+      }, erase: { uri, _ in
+        try FileManager.default.removeItem(at: URL(string: uri)!)
+        throw InterruptedErasure.interrupted
+      })
+      preconditionFailure("The simulated interruption did not occur")
+    } catch InterruptedErasure.interrupted {}
+    let proofAfterRestart = TakeAuthority(journal: TakeJournal(directory: proofDirectory))
+    let keptIntentAudio = try proofAfterRestart.retainedAudio(takeID: proofID)
+    precondition(keptIntentAudio == proofFile.absoluteString, "An interrupted deletion lost its durable intent")
+    try proofAfterRestart.clear(verifiedActiveTakeID: nil)
+    do {
+      try proofAfterRestart.confirmErasure(takeID: proofID) { true }
+      preconditionFailure("Clear retired an unfinished recording erasure intent")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    do {
+      try proofAfterRestart.finishAudioErasure(takeID: proofID, historyRevision: "history-after", proof: { _, refs in
+        refs.map(\.id) + ["another-owner"]
+      }, retire: { _, _ in preconditionFailure("A new owner was retired") }, verifyAbsent: { _, _ in true })
+      preconditionFailure("A new recording reference was accepted after deletion")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    do {
+      try proofAfterRestart.finishAudioErasure(takeID: proofID, historyRevision: "history-after", proof: { _, refs in refs.map(\.id) },
+                                             retire: { _, _ in preconditionFailure("An unverified deletion was retired") },
+                                             verifyAbsent: { _, _ in false })
+      preconditionFailure("An unverified deletion was accepted")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    var retiredIDs: [String] = []
+    try proofAfterRestart.finishAudioErasure(takeID: proofID, historyRevision: "history-after", proof: { _, refs in
+      refs.map(\.id)
+    }, retire: { ids, revision in
+      precondition(revision == "history-after")
+      retiredIDs = ids
+    }, verifyAbsent: { uri, _ in !FileManager.default.fileExists(atPath: URL(string: uri)!.path) })
+    let finishedAudio = try proofAfterRestart.erasureAudio(takeID: proofID)
+    precondition(retiredIDs == [proofID] && finishedAudio == nil, "Verified erasure did not finish after relaunch")
+    try proofAfterRestart.confirmErasure(takeID: proofID) { true }
     let audioAuthority = TakeAuthority(journal: TakeJournal(directory: audioDirectory))
     _ = try audioAuthority.createTake(id: "audio-take")
     enum CopyFailure: Error { case refused }

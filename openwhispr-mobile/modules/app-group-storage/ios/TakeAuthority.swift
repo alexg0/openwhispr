@@ -60,6 +60,7 @@ public final class TakeAuthority {
     var legacyMigrated: Bool? = nil
     var legacyUnattributed: Bool? = nil
     var erasurePending: Bool? = nil
+    var audioErasureIntent: AudioErasureIntent? = nil
     var attempts: [Attempt]
     var winnerOrdinal: Int? = nil
     var winnerVersion: String? = nil
@@ -67,6 +68,13 @@ public final class TakeAuthority {
     var initialDeliveryClaimed: Bool? = nil
     var initialCopyClaimed: Bool? = nil
     var deferredCopy: DeferredCopy? = nil
+  }
+
+  struct AudioErasureIntent: Codable, Equatable {
+    let uri: String
+    let source: String?
+    let historyRevision: String
+    let referenceIDs: [String]
   }
 
   struct DeferredCopy: Codable, Equatable {
@@ -115,6 +123,13 @@ public final class TakeAuthority {
               take.context?.isEmpty != true, !take.attempts.isEmpty,
               take.legacyUnattributed != true || (take.legacyMigrated == true && take.directOutbox != true),
               take.erasurePending != true || take.cancelled || covers(take) else { throw AuthorityError.invalidState }
+        if let intent = take.audioErasureIntent {
+          guard !intent.uri.isEmpty, !intent.historyRevision.isEmpty,
+                intent.referenceIDs.allSatisfy({ !$0.isEmpty }),
+                Set(intent.referenceIDs).count == intent.referenceIDs.count,
+                take.retainedAudio == intent.uri, take.retainedSourceAudio == intent.source,
+                take.cancelled || covers(take) || take.historyAcknowledged else { throw AuthorityError.invalidState }
+        }
         let eligible = take.attempts.firstIndex(where: { $0.state != .failed })
         let expectedWinner = eligible.flatMap { index in
           [.success, .silence].contains(take.attempts[index].state) ? index : nil
@@ -465,6 +480,51 @@ public final class TakeAuthority {
     }
   }
 
+  func beginAudioErasure(takeID: String, winnerVersion: String?, historyRevision: String,
+                         proof: (String, [(id: String, uri: String)]) throws -> [String],
+                         erase: (String, String?) throws -> Void) throws {
+    guard !historyRevision.isEmpty, historyRevision.utf8.count <= 256 else { throw AuthorityError.invalidState }
+    _ = try change(afterCommit: { intent in try erase(intent.uri, intent.source) }) { state -> AudioErasureIntent in
+      guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
+      let take = state.takes[index]
+      guard take.cancelled || state.covers(take) ||
+              (take.historyAcknowledged && take.winnerVersion == winnerVersion && winnerVersion != nil),
+            let uri = take.retainedAudio else { throw AuthorityError.blocked }
+      let references = state.takes.flatMap { entry in
+        [entry.retainedAudio, entry.retainedSourceAudio].compactMap { $0 }.map { (id: entry.id, uri: $0) }
+      }
+      let ids = try proof(uri, references).sorted()
+      guard ids.contains(takeID), ids.allSatisfy({ !$0.isEmpty }), Set(ids).count == ids.count else { throw AuthorityError.invalidState }
+      let intent = AudioErasureIntent(uri: uri, source: take.retainedSourceAudio,
+                                      historyRevision: historyRevision, referenceIDs: ids)
+      state.takes[index].audioErasureIntent = intent
+      return intent
+    }
+  }
+
+  func finishAudioErasure(takeID: String, historyRevision: String,
+                          proof: (String, [(id: String, uri: String)]) throws -> [String],
+                          retire: ([String], String) throws -> Void,
+                          verifyAbsent: (String, String?) throws -> Bool) throws {
+    try change { state in
+      guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
+      let take = state.takes[index]
+      guard let intent = take.audioErasureIntent, !historyRevision.isEmpty,
+            historyRevision.utf8.count <= 256 else { throw AuthorityError.blocked }
+      let references = state.takes.flatMap { entry in
+        [entry.retainedAudio, entry.retainedSourceAudio].compactMap { $0 }.map { (id: entry.id, uri: $0) }
+      }
+      let ids = try proof(intent.uri, references)
+      guard Set(ids).isSubset(of: Set(intent.referenceIDs)), try verifyAbsent(intent.uri, intent.source) else {
+        throw AuthorityError.blocked
+      }
+      try retire(intent.referenceIDs, historyRevision)
+      state.takes[index].retainedAudio = nil
+      state.takes[index].retainedSourceAudio = nil
+      state.takes[index].audioErasureIntent = nil
+    }
+  }
+
   public func clear(verifiedActiveTakeID: String?) throws {
     try clear(verifiedActiveTake: { verifiedActiveTakeID })
   }
@@ -605,7 +665,7 @@ public final class TakeAuthority {
       let take = state.takes[index]
       guard state.covers(take) || take.cancelled else { throw AuthorityError.blocked }
       if take.erasurePending == false { return }
-      guard try verifyAbsent() else { throw AuthorityError.blocked }
+      guard take.audioErasureIntent == nil, try verifyAbsent() else { throw AuthorityError.blocked }
       state.takes[index].erasurePending = false
       state.takes[index].retainedAudio = nil
       state.takes[index].retainedSourceAudio = nil
