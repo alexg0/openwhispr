@@ -24,7 +24,17 @@ struct NativeRetainedAudioTests {
       _ = try audio.retain(takeID: "../escape", source: source, extension: "m4a")
       preconditionFailure("A take ID escaped the audio directory")
     } catch NativeRetainedAudio.AudioError.invalidPath {}
+    let temp = root.appendingPathComponent("temporary", isDirectory: true)
+    try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+    let ownedSource = temp.appendingPathComponent("openwhispr_recording_42.m4a")
+    try FileManager.default.copyItem(at: source, to: ownedSource)
+    let ownedAudio = NativeRetainedAudio(authority: authority, cacheDirectory: root, temporaryDirectory: temp)
+    _ = try authority.createTake(id: "owned-take")
+    let ownedRetained = try ownedAudio.retain(takeID: "owned-take", source: ownedSource, extension: "m4a")
     try authority.clear(verifiedActiveTakeID: nil)
+    let erasedOwned = try ownedAudio.erase(takeID: "owned-take")
+    precondition(erasedOwned && !FileManager.default.fileExists(atPath: ownedSource.path))
+    precondition(!FileManager.default.fileExists(atPath: URL(string: ownedRetained)!.path))
     let erasure = try authority.erasureAudio(takeID: "take-42")
     precondition(erasure == retained)
     do {

@@ -5,13 +5,15 @@ final class NativeRetainedAudio {
   enum AudioError: Error { case invalidPath, conflictingAudio }
   private let authority: TakeAuthority
   private let root: URL
+  private let temporaryDirectory: URL
   private let files: FileManager
   private let remove: (URL) throws -> Void
 
   init(authority: TakeAuthority, cacheDirectory: URL, files: FileManager = .default,
-       remove: ((URL) throws -> Void)? = nil) {
+       temporaryDirectory: URL? = nil, remove: ((URL) throws -> Void)? = nil) {
     self.authority = authority
     self.root = cacheDirectory.appendingPathComponent("transcript-audio", isDirectory: true)
+    self.temporaryDirectory = temporaryDirectory ?? files.temporaryDirectory
     self.files = files
     self.remove = remove ?? { try files.removeItem(at: $0) }
   }
@@ -24,7 +26,9 @@ final class NativeRetainedAudio {
           source.isFileURL else { throw AudioError.invalidPath }
     let destination = root.appendingPathComponent("\(takeID).\(ext)")
     let temporary = root.appendingPathComponent("\(takeID).\(ext).pending")
-    try authority.retainAudio(takeID: takeID, uri: destination.absoluteString) {
+    let ownedSource = source.deletingLastPathComponent().standardizedFileURL == temporaryDirectory.standardizedFileURL &&
+      source.lastPathComponent.hasPrefix("openwhispr_recording_") ? source.absoluteString : nil
+    try authority.retainAudio(takeID: takeID, uri: destination.absoluteString, sourceURI: ownedSource) {
       try files.createDirectory(at: root, withIntermediateDirectories: true)
       if files.fileExists(atPath: destination.path) {
         guard files.contentsEqual(atPath: source.path, andPath: destination.path) else { throw AudioError.conflictingAudio }
@@ -49,10 +53,18 @@ final class NativeRetainedAudio {
       throw AudioError.invalidPath
     }
     let temporary = URL(fileURLWithPath: destination.path + ".pending")
-    for url in [destination, temporary] where try exists(url) {
+    var paths = [destination, temporary]
+    if let source = try authority.erasureSourceAudio(takeID: takeID) {
+      guard let sourceURL = URL(string: source), sourceURL.isFileURL,
+            sourceURL.deletingLastPathComponent().standardizedFileURL == temporaryDirectory.standardizedFileURL,
+            sourceURL.lastPathComponent.hasPrefix("openwhispr_recording_") else { throw AudioError.invalidPath }
+      paths.append(sourceURL)
+    }
+    for url in paths where try exists(url) {
       do { try remove(url) } catch { return false }
     }
-    return try !exists(destination) && !exists(temporary)
+    for url in paths where try exists(url) { return false }
+    return true
   }
 
   private func exists(_ url: URL) throws -> Bool {
