@@ -366,8 +366,17 @@ public final class TakeAuthority {
     try clear(verifiedActiveTake: { verifiedActiveTakeID })
   }
 
-  public func clear(verifiedActiveTake: () throws -> String?) throws {
+  public func clear(verifiedActiveTake: () throws -> String?, legacyIDs: () throws -> [String] = { [] }) throws {
     try change { state in
+      let legacy = try legacyIDs()
+      guard Set(legacy).count == legacy.count, legacy.allSatisfy({ !$0.isEmpty }) else { throw AuthorityError.invalidState }
+      for id in legacy where !state.takes.contains(where: { $0.id == id }) {
+        guard state.nextBirth < Int64.max else { throw AuthorityError.invalidState }
+        state.takes.append(Take(id: id, birth: state.nextBirth, cancelled: false,
+                                captureAdmitted: true, legacyMigrated: true,
+                                attempts: [Attempt(ordinal: 0, state: .pending, transfers: [])]))
+        state.nextBirth += 1
+      }
       var exemption: String?
       if let id = try verifiedActiveTake() {
         guard let take = state.takes.first(where: { $0.id == id }), !state.covers(take), !take.cancelled else {
@@ -380,6 +389,21 @@ public final class TakeAuthority {
       state.clearExemption = exemption
       for index in state.takes.indices where state.covers(state.takes[index]) && !previouslyCovered.contains(state.takes[index].id) {
         state.takes[index].erasurePending = true
+      }
+    }
+  }
+
+  public func coverDiscoveredLegacy(read: () throws -> [String]) throws {
+    try change { state in
+      guard state.clearThrough != nil else { return }
+      let ids = try read()
+      guard Set(ids).count == ids.count, ids.allSatisfy({ !$0.isEmpty }) else { throw AuthorityError.invalidState }
+      for id in ids where !state.takes.contains(where: { $0.id == id }) {
+        guard state.nextBirth < Int64.max else { throw AuthorityError.invalidState }
+        state.takes.append(Take(id: id, birth: state.nextBirth, cancelled: true,
+                                captureAdmitted: true, legacyMigrated: true, erasurePending: true,
+                                attempts: [Attempt(ordinal: 0, state: .pending, transfers: [])]))
+        state.nextBirth += 1
       }
     }
   }

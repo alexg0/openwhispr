@@ -1206,6 +1206,28 @@ struct TakeAuthorityTests {
     let blockedAfterEmptyClear = try emptyClear.migrateLegacyTake(id: "legacy-after-empty-clear", readContext: { legacyContext })
     precondition(blockedAfterEmptyClear == .blocked, "Clear of empty History did not fence later legacy discovery")
 
+    let inventoryClearDirectory = directory.appendingPathComponent("inventory-clear")
+    try FileManager.default.createDirectory(at: inventoryClearDirectory, withIntermediateDirectories: true)
+    let inventoryClear = TakeAuthority(journal: TakeJournal(directory: inventoryClearDirectory))
+    do {
+      try inventoryClear.clear(verifiedActiveTake: { nil }, legacyIDs: { throw NSError(domain: "unreadable inventory", code: 1) })
+      preconditionFailure("Clear accepted an unreadable legacy inventory")
+    } catch let error as NSError { precondition(error.domain == "unreadable inventory") }
+    try inventoryClear.clear(verifiedActiveTake: { nil }, legacyIDs: { ["legacy-cloud-take", "legacy-direct-take"] })
+    let inventoryAfterRestart = TakeAuthority(journal: TakeJournal(directory: inventoryClearDirectory))
+    let coveredLegacy = try inventoryAfterRestart.blockedTakeIDs()
+    precondition(coveredLegacy.contains("legacy-cloud-take") && coveredLegacy.contains("legacy-direct-take"),
+                 "Clear did not persist legacy inventory identities")
+    _ = try inventoryAfterRestart.createTake(id: "new-capture-after-clear")
+    try inventoryAfterRestart.coverDiscoveredLegacy(read: { ["legacy-discovered-after-clear", "new-capture-after-clear"] })
+    let liveAfterLegacyClear = try inventoryAfterRestart.liveTakeIDs()
+    precondition(liveAfterLegacyClear.contains("new-capture-after-clear"), "A new capture was covered by legacy Clear")
+    let blockedAfterDiscovery = try inventoryAfterRestart.blockedTakeIDs()
+    precondition(blockedAfterDiscovery.contains("legacy-discovered-after-clear"), "A late legacy identity survived Clear")
+    let afterSecondRestart = TakeAuthority(journal: TakeJournal(directory: inventoryClearDirectory))
+    let blockedAfterSecondRestart = try afterSecondRestart.blockedTakeIDs()
+    precondition(blockedAfterSecondRestart.contains("legacy-discovered-after-clear"))
+
     let copyOrderDirectory = directory.appendingPathComponent("legacy-copy-order")
     try FileManager.default.createDirectory(at: copyOrderDirectory, withIntermediateDirectories: true)
     let copyOrder = TakeAuthority(journal: TakeJournal(directory: copyOrderDirectory))
