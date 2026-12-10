@@ -101,16 +101,13 @@ final class HotkeyDictationSession {
       recordingActive: isRecording)
   }
 
-  /// Takes the transcript off the keyboard's pending slot so the OpenWhispr
-  /// keyboard never inserts it a second time the next time it opens.
-  func consumeTranscript() {
-    defaults.removeObject(forKey: HotkeyKeys.pendingTranscript)
-    defaults.removeObject(forKey: HotkeyKeys.pendingTranscriptJobId)
-    defaults.set("idle", forKey: HotkeyKeys.transcriptionStatus)
-    defaults.set(String(Self.nowMs()), forKey: HotkeyKeys.transcriptionStatusUpdatedAtMs)
-    defaults.removeObject(forKey: HotkeyKeys.transcriptionError)
-    defaults.synchronize()
+  func deliverGuarded(jobId: String, readClipboard: () -> String?, writeClipboard: (String) -> Void) -> Bool {
+    guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.\(bundleId)") else { return false }
+    let copied = HotkeyCapturePublisher.deliver(defaults: defaults,
+      authority: TakeAuthority(journal: TakeJournal(directory: container)), jobID: jobId,
+      readClipboard: readClipboard, writeClipboard: writeClipboard)
     post(HotkeyNotification.keyboardStatusChanged)
+    return copied
   }
 
   private func post(_ suffix: String) {

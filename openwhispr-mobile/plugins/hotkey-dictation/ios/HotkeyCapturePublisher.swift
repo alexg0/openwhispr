@@ -31,6 +31,36 @@ enum HotkeyCapturePublisher {
     }
   }
 
+  static func deliver(defaults: UserDefaults, authority: TakeAuthority, jobID: String,
+                      readClipboard: () -> String?, writeClipboard: (String) -> Void) -> Bool {
+    do {
+      guard let winner = try authority.winner(takeID: jobID), !winner.silent,
+            let payload = winner.payload,
+            let row = try JSONSerialization.jsonObject(with: payload) as? [String: Any],
+            row["id"] as? String == jobID, let text = row["text"] as? String, !text.isEmpty else { return false }
+      let owns = { defaults.synchronize() && defaults.string(forKey: HotkeyKeys.recordingJobId) == jobID }
+      try authority.claimInitialDelivery(takeID: jobID, version: winner.version, ownerIsCurrent: owns) { _ in
+        guard defaults.string(forKey: HotkeyKeys.pendingTranscriptJobId) == jobID else {
+          throw CancellationError.handshakeUnavailable
+        }
+        defaults.removeObject(forKey: HotkeyKeys.pendingTranscript)
+        defaults.removeObject(forKey: HotkeyKeys.pendingTranscriptJobId)
+        defaults.set("idle", forKey: HotkeyKeys.transcriptionStatus)
+        guard defaults.synchronize() else { throw CancellationError.handshakeUnavailable }
+      }
+      do {
+        try authority.claimInitialCopy(takeID: jobID, version: winner.version, ownerIsCurrent: owns) { _ in
+          writeClipboard(text)
+        }
+        return true
+      } catch {
+        return readClipboard() == text
+      }
+    } catch {
+      return false
+    }
+  }
+
   static func start(defaults: UserDefaults, authority: TakeAuthority, jobID: String, startedAt: Int,
                     notify: () -> Void) -> Bool {
     do {

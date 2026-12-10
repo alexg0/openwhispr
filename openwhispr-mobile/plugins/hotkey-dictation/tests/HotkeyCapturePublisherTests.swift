@@ -59,6 +59,43 @@ struct HotkeyCapturePublisherTests {
     precondition(cancelled && cancelledBeforeNotification && notifications == 2 &&
       defaults.string(forKey: "keyboard_cancel_requested") == "1" &&
       defaults.string(forKey: HotkeyKeys.stopRequested) == "1", "The timed-out hotkey was not fenced before Stop")
-    print("PASS: hotkey publication and exact-owner timeout cancellation")
+    _ = try authority.createTake(id: "hotkey-delivery")
+    defaults.set("hotkey-delivery", forKey: HotkeyKeys.recordingJobId)
+    defaults.set("hotkey-delivery", forKey: HotkeyKeys.pendingTranscriptJobId)
+    defaults.set("first text", forKey: HotkeyKeys.pendingTranscript)
+    let payload = Data("{\"id\":\"hotkey-delivery\",\"text\":\"first text\"}".utf8)
+    _ = try authority.recordVerdict(takeID: "hotkey-delivery", ordinal: 0, verdict: .success(payload))
+    var clipboard: String? = "previous"
+    var writes = 0
+    let delivered = HotkeyCapturePublisher.deliver(defaults: defaults, authority: authority, jobID: "hotkey-delivery",
+      readClipboard: { clipboard }, writeClipboard: { clipboard = $0; writes += 1 })
+    precondition(delivered && clipboard == "first text" && writes == 1 &&
+      defaults.string(forKey: HotkeyKeys.pendingTranscriptJobId) == nil, "The hotkey did not claim and copy its winner")
+    let replayed = HotkeyCapturePublisher.deliver(defaults: defaults, authority: authority, jobID: "hotkey-delivery",
+      readClipboard: { clipboard }, writeClipboard: { clipboard = $0; writes += 1 })
+    precondition(!replayed && writes == 1, "A hotkey delivery replayed an earlier copy")
+
+    _ = try authority.createTake(id: "previously-copied")
+    defaults.set("previously-copied", forKey: HotkeyKeys.recordingJobId)
+    defaults.set("previously-copied", forKey: HotkeyKeys.pendingTranscriptJobId)
+    let priorPayload = Data("{\"id\":\"previously-copied\",\"text\":\"prior text\"}".utf8)
+    _ = try authority.recordVerdict(takeID: "previously-copied", ordinal: 0, verdict: .success(priorPayload))
+    let priorWinner = try authority.winner(takeID: "previously-copied")!
+    try authority.claimInitialCopy(takeID: "previously-copied", version: priorWinner.version, ownerIsCurrent: { true }) { _ in }
+    clipboard = "a newer copy"
+    let priorResult = HotkeyCapturePublisher.deliver(defaults: defaults, authority: authority, jobID: "previously-copied",
+      readClipboard: { clipboard }, writeClipboard: { clipboard = $0; writes += 1 })
+    precondition(!priorResult && clipboard == "a newer copy" && writes == 1, "An already claimed copy replaced newer clipboard content")
+
+    _ = try authority.createTake(id: "covered-hotkey")
+    defaults.set("covered-hotkey", forKey: HotkeyKeys.recordingJobId)
+    defaults.set("covered-hotkey", forKey: HotkeyKeys.pendingTranscriptJobId)
+    _ = try authority.recordVerdict(takeID: "covered-hotkey", ordinal: 0,
+      verdict: .success(Data("{\"id\":\"covered-hotkey\",\"text\":\"covered\"}".utf8)))
+    try authority.clear(verifiedActiveTakeID: nil)
+    let covered = HotkeyCapturePublisher.deliver(defaults: defaults, authority: authority, jobID: "covered-hotkey",
+      readClipboard: { clipboard }, writeClipboard: { clipboard = $0; writes += 1 })
+    precondition(!covered && clipboard == "a newer copy" && writes == 1, "Clear allowed a covered hotkey to copy")
+    print("PASS: hotkey publication, timeout cancellation and one-shot delivery")
   }
 }
