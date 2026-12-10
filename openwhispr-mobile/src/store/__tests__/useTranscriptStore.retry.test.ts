@@ -217,6 +217,25 @@ describe('useTranscriptStore retry support', () => {
     expect(useTranscriptStore.getState().transcripts).toEqual([]);
   });
 
+  it('keeps a guarded failed take on its native audio and never retries it through legacy upload', async () => {
+    await useTranscriptStore.getState().addFailedTranscript({
+      id: 'take-42',
+      jobId: 'take-42',
+      audioUrl: 'file:///app-group/take-42.m4a',
+      provider: 'cloud',
+      requestContext: 'keyboard',
+      errorMessage: 'offline',
+      takeTracked: true,
+    });
+    const row = useTranscriptStore.getState().transcripts.find((item) => item.id === 'take-42');
+    expect(row).toMatchObject({ takeTracked: true, audioUrl: 'file:///app-group/take-42.m4a' });
+    expect(mockRetainTranscriptAudio).not.toHaveBeenCalled();
+    await expect(useTranscriptStore.getState().retryTranscript('take-42')).rejects.toThrow(
+      'guarded retry',
+    );
+    expect(mockTranscribeAndCleanup).not.toHaveBeenCalled();
+  });
+
   it('retries a failed transcript and updates the same row on success', async () => {
     useTranscriptStore.setState({ transcripts: [failedTranscript()] });
 

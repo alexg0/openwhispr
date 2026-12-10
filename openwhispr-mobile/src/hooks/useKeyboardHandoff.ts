@@ -1127,8 +1127,9 @@ export function useKeyboardHandoff(
         const addFailedKeyboardTranscript = async (error: unknown) => {
           if (!retainedAudioUrl) return;
           try {
-            await addFailedTranscript({
+            const failed = {
               id: transcriptId,
+              ...(nativeContext ? { takeTracked: true } : {}),
               audioUrl: retainedAudioUrl,
               audioFileName: fileName,
               audioMimeType: mimeType,
@@ -1143,7 +1144,20 @@ export function useKeyboardHandoff(
               translationTarget,
               jobId,
               errorMessage: toFriendlyTranscriptionErrorMessage(error),
-            });
+            } as const;
+            if (nativeContext) {
+              await addFailedTranscript(failed, {
+                mayWrite: () => {
+                  try {
+                    return !!AppGroupStorage.takeAuthority.readContext(jobId);
+                  } catch {
+                    return false;
+                  }
+                },
+              });
+            } else {
+              await addFailedTranscript(failed);
+            }
           } catch (failedRowError) {
             if (__DEV__) {
               console.warn(
@@ -1456,6 +1470,7 @@ export function useKeyboardHandoff(
                 console.warn('[keyboard-handoff] could not settle silence:', settlementError);
               }
             }
+            await addFailedKeyboardTranscript(error);
             if (isCurrentJob(jobId))
               setKeyboardStatus('error', toFriendlyTranscriptionErrorMessage(error));
             cleanup({ resetStatus: false });

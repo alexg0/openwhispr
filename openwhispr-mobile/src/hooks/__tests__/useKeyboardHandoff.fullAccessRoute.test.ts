@@ -1252,7 +1252,20 @@ describe('native keyboard capture context', () => {
     });
     expect(storage.takeAuthority.recordVerdict).not.toHaveBeenCalled();
     expect(storage.takeAuthority.stageKeyboardDelivery).not.toHaveBeenCalled();
-    expect(mockAddFailedTranscript).not.toHaveBeenCalled();
+    expect(mockAddFailedTranscript).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: '100-job',
+        takeTracked: true,
+        audioUrl: 'file://retained.m4a',
+      }),
+      expect.objectContaining({ mayWrite: expect.any(Function) }),
+    );
+    const mayWrite = mockAddFailedTranscript.mock.calls[0][1].mayWrite;
+    expect(mayWrite()).toBe(true);
+    storage.takeAuthority.readContext.mockImplementationOnce(() => {
+      throw new Error('covered');
+    });
+    expect(mayWrite()).toBe(false);
   });
 
   it('holds a stopped take when its saved settings cannot be read', async () => {

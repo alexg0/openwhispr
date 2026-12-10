@@ -48,6 +48,7 @@ export type AddTranscriptInput = Omit<Transcript, 'id' | 'createdAt' | 'updatedA
 
 export type FailedTranscriptInput = {
   id?: string;
+  takeTracked?: boolean;
   audioUrl: string;
   audioFileName?: string;
   audioMimeType?: string;
@@ -604,14 +605,15 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         const now = Date.now();
         if (options?.mayWrite && !options.mayWrite()) return;
         if (!transcript.audioUrl) throw new Error('Audio file not found');
-        const audioUrl = isManagedTranscriptAudioUri(transcript.audioUrl)
-          ? transcript.audioUrl
-          : await retainTranscriptAudio(transcript.audioUrl, {
-              transcriptId: id,
-              audioFileName: transcript.audioFileName,
-              audioMimeType: transcript.audioMimeType,
-              keepSource: options?.keepSourceAudio,
-            });
+        const audioUrl =
+          transcript.takeTracked || isManagedTranscriptAudioUri(transcript.audioUrl)
+            ? transcript.audioUrl
+            : await retainTranscriptAudio(transcript.audioUrl, {
+                transcriptId: id,
+                audioFileName: transcript.audioFileName,
+                audioMimeType: transcript.audioMimeType,
+                keepSource: options?.keepSourceAudio,
+              });
         if (options?.mayWrite && !options.mayWrite()) return;
 
         const failedSpokenDurationMs = normalizeSpokenDurationMs(transcript.spokenDurationMs);
@@ -628,6 +630,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             ? { spokenDurationMs: failedSpokenDurationMs }
             : {}),
           provider: transcript.provider,
+          ...(transcript.takeTracked ? { takeTracked: true } : {}),
           ...(transcript.localOnly ? { localOnly: true } : {}),
           inferenceRoute: transcript.inferenceRoute,
           cleanupRoute: transcript.cleanupRoute,
@@ -652,7 +655,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           ];
           await StorageService.saveTranscripts(transcripts);
           set({ transcripts, isLoading: false });
-          if (failedTranscript.jobId) clearKeyboardProviderRecovery(failedTranscript.jobId);
+          if (failedTranscript.jobId && !failedTranscript.takeTracked)
+            clearKeyboardProviderRecovery(failedTranscript.jobId);
         } catch (error) {
           set({ error: (error as Error).message, isLoading: false });
           throw error;
@@ -664,6 +668,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       await ensureLoaded();
       const current = get().transcripts.find((t) => t.id === id);
       if (!current) throw new Error('Transcript not found');
+      if (current.takeTracked) throw new Error('This recording is awaiting guarded retry.');
       if (!current.audioUrl) throw new Error('Audio file not found');
 
       if (!(await transcriptAudioExists(current.audioUrl))) {
