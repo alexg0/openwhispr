@@ -602,6 +602,11 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         } catch (error) {
           if (__DEV__) console.warn('[transcripts] could not erase covered audio:', error);
         }
+        try {
+          AppGroupStorage.takeAuthority.eraseCoveredDirectOutbox();
+        } catch (error) {
+          if (__DEV__) console.warn('[transcripts] could not erase covered outbox:', error);
+        }
       }
       for (const jobId of recoveredJobIds) clearKeyboardProviderRecovery(jobId);
       if (

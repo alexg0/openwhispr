@@ -13,6 +13,7 @@ jest.mock('@/lib/keyboardInferenceRoute', () => ({
 const mockTakeReadWinner = jest.fn();
 const mockTakeClear = jest.fn();
 const mockErasePendingAudio = jest.fn(async (): Promise<string[]> => []);
+const mockEraseCoveredDirectOutbox = jest.fn();
 const mockAppGroupGetItem = jest.fn((_key: string): string | null => null);
 const mockAppGroupRemoveItem = jest.fn();
 const mockTranslationSnapshot = jest.fn((_jobId: string): string | null => null);
@@ -33,6 +34,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
       readWinner: mockTakeReadWinner,
       clear: mockTakeClear,
       erasePendingAudio: mockErasePendingAudio,
+      eraseCoveredDirectOutbox: mockEraseCoveredDirectOutbox,
     },
   },
   APP_GROUP_KEYS: {
@@ -1333,6 +1335,20 @@ describe('retry destination in Bring Your Own Key mode', () => {
 });
 
 describe('clearing history', () => {
+  it('retries direct outbox erasure at load even when retained audio erasure fails', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(Platform, 'OS')!;
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' });
+    try {
+      mockErasePendingAudio.mockRejectedValueOnce(new Error('audio unavailable'));
+      mockEraseCoveredDirectOutbox.mockClear();
+      useTranscriptStore.setState({ isLoaded: false });
+      await useTranscriptStore.getState().loadTranscripts();
+      expect(mockEraseCoveredDirectOutbox).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(Platform, 'OS', descriptor);
+    }
+  });
+
   it('commits the native fence before clearing History and refuses an unconfirmed fence', async () => {
     const descriptor = Object.getOwnPropertyDescriptor(Platform, 'OS')!;
     Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' });

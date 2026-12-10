@@ -140,9 +140,13 @@ function durationSeconds(record: DirectDictationRecord): number | undefined {
  * failed or was cut off becomes a row that retries On-Device; nothing here uploads anything.
  */
 export async function drainKeyboardDirectOutbox(
-  deps: OutboxDeps = defaultOutboxDeps(),
+  deps?: OutboxDeps,
   isActive: () => boolean = () => true,
 ): Promise<OutboxResult> {
+  if (!deps && Platform.OS === 'ios') {
+    AppGroupStorage.takeAuthority.eraseCoveredDirectOutbox();
+  }
+  deps ??= defaultOutboxDeps();
   const result: OutboxResult = { completed: 0, failed: 0, dropped: 0 };
   const { files } = deps;
   const userId = deps.userId();
@@ -357,10 +361,13 @@ function defaultOutboxDeps(): OutboxDeps {
  * Drops every dictation queued in the keyboard's direct outbox (and cancels any in-flight drain)
  * so cleared history cannot be restored later. Non-dictation files such as model logs stay put.
  */
-export async function clearKeyboardDirectOutbox(
-  files: OutboxFiles | null = appGroupFiles(),
-): Promise<void> {
+export async function clearKeyboardDirectOutbox(files?: OutboxFiles | null): Promise<void> {
   clearGeneration += 1;
+  if (Platform.OS === 'ios' && files === undefined) {
+    AppGroupStorage.takeAuthority.eraseCoveredDirectOutbox();
+    return;
+  }
+  files = files === undefined ? appGroupFiles() : files;
   if (!files) {
     if (Platform.OS === 'ios') throw new Error('The keyboard outbox is unavailable.');
     return;

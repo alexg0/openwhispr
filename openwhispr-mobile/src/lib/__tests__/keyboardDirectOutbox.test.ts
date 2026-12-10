@@ -9,6 +9,7 @@ const mockList = jest.fn();
 const mockRead = jest.fn();
 const mockInfo = jest.fn(async () => ({ exists: true }));
 const mockSave = jest.fn();
+const mockEraseCovered = jest.fn();
 let mockActiveUserId = 'u1';
 let mockOnAuth: (() => void) | undefined;
 
@@ -47,7 +48,10 @@ jest.mock('@/lib/productEvents', () => ({
   recordDictationCompleted: jest.fn(),
 }));
 jest.mock('../../../modules/app-group-storage/src', () => ({
-  AppGroupStorage: { getAppGroupContainerPath: () => '/group' },
+  AppGroupStorage: {
+    getAppGroupContainerPath: () => '/group',
+    takeAuthority: { eraseCoveredDirectOutbox: () => mockEraseCovered() },
+  },
 }));
 
 const NOW = Date.parse('2026-11-20T12:00:00.000Z');
@@ -148,7 +152,11 @@ describe('drainKeyboardDirectOutbox', () => {
         'job-1.json': JSON.stringify(record({ status, takeTracked: true })),
         'job-1.m4a': 'audio',
       });
-      expect(await drainKeyboardDirectOutbox(h.deps)).toEqual({ completed: 0, failed: 0, dropped: 0 });
+      expect(await drainKeyboardDirectOutbox(h.deps)).toEqual({
+        completed: 0,
+        failed: 0,
+        dropped: 0,
+      });
       expect(h.added).toEqual([]);
       expect(h.disk['job-1.json']).toBeDefined();
       expect(h.disk['job-1.m4a']).toBe('audio');
@@ -727,10 +735,27 @@ describe('clearKeyboardDirectOutbox', () => {
   });
 
   it('does not treat an unreadable outbox folder as absent', async () => {
-    mockList.mockReset();
-    mockList.mockRejectedValueOnce(new Error('permission denied'));
-    mockInfo.mockResolvedValueOnce({ exists: true });
+    mockEraseCovered.mockImplementationOnce(() => {
+      throw new Error('permission denied');
+    });
     await expect(clearKeyboardDirectOutbox()).rejects.toThrow('permission denied');
+  });
+
+  it('does not drain recovery when covered outbox erasure is refused', async () => {
+    mockList.mockClear();
+    mockEraseCovered.mockImplementationOnce(() => {
+      throw new Error('erasure refused');
+    });
+    await expect(drainKeyboardDirectOutbox()).rejects.toThrow('erasure refused');
+    expect(mockList).not.toHaveBeenCalled();
+  });
+
+  it('uses the native fence for production Clear rather than deleting a live recording', async () => {
+    mockEraseCovered.mockClear();
+    mockList.mockClear();
+    await clearKeyboardDirectOutbox();
+    expect(mockEraseCovered).toHaveBeenCalledTimes(1);
+    expect(mockList).not.toHaveBeenCalled();
   });
 
   it('refuses an unavailable iOS outbox instead of treating it as empty', async () => {
