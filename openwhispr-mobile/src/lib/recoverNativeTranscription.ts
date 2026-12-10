@@ -78,7 +78,11 @@ export function recoverNativeTranscription(
       } else {
         if (
           completion.version !== 1 ||
-          completion.status !== 200 ||
+          typeof completion.status !== 'number' ||
+          completion.status < 200 ||
+          completion.status >= 300 ||
+          completion.status === 204 ||
+          completion.status === 205 ||
           completion.errorCode != null ||
           typeof completion.body !== 'string'
         )

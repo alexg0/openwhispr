@@ -121,8 +121,16 @@ it('recovers a successful whole-file own-key provider completion', () => {
     cleanupApplied: false,
     duration: 4.5,
   });
-  const refused = JSON.stringify({ version: 1, status: 401, body: '{"text":"Good morning."}' });
-  expect(recoverNativeTranscription('take-43', attempt, () => refused)).toBeNull();
+  const providerResponse = (status: number) =>
+    JSON.stringify({ version: 1, status, body: '{"text":"Good morning."}' });
+  expect(recoverNativeTranscription('take-43', attempt, () => providerResponse(201))?.text).toBe(
+    'Good morning.',
+  );
+  for (const status of [204, 205, 401]) {
+    expect(
+      recoverNativeTranscription('take-43', attempt, () => providerResponse(status)),
+    ).toBeNull();
+  }
 });
 
 it('leaves unknown or incomplete transfers unresolved instead of guessing their processing stage', () => {
