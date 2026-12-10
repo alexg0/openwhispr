@@ -105,6 +105,14 @@ struct TakeAuthorityTests {
     } catch TakeAuthority.AuthorityError.blocked {}
     try authority.declareUnits(takeID: "keyboard-take-42", ordinal: 0, units: ["chunk-0", "chunk-1"])
     try authority.declareUnits(takeID: "keyboard-take-42", ordinal: 1, units: ["whole"])
+    do {
+      try authority.admit(takeID: "keyboard-take-42", ordinal: 0, transferID: "invalid-fused-chunk", unit: "chunk-0", purpose: .cloudFused) { sends += 1 }
+      preconditionFailure("A fused upload cannot be a chunk")
+    } catch TakeAuthority.AuthorityError.invalidState {}
+    do {
+      try authority.admit(takeID: "keyboard-take-42", ordinal: 0, transferID: "invalid-provider", unit: "chunk-0", purpose: .providerTranscribe) { sends += 1 }
+      preconditionFailure("A Cloud upload cannot carry own-key provider purpose")
+    } catch TakeAuthority.AuthorityError.invalidState {}
     try authority.admit(takeID: "keyboard-take-42", ordinal: 1, transferID: "retry-1-whole", unit: "whole", purpose: .cloudFused) { sends += 1 }
     precondition(sends == 1, "The approved ordering permits Retry to run while the original is unresolved")
     try authority.admit(takeID: "keyboard-take-42", ordinal: 0, transferID: "original-chunk-0", unit: "chunk-0", purpose: .cloudTranscribe) { sends += 1 }

@@ -535,8 +535,8 @@ public final class TakeAuthority {
       guard take.attempts.indices.contains(ordinal) else { throw AuthorityError.unknownAttempt }
       if let purpose {
         let provider = take.attempts[ordinal].provider
-        guard (provider == .cloud && (purpose == .cloudTranscribe || purpose == .cloudFused)) ||
-              (provider == .byok && purpose == .providerTranscribe) else { throw AuthorityError.invalidState }
+        guard (provider == .cloud && (purpose == .cloudTranscribe || (purpose == .cloudFused && unit == "whole"))) ||
+              (provider == .byok && purpose == .providerTranscribe && unit == "whole") else { throw AuthorityError.invalidState }
       }
       guard !take.cancelled, !state.covers(take), take.winnerOrdinal == nil, take.attempts[ordinal].state == .pending,
             take.attempts[ordinal].expectedUnits?.contains(unit) == true,
