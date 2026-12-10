@@ -523,6 +523,13 @@ extension DirectDictationTests {
     expect(harness.settledTransferID, harness.guardedTransferIDs.first, "settlement names the admitted transfer")
     expect(harness.directDeliveries, 1, "tracked direct success claims its insertion")
 
+    let reported = Harness()
+    reported.record()
+    reported.dictation.confirm()
+    reported.clock.ms += 1200
+    reported.transport.uploads.first?.complete(200, #"{"text":"send it to my email","cleanupApplied":true,"processingMs":900}"#)
+    expect(reported.store.record(jobId: "job-1")?.transcribeMs, 900, "provider timing takes precedence over upload elapsed time")
+
     let resumed = Harness()
     resumed.takeCaptureAuthority = FakeTakeCaptureAuthority()
     resumed.record(seconds: 2)

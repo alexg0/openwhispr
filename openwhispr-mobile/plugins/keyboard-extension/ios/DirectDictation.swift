@@ -1368,9 +1368,10 @@ final class DirectDictation {
     inFlight = nil
     let outcome = DirectDictationRequests.parseTranscribe(status: status, body: body)
     switch outcome {
-    case let .success(text, _, _, _) where current.assistant != nil:
+    case let .success(text, _, _, _, _) where current.assistant != nil:
       instructed(text, by: current)
-    case let .success(text, original, applied, cleanupMs):
+    case let .success(text, original, applied, processingMs, cleanupMs):
+      if let processingMs { job?.transcribeMs = processingMs }
       job?.cleanupMs = cleanupMs
       // As the app: a transcript that came back without cleanup gets one cleanup pass.
       if case let .cloud(context) = current.engine,
