@@ -580,7 +580,8 @@ public final class TakeAuthority {
   }
 
   public func admit(takeID: String, ordinal: Int, transferID: String, unit: String,
-                    purpose: TransferPurpose? = nil, resume: () throws -> Void) throws {
+                    purpose: TransferPurpose? = nil, authorize: () throws -> Bool = { true },
+                    resume: () throws -> Void) throws {
     try change(afterCommit: { _ in try resume() }) { state in
       guard !transferID.isEmpty, !unit.isEmpty else { throw AuthorityError.invalidState }
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
@@ -596,6 +597,7 @@ public final class TakeAuthority {
             !take.attempts.prefix(ordinal).contains(where: { $0.state == .success || $0.state == .silence }) else {
         throw AuthorityError.blocked
       }
+      guard try authorize() else { throw AuthorityError.blocked }
       guard !state.takes.flatMap(\.attempts).flatMap(\.transfers).contains(where: { $0.id == transferID }) else {
         throw AuthorityError.duplicateTransfer
       }

@@ -14,11 +14,13 @@ final class DirectCloudTransfer {
     self.authority = authority
   }
 
-  func admit(takeID: String, transferID: String, fused: Bool, resume: () throws -> Void) throws {
+  func admit(takeID: String, transferID: String, fused: Bool,
+             authorize: () throws -> Bool, resume: () throws -> Void) throws {
     try authority.bindAttemptProvider(takeID: takeID, ordinal: 0, provider: .cloud)
     try authority.declareUnits(takeID: takeID, ordinal: 0, units: ["whole"])
     try authority.admit(takeID: takeID, ordinal: 0, transferID: transferID, unit: "whole",
-                        purpose: fused ? .cloudFused : .cloudTranscribe, resume: resume)
+                        purpose: fused ? .cloudFused : .cloudTranscribe,
+                        authorize: authorize, resume: resume)
   }
 
   func retain(takeID: String, transferID: String, status: Int, body: Data, error: NSError?) throws {
@@ -44,7 +46,7 @@ final class DirectCloudUpload {
   }
 
   func upload(_ request: URLRequest, fromFile: URL, takeID: String, transferID: String, fused: Bool,
-              completion: @escaping (Int, Data) -> Void) throws -> URLSessionTask {
+              authorize: () throws -> Bool, completion: @escaping (Int, Data) -> Void) throws -> URLSessionTask {
     let task = session.uploadTask(with: request, fromFile: fromFile) { data, response, error in
       let status = error == nil ? ((response as? HTTPURLResponse)?.statusCode ?? 0) : 0
       let body = data ?? Data()
@@ -57,7 +59,7 @@ final class DirectCloudUpload {
       }
     }
     do {
-      try transfer.admit(takeID: takeID, transferID: transferID, fused: fused) { task.resume() }
+      try transfer.admit(takeID: takeID, transferID: transferID, fused: fused, authorize: authorize) { task.resume() }
     } catch {
       task.cancel()
       throw error

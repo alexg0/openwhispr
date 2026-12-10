@@ -42,12 +42,13 @@ def main():
                 str(module / "tests/DirectCloudTransferProcess.swift"), "-lsqlite3",
             ], check=True)
             endpoint = f"http://127.0.0.1:{server.server_port}"
-            for name in ("blocked", "normal", "clear-after-send"):
+            for name in ("blocked", "stale", "normal", "clear-after-send"):
                 (root / name).mkdir()
-            blocked = subprocess.run([str(binary), str(root / "blocked"), "blocked", endpoint + "/blocked"],
-                                     capture_output=True, text=True, timeout=10)
-            assert blocked.returncode == 0 and blocked.stdout.strip() == "BLOCKED", blocked.stderr
-            assert not requests, "A covered direct upload reached the server"
+            for name in ("blocked", "stale"):
+                blocked = subprocess.run([str(binary), str(root / name), name, endpoint + "/" + name],
+                                         capture_output=True, text=True, timeout=10)
+                assert blocked.returncode == 0 and blocked.stdout.strip() == "BLOCKED", blocked.stderr
+                assert not requests, "A covered or unauthorized direct upload reached the server"
             normal = subprocess.run([str(binary), str(root / "normal"), "normal", endpoint + "/normal"],
                                     capture_output=True, text=True, timeout=10)
             assert normal.returncode == 0 and "SILENCE" in normal.stdout, normal.stderr

@@ -26,11 +26,18 @@ struct DirectCloudTransferProcess {
     var request = URLRequest(url: endpoint)
     request.httpMethod = "POST"
     do {
-      _ = try upload.upload(request, fromFile: audio, takeID: "direct-take", transferID: "direct-transfer", fused: false) { status, body in
+      _ = try upload.upload(request, fromFile: audio, takeID: "direct-take", transferID: "direct-transfer", fused: false,
+                            authorize: { action != "stale" }) { status, body in
         if status == 0 && body.isEmpty { retention.markFailed() }
         completed.signal()
       }
     } catch {
+      if action == "stale" {
+        let attempts = try authority.recoveryAttempts(takeID: "direct-take")
+        precondition(attempts.first?.transfers.isEmpty == true, "Unauthorized transfer left an admission")
+        print("BLOCKED")
+        return
+      }
       if action == "blocked" { print("BLOCKED"); return }
       throw error
     }
