@@ -194,12 +194,11 @@ enum DirectDictationRequests {
         return .unclassified
       }
       let applied = (object["cleanupApplied"] ?? object["cleanup_applied"]) as? Bool
-      let reported = object["cleanupMs"] as? NSNumber
-      let cleanupMs = reported.flatMap { value -> Int? in
-        guard CFGetTypeID(value) != CFBooleanGetTypeID(), value.doubleValue.isFinite,
-              value.doubleValue >= 0 else { return nil }
+      let cleanupMs = ["cleanupMs", "cleanup_ms", "reasoningMs", "reasoning_ms"].lazy.compactMap { key -> Int? in
+        guard let value = object[key] as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(),
+              value.doubleValue.isFinite, value.doubleValue >= 0 else { return nil }
         return Int(exactly: value.doubleValue.rounded())
-      }
+      }.first
       return .success(text: text, originalText: original, cleanupApplied: applied, cleanupMs: cleanupMs)
     case 422:
       let code = ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["code"] as? String

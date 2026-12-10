@@ -156,6 +156,11 @@ extension DirectDictationTests {
     typealias R = DirectDictationRequests
     expect(R.parseTranscribe(status: 200, body: json(#"{"text":"Hello.","originalText":"hello","cleanupApplied":true,"cleanupMs":250}"#)),
            .success(text: "Hello.", originalText: "hello", cleanupApplied: true, cleanupMs: 250), "200 cleaned with reported cleanup time")
+    for key in ["cleanup_ms", "reasoningMs", "reasoning_ms"] {
+      let body = try! JSONSerialization.data(withJSONObject: ["text": "Hello.", key: 250])
+      expect(R.parseTranscribe(status: 200, body: body),
+             .success(text: "Hello.", originalText: nil, cleanupApplied: nil, cleanupMs: 250), "reported cleanup timing alias " + key)
+    }
     for value in ["true", "-1", "1e100", "\"250\""] {
       expect(R.parseTranscribe(status: 200, body: json("{\"text\":\"Hello.\",\"cleanupMs\":\(value)}")),
              .success(text: "Hello.", originalText: nil, cleanupApplied: nil), "invalid cleanup time is omitted")
