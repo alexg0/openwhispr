@@ -268,11 +268,9 @@ public class AppGroupStorageModule: Module {
     }
 
     Function("listBlockedTakes") { (historyIDs: [String]) throws -> [String] in
-      let authority = try self.takeAuthority()
-      try authority.coverDiscoveredLegacy {
-        Array(Set(try self.legacyRecoveryIDs() + historyIDs)).sorted()
+      try NativeLegacyFence.blocked(authority: self.takeAuthority(), historyIDs: historyIDs) {
+        try self.legacyRecoveryIDs()
       }
-      return try authority.blockedTakeIDs()
     }
 
     AsyncFunction("retainTakeAudio") { (id: String, source: String, ext: String, preserveSource: Bool, promise: Promise) in

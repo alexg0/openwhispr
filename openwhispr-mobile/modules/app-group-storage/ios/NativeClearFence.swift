@@ -1,5 +1,12 @@
 import Foundation
 
+enum NativeLegacyFence {
+  static func blocked(authority: TakeAuthority, historyIDs: [String], inventory: () throws -> [String]) throws -> [String] {
+    try authority.coverDiscoveredLegacy { Array(Set(try inventory() + historyIDs)).sorted() }
+    return try authority.blockedTakeIDs()
+  }
+}
+
 enum NativeClearFence {
   enum FenceError: Error { case unverifiedActiveCapture }
 

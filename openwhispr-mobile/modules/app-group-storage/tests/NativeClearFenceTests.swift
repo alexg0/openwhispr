@@ -6,6 +6,14 @@ struct NativeClearFenceTests {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
+    let oldDirectory = directory.appendingPathComponent("legacy")
+    try FileManager.default.createDirectory(at: oldDirectory, withIntermediateDirectories: true)
+    try "1700000001000,".write(to: oldDirectory.appendingPathComponent("group.example.keyboard_cleared_before"), atomically: true, encoding: .utf8)
+    let legacyAuthority = TakeAuthority(journal: TakeJournal(directory: oldDirectory))
+    let hidden = try NativeLegacyFence.blocked(authority: legacyAuthority,
+      historyIDs: ["1700000000000-history", "1700000003000-new"]) { ["1700000000000-inventory"] }
+    precondition(Set(hidden) == Set(["1700000000000-history", "1700000000000-inventory"]),
+      "The native History boundary did not cover both persisted rows and legacy recovery files")
     let journal = TakeJournal(directory: directory)
     let authority = TakeAuthority(journal: journal)
     let pipeline = NSRecursiveLock()
