@@ -34,8 +34,15 @@ struct LegacyAudioInventoryTests {
       _ = try LegacyAudioOwnership.verify(owner: id, uri: uri, references: result)
       preconditionFailure("The live Retry did not prevent erasure")
     } catch LegacyAudioOwnership.ProofError.inUse {}
-    defaults.removeObject(forKey: "keyboard_upload_audio.\(retry)")
+    defaults.removeObject(forKey: "provider_pending_jobs")
     let completedHistory = try data([["id": id, "status": "completed", "audioUrl": uri]])
+    let orphanedProvider = try LegacyAudioInventory.read(history: completedHistory, defaults: defaults, directory: root, appGroupID: suite, cacheDirectory: cache, directDirectory: direct)
+    do {
+      _ = try LegacyAudioOwnership.verify(owner: id, uri: uri, references: orphanedProvider)
+      preconditionFailure("A provider reference missing from its index did not hold the recording")
+    } catch LegacyAudioOwnership.ProofError.inUse {}
+    defaults.removeObject(forKey: "keyboard_upload_audio.\(retry)")
+    defaults.set(String(data: try data(["version": 1, "jobIds": [retry]]), encoding: .utf8)!, forKey: "provider_pending_jobs")
     let held = try LegacyAudioInventory.read(history: completedHistory, defaults: defaults, directory: root, appGroupID: suite, cacheDirectory: cache, directDirectory: direct)
     do {
       _ = try LegacyAudioOwnership.verify(owner: id, uri: uri, references: held)

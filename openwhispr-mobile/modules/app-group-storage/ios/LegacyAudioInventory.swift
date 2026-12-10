@@ -42,6 +42,13 @@ struct LegacyAudioInventory {
             ids.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 128 }) else { throw InventoryError.unreadable }
       pending = Set(ids)
     }
+    for key in values.keys {
+      for prefix in ["keyboard_upload_route.", "keyboard_upload_audio.", "keyboard_provider_result."] where key.hasPrefix(prefix) {
+        let id = String(key.dropFirst(prefix.count))
+        _ = try LegacyAudioOwnership.owner(id)
+        pending.insert(id)
+      }
+    }
     if let active = values["keyboard_recording_job_id"] {
       guard let id = active as? String else { throw InventoryError.unreadable }
       if !id.isEmpty { pending.insert(id) }
