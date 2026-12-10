@@ -1382,6 +1382,16 @@ extension DirectDictationTests {
   }
 
   static func testUnclassifiedCloudResponse() {
+    let disconnected = Harness()
+    defer { disconnected.cleanup() }
+    disconnected.record()
+    disconnected.dictation.confirm()
+    disconnected.transport.uploads.first?.complete(0)
+    disconnected.restartProcess()
+    disconnected.dictation.keyboardDidAppear()
+    expect(disconnected.transport.uploads.count, 1, "an unknown transport outcome is never automatically resent")
+    expect(disconnected.store.record(jobId: "job-1")?.status, .pending, "unknown transport outcome stays pending")
+
     for body in [#"{}"#, #"{"text":"  "}"#, "<html>"] {
       let h = Harness()
       defer { h.cleanup() }
@@ -2611,7 +2621,7 @@ extension DirectDictationTests {
     defer { h.cleanup() }
     h.record(seconds: 1)
     h.dictation.confirm()
-    h.transport.uploads.first?.complete(0)
+    h.transport.uploads.first?.complete(503)
     h.transport.uploads.last?.complete(200, sentText)
     expect(h.texts, ["send it to a@b.co"], "retry success: inserted once")
     expect(h.state, .idle, "retry success: idle")

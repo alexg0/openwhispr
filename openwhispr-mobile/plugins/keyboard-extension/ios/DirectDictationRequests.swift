@@ -34,7 +34,7 @@ enum TranscribeOutcome: Equatable {
   case policyBlocked
   /// 429
   case limitReached
-  /// 408, 5xx, and status 0 for a transport error.
+  /// 408 and 5xx.
   case retryable
   /// Any other status.
   case rejected
@@ -203,7 +203,9 @@ enum DirectDictationRequests {
       return .policyBlocked
     case 429:
       return .limitReached
-    case 0, 408, 500..<600:
+    case 0:
+      return .unclassified
+    case 408, 500..<600:
       return .retryable
     default:
       return .rejected

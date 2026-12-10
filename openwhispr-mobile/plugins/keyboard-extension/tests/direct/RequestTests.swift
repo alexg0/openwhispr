@@ -176,7 +176,7 @@ extension DirectDictationTests {
     expect(R.parseTranscribe(status: 500, body: Data()), .retryable, "500")
     expect(R.parseTranscribe(status: 503, body: Data()), .retryable, "503")
     expect(R.parseTranscribe(status: 408, body: Data()), .retryable, "408")
-    expect(R.parseTranscribe(status: 0, body: Data()), .retryable, "transport error")
+    expect(R.parseTranscribe(status: 0, body: Data()), .unclassified, "transport error has an unknown outcome")
     expect(R.parseTranscribe(status: 413, body: Data()), .rejected, "413")
     expect(R.parseTranscribe(status: 200, body: json("<html>")), .unclassified, "200 that isn't JSON is not automatically resent")
     expect(R.parseReason(status: 200, body: json(#"{"text":"Cleaned."}"#)), "Cleaned.", "reason 200")
