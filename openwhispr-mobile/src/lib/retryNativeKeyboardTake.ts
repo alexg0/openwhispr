@@ -1,0 +1,124 @@
+import type {
+  TakeAttemptProvider,
+  TakeVerdict,
+  TakeWinner,
+} from '../../modules/app-group-storage/src';
+import type { NativeKeyboardContext } from '@/lib/nativeKeyboardContext';
+import type { DictationProcessingResult } from '@/lib/transcribeAndCleanup';
+import type { TranscriptionRequest, Transcript } from '@/types';
+
+interface Authority {
+  readContext(id: string): string | null;
+  readAudio(id: string): string | null;
+  registerRetry(id: string): number;
+  bindProvider(id: string, ordinal: number, provider: TakeAttemptProvider): void;
+  classifyCloud(id: string, ordinal: number): string;
+  classifyProvider(id: string, ordinal: number): string;
+  recordVerdict(id: string, ordinal: number, verdict: TakeVerdict): number | null;
+  readWinner(id: string): TakeWinner | null;
+  releaseAudio(id: string, version: string): Promise<boolean>;
+}
+
+type Identity = { userId: string; isAnonymous: boolean } | null;
+
+export async function retryNativeKeyboardTake(input: {
+  row: Transcript;
+  authority: Authority;
+  decodeContext: (value: string) => NativeKeyboardContext;
+  identity: Identity;
+  initialized: boolean;
+  localOnlyMode: boolean;
+  process: (request: TranscriptionRequest) => Promise<DictationProcessingResult>;
+  saveWinner: (id: string) => Promise<boolean>;
+}): Promise<'saved' | 'waiting' | 'silent'> {
+  const { row, authority } = input;
+  const rawContext = authority.readContext(row.id);
+  if (!rawContext) throw new Error('The original recording settings are unavailable.');
+  const context = input.decodeContext(rawContext);
+  const captured = context.usageIdentity;
+  if (
+    !input.initialized ||
+    captured?.userId !== input.identity?.userId ||
+    captured?.isAnonymous !== input.identity?.isAnonymous
+  )
+    throw new Error('Sign in with the account that recorded this take to retry it.');
+  const provider = context.route.provider;
+  if (input.localOnlyMode && provider !== 'local')
+    throw new Error('Change Dictation from On-Device to retry the original remote route.');
+  const audioUri = authority.readAudio(row.id);
+  if (!audioUri || (row.audioUrl && audioUri !== row.audioUrl))
+    throw new Error('The original recording is unavailable.');
+
+  const ordinal = authority.registerRetry(row.id);
+  authority.bindProvider(row.id, ordinal, provider);
+  let processed: DictationProcessingResult;
+  try {
+    processed = await input.process({
+      audioUri,
+      provider,
+      inferenceRoute: context.route.inferenceRoute,
+      cleanupRoute: context.route.cleanupRoute,
+      cleanupUnavailable: context.route.cleanupUnavailable,
+      language: context.language ?? undefined,
+      fileName: row.audioFileName,
+      mimeType: row.audioMimeType,
+      jobId: row.id,
+      guardedTake: { takeId: row.id, attempt: ordinal },
+      requestContext: 'keyboard',
+      purpose: 'dictation',
+      localModel: context.localModel,
+      cleanupEnabled: context.cleanupEnabled,
+      keyboardTone: context.tone,
+      translationTarget: context.translationTarget ?? undefined,
+    });
+  } catch (error) {
+    const silence =
+      provider === 'cloud'
+        ? authority.classifyCloud(row.id, ordinal)
+        : provider === 'byok'
+          ? authority.classifyProvider(row.id, ordinal)
+          : 'unclassified';
+    if (silence !== 'silence') throw error;
+    authority.recordVerdict(row.id, ordinal, { kind: 'silence' });
+    const winner = authority.readWinner(row.id);
+    if (!winner) return 'waiting';
+    if (winner.silent) {
+      await authority.releaseAudio(row.id, winner.version).catch(() => false);
+      return 'silent';
+    }
+    if (!(await input.saveWinner(row.id)))
+      throw new Error('The winning take is not saved in History.');
+    return 'saved';
+  }
+
+  if (!processed.originalText.trim()) throw new Error('The take has no confirmed transcript.');
+  const result: Transcript = {
+    ...row,
+    takeTracked: true,
+    text: processed.text,
+    originalText: processed.originalText,
+    run: processed.transcription.run,
+    duration: processed.transcription.duration,
+    provider: processed.transcription.provider,
+    inferenceRoute: processed.transcription.inferenceRoute,
+    cleanupRoute: processed.transcription.cleanupRoute,
+    cleanupUnavailable: processed.transcription.cleanupUnavailable,
+    cleanupWarning: processed.transcription.cleanupWarning,
+    translatedTo: processed.translatedTo,
+    translationTarget: undefined,
+    audioUrl: undefined,
+    status: 'completed',
+    errorMessage: undefined,
+    updatedAt: Date.now(),
+  };
+  authority.recordVerdict(row.id, ordinal, { kind: 'success', payload: JSON.stringify(result) });
+  const winner = authority.readWinner(row.id);
+  if (!winner) return 'waiting';
+  if (winner.silent) {
+    await authority.releaseAudio(row.id, winner.version).catch(() => false);
+    return 'silent';
+  }
+  if (!(await input.saveWinner(row.id)))
+    throw new Error('The winning take is not saved in History.');
+  return 'saved';
+}

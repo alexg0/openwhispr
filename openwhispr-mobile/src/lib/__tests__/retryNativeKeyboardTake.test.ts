@@ -1,0 +1,163 @@
+jest.mock('../../../modules/background-uploader/src', () => ({ BackgroundUploader: {} }));
+jest.mock('../../../modules/app-group-storage/src', () => ({ AppGroupStorage: {} }));
+jest.mock('../inferenceRouting', () => ({ snapshotTranscriptionJob: jest.fn() }));
+
+import { decodeNativeKeyboardContext, encodeNativeKeyboardContext } from '../nativeKeyboardContext';
+import { retryNativeKeyboardTake } from '../retryNativeKeyboardTake';
+import type { Transcript } from '@/types';
+import type { TakeVerdict, TakeWinner } from '../../../modules/app-group-storage/src';
+
+const context = encodeNativeKeyboardContext({
+  route: { provider: 'cloud', cleanupRoute: { mode: 'openwhispr', scope: 'cleanup' } },
+  tone: 'raw',
+  translationTarget: null,
+  language: 'en',
+  localModel: null,
+  cleanupEnabled: false,
+  usageIdentity: { userId: 'user-42', isAnonymous: false },
+});
+const row: Transcript = {
+  id: 'take-42',
+  text: '',
+  takeTracked: true,
+  status: 'failed',
+  provider: 'cloud',
+  audioUrl: 'file:///cache/take-42.m4a',
+  audioFileName: 'recording.m4a',
+  audioMimeType: 'audio/m4a',
+  createdAt: 1731000000000,
+  updatedAt: 1731000000000,
+  requestContext: 'keyboard',
+};
+const result = {
+  text: 'We met Monday.',
+  originalText: 'we met monday',
+  cleanupApplied: false,
+  fusedCleanup: false,
+  transcription: { text: 'we met monday', provider: 'cloud' as const, duration: 1 },
+};
+function setup() {
+  const authority = {
+    readContext: jest.fn(() => context),
+    readAudio: jest.fn(() => row.audioUrl!),
+    registerRetry: jest.fn(() => 1),
+    bindProvider: jest.fn(),
+    classifyCloud: jest.fn(() => 'pending'),
+    classifyProvider: jest.fn(() => 'pending'),
+    recordVerdict: jest.fn(
+      (_id: string, _ordinal: number, _verdict: TakeVerdict) => null as number | null,
+    ),
+    readWinner: jest.fn(() => null as TakeWinner | null),
+    releaseAudio: jest.fn(async () => true),
+  };
+  const process = jest.fn(async () => result);
+  const saveWinner = jest.fn(async () => true);
+  return {
+    row,
+    authority,
+    decodeContext: decodeNativeKeyboardContext,
+    identity: { userId: 'user-42', isAnonymous: false },
+    initialized: true,
+    localOnlyMode: false,
+    process,
+    saveWinner,
+  };
+}
+
+it('keeps a later success provisional and does not save, copy or release it while the original is unresolved', async () => {
+  const input = setup();
+  await expect(retryNativeKeyboardTake(input)).resolves.toBe('waiting');
+  expect(input.process).toHaveBeenCalledWith(
+    expect.objectContaining({
+      audioUri: row.audioUrl,
+      provider: 'cloud',
+      language: 'en',
+      cleanupEnabled: false,
+      keyboardTone: 'raw',
+      guardedTake: { takeId: 'take-42', attempt: 1 },
+      jobId: 'take-42',
+    }),
+  );
+  expect(input.authority.recordVerdict).toHaveBeenCalledWith(
+    'take-42',
+    1,
+    expect.objectContaining({ kind: 'success' }),
+  );
+  const verdict = input.authority.recordVerdict.mock.calls[0][2];
+  if (verdict.kind !== 'success') throw new Error('Expected a successful provisional result');
+  const payload = JSON.parse(verdict.payload);
+  expect(payload).toMatchObject({
+    id: 'take-42',
+    text: 'We met Monday.',
+    originalText: 'we met monday',
+    status: 'completed',
+  });
+  expect(input.saveWinner).not.toHaveBeenCalled();
+  expect(input.authority.releaseAudio).not.toHaveBeenCalled();
+});
+
+it('saves the native winner rather than assuming the Retry won', async () => {
+  const input = setup();
+  input.authority.readWinner.mockReturnValue({
+    ordinal: 0,
+    version: 'original-winner',
+    silent: false,
+    historyAcknowledged: false,
+    payload: 'original',
+  });
+  await expect(retryNativeKeyboardTake(input)).resolves.toBe('saved');
+  expect(input.saveWinner).toHaveBeenCalledWith('take-42');
+  expect(input.authority.releaseAudio).not.toHaveBeenCalled();
+});
+
+it('does not report a winner saved when History refuses it', async () => {
+  const input = setup();
+  input.authority.readWinner.mockReturnValue({
+    ordinal: 1,
+    version: 'winner-1',
+    silent: false,
+    historyAcknowledged: false,
+  });
+  input.saveWinner.mockResolvedValueOnce(false);
+  await expect(retryNativeKeyboardTake(input)).rejects.toThrow('not saved in History');
+  expect(input.authority.releaseAudio).not.toHaveBeenCalled();
+});
+
+it('refuses an account change and an On-Device-only mode before registering or uploading', async () => {
+  const input = setup();
+  await expect(
+    retryNativeKeyboardTake({ ...input, identity: { userId: 'user-43', isAnonymous: false } }),
+  ).rejects.toThrow('account');
+  await expect(retryNativeKeyboardTake({ ...input, localOnlyMode: true })).rejects.toThrow(
+    'On-Device',
+  );
+  expect(input.authority.registerRetry).not.toHaveBeenCalled();
+  expect(input.process).not.toHaveBeenCalled();
+});
+
+it('refuses a different retained recording and a native provider bind refusal', async () => {
+  const input = setup();
+  input.authority.readAudio.mockReturnValueOnce('file:///cache/another-take.m4a');
+  await expect(retryNativeKeyboardTake(input)).rejects.toThrow('original recording');
+  input.authority.bindProvider.mockImplementationOnce(() => {
+    throw new Error('Take was cleared');
+  });
+  await expect(retryNativeKeyboardTake(input)).rejects.toThrow('Take was cleared');
+  expect(input.process).not.toHaveBeenCalled();
+});
+
+it('does not convert an unconfirmed provider failure into silence', async () => {
+  const input = setup();
+  input.process.mockRejectedValueOnce(new Error('No speech detected'));
+  await expect(retryNativeKeyboardTake(input)).rejects.toThrow('No speech detected');
+  expect(input.authority.recordVerdict).not.toHaveBeenCalled();
+});
+
+it('settles only the native whole-take silence classification and holds it behind the original', async () => {
+  const input = setup();
+  input.process.mockRejectedValueOnce(new Error('No speech detected'));
+  input.authority.classifyCloud.mockReturnValue('silence');
+  await expect(retryNativeKeyboardTake(input)).resolves.toBe('waiting');
+  expect(input.authority.recordVerdict).toHaveBeenCalledWith('take-42', 1, { kind: 'silence' });
+  expect(input.saveWinner).not.toHaveBeenCalled();
+});
