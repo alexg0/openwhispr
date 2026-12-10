@@ -63,7 +63,7 @@ struct NativeLegacyAudioErasure {
     guard revision == Self.revision(history) else { throw TakeAuthority.AuthorityError.blocked }
     return try withLegacyLock {
       try authority.beginAudioErasure(takeID: id, winnerVersion: version, historyRevision: revision, proof: { uri, source, native in
-        try verify(id: id, uri: uri, source: source, history: history, native: native)
+        try verify(id: id, uri: uri, source: source, history: history, native: native, requireHistoryRemoved: true)
       }, erase: erase)
     }
   }

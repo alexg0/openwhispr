@@ -380,22 +380,8 @@ public class AppGroupStorageModule: Module {
       }
     }
 
-    AsyncFunction("releaseTakeAudio") { (id: String, version: String, promise: Promise) in
-      DispatchQueue.global(qos: .userInitiated).async {
-        do {
-          guard let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
-            throw NativeRetainedAudio.AudioError.invalidPath
-          }
-          guard let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: self.appGroupId) else {
-            throw NativeRetainedAudio.AudioError.invalidPath
-          }
-          let audio = NativeRetainedAudio(authority: try self.takeAuthority(), cacheDirectory: cache,
-                                          directDirectory: group.appendingPathComponent("direct-dictations"))
-          promise.resolve(try audio.release(takeID: id, version: version))
-        } catch {
-          promise.reject("TAKE_AUDIO_UNAVAILABLE", "Unable to release the recording.")
-        }
-      }
+    AsyncFunction("releaseTakeAudio") { (_: String, _: String, promise: Promise) in
+      promise.resolve(false)
     }
 
     AsyncFunction("erasePendingTakeAudio") { (promise: Promise) in

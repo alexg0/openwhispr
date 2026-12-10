@@ -1,5 +1,9 @@
 jest.mock('expo-sqlite/localStorage/install', () => ({}));
 jest.mock('expo-secure-store', () => ({}));
+jest.mock('expo-crypto', () => ({
+  CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
+  digestStringAsync: async (_algorithm: string, value: string) => `sha256:${value}`,
+}));
 jest.mock('@/services/providers/ProviderCredentials', () => ({
   clearProviderCredentials: jest.fn(),
 }));
@@ -35,6 +39,8 @@ jest.mock('../../../modules/audio-tools/src', () => ({ AudioTools: {} }));
 const mockReadWinner = jest.fn();
 const mockAcknowledgeHistory = jest.fn();
 const mockReleaseAudio = jest.fn(async (_id: string, _version: string) => true);
+const mockBeginVerifiedAudioErasure = jest.fn(async (..._args: unknown[]) => undefined);
+const mockFinishVerifiedAudioErasure = jest.fn(async (..._args: unknown[]) => true);
 const mockListLive = jest.fn((): string[] => []);
 const mockLegacyIDs = jest.fn((): string[] => []);
 const mockMigrateLegacy = jest.fn();
@@ -75,6 +81,8 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
       readWinner: (...args: unknown[]) => mockReadWinner(...args),
       acknowledgeHistory: (...args: unknown[]) => mockAcknowledgeHistory(...args),
       releaseAudio: (id: string, version: string) => mockReleaseAudio(id, version),
+      beginVerifiedAudioErasure: (...args: unknown[]) => mockBeginVerifiedAudioErasure(...args),
+      finishVerifiedAudioErasure: (...args: unknown[]) => mockFinishVerifiedAudioErasure(...args),
     },
   },
 }));
@@ -172,7 +180,7 @@ it('imports an unattributed legacy handoff without replacing an existing History
   expect(useTranscriptStore.getState().transcripts).toEqual([
     expect.objectContaining({ id, text: 'We met Monday.', originalText: 'we met monday' }),
   ]);
-  expect(mockRetireLegacy).toHaveBeenCalledWith(id, 'winner-42');
+  expect(mockRetireLegacy).not.toHaveBeenCalled();
 
   mockMigrateLegacy.mockClear();
   useTranscriptStore.setState({ isLoaded: false });
@@ -625,8 +633,13 @@ it('releases the exact winning audio only after History acknowledges it', async 
     mockReadWinner.mockReturnValue({ ...winner, historyAcknowledged: true });
   });
   expect(await useTranscriptStore.getState().saveTakeWinner('take-42')).toBe(true);
-  expect(mockReleaseAudio).toHaveBeenCalledWith('take-42', 'winner-42');
-  expect(mockReleaseAudio.mock.invocationCallOrder[0]).toBeGreaterThan(
+  expect(mockBeginVerifiedAudioErasure).toHaveBeenCalledWith(
+    'take-42',
+    'winner-42',
+    expect.any(String),
+    expect.any(String),
+  );
+  expect(mockBeginVerifiedAudioErasure.mock.invocationCallOrder[0]).toBeGreaterThan(
     mockAcknowledgeHistory.mock.invocationCallOrder[0],
   );
 });
@@ -637,7 +650,12 @@ it('retries retained audio release when an acknowledged winner is loaded again',
   mockReadWinner.mockReturnValue({ ...winner, historyAcknowledged: true });
   useTranscriptStore.setState({ transcripts: [], isLoaded: false });
   await useTranscriptStore.getState().loadTranscripts();
-  expect(mockReleaseAudio).toHaveBeenCalledWith('take-42', 'winner-42');
+  expect(mockBeginVerifiedAudioErasure).toHaveBeenCalledWith(
+    'take-42',
+    'winner-42',
+    expect.any(String),
+    expect.any(String),
+  );
   expect(useTranscriptStore.getState().transcripts.map(({ id }) => id)).toEqual(['take-42']);
 });
 
@@ -664,7 +682,12 @@ it('removes a failed row for a settled silent take after restart', async () => {
     isLoaded: false,
   });
   await useTranscriptStore.getState().loadTranscripts();
-  expect(mockReleaseAudio).toHaveBeenCalledWith('take-42', 'winner-42');
+  expect(mockBeginVerifiedAudioErasure).toHaveBeenCalledWith(
+    'take-42',
+    'winner-42',
+    expect.any(String),
+    expect.any(String),
+  );
   expect(useTranscriptStore.getState().currentTranscript).toBeNull();
   expect(useTranscriptStore.getState().transcripts).toEqual([other]);
   expect(await StorageService.getTranscripts()).toEqual([other]);

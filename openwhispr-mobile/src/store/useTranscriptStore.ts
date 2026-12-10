@@ -2,6 +2,8 @@ import { isProviderJobActive, withActiveProviderJob } from '@/lib/providerJobAct
 import { APP_GROUP_KEYS, AppGroupStorage } from '../../modules/app-group-storage/src';
 import { create } from 'zustand';
 import { Platform } from 'react-native';
+import * as Crypto from 'expo-crypto';
+import { releaseVerifiedTakeAudio } from '@/lib/releaseVerifiedTakeAudio';
 import {
   listPendingProviderRecoveryJobs,
   clearKeyboardProviderRecovery,
@@ -322,10 +324,13 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
     try {
       const winner = AppGroupStorage.takeAuthority.readWinner(id);
       if (!winner || (!winner.historyAcknowledged && !winner.silent)) return;
-      await AppGroupStorage.takeAuthority.releaseAudio(id, winner.version);
-      if (winner.historyAcknowledged && AppGroupStorage.takeAuthority.isLegacyUnattributed?.(id)) {
-        AppGroupStorage.takeAuthority.retireLegacyHandoffWinner(id, winner.version);
-      }
+      await releaseVerifiedTakeAudio(
+        AppGroupStorage.takeAuthority,
+        id,
+        winner.version,
+        () => StorageService.getTranscripts(),
+        (history) => Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, history),
+      );
     } catch (error) {
       if (__DEV__) console.warn('[transcripts] could not release retained take audio:', error);
     }
@@ -343,7 +348,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
   const mayReadTake = (id: string, accountKey = currentAccountKey()): boolean => {
     try {
       const auth = require('@/store/useAuthStore').useAuthStore.getState();
-      if (!auth.isInitialized || accountKey === null || currentAccountKey() !== accountKey) return false;
+      if (!auth.isInitialized || accountKey === null || currentAccountKey() !== accountKey)
+        return false;
       if (AppGroupStorage.takeAuthority.isLegacyUnattributed?.(id)) return true;
       const raw = AppGroupStorage.takeAuthority.readContext(id);
       if (!raw) return false;
@@ -1209,7 +1215,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             clearTranscriptionsPullCursor();
           }
           try {
-            if ((await StorageService.getTranscripts()).length !== 0) historyErasureUnconfirmed = true;
+            if ((await StorageService.getTranscripts()).length !== 0)
+              historyErasureUnconfirmed = true;
           } catch {
             historyErasureUnconfirmed = true;
           }

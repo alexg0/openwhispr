@@ -18,7 +18,8 @@ struct NativeLegacyAudioErasureTests {
     let file = managed.appendingPathComponent("\(id).m4a")
     try Data("recording".utf8).write(to: file)
     func json(_ value: Any) throws -> Data { try JSONSerialization.data(withJSONObject: value) }
-    let history = try json([["id": id, "status": "completed", "audioUrl": file.absoluteString]])
+    let history = try json([["id": id, "status": "completed"]])
+    let historyWithAudio = try json([["id": id, "status": "completed", "audioUrl": file.absoluteString]])
     let beforeRevision = NativeLegacyAudioErasure.revision(history)
     defaults.set(file.absoluteString, forKey: "keyboard_upload_audio.\(retry)")
     defaults.set(String(data: try json(["version": 1, "jobIds": [retry]]), encoding: .utf8)!, forKey: "provider_pending_jobs")
@@ -64,6 +65,12 @@ struct NativeLegacyAudioErasureTests {
       preconditionFailure("An unretired handoff passed the automatic release proof")
     } catch TakeAuthority.AuthorityError.blocked {}
     try FileManager.default.removeItem(at: handoff)
+    do {
+      try guarder.begin(id: id, version: winner.version, history: historyWithAudio, revision: NativeLegacyAudioErasure.revision(historyWithAudio)) { _, _ in
+        preconditionFailure("A History audio reference reached recording deletion")
+      }
+      preconditionFailure("A History audio reference passed the automatic release proof")
+    } catch TakeAuthority.AuthorityError.blocked {}
     enum Interruption: Error { case afterDelete }
     do {
       try guarder.begin(id: id, version: winner.version, history: history, revision: beforeRevision) { uri, _ in
@@ -76,7 +83,7 @@ struct NativeLegacyAudioErasureTests {
     let recovered = NativeLegacyAudioErasure(authority: restarted, defaults: defaults, directory: root,
                                             appGroupID: suite, cacheDirectory: cache, directDirectory: direct)
     do {
-      try recovered.finish(id: id, history: history, revision: beforeRevision, retire: { _, _ in
+      try recovered.finish(id: id, history: historyWithAudio, revision: NativeLegacyAudioErasure.revision(historyWithAudio), retire: { _, _ in
         preconditionFailure("A remaining History audio reference was retired")
       }, verifyAbsent: { _, _ in true })
       preconditionFailure("History still names the erased recording")
