@@ -226,6 +226,25 @@ public class AppGroupStorageModule: Module {
       try self.takeAuthority().blockedTakeIDs()
     }
 
+    AsyncFunction("retainTakeAudio") { (id: String, source: String, ext: String, promise: Promise) in
+      DispatchQueue.global(qos: .userInitiated).async {
+        do {
+          guard let url = URL(string: source), url.isFileURL,
+                let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+            throw NativeRetainedAudio.AudioError.invalidPath
+          }
+          let audio = NativeRetainedAudio(authority: try self.takeAuthority(), cacheDirectory: cache)
+          promise.resolve(try audio.retain(takeID: id, source: url, extension: ext))
+        } catch {
+          promise.reject("TAKE_AUDIO_UNAVAILABLE", "Unable to retain the recording for recovery.")
+        }
+      }
+    }
+
+    Function("readTakeAudio") { (id: String) throws -> String? in
+      try self.takeAuthority().retainedAudio(takeID: id)
+    }
+
     Function("readTakeContext") { (id: String) throws -> String? in
       guard let data = try self.takeAuthority().context(takeID: id) else { return nil }
       guard let text = String(data: data, encoding: .utf8) else { throw TakeAuthority.AuthorityError.invalidState }

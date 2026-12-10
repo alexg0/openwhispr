@@ -43,6 +43,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
     takeAuthority: {
       createKeyboardCapture: jest.fn(),
       bindContext: jest.fn(),
+      retainAudio: jest.fn(async () => 'file://retained.m4a'),
       readContext: jest.fn(),
       listBlocked: jest.fn(() => []),
       bindProvider: jest.fn(),
@@ -191,6 +192,7 @@ jest.mock('@/lib/transcriptionErrors', () => ({
 }));
 jest.mock('@/lib/transcriptAudio', () => ({
   deleteManagedTranscriptAudio: jest.fn(async () => undefined),
+  extensionForAudio: jest.requireActual('@/lib/transcriptAudio').extensionForAudio,
   retainTranscriptAudio: (...args: unknown[]) => mockRetainTranscriptAudio(...args),
 }));
 jest.mock('@/lib/permissions', () => ({ isNoSpeechError: () => false }));

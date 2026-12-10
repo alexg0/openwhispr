@@ -9,6 +9,8 @@ jest.mock('expo', () => {
     bindTakeContext: jest.fn(),
     listLiveTakes: jest.fn(),
     listBlockedTakes: jest.fn(() => ['cleared-take-42']),
+    retainTakeAudio: jest.fn(),
+    readTakeAudio: jest.fn(),
     readTakeContext: jest.fn(),
     replaceTakeManifestAfterFallback: jest.fn(),
     bindTakeProvider: jest.fn(),
@@ -86,6 +88,16 @@ it('uses the native authority to enumerate live takes and read each context', ()
   AppGroupStorage.takeAuthority.readContext('take-42');
   expect(native.listLiveTakes).toHaveBeenCalledTimes(1);
   expect(native.readTakeContext).toHaveBeenCalledWith('take-42');
+});
+
+it('retains and reads audio through the exact take authority', async () => {
+  native.retainTakeAudio.mockResolvedValueOnce('file:///cache/take-42.m4a');
+  native.readTakeAudio.mockReturnValueOnce('file:///cache/take-42.m4a');
+  await expect(
+    AppGroupStorage.takeAuthority.retainAudio('take-42', 'file:///recording.m4a', 'm4a'),
+  ).resolves.toBe('file:///cache/take-42.m4a');
+  expect(native.retainTakeAudio).toHaveBeenCalledWith('take-42', 'file:///recording.m4a', 'm4a');
+  expect(AppGroupStorage.takeAuthority.readAudio('take-42')).toBe('file:///cache/take-42.m4a');
 });
 
 it('reads blocked take identities through the native authority', () => {

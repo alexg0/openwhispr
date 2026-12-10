@@ -51,6 +51,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
     takeAuthority: {
       createKeyboardCapture: jest.fn(),
       bindContext: jest.fn(),
+      retainAudio: jest.fn(),
       readContext: jest.fn(),
       listBlocked: jest.fn(() => []),
       bindProvider: jest.fn(),
@@ -188,6 +189,7 @@ jest.mock('@/lib/transcriptionErrors', () => ({
 }));
 jest.mock('@/lib/transcriptAudio', () => ({
   deleteManagedTranscriptAudio: jest.fn(async () => undefined),
+  extensionForAudio: jest.requireActual('@/lib/transcriptAudio').extensionForAudio,
   retainTranscriptAudio: (...args: unknown[]) => mockRetainTranscriptAudio(...args),
 }));
 jest.mock('@/lib/permissions', () => ({ isNoSpeechError: () => false }));
@@ -235,6 +237,7 @@ const storage = AppGroupStorage as unknown as {
   takeAuthority: {
     createKeyboardCapture: jest.Mock;
     bindContext: jest.Mock;
+    retainAudio: jest.Mock;
     readContext: jest.Mock;
     listBlocked: jest.Mock;
     bindProvider: jest.Mock;
@@ -326,6 +329,7 @@ beforeEach(() => {
     transcription: { text: 'raw transcript', duration: 1, provider: 'cloud' },
   });
   mockRetainTranscriptAudio.mockResolvedValue('file://retained.m4a');
+  storage.takeAuthority.retainAudio.mockResolvedValue('file://retained.m4a');
   mockAnalyzeSpeechActivity.mockResolvedValue(null);
   mockRecordingStoppedListener = undefined;
   mockAuthState.isInitialized = true;
@@ -1065,6 +1069,14 @@ describe('native keyboard capture context', () => {
       await mockRecordingStoppedListener?.(stopEvent('100-job'));
     });
     expect(storage.takeAuthority.bindProvider).toHaveBeenCalledWith('100-job', 0, 'cloud');
+    expect(storage.takeAuthority.retainAudio).toHaveBeenCalledWith(
+      '100-job',
+      'file://recording.m4a',
+      'm4a',
+    );
+    expect(storage.takeAuthority.retainAudio.mock.invocationCallOrder[0]).toBeLessThan(
+      mockTranscribeAndCleanup.mock.invocationCallOrder[0],
+    );
     expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
       expect.objectContaining({ guardedTake: { takeId: '100-job', attempt: 0 } }),
       expect.anything(),
@@ -1080,6 +1092,20 @@ describe('native keyboard capture context', () => {
       'keyboard_pending_transcript',
       expect.anything(),
     );
+  });
+
+  it('does not upload a guarded take when native audio retention is refused', async () => {
+    storage.getItem.mockImplementation((key: string) =>
+      key === 'keyboard_recording_job_id' ? '100-job' : null,
+    );
+    storage.takeAuthority.retainAudio.mockRejectedValueOnce(new Error('Take was cleared'));
+    mountWithInitialUrl('openwhispr://ignored');
+    await act(async () => {
+      mockBackgroundStartedListener?.();
+      await mockRecordingStoppedListener?.(stopEvent('100-job'));
+    });
+    expect(mockTranscribeAndCleanup).not.toHaveBeenCalled();
+    expect(storage.takeAuthority.recordVerdict).not.toHaveBeenCalled();
   });
 
   it('settles only natively confirmed whole-provider silence', async () => {

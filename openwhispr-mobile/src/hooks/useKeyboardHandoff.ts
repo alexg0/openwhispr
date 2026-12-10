@@ -60,7 +60,11 @@ import { useSnippetsStore } from '@/store/useSnippetsStore';
 import { analyzeSpeechActivity, serializeSpeechActivityMetrics } from '@/lib/speechActivity';
 import { getPreferredTranscriptionLanguage } from '@/lib/transcriptionLanguage';
 import { toFriendlyTranscriptionErrorMessage } from '@/lib/transcriptionErrors';
-import { deleteManagedTranscriptAudio, retainTranscriptAudio } from '@/lib/transcriptAudio';
+import {
+  deleteManagedTranscriptAudio,
+  extensionForAudio,
+  retainTranscriptAudio,
+} from '@/lib/transcriptAudio';
 import {
   AppGroupStorage,
   APP_GROUP_KEYS,
@@ -1190,11 +1194,21 @@ export function useKeyboardHandoff(
             return;
           }
 
-          retainedAudioUrl = await retainTranscriptAudio(fileUri, {
-            transcriptId,
-            audioFileName: fileName,
-            audioMimeType: mimeType,
-          });
+          retainedAudioUrl = nativeContext
+            ? await AppGroupStorage.takeAuthority.retainAudio(
+                jobId,
+                fileUri,
+                extensionForAudio({
+                  audioUrl: fileUri,
+                  audioFileName: fileName,
+                  audioMimeType: mimeType,
+                }),
+              )
+            : await retainTranscriptAudio(fileUri, {
+                transcriptId,
+                audioFileName: fileName,
+                audioMimeType: mimeType,
+              });
 
           if (nativeContext) AppGroupStorage.takeAuthority.bindProvider(jobId, 0, provider);
           let transcribeStartedAt = Date.now();
