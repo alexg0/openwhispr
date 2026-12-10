@@ -1,0 +1,70 @@
+import Foundation
+import Darwin
+
+@main
+struct NativeLegacyAudioErasureTests {
+  static func main() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let cache = root.appendingPathComponent("Caches")
+    let managed = cache.appendingPathComponent("transcript-audio")
+    let direct = root.appendingPathComponent("direct-dictations")
+    try FileManager.default.createDirectory(at: managed, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let suite = "org.openwhispr.audio-proof.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let id = "1700000000000-abc"
+    let retry = "\(id)-retry-1700000001234"
+    let file = managed.appendingPathComponent("\(id).m4a")
+    try Data("recording".utf8).write(to: file)
+    func json(_ value: Any) throws -> Data { try JSONSerialization.data(withJSONObject: value) }
+    let history = try json([["id": id, "status": "completed", "audioUrl": file.absoluteString]])
+    defaults.set(file.absoluteString, forKey: "keyboard_upload_audio.\(retry)")
+    defaults.set(String(data: try json(["version": 1, "jobIds": [retry]]), encoding: .utf8)!, forKey: "provider_pending_jobs")
+    let authority = TakeAuthority(journal: TakeJournal(directory: root))
+    _ = try authority.createTake(id: id)
+    try authority.retainAudio(takeID: id, uri: file.absoluteString) {}
+    _ = try authority.recordVerdict(takeID: id, ordinal: 0, verdict: .success(Data("finished".utf8)))
+    let winner = try authority.winner(takeID: id)!
+    try authority.acknowledgeHistory(takeID: id, version: winner.version)
+    let guarder = NativeLegacyAudioErasure(authority: authority, defaults: defaults, directory: root,
+                                          appGroupID: suite, cacheDirectory: cache, directDirectory: direct)
+    let lock = open(root.appendingPathComponent("\(suite).handoff.lock").path, O_CREAT | O_RDWR, 0o600)
+    precondition(lock >= 0 && flock(lock, LOCK_EX) == 0)
+    do {
+      try guarder.begin(id: id, version: winner.version, history: history, revision: "before") { _, _ in
+        preconditionFailure("Deletion ran while the legacy handoff lock was held")
+      }
+      preconditionFailure("The legacy handoff lock was ignored")
+    } catch TakeJournal.JournalError.lockUnavailable {}
+    flock(lock, LOCK_UN)
+    close(lock)
+    do {
+      try guarder.begin(id: id, version: winner.version, history: history, revision: "before") { _, _ in
+        preconditionFailure("An active Retry reached recording deletion")
+      }
+      preconditionFailure("An active Retry passed its ownership proof")
+    } catch LegacyAudioOwnership.ProofError.inUse {}
+    precondition(FileManager.default.fileExists(atPath: file.path))
+    defaults.removeObject(forKey: "keyboard_upload_audio.\(retry)")
+    defaults.removeObject(forKey: "provider_pending_jobs")
+    enum Interruption: Error { case afterDelete }
+    do {
+      try guarder.begin(id: id, version: winner.version, history: history, revision: "before") { uri, _ in
+        try FileManager.default.removeItem(at: URL(string: uri)!)
+        throw Interruption.afterDelete
+      }
+      preconditionFailure("The simulated interruption did not occur")
+    } catch Interruption.afterDelete {}
+    let restarted = TakeAuthority(journal: TakeJournal(directory: root))
+    let recovered = NativeLegacyAudioErasure(authority: restarted, defaults: defaults, directory: root,
+                                            appGroupID: suite, cacheDirectory: cache, directDirectory: direct)
+    var retired: [String] = []
+    try recovered.finish(id: id, history: try json([["id": id, "status": "completed"]]), revision: "after", retire: { ids, _ in
+      retired = ids
+    }, verifyAbsent: { uri, _ in !FileManager.default.fileExists(atPath: URL(string: uri)!.path) })
+    let remaining = try restarted.retainedAudio(takeID: id)
+    precondition(retired == [id] && remaining == nil, "The interrupted erasure did not retire after absence was checked")
+    print("Fence-bound inventory blocks a pending Retry and recovers interrupted erasure")
+  }
+}
