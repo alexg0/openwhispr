@@ -18,6 +18,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
   AppGroupStorage: {
     getItem: mockAppGroupGetItem,
     removeItem: mockAppGroupRemoveItem,
+    takeAuthority: { listLive: () => [], listBlocked: () => [] },
   },
   APP_GROUP_KEYS: {
     KEYBOARD_RECORDING_JOB_ID: 'keyboard_recording_job_id',

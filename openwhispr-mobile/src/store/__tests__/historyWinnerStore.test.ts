@@ -162,6 +162,31 @@ it('hides a fenced winner and its leftover recovery while keeping live and legac
   ]);
 });
 
+it('leaves live takes and their retries to the native settlement authority', async () => {
+  const legacy = { ...row, id: 'take-44', text: 'Older take.' };
+  await StorageService.saveTranscripts([legacy]);
+  mockListLive.mockReturnValue(['take-42']);
+  mockListPendingProviderRecoveryJobs.mockReturnValue([
+    { jobId: 'take-42', route: { provider: 'cloud' }, result: { text: 'Provisional original.' } },
+    {
+      jobId: 'take-42-retry-123',
+      route: { provider: 'cloud' },
+      result: { text: 'Provisional retry.' },
+    },
+    { jobId: 'take-45', route: { provider: 'cloud' }, result: { text: 'Legacy result.' } },
+  ]);
+  useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+  await useTranscriptStore.getState().loadTranscripts();
+  expect(useTranscriptStore.getState().transcripts.map(({ id }) => id)).toEqual([
+    'take-44',
+    'take-45',
+  ]);
+  expect((await StorageService.getTranscripts()).map(({ id }) => id)).toEqual([
+    'take-44',
+    'take-45',
+  ]);
+});
+
 it('does not recover a fenced take whose History row was already erased', async () => {
   const legacy = { ...row, id: 'take-44', text: 'Older take.' };
   await StorageService.saveTranscripts([legacy]);
