@@ -79,6 +79,7 @@ const EXTENSION_FILES = [
   { name: 'DirectAudioEncoder.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'DirectDictationAudio.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'DirectDictationConfig.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
+  { name: 'DirectTakeContext.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'DirectLocalTranscription.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'DirectAppleCleanup.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'MeetingCaptureLease.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
