@@ -1470,31 +1470,31 @@ export function useKeyboardHandoff(
                 console.warn('[keyboard-handoff] could not settle silence:', settlementError);
               }
             }
-            if (provider !== 'local') {
-              try {
-                const disposition =
-                  provider === 'cloud'
+            try {
+              const disposition =
+                provider === 'local'
+                  ? 'failure'
+                  : provider === 'cloud'
                     ? AppGroupStorage.takeAuthority.classifyCloud(jobId, 0)
                     : AppGroupStorage.takeAuthority.classifyProvider(jobId, 0);
-                if (disposition === 'failure') {
-                  AppGroupStorage.takeAuthority.recordVerdict(jobId, 0, { kind: 'failure' });
-                  const winner = AppGroupStorage.takeAuthority.readWinner(jobId);
-                  if (winner?.silent) {
-                    await AppGroupStorage.takeAuthority
-                      .releaseAudio(jobId, winner.version)
-                      .catch(() => false);
-                    if (isCurrentJob(jobId)) flagNoSpeech();
-                    else cleanup({ resetStatus: false });
-                    return;
-                  }
-                  if (winner && (await useTranscriptStore.getState().saveTakeWinner(jobId))) {
-                    cleanup({ resetStatus: false });
-                    return;
-                  }
+              if (disposition === 'failure') {
+                AppGroupStorage.takeAuthority.recordVerdict(jobId, 0, { kind: 'failure' });
+                const winner = AppGroupStorage.takeAuthority.readWinner(jobId);
+                if (winner?.silent) {
+                  await AppGroupStorage.takeAuthority
+                    .releaseAudio(jobId, winner.version)
+                    .catch(() => false);
+                  if (isCurrentJob(jobId)) flagNoSpeech();
+                  else cleanup({ resetStatus: false });
+                  return;
                 }
-              } catch (settlementError) {
-                console.warn('[keyboard-handoff] could not settle failure:', settlementError);
+                if (winner && (await useTranscriptStore.getState().saveTakeWinner(jobId))) {
+                  cleanup({ resetStatus: false });
+                  return;
+                }
               }
+            } catch (settlementError) {
+              console.warn('[keyboard-handoff] could not settle failure:', settlementError);
             }
             await addFailedKeyboardTranscript(error);
             if (isCurrentJob(jobId))

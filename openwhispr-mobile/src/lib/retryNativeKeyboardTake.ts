@@ -77,7 +77,7 @@ export async function retryNativeKeyboardTake(input: {
         ? authority.classifyCloud(row.id, ordinal)
         : provider === 'byok'
           ? authority.classifyProvider(row.id, ordinal)
-          : 'unclassified';
+          : 'failure';
     if (silence !== 'silence' && silence !== 'failure') throw error;
     authority.recordVerdict(row.id, ordinal, { kind: silence });
     const winner = authority.readWinner(row.id);

@@ -1289,6 +1289,39 @@ describe('native keyboard capture context', () => {
     );
   });
 
+  it('records a failed on-device take before offering History Retry', async () => {
+    storage.getItem.mockImplementation((key: string) =>
+      key === 'keyboard_recording_job_id' ? '100-job' : null,
+    );
+    storage.takeAuthority.readContext.mockReturnValue(
+      JSON.stringify({
+        version: 1,
+        source: 'keyboard',
+        route: { provider: 'local' },
+        tone: 'raw',
+        translationTarget: null,
+        language: 'en',
+        localModel: null,
+        cleanupEnabled: false,
+        usageIdentity: null,
+      }),
+    );
+    storage.takeAuthority.readWinner.mockReturnValue(null);
+    mockTranscribeAndCleanup.mockRejectedValueOnce(new Error('Local model failed'));
+    mountWithInitialUrl('openwhispr://ignored');
+    await act(async () => {
+      mockBackgroundStartedListener?.();
+      await mockRecordingStoppedListener?.(stopEvent('100-job'));
+    });
+    expect(storage.takeAuthority.recordVerdict).toHaveBeenCalledWith('100-job', 0, {
+      kind: 'failure',
+    });
+    expect(mockAddFailedTranscript).toHaveBeenCalledWith(
+      expect.objectContaining({ takeTracked: true }),
+      expect.anything(),
+    );
+  });
+
   it('holds a stopped take when its saved settings cannot be read', async () => {
     storage.getItem.mockImplementation((key: string) =>
       key === 'keyboard_recording_job_id' ? '100-job' : null,

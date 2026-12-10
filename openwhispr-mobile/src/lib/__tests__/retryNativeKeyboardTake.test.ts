@@ -165,6 +165,17 @@ it('records a native confirmed failure without calling it silence', async () => 
   expect(input.authority.recordVerdict).toHaveBeenCalledWith('take-42', 1, { kind: 'failure' });
 });
 
+it('records an on-device failure after the local attempt throws', async () => {
+  const input = setup();
+  input.decodeContext = (raw) => ({
+    ...decodeNativeKeyboardContext(raw),
+    route: { provider: 'local' },
+  });
+  input.process.mockRejectedValueOnce(new Error('Local model failed'));
+  await expect(retryNativeKeyboardTake(input)).rejects.toThrow('Local model failed');
+  expect(input.authority.recordVerdict).toHaveBeenCalledWith('take-42', 1, { kind: 'failure' });
+});
+
 it('settles only the native whole-take silence classification and holds it behind the original', async () => {
   const input = setup();
   input.process.mockRejectedValueOnce(new Error('No speech detected'));
