@@ -332,6 +332,9 @@ final class Harness {
   var settledTransferID: String?
   var settledText = ""
   var directDeliveries = 0
+  var directSilences = 0
+  var silenceWasLocal: Bool?
+  var refuseDirectSilence = false
   var refuseDirectDelivery = false
   var encodeError: Error?
   var encodeGains: [Float] = []
@@ -406,6 +409,12 @@ final class Harness {
         self.directSettlements += 1
         self.settledTransferID = transferID
         self.settledText = record.text ?? ""
+        return self.directWinner
+      },
+      settleDirectSilence: { [unowned self] _, local in
+        self.directSilences += 1
+        self.silenceWasLocal = local
+        if self.refuseDirectSilence { throw CocoaError(.fileWriteNoPermission) }
         return self.directWinner
       },
       deliverDirectTake: { [unowned self] _, _, owner, insert in
@@ -511,6 +520,36 @@ extension DirectDictationTests {
     retryWinner.transport.uploads.first?.complete(200, sentText)
     expect(retryWinner.texts, [], "a History Retry winner is never typed by the keyboard")
     expect(retryWinner.directDeliveries, 0, "a History Retry winner has no direct delivery claim")
+
+    let silent = Harness()
+    silent.takeCaptureAuthority = FakeTakeCaptureAuthority()
+    silent.record()
+    silent.dictation.confirm()
+    silent.transport.uploads.first?.complete(422, #"{"code":"NO_SPEECH_DETECTED"}"#)
+    expect(silent.directSilences, 1, "tracked whole-upload silence settles natively")
+    expect(silent.silenceWasLocal, false, "whole-upload silence uses Cloud classification")
+    expect(silent.state, .failed(.noSpeech), "settled silence reports no speech")
+    expect(silent.files().contains("job-1.m4a"), true, "silent direct audio remains until native release")
+
+    let localSilent = Harness()
+    localSilent.takeCaptureAuthority = FakeTakeCaptureAuthority()
+    localSilent.useLocal(.parakeetV2)
+    localSilent.dictation.start()
+    localSilent.capture.started()
+    localSilent.feed(localSilent.silence(seconds: 1))
+    localSilent.dictation.confirm()
+    expect(localSilent.directSilences, 1, "tracked local silence settles natively")
+    expect(localSilent.silenceWasLocal, true, "local silence is not a Cloud verdict")
+    expect(localSilent.files().contains("job-1.pcm"), true, "local silence retains its recording until native release")
+
+    let refusedSilence = Harness()
+    refusedSilence.takeCaptureAuthority = FakeTakeCaptureAuthority()
+    refusedSilence.refuseDirectSilence = true
+    refusedSilence.record()
+    refusedSilence.dictation.confirm()
+    refusedSilence.transport.uploads.first?.complete(422, #"{"code":"NO_SPEECH_DETECTED"}"#)
+    expect(refusedSilence.state, .failed(.tryAgain), "refused silent settlement does not claim no speech")
+    expect(refusedSilence.files().contains("job-1.m4a"), true, "refused silent settlement retains the recording")
 
     let refusedDelivery = Harness()
     refusedDelivery.takeCaptureAuthority = FakeTakeCaptureAuthority()

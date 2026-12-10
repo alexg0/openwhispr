@@ -139,6 +139,7 @@ struct DirectDependencies {
   var guardedCloudUpload: ((_ context: DirectRequestContext, _ request: URLRequest, _ body: URL,
                             _ transferID: String, _ completion: @escaping (Int, Data) -> Void) throws -> DirectCancellable)? = nil
   var settleDirectTake: ((_ record: DirectDictationRecord, _ transferID: String?) throws -> DirectWinnerRef?)? = nil
+  var settleDirectSilence: ((_ id: String, _ local: Bool) throws -> DirectWinnerRef?)? = nil
   var deliverDirectTake: ((_ id: String, _ version: String, _ ownerIsCurrent: () -> Bool,
                            _ insert: (String) -> Void) throws -> Void)? = nil
 }
@@ -1099,9 +1100,21 @@ final class DirectDictation {
       return
     }
     if case .local = current.engine, activity.noSpeechLikely {
-      store.cancel(jobId: jobId)
-      job = nil
-      state = shouldUpload ? .failed(.noSpeech) : .idle
+      if deps.takeCaptureAuthority != nil {
+        do {
+          guard let settle = deps.settleDirectSilence else { throw CocoaError(.fileWriteUnknown) }
+          let winner = try settle(jobId, true)
+          job = nil
+          state = shouldUpload && winner?.ordinal == 0 ? .failed(.noSpeech) : .idle
+        } catch {
+          job = nil
+          state = .failed(.tryAgain)
+        }
+      } else {
+        store.cancel(jobId: jobId)
+        job = nil
+        state = shouldUpload ? .failed(.noSpeech) : .idle
+      }
       return
     }
 
@@ -1325,12 +1338,24 @@ final class DirectDictation {
         translateThenFinish(text: text, original: original ?? text, cleanupApplied: applied, token: token)
       }
     case .noSpeech:
-      deps.store.cancel(jobId: current.jobId)
-      job = nil
-      if current.assistant != nil, case let .cloud(context) = current.engine {
-        rememberHiddenAssistantFailure(.noSpeech, context: context)
+      if current.assistant == nil && deps.takeCaptureAuthority != nil {
+        do {
+          guard let settle = deps.settleDirectSilence else { throw CocoaError(.fileWriteUnknown) }
+          let winner = try settle(current.jobId, false)
+          job = nil
+          state = winner?.ordinal == 0 ? .failed(.noSpeech) : .idle
+        } catch {
+          job = nil
+          state = .failed(.tryAgain)
+        }
+      } else {
+        deps.store.cancel(jobId: current.jobId)
+        job = nil
+        if current.assistant != nil, case let .cloud(context) = current.engine {
+          rememberHiddenAssistantFailure(.noSpeech, context: context)
+        }
+        state = .failed(.noSpeech)
       }
-      state = .failed(.noSpeech)
     case .unclassified:
       if current.assistant != nil {
         failJob(.tryAgain, turnOff: false)
