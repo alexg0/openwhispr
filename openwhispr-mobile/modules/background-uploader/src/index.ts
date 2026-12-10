@@ -91,9 +91,13 @@ const NativeModule: NativeBackgroundUploader | null =
 
 export const BackgroundUploader = {
   listProviderRecoveryJobIds(): string[] {
-    if (Platform.OS === 'ios' && !NativeModule?.listProviderRecoveryJobIds)
+    if (Platform.OS !== 'ios') return [];
+    if (!NativeModule?.listProviderRecoveryJobIds)
       throw new Error('The provider recovery inventory is unavailable.');
-    return NativeModule?.listProviderRecoveryJobIds?.() ?? [];
+    const ids = NativeModule.listProviderRecoveryJobIds();
+    if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string' || !id || id.length > 128))
+      throw new Error('The provider recovery inventory is unreadable.');
+    return ids;
   },
 
   clearProviderRecovery(jobId: string): boolean {

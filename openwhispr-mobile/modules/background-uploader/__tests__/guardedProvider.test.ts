@@ -49,6 +49,29 @@ it('does not treat a missing native recovery inventory or eraser as empty or era
   );
 });
 
+it.each([null, {}, [''], [42], ['x'.repeat(129)]])(
+  'refuses a malformed native recovery inventory',
+  (inventory) => {
+    native.listProviderRecoveryJobIds = jest.fn(() => inventory);
+    try {
+      expect(() => BackgroundUploader.listProviderRecoveryJobIds()).toThrow(
+        'inventory is unreadable',
+      );
+    } finally {
+      delete native.listProviderRecoveryJobIds;
+    }
+  },
+);
+
+it('returns a readable native recovery inventory unchanged', () => {
+  native.listProviderRecoveryJobIds = jest.fn(() => ['take-42', 'take-43']);
+  try {
+    expect(BackgroundUploader.listProviderRecoveryJobIds()).toEqual(['take-42', 'take-43']);
+  } finally {
+    delete native.listProviderRecoveryJobIds;
+  }
+});
+
 it('passes the exact take and transfer identity with the original provider recovery request', async () => {
   await BackgroundUploader.requestProvider({ ...request, guardedTake });
   expect(requestProvider).toHaveBeenCalledWith({
