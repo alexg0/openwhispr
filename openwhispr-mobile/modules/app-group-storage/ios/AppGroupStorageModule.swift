@@ -405,7 +405,12 @@ public class AppGroupStorageModule: Module {
     }
 
     Function("clearTakeRecords") { () throws in
-      try NativeClearFence.clear(authority: self.takeAuthority(), pipelineLock: self.audioPipelineLock) {
+      guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: self.appGroupId) else {
+        throw NSError(domain: "TakeAuthority", code: 1, userInfo: [NSLocalizedDescriptionKey: "Take storage is unavailable."])
+      }
+      let lease = DirectCaptureLease(directory: container, journal: TakeJournal(directory: container))
+      try NativeClearFence.clear(authority: self.takeAuthority(), pipelineLock: self.audioPipelineLock,
+                                 directCapture: { try lease.activeTakeLocked() }) {
         self.audioStateLock.lock()
         defer { self.audioStateLock.unlock() }
         return (active: self.isClipRecording, takeID: self.currentRecordingJobId)

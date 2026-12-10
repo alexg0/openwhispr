@@ -81,6 +81,22 @@ struct NativeClearFenceTests {
         preconditionFailure("A non-recording take survived the next Clear")
       } catch TakeAuthority.AuthorityError.blocked {}
     }
+    _ = try reopened.createTake(id: "direct-active")
+    _ = try reopened.createTake(id: "unrelated")
+    do {
+      try NativeClearFence.clear(authority: authority, pipelineLock: pipeline, directCapture: { "direct-active" }) { (true, "unrelated") }
+      preconditionFailure("Clear accepted two simultaneous capture owners")
+    } catch NativeClearFence.FenceError.unverifiedActiveCapture {}
+    do {
+      try NativeClearFence.clear(authority: authority, pipelineLock: pipeline, directCapture: { throw CaptureReadError.unavailable }) { (false, nil) }
+      preconditionFailure("Clear accepted an unreadable direct capture lease")
+    } catch CaptureReadError.unavailable {}
+    try NativeClearFence.clear(authority: authority, pipelineLock: pipeline, directCapture: { "direct-active" }) { (false, nil) }
+    _ = try reopened.registerRetry(takeID: "direct-active")
+    do {
+      _ = try reopened.registerRetry(takeID: "unrelated")
+      preconditionFailure("Clear spared an unrelated take during direct capture")
+    } catch TakeAuthority.AuthorityError.blocked {}
     print("PASS: Clear holds the capture pipeline lock and exempts only the verified active take")
   }
 }
