@@ -1359,6 +1359,29 @@ describe('clearing history', () => {
     }
   });
 
+  it.each(['refused deletion', 'unreadable erasure state'])(
+    'reports %s after preserving the committed Clear',
+    async (failure) => {
+      const descriptor = Object.getOwnPropertyDescriptor(Platform, 'OS')!;
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' });
+      try {
+        useTranscriptStore.setState({ transcripts: [failedTranscript()], isLoaded: true });
+        if (failure === 'refused deletion')
+          mockErasePendingAudio.mockResolvedValueOnce(['take-42']);
+        else mockErasePendingAudio.mockRejectedValueOnce(new Error('unreadable'));
+        await expect(useTranscriptStore.getState().clearTranscripts()).rejects.toThrow(
+          'History was cleared, but some recording files could not be erased.',
+        );
+        expect(mockTakeClear).toHaveBeenCalled();
+        expect(mockClearTranscripts).toHaveBeenCalled();
+        expect(useTranscriptStore.getState().transcripts).toEqual([]);
+        expect(useTranscriptStore.getState().error).toMatch(/could not be erased/);
+      } finally {
+        Object.defineProperty(Platform, 'OS', descriptor);
+      }
+    },
+  );
+
   beforeEach(() => {
     useHandoffStore.setState({ isActive: false, isTranscribing: false });
     mockClearKeyboardDirectOutbox.mockResolvedValue(undefined);

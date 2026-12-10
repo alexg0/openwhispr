@@ -1054,11 +1054,14 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         let queuedCloudDeletes = false;
         await exclusive(async () => {
           set({ isLoading: true, error: null });
+          let coveredAudioErasureIncomplete = false;
           if (Platform.OS === 'ios') {
             AppGroupStorage.takeAuthority.clear();
             try {
-              await AppGroupStorage.takeAuthority.erasePendingAudio();
+              coveredAudioErasureIncomplete =
+                (await AppGroupStorage.takeAuthority.erasePendingAudio()).length > 0;
             } catch (error) {
+              coveredAudioErasureIncomplete = true;
               if (__DEV__) console.warn('[transcripts] could not erase covered audio:', error);
             }
           }
@@ -1108,6 +1111,9 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             );
           } finally {
             set({ isLoading: false });
+          }
+          if (coveredAudioErasureIncomplete) {
+            throw new Error('History was cleared, but some recording files could not be erased.');
           }
         });
         if (queuedCloudDeletes) {
