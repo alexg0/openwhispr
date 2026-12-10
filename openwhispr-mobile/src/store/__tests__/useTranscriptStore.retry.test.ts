@@ -1449,7 +1449,7 @@ describe('clearing history', () => {
     mockClearKeyboardDirectOutbox.mockResolvedValue(undefined);
   };
 
-  it('removes every row, resets currentTranscript, clears audio, direct outbox, and orphan slot', async () => {
+  it('clears rows, audio and the direct outbox and delegates orphan erasure to native', async () => {
     await load([
       failedTranscript({ updatedAt: Date.now() }),
       failedTranscript({ id: 't2', status: 'completed', text: 'done', audioUrl: undefined }),
@@ -1466,11 +1466,8 @@ describe('clearing history', () => {
       'file://docs/transcript-audio/t1.m4a',
     );
     expect(mockClearKeyboardDirectOutbox).toHaveBeenCalledTimes(1);
-    expect(mockAppGroupRemoveItem).toHaveBeenCalledWith('keyboard_orphaned_raw_transcript');
-    expect(mockAppGroupRemoveItem).toHaveBeenCalledWith('keyboard_orphaned_raw_transcript_job_id');
-    expect(mockAppGroupRemoveItem).toHaveBeenCalledWith(
-      'keyboard_orphaned_transcript_cleaned_job_id',
-    );
+    expect(mockErasePendingAudio).toHaveBeenCalled();
+    expect(mockAppGroupRemoveItem).not.toHaveBeenCalledWith('keyboard_orphaned_raw_transcript');
   });
 
   it('drops idle recovery entries including stale keyboard_recording_job_id, while keeping active handoff and provider jobs', async () => {
@@ -1539,11 +1536,10 @@ describe('clearing history', () => {
     expect(useTranscriptStore.getState().currentTranscript).toBeNull();
     expect(useTranscriptStore.getState().isLoading).toBe(false);
     expect(useTranscriptStore.getState().error).toMatch(/could not be erased/);
-    // Managed audio deletion and orphan cleanup still ran despite provider recovery throwing.
     expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledWith(
       'file://docs/transcript-audio/t1.m4a',
     );
-    expect(mockAppGroupRemoveItem).toHaveBeenCalledWith('keyboard_orphaned_raw_transcript');
+    expect(mockErasePendingAudio).toHaveBeenCalled();
   });
 
   it('clears storage even when history was not loaded or stored JSON is corrupt', async () => {

@@ -339,6 +339,10 @@ public class AppGroupStorageModule: Module {
                                           directDirectory: group.appendingPathComponent("direct-dictations"))
           let refused = try audio.erasePending()
           try LegacyCloudRecovery.retireCovered(authority: authority, file: legacyFile, cacheDirectory: cache)
+          guard let defaults = UserDefaults(suiteName: self.appGroupId) else { throw TakeAuthority.AuthorityError.blocked }
+          try LegacyHandoffErasure.erase(authority: authority, directory: group, appGroupID: self.appGroupId, defaults: defaults) {
+            try self.legacyRecoveryIDs()
+          }
           promise.resolve(refused)
         } catch {
           promise.reject("TAKE_AUDIO_UNAVAILABLE", "Unable to erase covered recordings.")

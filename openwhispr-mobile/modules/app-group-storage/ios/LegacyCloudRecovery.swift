@@ -47,7 +47,7 @@ enum LegacyCloudRecovery {
     return try decode(data: data, cacheDirectory: cacheDirectory)
   }
 
-  private static func contents(file: URL) throws -> Data? {
+  static func contents(file: URL) throws -> Data? {
     let fd = open(file.path, O_RDONLY | O_NOFOLLOW)
     if fd < 0 {
       if errno == ENOENT { return nil }
@@ -58,7 +58,7 @@ enum LegacyCloudRecovery {
     var metadata = stat()
     guard fstat(fd, &metadata) == 0, metadata.st_mode & S_IFMT == S_IFREG,
           metadata.st_size >= 0, metadata.st_size <= 4_000_000 else { throw RecoveryError.unreadable }
-    guard metadata.st_size > 0 else { throw RecoveryError.unreadable }
+    if metadata.st_size == 0 { return Data() }
     guard let data = try handle.readToEnd(), data.count == metadata.st_size else { throw RecoveryError.unreadable }
     return data
   }

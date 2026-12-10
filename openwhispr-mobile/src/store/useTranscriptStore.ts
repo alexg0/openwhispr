@@ -262,7 +262,7 @@ function clearIdleKeyboardRecovery(audioToDelete: Set<string>): boolean {
   const orphanJobId = AppGroupStorage.getItem(
     APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT_JOB_ID,
   );
-  if (!activeKeyboardJobId || orphanJobId !== activeKeyboardJobId) {
+  if (Platform.OS !== 'ios' && (!activeKeyboardJobId || orphanJobId !== activeKeyboardJobId)) {
     AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT);
     AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT_JOB_ID);
     AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_ORPHANED_TRANSCRIPT_CLEANED_JOB_ID);
