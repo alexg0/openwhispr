@@ -9,7 +9,7 @@ struct LegacyDirectWinnerTests {
     defer { try? FileManager.default.removeItem(at: root) }
     let id = "1700000010000-report"
     let source = outbox.appendingPathComponent("\(id).json")
-    let json = #"{"jobId":"1700000010000-report","status":"completed","userId":"account-1","startedAtMs":1700000010000,"completedAtMs":1700000014000,"durationMs":2800,"tone":"formal","text":"Send the report tomorrow.","originalText":"send the report tomorrow","engine":"cloud","cleanupApplied":true,"transcribeMs":1400,"cleanupMs":300}"#
+    let json = #"{"jobId":"1700000010000-report","status":"completed","userId":"account-1","startedAtMs":1700000010000,"completedAtMs":1700000014000,"durationMs":2800,"tone":"formal","text":"Send the report tomorrow.","originalText":"send the report tomorrow","engine":"cloud","cleanupApplied":true,"transcribeMs":1400,"cleanupMs":300,"translationFailed":true,"translationTarget":"es","translationLabel":"Spanish"}"#
     try Data(json.utf8).write(to: source)
     let authority = TakeAuthority(journal: TakeJournal(directory: root))
     let imported = try authority.migrateLegacyWinner(id: id) { try LegacyDirectWinner.read(directory: outbox, id: id, userID: "account-1") }
@@ -18,6 +18,7 @@ struct LegacyDirectWinnerTests {
     let row = try JSONSerialization.jsonObject(with: winner.payload!) as! [String: Any]
     precondition(row["text"] as? String == "Send the report tomorrow." && row["originalText"] as? String == "send the report tomorrow")
     precondition((row["run"] as? [String: Any])?["cleanupMs"] as? Int == 300, "A recorded stage time was lost")
+    precondition(row["cleanupWarning"] as? String == "Couldn't translate to Spanish. The text was left untranslated.", "A recorded translation failure was lost")
     let context = try authority.context(takeID: id)!
     let owner = (try JSONSerialization.jsonObject(with: context) as! [String: Any])["usageIdentity"] as! [String: Any]
     precondition(owner["userId"] as? String == "account-1", "The migrated take lost its owner")

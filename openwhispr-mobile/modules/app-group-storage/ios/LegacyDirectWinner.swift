@@ -59,6 +59,11 @@ enum LegacyDirectWinner {
     ]
     if let duration = integer(record["durationMs"]) { payload["duration"] = Double(duration) / 1000 }
     if let translated = record["translatedTo"] as? String, !translated.isEmpty { payload["translatedTo"] = translated }
+    if record["translationFailed"] as? Bool == true,
+       let target = record["translationTarget"] as? String, !target.isEmpty {
+      let label = (record["translationLabel"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? target
+      payload["cleanupWarning"] = "Couldn't translate to \(label). The text was left untranslated."
+    }
     if local { payload["localOnly"] = true }
     var run: [String: Any] = [:]
     if local { run["speechModel"] = engine! }
