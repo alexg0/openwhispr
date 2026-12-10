@@ -1221,7 +1221,28 @@ struct TakeAuthorityTests {
         try winnerAuthority.claimInitialDelivery(takeID: legacyID, version: legacyWinner.version, ownerIsCurrent: { true }) { _ in }
         preconditionFailure("A migrated result was replayed into a field")
       } catch TakeAuthority.AuthorityError.blocked {}
+      let handoffID = "1700000010002-handoff"
+      let handoffPayload = Data(#"{"id":"1700000010002-handoff","text":"Send the report.","originalText":"send the report"}"#.utf8)
+      let importedHandoff = try winnerAuthority.migrateLegacyHandoffWinner(id: handoffID) { (context: legacyContext, payload: handoffPayload) }
+      precondition(importedHandoff == .imported, "A completed legacy handoff without audio was not imported")
+      let handoffWinner = try winnerAuthority.winner(takeID: handoffID)!
+      let repeatedHandoff = try winnerAuthority.migrateLegacyHandoffWinner(id: handoffID) { (context: legacyContext, payload: handoffPayload) }
+      let repeatedHandoffVersion = try winnerAuthority.winner(takeID: handoffID)?.version
+      precondition(repeatedHandoff == .existing && repeatedHandoffVersion == handoffWinner.version,
+                   "A repeated handoff import changed its immutable winner")
+      do {
+        _ = try winnerAuthority.migrateLegacyHandoffWinner(id: handoffID) { (context: legacyContext, payload: Data("changed".utf8)) }
+        preconditionFailure("A changed handoff source replaced the winner")
+      } catch TakeAuthority.AuthorityError.invalidState {}
+      do {
+        try winnerAuthority.claimInitialDelivery(takeID: handoffID, version: handoffWinner.version, ownerIsCurrent: { true }, deliver: { _ in })
+        preconditionFailure("A migrated handoff was replayed into a field")
+      } catch TakeAuthority.AuthorityError.blocked {}
       try winnerAuthority.clear(verifiedActiveTakeID: nil)
+      let clearedHandoff = try winnerAuthority.migrateLegacyHandoffWinner(id: handoffID) { (context: legacyContext, payload: handoffPayload) }
+      precondition(clearedHandoff == .blocked, "A cleared handoff winner returned")
+      let lateHandoff = try winnerAuthority.migrateLegacyHandoffWinner(id: "1700000010003-late") { (context: legacyContext, payload: handoffPayload) }
+      precondition(lateHandoff == .blocked, "A handoff discovered after Clear escaped its fence")
       let clearedWinner = try winnerAuthority.migrateLegacyWinner(id: legacyID) { (context: legacyContext, payload: legacyPayload, audioURI: "file:///legacy/report.m4a") }
       precondition(clearedWinner == .blocked, "A cleared imported legacy winner returned")
       let lateWinner = try winnerAuthority.migrateLegacyWinner(id: "1700000010001-late") { (context: legacyContext, payload: legacyPayload, audioURI: "file:///legacy/report.m4a") }
