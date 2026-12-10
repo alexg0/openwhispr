@@ -31,7 +31,7 @@ struct NativeClearFenceTests {
     let contenderStarted = DispatchSemaphore(value: 0)
     let contenderFinished = DispatchSemaphore(value: 0)
     let observedFence = LockedResult()
-    try NativeClearFence.clear(authority: authority, pipelineLock: pipeline) {
+    try NativeClearFence.clear(authority: authority, pipelineLock: pipeline, legacyIDs: { ["legacy-provider"] }) {
       DispatchQueue.global().async {
         contenderStarted.signal()
         pipeline.lock()
@@ -59,6 +59,8 @@ struct NativeClearFenceTests {
     precondition(contenderFinished.wait(timeout: .now() + 5) == .success && observedFence.get(),
       "A capture operation passed the pipeline before the fence committed")
     let reopened = TakeAuthority(journal: TakeJournal(directory: directory))
+    let blockedLegacy = try reopened.blockedTakeIDs()
+    precondition(blockedLegacy.contains("legacy-provider"), "Clear did not fence its legacy inventory")
     do {
       _ = try reopened.registerRetry(takeID: "old-take")
       preconditionFailure("Clear left the old take retryable")

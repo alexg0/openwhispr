@@ -128,7 +128,7 @@ def main() -> None:
                     **os.environ, "BACKGROUND_RECOVERY_TEST_ID": output.name,
                     "BACKGROUND_RECOVERY_TEST_URL": endpoint,
                 })
-            if Requests.received != ["/provider-allowed", "/provider-late", "/provider-allowed", "/provider-late"]:
+            if Requests.received != ["/provider-allowed", "/provider-late", "/provider-late", "/provider-allowed", "/provider-late", "/provider-late"]:
                 raise AssertionError(f"Blocked uploads reached the server or allowed controls were missing: {Requests.received}")
         finally:
             server.shutdown()

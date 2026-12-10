@@ -444,14 +444,27 @@ public class BackgroundUploaderModule: Module {
     } else {
       guarded = nil
     }
+    let legacyAuthority: TakeAuthority?
+    if guarded == nil && snapshotJSON != nil {
+      guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: BackgroundUploaderConstants.appGroupId), metadata != nil else {
+        promise.reject("PROVIDER_ADMISSION_DENIED", "Unable to verify this provider request.")
+        return
+      }
+      legacyAuthority = TakeAuthority(journal: TakeJournal(directory: container))
+    } else {
+      legacyAuthority = nil
+    }
     if let snapshotJSON {
       if let error = ProviderRequestTransport.recoveryError(snapshotJSON: snapshotJSON, destination: url, audioUri: audioUri) {
         promise.reject(error.code, error.message)
         return
       }
-      if guarded == nil {
-        do { try ProviderRecoveryStore.savePending(snapshotJSON: snapshotJSON, audioUri: audioUri) }
-        catch {
+      if let legacyAuthority {
+        do {
+          try legacyAuthority.writeLegacyRecovery(takeID: metadata?.jobId) {
+            try ProviderRecoveryStore.savePending(snapshotJSON: snapshotJSON, audioUri: audioUri)
+          }
+        } catch {
           promise.reject("PROVIDER_RECOVERY_UNAVAILABLE", "Unable to preserve the original recording for recovery.")
           return
         }
@@ -493,7 +506,9 @@ public class BackgroundUploaderModule: Module {
         backgroundTask = .invalid
       }
       let admit: (() -> Void) throws -> Void = { resume in
-        if let guarded { try guarded.admit(resume) } else { resume() }
+        if let guarded { try guarded.admit(resume) }
+        else if let legacyAuthority { try legacyAuthority.writeLegacyRecovery(takeID: metadata?.jobId, write: resume) }
+        else { resume() }
       }
       self.providerTransport.request(requestId: request.requestId, url: url, method: request.method, headers: headers, body: request.body.map { Data($0.utf8) }, bodyFileURL: bodyFileURL, timeout: request.timeoutSeconds, admit: admit) { result in
         DispatchQueue.main.async {
@@ -515,9 +530,12 @@ public class BackgroundUploaderModule: Module {
         }
         switch result {
         case .success(let response):
-          if guarded == nil, (200..<300).contains(response.status), let snapshotJSON, let metadata, let text = metadata.transcript(from: response.body) {
-            do { try ProviderRecoveryStore.saveResult(snapshotJSON: snapshotJSON, text: text) }
-            catch {
+          if let legacyAuthority, (200..<300).contains(response.status), let snapshotJSON, let metadata, let text = metadata.transcript(from: response.body) {
+            do {
+              try legacyAuthority.writeLegacyRecovery(takeID: metadata.jobId) {
+                try ProviderRecoveryStore.saveResult(snapshotJSON: snapshotJSON, text: text)
+              }
+            } catch {
               promise.reject("PROVIDER_RECOVERY_UNAVAILABLE", "The transcript could not be saved for recovery. The original audio is retained.")
               return
             }

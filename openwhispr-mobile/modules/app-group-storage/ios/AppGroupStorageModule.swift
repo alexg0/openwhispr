@@ -18,6 +18,15 @@ public class AppGroupStorageModule: Module {
     }
     return TakeAuthority(journal: TakeJournal(directory: container))
   }
+
+  private func legacyRecoveryIDs() throws -> [String] {
+    guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId),
+          let defaults = UserDefaults(suiteName: appGroupId) else {
+      throw LegacyRecoveryInventory.InventoryError.unreadable
+    }
+    return try LegacyRecoveryInventory.read(defaults: defaults,
+      directDirectory: container.appendingPathComponent("direct-dictations", isDirectory: true))
+  }
   private let clipboardDelivery = NativeClipboardDelivery()
   private let stopRequestedKey = "keyboard_stop_requested"
   private let stopRequestedAtMsKey = "keyboard_stop_requested_at_ms"
@@ -258,7 +267,9 @@ public class AppGroupStorageModule: Module {
     }
 
     Function("listBlockedTakes") { () throws -> [String] in
-      try self.takeAuthority().blockedTakeIDs()
+      let authority = try self.takeAuthority()
+      try authority.coverDiscoveredLegacy { try self.legacyRecoveryIDs() }
+      return try authority.blockedTakeIDs()
     }
 
     AsyncFunction("retainTakeAudio") { (id: String, source: String, ext: String, preserveSource: Bool, promise: Promise) in
@@ -418,7 +429,8 @@ public class AppGroupStorageModule: Module {
       }
       let lease = DirectCaptureLease(directory: container, journal: TakeJournal(directory: container))
       try NativeClearFence.clear(authority: self.takeAuthority(), pipelineLock: self.audioPipelineLock,
-                                 directCapture: { try lease.activeTakeLocked() }) {
+                                 directCapture: { try lease.activeTakeLocked() },
+                                 legacyIDs: { try self.legacyRecoveryIDs() }) {
         self.audioStateLock.lock()
         defer { self.audioStateLock.unlock() }
         return (active: self.isClipRecording, takeID: self.currentRecordingJobId)

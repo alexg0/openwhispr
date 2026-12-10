@@ -136,6 +136,7 @@ jobs:
           python3 openwhispr-mobile/modules/app-group-storage/tests/run-direct-outbox-erasure-process-tests.py
           bash openwhispr-mobile/modules/app-group-storage/tests/run-native-capture-admission-tests.sh
           bash openwhispr-mobile/modules/app-group-storage/tests/run-native-clear-fence-tests.sh
+          bash openwhispr-mobile/modules/app-group-storage/tests/run-legacy-recovery-inventory-tests.sh
           bash openwhispr-mobile/modules/app-group-storage/tests/run-native-retained-audio-tests.sh
           bash openwhispr-mobile/modules/app-group-storage/tests/run-initial-delivery-tests.sh
           bash openwhispr-mobile/modules/app-group-storage/tests/run-initial-copy-tests.sh

@@ -323,6 +323,16 @@ private struct BackgroundUploadRecoveryTests {
       RunLoop.current.run(until: Date().addingTimeInterval(0.01))
     }
     precondition(lateError == "PROVIDER_ADMISSION_DENIED", "A provider response after Clear must be withheld")
+    var legacyProvider = provider
+    legacyProvider.guardedTakeId = nil
+    legacyProvider.guardedAttempt = nil
+    legacyProvider.guardedTransferId = nil
+    legacyProvider.guardedUnit = nil
+    var lateLegacyError: String?
+    module!.startProviderRequest(request: legacyProvider, promise: Promise(resolve: { _ in
+      preconditionFailure("A legacy provider request after Clear was accepted")
+    }, reject: { code, _ in lateLegacyError = code }))
+    precondition(lateLegacyError == "PROVIDER_RECOVERY_UNAVAILABLE", "A legacy provider request bypassed Clear")
     precondition(defaults.string(forKey: "keyboard_provider_result.provider-in-flight") == nil,
                  "A provider response after Clear must not enter legacy recovery")
     do {
@@ -380,7 +390,33 @@ private struct BackgroundUploadRecoveryTests {
     precondition(defaults.string(forKey: "keyboard_orphaned_transcript_cleaned_job_id") == nil)
 
     let legacyAuthority = TakeAuthority(journal: TakeJournal(directory: RecoveryTestEnvironment.container))
+    var lateLegacy = ProviderRequest()
+    lateLegacy.requestId = "legacy-provider-late"
+    let legacyEndpoint = endpoint.replacingOccurrences(of: "/transcribe", with: "/provider-late")
+    lateLegacy.url = legacyEndpoint
+    lateLegacy.fileUri = audio.path
+    let legacySnapshot: [String: Any] = ["version": 1, "jobId": "legacy-provider-late", "requestContext": "keyboard",
+      "route": ["provider": "byok", "inferenceRoute": ["mode": "providers", "scope": "dictation", "providerId": "custom", "modelId": "speech-model", "endpoint": legacyEndpoint]]]
+    lateLegacy.routeSnapshot = String(data: try! JSONSerialization.data(withJSONObject: legacySnapshot), encoding: .utf8)!
+    var legacyCompletionError: String?
+    module!.startProviderRequest(request: lateLegacy, promise: Promise(resolve: { _ in
+      preconditionFailure("A legacy provider completion after Clear reached its caller")
+    }, reject: { code, _ in DispatchQueue.main.async { legacyCompletionError = code } }))
+    let legacyReadyDeadline = Date().addingTimeInterval(5)
+    var legacyStarted = false
+    while !legacyStarted && Date() < legacyReadyDeadline {
+      RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+      legacyStarted = (try? String(contentsOf: readyURL, encoding: .utf8)) == "1"
+    }
+    precondition(legacyStarted, "The legacy provider request did not start before Clear")
     try! legacyAuthority.clear(verifiedActiveTakeID: nil)
+    precondition((try? String(contentsOf: releaseURL, encoding: .utf8)) == "released")
+    let legacyEndDeadline = Date().addingTimeInterval(5)
+    while legacyCompletionError == nil && Date() < legacyEndDeadline {
+      RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+    }
+    precondition(legacyCompletionError == "PROVIDER_RECOVERY_UNAVAILABLE", "A late legacy provider result bypassed Clear")
+    precondition(defaults.string(forKey: "keyboard_provider_result.legacy-provider-late") == nil)
     defaults.removeObject(forKey: "keyboard_pending_transcript")
     defaults.removeObject(forKey: "keyboard_orphaned_raw_transcript")
     RecoveryTestEnvironment.deliver("{\"text\":\"Must stay cleared\"}", jobId: "legacy-late-job")
