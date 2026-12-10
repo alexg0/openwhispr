@@ -1102,6 +1102,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
 
             // Drop queued keyboard direct-dictation outbox records and cancel any in-flight drain.
             await clearDirectOutbox().catch((cleanupError) => {
+              erasureIncomplete = true;
               if (__DEV__) {
                 console.warn('[transcripts] failed to clear keyboard direct outbox:', cleanupError);
               }

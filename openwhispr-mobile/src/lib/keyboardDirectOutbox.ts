@@ -1,5 +1,5 @@
 import * as FileSystem from 'expo-file-system/legacy';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { requiresRealAccount } from '@/lib/accountAccess';
 import { captureDictationContext, recordDictationCompleted } from '@/lib/productEvents';
 import { translationFailureReason } from '@/lib/keyboardTranslation';
@@ -26,8 +26,18 @@ const JOB_FILE_SUFFIXES = ['pcm', 'body', 'm4a', 'partial.m4a', 'wav'] as const;
 // Bumped when history is cleared so an in-flight drain stops before writing pre-clear dictations.
 let clearGeneration = 0;
 
-async function removeOutboxJob(files: OutboxFiles, jobId: string): Promise<void> {
-  await Promise.all(JOB_FILE_SUFFIXES.map((suffix) => files.remove(`${jobId}.${suffix}`)));
+async function removeOutboxJob(files: OutboxFiles, jobId: string, verify = false): Promise<void> {
+  const audioNames = JOB_FILE_SUFFIXES.map((suffix) => `${jobId}.${suffix}`);
+  const deletions = await Promise.allSettled(audioNames.map((name) => files.remove(name)));
+  if (deletions.some((result) => result.status === 'rejected')) {
+    throw new Error('The keyboard recording could not be erased.');
+  }
+  if (verify) {
+    const remaining = await files.list();
+    if (audioNames.some((name) => remaining.includes(name))) {
+      throw new Error('The keyboard recording could not be erased.');
+    }
+  }
   // Keep the manifest discoverable until all its files have been removed.
   await files.remove(`${jobId}.json`);
 }
@@ -276,7 +286,15 @@ function appGroupFiles(): OutboxFiles | null {
   if (!path) return null;
   const folder = `file://${path}/`;
   return {
-    list: () => FileSystem.readDirectoryAsync(folder).catch(() => [] as string[]),
+    list: async () => {
+      try {
+        return await FileSystem.readDirectoryAsync(folder);
+      } catch (error) {
+        const info = await FileSystem.getInfoAsync(folder);
+        if (!info.exists) return [];
+        throw error;
+      }
+    },
     read: (name) => FileSystem.readAsStringAsync(`${folder}${name}`).catch(() => null),
     size: async (name) => {
       const info = await FileSystem.getInfoAsync(`${folder}${name}`);
@@ -333,12 +351,39 @@ export async function clearKeyboardDirectOutbox(
   files: OutboxFiles | null = appGroupFiles(),
 ): Promise<void> {
   clearGeneration += 1;
-  if (!files) return;
+  if (!files) {
+    if (Platform.OS === 'ios') throw new Error('The keyboard outbox is unavailable.');
+    return;
+  }
   const names = await files.list();
+  const expectedAbsent = new Set<string>();
+  let incomplete = false;
   for (const name of names.filter((entry) => entry.endsWith('.json'))) {
     const record = parseRecord(await files.read(name));
-    if (!record || name !== `${record.jobId}.json`) continue;
-    await removeOutboxJob(files, record.jobId);
+    if (!record || name !== `${record.jobId}.json`) {
+      incomplete = true;
+      continue;
+    }
+    expectedAbsent.add(name);
+    for (const suffix of JOB_FILE_SUFFIXES) expectedAbsent.add(`${record.jobId}.${suffix}`);
+    try {
+      await removeOutboxJob(files, record.jobId, true);
+    } catch {
+      incomplete = true;
+    }
+  }
+  if (
+    names.some(
+      (name) =>
+        JOB_FILE_SUFFIXES.some((suffix) => name.endsWith(`.${suffix}`)) &&
+        !expectedAbsent.has(name),
+    )
+  ) {
+    incomplete = true;
+  }
+  const remaining = await files.list();
+  if (incomplete || remaining.some((name) => expectedAbsent.has(name))) {
+    throw new Error('The keyboard outbox could not be erased.');
   }
 }
 

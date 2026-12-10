@@ -7,6 +7,7 @@ import {
 
 const mockList = jest.fn();
 const mockRead = jest.fn();
+const mockInfo = jest.fn(async () => ({ exists: true }));
 const mockSave = jest.fn();
 let mockActiveUserId = 'u1';
 let mockOnAuth: (() => void) | undefined;
@@ -14,6 +15,7 @@ let mockOnAuth: (() => void) | undefined;
 jest.mock('expo-file-system/legacy', () => ({
   readDirectoryAsync: (...args: string[]) => mockList(...args),
   readAsStringAsync: (...args: string[]) => mockRead(...args),
+  getInfoAsync: () => mockInfo(),
   deleteAsync: async () => undefined,
 }));
 jest.mock('react-native', () => ({
@@ -652,6 +654,61 @@ describe('drainKeyboardDirectOutbox', () => {
 });
 
 describe('clearKeyboardDirectOutbox', () => {
+  it('reports unreadable records and continues erasing identifiable recordings', async () => {
+    const h = harness({
+      'unreadable.json': '{broken',
+      'job-1.json': JSON.stringify(record()),
+      'job-1.m4a': 'audio',
+    });
+    await expect(clearKeyboardDirectOutbox(h.deps.files)).rejects.toThrow('could not be erased');
+    expect(h.disk).toEqual({ 'unreadable.json': '{broken' });
+  });
+
+  it('reports an unconfirmed deletion even if the file API did not throw', async () => {
+    const h = harness({ 'job-1.json': JSON.stringify(record()), 'job-1.m4a': 'audio' });
+    const files = h.deps.files!;
+    const remove = files.remove;
+    files.remove = async (name) => {
+      if (name !== 'job-1.m4a') await remove(name);
+    };
+    await expect(clearKeyboardDirectOutbox(files)).rejects.toThrow('could not be erased');
+    expect(h.disk['job-1.m4a']).toBe('audio');
+    expect(h.disk['job-1.json']).toBeDefined();
+    files.remove = remove;
+    await expect(clearKeyboardDirectOutbox(files)).resolves.toBeUndefined();
+    expect(h.disk).toEqual({});
+  });
+
+  it('retains the manifest when an audio deletion throws', async () => {
+    const h = harness({ 'job-1.json': JSON.stringify(record()), 'job-1.m4a': 'audio' });
+    const files = h.deps.files!;
+    const remove = files.remove;
+    files.remove = async (name) => {
+      if (name === 'job-1.m4a') throw new Error('locked');
+      await remove(name);
+    };
+    await expect(clearKeyboardDirectOutbox(files)).rejects.toThrow('could not be erased');
+    expect(h.disk['job-1.json']).toBeDefined();
+    expect(h.disk['job-1.m4a']).toBe('audio');
+  });
+
+  it('reports an orphaned recording whose owner cannot be established', async () => {
+    const h = harness({ 'unidentified.m4a': 'audio' });
+    await expect(clearKeyboardDirectOutbox(h.deps.files)).rejects.toThrow('could not be erased');
+    expect(h.disk['unidentified.m4a']).toBe('audio');
+  });
+
+  it('does not treat an unreadable outbox folder as absent', async () => {
+    mockList.mockReset();
+    mockList.mockRejectedValueOnce(new Error('permission denied'));
+    mockInfo.mockResolvedValueOnce({ exists: true });
+    await expect(clearKeyboardDirectOutbox()).rejects.toThrow('permission denied');
+  });
+
+  it('refuses an unavailable iOS outbox instead of treating it as empty', async () => {
+    await expect(clearKeyboardDirectOutbox(null)).rejects.toThrow('outbox is unavailable');
+  });
+
   it('removes completed, failed, and pending dictations with their audio while keeping model logs', async () => {
     const h = harness({
       'local-model.log': 'model log\n',
@@ -683,6 +740,7 @@ describe('clearKeyboardDirectOutbox', () => {
             finishListing = resolve;
           }),
       )
+      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([]);
     mockRead.mockResolvedValueOnce(JSON.stringify(record({ jobId: 'job-1', userId: 'u1' })));
     mockActiveUserId = 'u1';

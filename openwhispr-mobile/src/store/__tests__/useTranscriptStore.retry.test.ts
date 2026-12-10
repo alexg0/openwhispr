@@ -1382,6 +1382,16 @@ describe('clearing history', () => {
     },
   );
 
+  it('reports an outbox erasure refusal after committing Clear', async () => {
+    useTranscriptStore.setState({ transcripts: [failedTranscript()], isLoaded: true });
+    mockClearKeyboardDirectOutbox.mockRejectedValueOnce(new Error('outbox refused'));
+    await expect(useTranscriptStore.getState().clearTranscripts()).rejects.toThrow(
+      'History was cleared, but some recovery data could not be erased.',
+    );
+    expect(mockClearTranscripts).toHaveBeenCalled();
+    expect(useTranscriptStore.getState().transcripts).toEqual([]);
+  });
+
   it('reports an unreadable legacy recovery inventory after committing Clear', async () => {
     useTranscriptStore.setState({ transcripts: [failedTranscript()], isLoaded: true });
     mockListPendingProviderRecoveryJobs.mockImplementationOnce(() => {
