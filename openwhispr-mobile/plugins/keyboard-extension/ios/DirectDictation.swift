@@ -471,7 +471,8 @@ final class DirectDictation {
         do {
           try self.deps.store.begin(
             jobId: jobId, userId: config.userId, documentID: documentID, tone: tone, engine: recordEngine,
-            translationTarget: translation?.code, translationLabel: translation?.label
+            translationTarget: translation?.code, translationLabel: translation?.label,
+            takeTracked: assistant == nil && self.deps.takeCaptureAuthority != nil
           )
           openedWriter = try PcmFileWriter(url: self.deps.store.pcmURL(jobId: jobId))
         } catch {

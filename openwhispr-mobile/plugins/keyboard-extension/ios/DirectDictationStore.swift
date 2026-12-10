@@ -29,6 +29,7 @@ struct DirectDictationRecord: Codable, Equatable {
   /// reply, so History can say so. Optional: records written before it still decode.
   var translationFailed: Bool?
   var transferUncertain: Bool? = nil
+  var takeTracked: Bool? = nil
 
   static let cloudEngine = "cloud"
   /// The spoken instruction of a voice assistant request. Never resumed as a dictation and never
@@ -69,14 +70,14 @@ final class DirectDictationStore {
   /// Written before recording starts, so audio on disk always has an owner.
   func begin(
     jobId: String, userId: String, documentID: UUID, tone: String, engine: String,
-    translationTarget: String?, translationLabel: String?
+    translationTarget: String?, translationLabel: String?, takeTracked: Bool = false
   ) throws {
     try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
     try write(DirectDictationRecord(
       jobId: jobId, status: .pending, userId: userId, documentID: documentID, startedAtMs: now(), completedAtMs: nil,
       durationMs: 0, tone: tone, text: nil, originalText: nil, cleanupApplied: nil,
       engine: engine, translationTarget: translationTarget, translationLabel: translationLabel,
-      translatedTo: nil, translationFailed: nil
+      translatedTo: nil, translationFailed: nil, takeTracked: takeTracked ? true : nil
     ))
   }
 

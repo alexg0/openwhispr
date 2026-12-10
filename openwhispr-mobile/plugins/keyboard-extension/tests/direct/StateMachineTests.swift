@@ -491,6 +491,7 @@ extension DirectDictationTests {
     let harness = Harness()
     harness.takeCaptureAuthority = authority
     harness.record()
+    expect(harness.store.record(jobId: "job-1")?.takeTracked, true, "a journaled direct take marks its outbox record")
     harness.dictation.confirm()
     expect(authority.events, ["begin:job-1", "started:job-1", "stopping:job-1", "stopped:job-1", "write:job-1", "write:job-1"],
            "direct recording orders capture through its take authority")

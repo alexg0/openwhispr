@@ -142,6 +142,19 @@ it('drains the new account after a switch interrupts an in-flight pass', async (
 });
 
 describe('drainKeyboardDirectOutbox', () => {
+  it('leaves tracked direct takes to the native winner and retains their audio', async () => {
+    for (const status of ['completed', 'failed', 'pending'] as const) {
+      const h = harness({
+        'job-1.json': JSON.stringify(record({ status, takeTracked: true })),
+        'job-1.m4a': 'audio',
+      });
+      expect(await drainKeyboardDirectOutbox(h.deps)).toEqual({ completed: 0, failed: 0, dropped: 0 });
+      expect(h.added).toEqual([]);
+      expect(h.disk['job-1.json']).toBeDefined();
+      expect(h.disk['job-1.m4a']).toBe('audio');
+    }
+  });
+
   it('turns a completed dictation into a History row and a counted event, dated when it finished', async () => {
     const h = harness({ 'job-1.json': JSON.stringify(record()) });
     const result = await drainKeyboardDirectOutbox(h.deps);
