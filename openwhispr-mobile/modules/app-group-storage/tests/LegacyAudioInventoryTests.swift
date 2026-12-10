@@ -26,7 +26,7 @@ struct LegacyAudioInventoryTests {
     defaults.set(URL(string: uri)!.path, forKey: "keyboard_upload_audio.\(retry)")
     defaults.set(String(data: try data(["version": 1, "jobIds": [retry]]), encoding: .utf8)!, forKey: "provider_pending_jobs")
     let result = try LegacyAudioInventory.read(history: history, defaults: defaults, directory: root, appGroupID: suite, cacheDirectory: cache, directDirectory: direct)
-    precondition(result.filter { $0.id == id }.count == 2, "Unsaved and Cloud references were not both inventoried")
+    precondition(Set(result.filter { $0.id == id }.map(\.source)) == Set(["handoff", "cloud"]), "Unsaved and Cloud references were not both inventoried")
     precondition(!result.contains { $0.id == "direct-job" }, "An unrelated direct recording was treated as a managed cache file")
     precondition(result.contains { $0.id == retry && $0.retryableHistory }, "The recovered Retry History reference was missed")
     precondition(result.contains { $0.id == retry && $0.unsettled && !$0.retryableHistory }, "The pending Retry provider reference was missed")

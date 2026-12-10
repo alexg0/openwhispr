@@ -55,6 +55,15 @@ struct NativeLegacyAudioErasureTests {
     precondition(FileManager.default.fileExists(atPath: file.path))
     defaults.removeObject(forKey: "keyboard_upload_audio.\(retry)")
     defaults.removeObject(forKey: "provider_pending_jobs")
+    let handoff = root.appendingPathComponent("\(suite).keyboard_unsaved_takes")
+    try json([["jobId": id, "row": ["id": id, "audioUrl": file.absoluteString, "text": "kept transcript"]]]).write(to: handoff)
+    do {
+      try guarder.begin(id: id, version: winner.version, history: history, revision: beforeRevision) { _, _ in
+        preconditionFailure("An unretired handoff reached recording deletion")
+      }
+      preconditionFailure("An unretired handoff passed the automatic release proof")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    try FileManager.default.removeItem(at: handoff)
     enum Interruption: Error { case afterDelete }
     do {
       try guarder.begin(id: id, version: winner.version, history: history, revision: beforeRevision) { uri, _ in

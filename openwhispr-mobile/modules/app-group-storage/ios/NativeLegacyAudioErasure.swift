@@ -18,7 +18,7 @@ struct NativeLegacyAudioErasure {
       guard let url = URL(string: entry.uri), url.isFileURL else { throw LegacyAudioInventory.InventoryError.unreadable }
       guard url.deletingLastPathComponent().lastPathComponent == "transcript-audio" else { continue }
       _ = try LegacyAudioOwnership.managedName(entry.uri)
-      refs.append(LegacyAudioReference(id: entry.id, uri: entry.uri, unsettled: false, retryableHistory: false))
+      refs.append(LegacyAudioReference(id: entry.id, uri: entry.uri, unsettled: false, retryableHistory: false, source: "native"))
     }
     return refs
   }
@@ -43,12 +43,22 @@ struct NativeLegacyAudioErasure {
     return try body()
   }
 
+  private func verify(id: String, uri: String, history: Data, native: [(id: String, uri: String)]) throws -> [String] {
+    let refs = try references(history: history, native: native)
+    let ids = try LegacyAudioOwnership.verify(owner: id, uri: uri, references: refs)
+    let name = try LegacyAudioOwnership.managedName(uri).lowercased()
+    for reference in refs where try LegacyAudioOwnership.managedName(reference.uri).lowercased() == name {
+      guard reference.source == "history" || reference.source == "native" else { throw TakeAuthority.AuthorityError.blocked }
+    }
+    return ids
+  }
+
   func begin(id: String, version: String?, history: Data, revision: String,
              erase: (String, String?) throws -> Void) throws {
     guard revision == Self.revision(history) else { throw TakeAuthority.AuthorityError.blocked }
     try withLegacyLock {
       try authority.beginAudioErasure(takeID: id, winnerVersion: version, historyRevision: revision, proof: { uri, native in
-        try LegacyAudioOwnership.verify(owner: id, uri: uri, references: references(history: history, native: native))
+        try verify(id: id, uri: uri, history: history, native: native)
       }, erase: erase)
     }
   }
@@ -58,7 +68,7 @@ struct NativeLegacyAudioErasure {
     guard revision == Self.revision(history) else { throw TakeAuthority.AuthorityError.blocked }
     try withLegacyLock {
       try authority.finishAudioErasure(takeID: id, historyRevision: revision, proof: { uri, native in
-        try LegacyAudioOwnership.verify(owner: id, uri: uri, references: references(history: history, native: native))
+        try verify(id: id, uri: uri, history: history, native: native)
       }, retire: retire, verifyAbsent: verifyAbsent)
     }
   }

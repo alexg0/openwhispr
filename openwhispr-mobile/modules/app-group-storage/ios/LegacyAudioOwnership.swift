@@ -5,6 +5,7 @@ struct LegacyAudioReference {
   let uri: String
   let unsettled: Bool
   let retryableHistory: Bool
+  var source: String = "unknown"
 }
 
 enum LegacyAudioOwnership {
