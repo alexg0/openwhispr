@@ -88,7 +88,23 @@ def main():
         assert not (journal / "cancel-effect").exists(), "The interrupted cancellation unexpectedly ran its effect"
         assert "BLOCKED" in run("start", "capture-cancel-process-exited"), "An interrupted cancellation lost its durable verdict"
         assert not (journal / "started").exists(), "An interrupted cancellation allowed capture"
-        print("PASS: cross-process owner, admission, cancellation and interruption schedules")
+        run("create", "direct-writing")
+        writing = subprocess.Popen([str(binary), str(journal), "direct-write-held", "direct-writing"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            assert writing.stdout.readline().strip() == "WRITE_LOCKED", "The direct write did not hold the take lock"
+            assert "LOCK_UNAVAILABLE" in run("clear", "unused"), "Clear crossed a direct write while it held the take lock"
+            output, error = writing.communicate(input="x", timeout=10)
+            assert writing.returncode == 0 and "WROTE" in output, error
+        finally:
+            if writing.poll() is None:
+                writing.kill()
+                writing.communicate()
+        assert (journal / "direct-record").read_text() == "record"
+        assert "CLEARED" in run("clear", "unused")
+        (journal / "direct-record").unlink()
+        assert "BLOCKED" in run("direct-write", "direct-writing"), "A direct write crossed committed Clear"
+        assert not (journal / "direct-record").exists(), "A covered record was recreated"
+        print("PASS: cross-process owner, admission, cancellation, interruption and direct-write schedules")
 
 
 if __name__ == "__main__":

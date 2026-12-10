@@ -13,6 +13,26 @@ struct CaptureAdmissionProcess {
       _ = try authority.createTake(id: takeID)
       return
     }
+    if action == "clear" {
+      do { try authority.clear(verifiedActiveTakeID: nil); print("CLEARED") }
+      catch TakeJournal.JournalError.lockUnavailable { print("LOCK_UNAVAILABLE") }
+      return
+    }
+    if action == "direct-write" || action == "direct-write-held" {
+      do {
+        try authority.writeDirectOutbox(takeID: takeID) {
+          if action == "direct-write-held" {
+            print("WRITE_LOCKED")
+            fflush(stdout)
+            var byte: UInt8 = 0
+            guard read(STDIN_FILENO, &byte, 1) == 1 else { throw POSIXError(.EIO) }
+          }
+          try Data("record".utf8).write(to: directory.appendingPathComponent("direct-record"))
+        }
+        print("WROTE")
+      } catch TakeAuthority.AuthorityError.blocked { print("BLOCKED") }
+      return
+    }
     if action == "exit-during-publication" {
       _ = try authority.createPublishedCapture(takeID: takeID, publish: {
         try Data(takeID.utf8).write(to: directory.appendingPathComponent("owner"))
