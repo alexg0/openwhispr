@@ -607,12 +607,11 @@ describe('useTranscriptStore audio retention on load', () => {
     expect(row).toEqual(
       expect.objectContaining({ id: 'stale', status: 'failed', audioUrl: undefined }),
     );
-    // Persisted, and the GC keeps nothing (the expired uri was dropped).
     expect(mockSaveTranscripts).toHaveBeenCalled();
-    expect(mockGarbageCollectTranscriptAudio).toHaveBeenCalledWith([]);
+    expect(mockGarbageCollectTranscriptAudio).not.toHaveBeenCalled();
   });
 
-  it('keeps recent failed audio and hands it to the garbage collector', async () => {
+  it('keeps recent failed audio without an unguarded iOS sweep', async () => {
     const recent = failedTranscript({ id: 'recent', updatedAt: Date.now() });
     mockGetTranscripts.mockResolvedValueOnce([recent]);
 
@@ -621,12 +620,10 @@ describe('useTranscriptStore audio retention on load', () => {
     const [row] = useTranscriptStore.getState().transcripts;
     expect(row.audioUrl).toBe('file://docs/transcript-audio/t1.m4a');
     expect(mockSaveTranscripts).not.toHaveBeenCalled();
-    expect(mockGarbageCollectTranscriptAudio).toHaveBeenCalledWith([
-      'file://docs/transcript-audio/t1.m4a',
-    ]);
+    expect(mockGarbageCollectTranscriptAudio).not.toHaveBeenCalled();
   });
 
-  it('garbage collects orphaned audio for completed rows (no retained uri)', async () => {
+  it('does not sweep iOS audio from a completed row alone', async () => {
     const completed = failedTranscript({
       id: 'done',
       status: 'completed',
@@ -636,7 +633,7 @@ describe('useTranscriptStore audio retention on load', () => {
 
     await useTranscriptStore.getState().loadTranscripts();
 
-    expect(mockGarbageCollectTranscriptAudio).toHaveBeenCalledWith([]);
+    expect(mockGarbageCollectTranscriptAudio).not.toHaveBeenCalled();
   });
 });
 
@@ -895,9 +892,7 @@ it('keeps native provider recovery audio during startup garbage collection', asy
         : null,
   );
   await useTranscriptStore.getState().loadTranscripts();
-  expect(mockGarbageCollectTranscriptAudio).toHaveBeenCalledWith([
-    'file://docs/transcript-audio/pending.m4a',
-  ]);
+  expect(mockGarbageCollectTranscriptAudio).not.toHaveBeenCalled();
 });
 
 describe('durable provider recovery across all jobs', () => {
@@ -1036,12 +1031,7 @@ describe('durable provider recovery across all jobs', () => {
     await useTranscriptStore.getState().loadTranscripts();
     expect(useTranscriptStore.getState().transcripts).toEqual([]);
     expect(mockClearKeyboardProviderRecovery).not.toHaveBeenCalled();
-    expect(mockGarbageCollectTranscriptAudio).toHaveBeenCalledWith(
-      expect.arrayContaining([
-        'file://docs/transcript-audio/active.m4a',
-        'file://docs/transcript-audio/corrupt.m4a',
-      ]),
-    );
+    expect(mockGarbageCollectTranscriptAudio).not.toHaveBeenCalled();
   });
 });
 
@@ -1057,9 +1047,7 @@ it('does not recover or clear a provider job still running during startup hydrat
   await withActiveProviderJob('running', () => useTranscriptStore.getState().loadTranscripts());
   expect(useTranscriptStore.getState().transcripts).toEqual([]);
   expect(mockClearKeyboardProviderRecovery).not.toHaveBeenCalled();
-  expect(mockGarbageCollectTranscriptAudio).toHaveBeenCalledWith([
-    'file://docs/transcript-audio/running.m4a',
-  ]);
+  expect(mockGarbageCollectTranscriptAudio).not.toHaveBeenCalled();
 });
 
 describe('saving before history has loaded', () => {
@@ -1139,10 +1127,7 @@ describe('a reload while a write is in progress', () => {
     for (let index = 0; index < 10; index++) await Promise.resolve();
     finishRetain('file://docs/transcript-audio/new.m4a');
     await Promise.all([write, reload]);
-    for (const [keepUris] of mockGarbageCollectTranscriptAudio.mock.calls) {
-      expect(keepUris).toContain('file://docs/transcript-audio/new.m4a');
-    }
-    expect(mockGarbageCollectTranscriptAudio).toHaveBeenCalled();
+    expect(mockGarbageCollectTranscriptAudio).not.toHaveBeenCalled();
   });
 });
 
@@ -1205,7 +1190,7 @@ describe('recovering a retry that was killed mid-request', () => {
       errorMessage: undefined,
     });
     expect(mockClearKeyboardProviderRecovery).toHaveBeenCalledWith('job-1-retry-1700000000000');
-    expect(mockGarbageCollectTranscriptAudio).toHaveBeenCalledWith([]);
+    expect(mockGarbageCollectTranscriptAudio).not.toHaveBeenCalled();
   });
 
   it('keeps one failed row for an interrupted retry instead of two sharing its audio', async () => {
@@ -1228,9 +1213,7 @@ describe('recovering a retry that was killed mid-request', () => {
       }),
     ]);
     expect(mockClearKeyboardProviderRecovery).toHaveBeenCalledWith('job-1-retry-1700000000000');
-    expect(mockGarbageCollectTranscriptAudio).toHaveBeenCalledWith([
-      'file://docs/transcript-audio/t1.m4a',
-    ]);
+    expect(mockGarbageCollectTranscriptAudio).not.toHaveBeenCalled();
   });
 
   it('matches a retry of a row without a job id by the row id', async () => {
@@ -1398,6 +1381,20 @@ describe('clearing history', () => {
     },
   );
 
+  it.each(['leftover row', 'unreadable History'])(
+    'reports %s when History erasure cannot be verified',
+    async (failure) => {
+      useTranscriptStore.setState({ transcripts: [failedTranscript()], isLoaded: true });
+      if (failure === 'leftover row') mockGetTranscripts.mockResolvedValueOnce([failedTranscript()]);
+      else mockGetTranscripts.mockRejectedValueOnce(new Error('storage unavailable'));
+      await expect(useTranscriptStore.getState().clearTranscripts()).rejects.toThrow(
+        'Failed to clear transcription history',
+      );
+      expect(mockClearTranscripts).toHaveBeenCalled();
+      expect(useTranscriptStore.getState().transcripts).toEqual([]);
+    },
+  );
+
   it('reports a retained recording deletion failure after committing Clear', async () => {
     useTranscriptStore.setState({ transcripts: [failedTranscript()], isLoaded: true });
     mockDeleteManagedTranscriptAudio.mockRejectedValueOnce(new Error('recording locked'));
@@ -1437,6 +1434,9 @@ describe('clearing history', () => {
 
   const load = async (rows: Transcript[]) => {
     mockGetTranscripts.mockResolvedValue(rows);
+    mockClearTranscripts.mockImplementation(async () => {
+      mockGetTranscripts.mockResolvedValue([]);
+    });
     useTranscriptStore.setState({
       transcripts: [],
       currentTranscript: rows[0] ?? null,

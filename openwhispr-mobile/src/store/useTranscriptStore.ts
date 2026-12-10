@@ -1178,6 +1178,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         await exclusive(async () => {
           set({ isLoading: true, error: null });
           let erasureIncomplete = false;
+          let historyErasureUnconfirmed = false;
           if (Platform.OS === 'ios') {
             AppGroupStorage.takeAuthority.clear();
             try {
@@ -1207,6 +1208,11 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             // so re-enabling cloud backup later re-downloads cloud history.
             clearTranscriptionsPullCursor();
           }
+          try {
+            if ((await StorageService.getTranscripts()).length !== 0) historyErasureUnconfirmed = true;
+          } catch {
+            historyErasureUnconfirmed = true;
+          }
           set({ transcripts: [], currentTranscript: null, isLoaded: true });
 
           try {
@@ -1235,6 +1241,9 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             }
           } finally {
             set({ isLoading: false });
+          }
+          if (historyErasureUnconfirmed) {
+            throw new Error('Failed to clear transcription history');
           }
           if (erasureIncomplete) {
             throw new Error('History was cleared, but some recovery data could not be erased.');
