@@ -257,6 +257,7 @@ final class FakeTakeCaptureAuthority: DirectTakeCaptureAuthority {
   var events: [String] = []
   var refuseStart = false
   var refuseStop = false
+  var refuseWrite = false
 
   func begin(takeID: String, context: Data, createRecord: () throws -> Void) throws {
     events.append("begin:\(takeID)")
@@ -275,6 +276,11 @@ final class FakeTakeCaptureAuthority: DirectTakeCaptureAuthority {
   func cancel(takeID: String, stop: () throws -> Void) throws {
     events.append("cancel:\(takeID)")
     try stop()
+  }
+  func write(takeID: String, write: () throws -> Void) throws {
+    events.append("write:\(takeID)")
+    if refuseWrite { throw CocoaError(.fileWriteNoPermission) }
+    try write()
   }
 }
 
@@ -452,7 +458,7 @@ extension DirectDictationTests {
     harness.takeCaptureAuthority = authority
     harness.record()
     harness.dictation.confirm()
-    expect(authority.events, ["begin:job-1", "started:job-1", "stopping:job-1", "stopped:job-1"],
+    expect(authority.events, ["begin:job-1", "started:job-1", "stopping:job-1", "stopped:job-1", "write:job-1"],
            "direct recording orders capture through its take authority")
     expect(harness.capture.stopCount, 1, "direct stop closes its capture")
 
@@ -476,6 +482,17 @@ extension DirectDictationTests {
     expect(stopped.state, .failed(.tryAgain), "refused direct stop ends without processing")
     expect(stopped.networkCalls, 0, "refused direct stop sends nothing")
     expect(stopped.capture.stopCount, 1, "refused direct stop still closes the microphone")
+
+    let writeAuthority = FakeTakeCaptureAuthority()
+    writeAuthority.refuseWrite = true
+    let held = Harness()
+    held.takeCaptureAuthority = writeAuthority
+    held.record()
+    held.dictation.confirm()
+    expect(held.state, .failed(.tryAgain), "refused direct outbox write ends processing")
+    expect(held.networkCalls, 0, "refused direct outbox write sends nothing")
+    expect(held.files().contains("job-1.pcm"), true, "refused direct outbox write keeps the recording")
+    expect(held.store.record(jobId: "job-1")?.status, .pending, "refused direct write cannot publish failure")
 
     let timeoutAuthority = FakeTakeCaptureAuthority()
     let timeout = Harness()

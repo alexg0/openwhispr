@@ -43,6 +43,7 @@ protocol DirectTakeCaptureAuthority {
   func started(takeID: String) throws
   func stopped(takeID: String, stop: () throws -> Void) throws
   func cancel(takeID: String, stop: () throws -> Void) throws
+  func write(takeID: String, write: () throws -> Void) throws
 }
 
 protocol DirectTransport {
@@ -1122,13 +1123,22 @@ final class DirectDictation {
     upload()
   }
 
+  private func writeTake(jobId: String, assistant: Bool, _ write: () throws -> Void) throws {
+    if !assistant, let authority = deps.takeCaptureAuthority {
+      try authority.write(takeID: jobId, write: write)
+    } else {
+      try write()
+    }
+  }
+
   private func encode(jobId: String, durationMs: Int, gain: Float) throws {
     let store = deps.store
-    // Save the duration before replacing PCM, so recovery can use either representation.
-    try store.setDuration(jobId: jobId, durationMs: durationMs)
-    let pcm = store.pcmURL(jobId: jobId)
-    try deps.encode(pcm, store.audioURL(jobId: jobId), gain)
-    try? FileManager.default.removeItem(at: pcm)
+    try writeTake(jobId: jobId, assistant: job?.assistant != nil) {
+      try store.setDuration(jobId: jobId, durationMs: durationMs)
+      let pcm = store.pcmURL(jobId: jobId)
+      try deps.encode(pcm, store.audioURL(jobId: jobId), gain)
+      try? FileManager.default.removeItem(at: pcm)
+    }
   }
 
   // MARK: - On the device
@@ -1151,8 +1161,10 @@ final class DirectDictation {
       return
     }
     do {
-      try store.setDuration(jobId: current.jobId, durationMs: current.durationMs)
-      try PcmWav.wrap(pcmURL: store.pcmURL(jobId: current.jobId), into: wav)
+      try writeTake(jobId: current.jobId, assistant: current.assistant != nil) {
+        try store.setDuration(jobId: current.jobId, durationMs: current.durationMs)
+        try PcmWav.wrap(pcmURL: store.pcmURL(jobId: current.jobId), into: wav)
+      }
     } catch {
       failJob(.tryAgain, turnOff: false)
       return
@@ -1444,7 +1456,9 @@ final class DirectDictation {
     if current.assistant != nil {
       deps.store.cancel(jobId: current.jobId)
     } else {
-      try? deps.store.fail(jobId: current.jobId, durationMs: current.durationMs)
+      try? writeTake(jobId: current.jobId, assistant: false) {
+        try deps.store.fail(jobId: current.jobId, durationMs: current.durationMs)
+      }
     }
   }
 

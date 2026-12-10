@@ -36,6 +36,10 @@ final class DirectCaptureAdmission {
     currentTakeID = nil
   }
 
+  func write(takeID: String, write: () throws -> Void) throws {
+    try authority.writeDirectOutbox(takeID: takeID, write: write)
+  }
+
   func cancel(takeID: String, stop: () throws -> Void) throws {
     try authority.cancel(takeID: takeID, afterCancel: {
       guard self.currentTakeID == takeID else { return }
