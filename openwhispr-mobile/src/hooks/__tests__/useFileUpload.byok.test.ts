@@ -1,4 +1,4 @@
-import { act, renderHook } from '@testing-library/react-native';
+import { act, renderHook, waitFor } from '@testing-library/react-native';
 
 const mockGetDocumentAsync = jest.fn();
 const mockGetInfoAsync = jest.fn();
@@ -10,12 +10,16 @@ const mockAddFailedTranscript = jest.fn();
 let mockWinner: any = null;
 let mockContext = '';
 let mockUser: { id: string; isAnonymous: boolean } | null = null;
+let mockRows: any[] = [];
+let mockLocalModelMissing = false;
 const mockAuthority = {
   createFileTake: jest.fn((_id: string, context: string) => {
     mockContext = context;
     return 1;
   }),
   readContext: jest.fn(() => mockContext),
+  readAudio: jest.fn(() => 'file://docs/transcript-audio/upload-1.m4a'),
+  registerRetryWithContext: jest.fn(() => 1),
   retainAudio: jest.fn(async () => 'file://docs/transcript-audio/upload-1.m4a'),
   bindProvider: jest.fn(),
   recordVerdict: jest.fn(
@@ -82,7 +86,8 @@ jest.mock('../../../modules/audio-tools/src', () => ({
 }));
 jest.mock('../../services/transcription/TranscriptionService', () => ({
   isOggOpus: (...args: unknown[]): unknown => mockIsOggOpus(...args),
-  isLocalModelMissingError: (err: unknown): boolean => mockIsLocalModelMissingError(err),
+  isLocalModelMissingError: (err: unknown): boolean =>
+    mockLocalModelMissing || mockIsLocalModelMissingError(err),
 }));
 jest.mock('../../services/transcription/LocalTranscriptionService', () => ({
   LocalTranscriptionService: {
@@ -97,6 +102,7 @@ jest.mock('../../store/useTranscriptStore', () => ({
       selector({ addTranscript: mockAddTranscript, addFailedTranscript: mockAddFailedTranscript }),
     {
       getState: () => ({
+        transcripts: mockRows,
         saveTakeWinner: async () => {
           if (mockWinner) mockWinner.historyAcknowledged = true;
           return true;
@@ -169,6 +175,11 @@ beforeEach(() => {
   mockWinner = null;
   mockContext = '';
   mockUser = null;
+  mockRows = [];
+  mockLocalModelMissing = false;
+  mockAddFailedTranscript.mockImplementation(async (row) => {
+    mockRows.push(row);
+  });
   mockSnapshotTranscriptionJob.mockReturnValue(byokRoute);
   mockGetInfoAsync.mockResolvedValue({ exists: true, size: 1 * MB });
   mockRetainTranscriptAudio.mockResolvedValue('file://docs/transcript-audio/upload-1.m4a');
@@ -311,6 +322,53 @@ describe('provider uploads that the provider would reject', () => {
     expect(mockAuthority.recordVerdict).not.toHaveBeenCalled();
     expect(mockAuthority.copyAppInitial).not.toHaveBeenCalled();
     expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it('only retries a missing on-device model in Cloud after the offered action is chosen', async () => {
+    mockSnapshotTranscriptionJob.mockReturnValue({ provider: 'local' });
+    mockLocalModelMissing = true;
+    mockTranscribeAndCleanup.mockRejectedValueOnce(new Error('The on-device model is missing.'));
+    pick({ name: 'voice.m4a' });
+    const onLocalModelMissing = jest.fn();
+    const onComplete = jest.fn();
+    const onError = jest.fn();
+    const { result } = renderHook(() =>
+      useFileUpload({ onLocalModelMissing, onComplete, onError }),
+    );
+    await act(async () => {
+      await result.current.pickAndTranscribeFile();
+    });
+    expect(onLocalModelMissing).toHaveBeenCalledTimes(1);
+    expect(mockAuthority.registerRetryWithContext).not.toHaveBeenCalled();
+    expect(mockAuthority.copyAppInitial).not.toHaveBeenCalled();
+    await act(async () => {
+      onLocalModelMissing.mock.calls[0][0]();
+    });
+    await waitFor(() =>
+      expect(mockAuthority.registerRetryWithContext).toHaveBeenCalledWith(
+        'upload-1',
+        expect.stringContaining('"cloudFallbackConsent":true'),
+      ),
+    );
+    await waitFor(() =>
+      expect(mockAuthority.recordVerdict).toHaveBeenCalledWith(
+        'upload-1',
+        1,
+        expect.objectContaining({ kind: 'success' }),
+      ),
+    );
+    expect(mockTranscribeAndCleanup).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        provider: 'cloud',
+        requestContext: 'file',
+        purpose: 'upload',
+        guardedTake: expect.objectContaining({ takeId: 'upload-1', attempt: 1 }),
+      }),
+      expect.anything(),
+    );
+    expect(mockAuthority.copyAppInitial).not.toHaveBeenCalled();
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
   });
 
   it('sends a supported file within the limit to the provider', async () => {
