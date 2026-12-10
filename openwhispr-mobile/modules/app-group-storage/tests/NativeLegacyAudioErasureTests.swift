@@ -88,6 +88,37 @@ struct NativeLegacyAudioErasureTests {
     }, verifyAbsent: { uri, _ in !FileManager.default.fileExists(atPath: URL(string: uri)!.path) })
     let remaining = try restarted.retainedAudio(takeID: id)
     precondition(retired == [id] && remaining == nil, "The interrupted erasure did not retire after absence was checked")
+    let sourceID = "1700000000001-source"
+    let sourceRetry = "\(sourceID)-retry-1700000001234"
+    let sourceDirectory = root.appendingPathComponent("tmp")
+    try FileManager.default.createDirectory(at: sourceDirectory, withIntermediateDirectories: true)
+    let sourceFile = sourceDirectory.appendingPathComponent("openwhispr_recording_1700000000001.m4a")
+    let sourceCopy = cache.appendingPathComponent("transcript-audio/\(sourceID).m4a")
+    try Data("original".utf8).write(to: sourceFile)
+    try Data("retained".utf8).write(to: sourceCopy)
+    _ = try restarted.createTake(id: sourceID)
+    try restarted.retainAudio(takeID: sourceID, uri: sourceCopy.absoluteString, sourceURI: sourceFile.absoluteString) {}
+    _ = try restarted.recordVerdict(takeID: sourceID, ordinal: 0, verdict: .success(Data("source winner".utf8)))
+    let sourceWinner = try restarted.winner(takeID: sourceID)!
+    try restarted.acknowledgeHistory(takeID: sourceID, version: sourceWinner.version)
+    defaults.set(sourceFile.absoluteString, forKey: "keyboard_upload_audio.\(sourceRetry)")
+    let emptyHistory = try json([])
+    let emptyRevision = NativeLegacyAudioErasure.revision(emptyHistory)
+    do {
+      try recovered.begin(id: sourceID, version: sourceWinner.version, history: emptyHistory, revision: emptyRevision) { _, _ in
+        preconditionFailure("A Retry's original source reached recording deletion")
+      }
+      preconditionFailure("A Retry's original source passed the ownership proof")
+    } catch LegacyAudioOwnership.ProofError.inUse {}
+    precondition(FileManager.default.fileExists(atPath: sourceFile.path))
+    defaults.removeObject(forKey: "keyboard_upload_audio.\(sourceRetry)")
+    try recovered.begin(id: sourceID, version: sourceWinner.version, history: emptyHistory, revision: emptyRevision) { uri, source in
+      try FileManager.default.removeItem(at: URL(string: uri)!)
+      try FileManager.default.removeItem(at: URL(string: source!)!)
+    }
+    try recovered.finish(id: sourceID, history: emptyHistory, revision: emptyRevision, retire: { _, _ in }, verifyAbsent: { uri, source in
+      !FileManager.default.fileExists(atPath: URL(string: uri)!.path) && !FileManager.default.fileExists(atPath: URL(string: source!)!.path)
+    })
     print("Fence-bound inventory blocks a pending Retry and recovers interrupted erasure")
   }
 }

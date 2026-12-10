@@ -490,7 +490,6 @@ public final class TakeAuthority {
       let take = state.takes[index]
       guard take.cancelled || state.covers(take) ||
               (take.historyAcknowledged && take.winnerVersion == winnerVersion && winnerVersion != nil),
-            take.retainedSourceAudio == nil,
             let uri = take.retainedAudio else { throw AuthorityError.blocked }
       let references = state.takes.flatMap { entry in
         [entry.retainedAudio, entry.retainedSourceAudio].compactMap { $0 }.map { (id: entry.id, uri: $0) }

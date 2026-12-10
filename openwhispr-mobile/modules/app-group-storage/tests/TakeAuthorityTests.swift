@@ -127,7 +127,10 @@ struct TakeAuthorityTests {
     let sourcedWinner = try sourceAuthority.winner(takeID: sourcedID)!
     try sourceAuthority.acknowledgeHistory(takeID: sourcedID, version: sourcedWinner.version)
     do {
-      try sourceAuthority.beginAudioErasure(takeID: sourcedID, winnerVersion: sourcedWinner.version, historyRevision: "history-before", proof: { _, _, refs in refs.map(\.id) }, erase: { _, _ in
+      try sourceAuthority.beginAudioErasure(takeID: sourcedID, winnerVersion: sourcedWinner.version, historyRevision: "history-before", proof: { _, source, _ in
+        guard source == nil else { throw TakeAuthority.AuthorityError.blocked }
+        return [sourcedID]
+      }, erase: { _, _ in
         preconditionFailure("An unproved source reached deletion")
       })
       preconditionFailure("An unproved source was admitted to recording erasure")

@@ -356,7 +356,7 @@ public class AppGroupStorageModule: Module {
           guard let bytes = history.data(using: .utf8) else { throw TakeAuthority.AuthorityError.invalidState }
           let (guarder, audio) = try self.verifiedAudioErasure()
           let intent = try guarder.begin(id: id, version: version, history: bytes, revision: revision) { uri, source in
-            guard source == nil, try audio.removeAudio(uri: uri, source: nil) else { throw TakeAuthority.AuthorityError.blocked }
+            guard try audio.removeAudio(uri: uri, source: source) else { throw TakeAuthority.AuthorityError.blocked }
           }
           promise.resolve(["uri": intent.uri, "referenceIDs": intent.referenceIDs] as [String: Any])
         } catch {
