@@ -35,6 +35,18 @@ const mockAuthority = {
       return mockWinner?.ordinal ?? null;
     },
   ),
+  recordRecoveredSuccess: jest.fn(
+    (_id: string, ordinal: number, _transfers: string[], payload: string) => {
+      mockWinner = {
+        ordinal,
+        version: 'winner-1',
+        payload,
+        silent: false,
+        historyAcknowledged: false,
+      };
+      return ordinal;
+    },
+  ),
   readWinner: jest.fn(() => mockWinner),
   releaseAudio: jest.fn(async () => true),
   copyAppInitial: jest.fn(async () => true),
@@ -186,7 +198,7 @@ beforeEach(() => {
   mockTranscribeAndCleanup.mockResolvedValue({
     text: 'hello',
     originalText: 'hello',
-    transcription: { text: 'hello', provider: 'byok' },
+    transcription: { text: 'hello', provider: 'byok', guardedTransferIds: ['transfer-1'] },
   });
 });
 
@@ -283,7 +295,7 @@ describe('provider uploads that the provider would reject', () => {
       finish({
         text: 'hello',
         originalText: 'hello',
-        transcription: { text: 'hello', provider: 'byok' },
+        transcription: { text: 'hello', provider: 'byok', guardedTransferIds: ['transfer-1'] },
       });
       await expect(pending).rejects.toThrow('no longer available');
     });
@@ -315,7 +327,7 @@ describe('provider uploads that the provider would reject', () => {
       finish({
         text: 'hello',
         originalText: 'hello',
-        transcription: { text: 'hello', provider: 'byok' },
+        transcription: { text: 'hello', provider: 'byok', guardedTransferIds: ['transfer-1'] },
       });
       await expect(pending).rejects.toThrow('no longer available');
     });
@@ -356,7 +368,7 @@ describe('provider uploads that the provider would reject', () => {
       finishRetry({
         text: 'hello',
         originalText: 'hello',
-        transcription: { text: 'hello', provider: 'cloud' },
+        transcription: { text: 'hello', provider: 'cloud', guardedTransferIds: ['transfer-1'] },
       });
     });
     await waitFor(() => expect(result.current.isProcessing).toBe(false));
@@ -367,10 +379,11 @@ describe('provider uploads that the provider would reject', () => {
       ),
     );
     await waitFor(() =>
-      expect(mockAuthority.recordVerdict).toHaveBeenCalledWith(
+      expect(mockAuthority.recordRecoveredSuccess).toHaveBeenCalledWith(
         'upload-1',
         1,
-        expect.objectContaining({ kind: 'success' }),
+        ['transfer-1'],
+        expect.any(String),
       ),
     );
     expect(mockTranscribeAndCleanup).toHaveBeenLastCalledWith(

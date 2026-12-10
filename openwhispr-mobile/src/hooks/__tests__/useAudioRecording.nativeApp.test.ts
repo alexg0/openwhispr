@@ -43,6 +43,18 @@ const mockAuthority = {
     };
     return ordinal;
   }),
+  recordRecoveredSuccess: jest.fn(
+    (_id: string, ordinal: number, _transfers: string[], payload: string) => {
+      mockWinner = {
+        ordinal,
+        version: 'winner-1',
+        payload,
+        silent: false,
+        historyAcknowledged: false,
+      };
+      return ordinal;
+    },
+  ),
   readWinner: jest.fn(() => mockWinner),
   releaseAudio: jest.fn(async () => true),
   copyAppInitial: jest.fn(async () => true),
@@ -131,7 +143,7 @@ jest.mock('@/lib/transcribeAndCleanup', () => ({
   transcribeAndCleanup: jest.fn(async () => ({
     text: 'Hello world.',
     originalText: 'hello world',
-    transcription: { provider: 'cloud', duration: 1 },
+    transcription: { provider: 'cloud', duration: 1, guardedTransferIds: ['transfer-1'] },
   })),
 }));
 const mockTranscribe = jest.mocked(transcribeAndCleanup);
