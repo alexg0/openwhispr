@@ -412,10 +412,23 @@ public final class TakeAuthority {
 
   public func coverDiscoveredLegacy(read: () throws -> [String]) throws {
     try change { state in
-      guard state.clearThrough != nil else { return }
+      var markers = state.legacyMarkers ?? TakeJournal.LegacyMarkers(cutoff: nil, exemption: nil, dropped: [])
+      try markers.merge(journal.legacyMarkers())
+      state.legacyMarkers = markers
+      guard state.clearThrough != nil || markers.cutoff != nil || !markers.dropped.isEmpty else { return }
       let ids = try read()
       guard Set(ids).count == ids.count, ids.allSatisfy({ !$0.isEmpty }) else { throw AuthorityError.invalidState }
-      for id in ids where !state.takes.contains(where: { $0.id == id }) {
+      for id in ids {
+        if let index = state.takes.firstIndex(where: { $0.id == id }) {
+          guard state.takes[index].legacyMigrated == true else { continue }
+          if try !markers.allows(id) {
+            state.takes[index].cancelled = true
+            state.takes[index].erasurePending = true
+          }
+          continue
+        }
+        let blocked = state.clearThrough != nil ? true : try !markers.allows(id)
+        guard blocked else { continue }
         guard state.nextBirth < Int64.max else { throw AuthorityError.invalidState }
         state.takes.append(Take(id: id, birth: state.nextBirth, cancelled: true,
                                 captureAdmitted: true, legacyMigrated: true, erasurePending: true,

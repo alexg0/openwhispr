@@ -50,6 +50,10 @@ struct TakeAuthorityTests {
     try legacyAuthority.writeLegacyRecovery(takeID: "1700000000000-active") { published.append("active") }
     try legacyAuthority.writeLegacyRecovery(takeID: "1700000003000-new") { published.append("new") }
     precondition(published == ["active", "new"], "Legacy recovery did not preserve its exemption and newer take")
+    let historicalIDs = ["1700000000000-old", "1700000000000-active", "1700000002000-cancelled", "1700000003000-new"]
+    try legacyAuthority.coverDiscoveredLegacy { historicalIDs }
+    let projected = try legacyAuthority.blockedTakeIDs()
+    precondition(Set(projected) == Set(["1700000000000-old", "1700000002000-cancelled"]), "Historical markers did not fence History recovery")
     try FileManager.default.removeItem(at: cutoff)
     try FileManager.default.removeItem(at: cancelled)
     let restartedLegacy = TakeAuthority(journal: TakeJournal(directory: markers))
