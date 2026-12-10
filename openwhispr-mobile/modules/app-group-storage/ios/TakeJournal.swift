@@ -29,7 +29,12 @@ public final class TakeJournal {
     let fd = open(lockPath, O_CREAT | O_RDWR | O_CLOEXEC, S_IRUSR | S_IWUSR)
     guard fd >= 0 else { throw JournalError.lockUnavailable }
     defer { close(fd) }
-    guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw JournalError.lockUnavailable }
+    let deadline = ProcessInfo.processInfo.systemUptime + 2
+    while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+      guard errno == EWOULDBLOCK || errno == EINTR else { throw JournalError.lockUnavailable }
+      guard ProcessInfo.processInfo.systemUptime < deadline else { throw JournalError.lockUnavailable }
+      usleep(10_000)
+    }
     defer { flock(fd, LOCK_UN) }
 
     var db: OpaquePointer?

@@ -50,6 +50,30 @@ struct TakeJournalTests {
     } catch TakeJournal.JournalError.lockUnavailable {}
     flock(fd, LOCK_UN)
     close(fd)
+
+    let heldFD = open(directory.appendingPathComponent("take-handoff.lock").path, O_RDWR)
+    precondition(heldFD >= 0 && flock(heldFD, LOCK_EX | LOCK_NB) == 0)
+    let started = DispatchSemaphore(value: 0)
+    let finished = DispatchSemaphore(value: 0)
+    let success = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async {
+      started.signal()
+      do {
+        try journal.transaction { record, _ in
+          precondition(record == TakeJournal.Record(revision: 2, payload: second))
+        }
+        success.signal()
+      } catch {
+        print("Waiting transaction failed: \(error)")
+      }
+      finished.signal()
+    }
+    started.wait()
+    precondition(finished.wait(timeout: .now() + 0.1) == .timedOut, "Contention refused the transaction immediately")
+    flock(heldFD, LOCK_UN)
+    close(heldFD)
+    precondition(finished.wait(timeout: .now() + 3) == .success, "The waiting transaction did not finish")
+    precondition(success.wait(timeout: .now()) == .success, "The waiting transaction failed after the lock was released")
     print("Take journal persistence, rollback and lock checks passed")
   }
 }
