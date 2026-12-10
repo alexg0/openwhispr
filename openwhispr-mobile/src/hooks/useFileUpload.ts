@@ -258,35 +258,40 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
           }
         };
         const retryWithCloud = async () => {
-          await withActiveProviderJob(transcriptId, async () => {
-            const row = useTranscriptStore
-              .getState()
-              .transcripts.find((item) => item.id === transcriptId);
-            if (!row) throw new Error('The selected file is unavailable for Retry.');
-            const auth = useAuthStore.getState();
-            const cloudFallback =
-              context.route.provider === 'local'
-                ? {
-                    ...context,
-                    route: { provider: 'cloud' as const, ...snapshotTextInference('cloud') },
-                    cloudFallbackConsent: true,
-                  }
-                : undefined;
-            const result = await retryNativeKeyboardTake({
-              row,
-              authority,
-              decodeContext: decodeNativeTakeContext,
-              identity: auth.user
-                ? { userId: auth.user.id, isAnonymous: auth.user.isAnonymous }
-                : null,
-              initialized: auth.isInitialized,
-              localOnlyMode: useProcessingModeStore.getState().activeMode === 'private',
-              cloudFallback,
-              process,
-              saveWinner: (id) => useTranscriptStore.getState().saveTakeWinner(id),
+          if (mounted.current && currentTake.current === transcriptId) setIsProcessing(true);
+          try {
+            await withActiveProviderJob(transcriptId, async () => {
+              const row = useTranscriptStore
+                .getState()
+                .transcripts.find((item) => item.id === transcriptId);
+              if (!row) throw new Error('The selected file is unavailable for Retry.');
+              const auth = useAuthStore.getState();
+              const cloudFallback =
+                context.route.provider === 'local'
+                  ? {
+                      ...context,
+                      route: { provider: 'cloud' as const, ...snapshotTextInference('cloud') },
+                      cloudFallbackConsent: true,
+                    }
+                  : undefined;
+              const result = await retryNativeKeyboardTake({
+                row,
+                authority,
+                decodeContext: decodeNativeTakeContext,
+                identity: auth.user
+                  ? { userId: auth.user.id, isAnonymous: auth.user.isAnonymous }
+                  : null,
+                initialized: auth.isInitialized,
+                localOnlyMode: useProcessingModeStore.getState().activeMode === 'private',
+                cloudFallback,
+                process,
+                saveWinner: (id) => useTranscriptStore.getState().saveTakeWinner(id),
+              });
+              if (result === 'silent') throw new Error('No speech detected.');
             });
-            if (result === 'silent') throw new Error('No speech detected.');
-          });
+          } finally {
+            if (mounted.current && currentTake.current === transcriptId) setIsProcessing(false);
+          }
         };
         setIsProcessing(true);
         try {

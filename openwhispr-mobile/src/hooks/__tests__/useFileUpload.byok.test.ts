@@ -341,9 +341,25 @@ describe('provider uploads that the provider would reject', () => {
     expect(onLocalModelMissing).toHaveBeenCalledTimes(1);
     expect(mockAuthority.registerRetryWithContext).not.toHaveBeenCalled();
     expect(mockAuthority.copyAppInitial).not.toHaveBeenCalled();
+    let finishRetry!: (value: any) => void;
+    mockTranscribeAndCleanup.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishRetry = resolve;
+        }),
+    );
     await act(async () => {
       onLocalModelMissing.mock.calls[0][0]();
     });
+    expect(result.current.isProcessing).toBe(true);
+    await act(async () => {
+      finishRetry({
+        text: 'hello',
+        originalText: 'hello',
+        transcription: { text: 'hello', provider: 'cloud' },
+      });
+    });
+    await waitFor(() => expect(result.current.isProcessing).toBe(false));
     await waitFor(() =>
       expect(mockAuthority.registerRetryWithContext).toHaveBeenCalledWith(
         'upload-1',
