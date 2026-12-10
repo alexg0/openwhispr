@@ -541,6 +541,7 @@ export function useKeyboardHandoff(
           recoveredRoute = undefined;
         }
         const translationTarget = readKeyboardTranslationSnapshot(rawJobId);
+        const tone = readKeyboardToneSnapshot(rawJobId);
         // The server already cleaned this text (fused cleanup); the native uploader kept it in the
         // orphan slot only so its translation runs here.
         const alreadyCleaned =
@@ -548,7 +549,7 @@ export function useKeyboardHandoff(
           AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_ORPHANED_TRANSCRIPT_CLEANED_JOB_ID) ===
             rawJobId;
         if (!recoveredRoute) {
-          if (!alreadyCleaned) {
+          if (!alreadyCleaned && tone !== 'raw') {
             cleanupWarning =
               'The original cleanup route is unavailable. Your raw transcript is saved.';
           } else if (translationTarget) {
@@ -556,7 +557,7 @@ export function useKeyboardHandoff(
           }
         }
         const cleaned =
-          alreadyCleaned || !recoveredRoute || recoveredRoute.provider === 'local'
+          alreadyCleaned || tone === 'raw' || !recoveredRoute || recoveredRoute.provider === 'local'
             ? rawText
             : await cleanupTranscript(rawText, {
                 inferenceRoute: recoveredRoute.cleanupRoute,
@@ -565,7 +566,7 @@ export function useKeyboardHandoff(
                 onSkipped: (reason): void => {
                   cleanupWarning = reason;
                 },
-                tone: readKeyboardToneSnapshot(rawJobId),
+                tone,
                 includeSnippetTriggers: true,
                 context: 'keyboard',
               });

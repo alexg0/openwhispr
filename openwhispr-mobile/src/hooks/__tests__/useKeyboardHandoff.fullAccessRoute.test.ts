@@ -220,6 +220,7 @@ import { readKeyboardAgentJob, snapshotKeyboardAgentRequest } from '@/lib/keyboa
 import { withActiveProviderJob } from '@/lib/providerJobActivity';
 import { recordDictationCompleted } from '@/lib/productEvents';
 import { readKeyboardTranslationSnapshot } from '@/lib/keyboardTranslationSync';
+import { readKeyboardToneSnapshot } from '@/lib/keyboardToneSync';
 import { translateTranscript } from '@/lib/translateTranscript';
 import { useKeyboardHandoff } from '../useKeyboardHandoff';
 import {
@@ -385,6 +386,25 @@ describe('useKeyboardHandoff — keyboard-settings route', () => {
 });
 
 describe('useKeyboardHandoff — orphaned keyboard transcript', () => {
+  it('keeps a recovered Raw take uncleaned', async () => {
+    (readKeyboardToneSnapshot as jest.Mock).mockReturnValueOnce('raw');
+    storage.getItem.mockImplementation((key: string) => {
+      if (key === 'keyboard_orphaned_raw_transcript') return 'raw transcript';
+      if (key === 'keyboard_orphaned_raw_transcript_job_id') return '100-job';
+      if (key === 'keyboard_recording_job_id') return '100-job';
+      return null;
+    });
+    mountWithInitialUrl('openwhispr://ignored');
+    await waitFor(() => expect(mockAddTranscript).toHaveBeenCalled());
+    expect(mockCleanupTranscript).not.toHaveBeenCalled();
+    expect(mockAddTranscript).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: 'raw transcript',
+        originalText: 'raw transcript',
+      }),
+    );
+  });
+
   it('persists recovered history with the keyboard request context', async () => {
     storage.getItem.mockImplementation((key: string) => {
       if (key === 'keyboard_orphaned_raw_transcript') return 'raw transcript';
