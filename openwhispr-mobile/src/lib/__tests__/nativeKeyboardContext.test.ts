@@ -2,7 +2,36 @@ jest.mock('../../../modules/background-uploader/src', () => ({ BackgroundUploade
 jest.mock('../../../modules/app-group-storage/src', () => ({ AppGroupStorage: {} }));
 jest.mock('../inferenceRouting', () => ({ snapshotTranscriptionJob: jest.fn() }));
 
-import { decodeNativeKeyboardContext, encodeNativeKeyboardContext } from '../nativeKeyboardContext';
+import {
+  decodeNativeKeyboardContext,
+  encodeNativeKeyboardContext,
+  decodeNativeTakeContext,
+  encodeNativeAppContext,
+} from '../nativeKeyboardContext';
+
+it('captures an app recording route and account without a session cookie', () => {
+  const encoded = encodeNativeAppContext({
+    route: { provider: 'cloud', cleanupRoute: { mode: 'local', scope: 'cleanup' } },
+    language: 'en',
+    localModel: null,
+    cleanupEnabled: true,
+    usageIdentity: { userId: 'user-42', isAnonymous: false, cookie: 'session=private' } as {
+      userId: string;
+      isAnonymous: boolean;
+    },
+  });
+  expect(decodeNativeTakeContext(encoded)).toMatchObject({
+    source: 'app',
+    tone: 'default',
+    translationTarget: null,
+    language: 'en',
+    usageIdentity: { userId: 'user-42', isAnonymous: false },
+  });
+  expect(encoded).not.toContain('session=private');
+  expect(() => decodeNativeKeyboardContext(encoded)).toThrow();
+  const invalid = { ...JSON.parse(encoded), translationTarget: 'es' };
+  expect(() => decodeNativeTakeContext(JSON.stringify(invalid))).toThrow();
+});
 
 it('captures the keyboard take settings and usage identity without its session cookie', () => {
   const usage = { userId: 'user-42', isAnonymous: false, cookie: 'session=private' };

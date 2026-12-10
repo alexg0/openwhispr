@@ -4,9 +4,9 @@ import { decodeKeyboardInferenceRoute } from '@/lib/keyboardInferenceRoute';
 import { KEYBOARD_TONES } from '@/lib/keyboardTone';
 import { isLocalModelKey, type LocalModelKey } from '@/lib/localModelCatalog';
 
-export interface NativeKeyboardContext {
+export interface NativeTakeContext {
   version: 1;
-  source: 'keyboard';
+  source: 'keyboard' | 'app';
   route: TranscriptionJobRoute;
   tone: KeyboardTone;
   translationTarget: string | null;
@@ -16,14 +16,17 @@ export interface NativeKeyboardContext {
   usageIdentity: { userId: string; isAnonymous: boolean } | null;
 }
 
-export function decodeNativeKeyboardContext(raw: string): NativeKeyboardContext {
+export type NativeKeyboardContext = NativeTakeContext & { source: 'keyboard' };
+
+export function decodeNativeTakeContext(raw: string): NativeTakeContext {
   try {
     const value = JSON.parse(raw) as Record<string, unknown>;
     const route = value.route;
     const identity = value.usageIdentity;
     if (
       value.version !== 1 ||
-      value.source !== 'keyboard' ||
+      (value.source !== 'keyboard' && value.source !== 'app') ||
+      (value.source === 'app' && (value.tone !== 'default' || value.translationTarget !== null)) ||
       !route ||
       typeof route !== 'object' ||
       Array.isArray(route) ||
@@ -45,7 +48,7 @@ export function decodeNativeKeyboardContext(raw: string): NativeKeyboardContext 
     const owner = identity as { userId: string; isAnonymous: boolean } | null;
     return {
       version: 1,
-      source: 'keyboard',
+      source: value.source as 'keyboard' | 'app',
       route: decodeKeyboardInferenceRoute(route as Record<string, unknown>),
       tone: value.tone as KeyboardTone,
       translationTarget: value.translationTarget as string | null,
@@ -55,8 +58,34 @@ export function decodeNativeKeyboardContext(raw: string): NativeKeyboardContext 
       usageIdentity: owner && { userId: owner.userId, isAnonymous: owner.isAnonymous },
     };
   } catch {
+    throw new Error('The original recording settings are unavailable.');
+  }
+}
+
+export function decodeNativeKeyboardContext(raw: string): NativeKeyboardContext {
+  try {
+    const value = decodeNativeTakeContext(raw);
+    if (value.source !== 'keyboard') throw new Error('Invalid source');
+    return value as NativeKeyboardContext;
+  } catch {
     throw new Error('The original keyboard recording settings are unavailable.');
   }
+}
+
+export function encodeNativeAppContext(
+  input: Omit<NativeTakeContext, 'version' | 'source' | 'tone' | 'translationTarget'>,
+): string {
+  return JSON.stringify({
+    ...input,
+    usageIdentity: input.usageIdentity && {
+      userId: input.usageIdentity.userId,
+      isAnonymous: input.usageIdentity.isAnonymous,
+    },
+    version: 1,
+    source: 'app',
+    tone: 'default',
+    translationTarget: null,
+  } satisfies NativeTakeContext);
 }
 
 export function encodeNativeKeyboardContext(
