@@ -686,13 +686,12 @@ public final class TakeAuthority {
     if provider == .byok {
       guard let response = try? JSONDecoder().decode(ProviderCompletion.self, from: data), response.version == 1,
             (response.status == nil) != (response.errorCode == nil) else { return false }
-      if let status = response.status { return status >= 500 && status != 501 }
-      return ["PROVIDER_NETWORK_ERROR", "PROVIDER_LOCAL_NETWORK_ERROR", "PROVIDER_TIMED_OUT",
-              "PROVIDER_BACKGROUND_EXPIRED"].contains(response.errorCode ?? "")
+      guard let status = response.status else { return false }
+      return status >= 500 && status != 501
     }
-    guard let response = try? JSONDecoder().decode(CloudCompletion.self, from: data) else { return false }
-    return response.errorDomain != nil || response.errorCode != nil ||
-      (response.status >= 500 && response.status != 501)
+    guard let response = try? JSONDecoder().decode(CloudCompletion.self, from: data),
+          response.errorDomain == nil, response.errorCode == nil else { return false }
+    return response.status >= 500 && response.status != 501
   }
 
   private static func canFallbackCloudCompletion(_ data: Data?, allowUnavailable: Bool) -> Bool {

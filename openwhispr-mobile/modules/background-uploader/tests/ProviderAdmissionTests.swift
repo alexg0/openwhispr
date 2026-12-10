@@ -165,13 +165,16 @@ struct ProviderAdmissionTests {
     precondition(failure.errorCode == "PROVIDER_NETWORK_ERROR" && failure.body == nil, "Provider transport failure was not retained safely")
     do {
       try authority.admit(takeID: "provider-failed", ordinal: 0, transferID: "provider-retry", unit: "whole") {}
-    } catch {
-      preconditionFailure("A confirmed transient provider failure could not retry")
-    }
+      preconditionFailure("A provider transport error was resent without a classified response")
+    } catch TakeAuthority.AuthorityError.duplicateTransfer {}
+    _ = try authority.createTake(id: "provider-auth")
+    try authority.bindAttemptProvider(takeID: "provider-auth", ordinal: 0, provider: .byok)
+    try authority.declareUnits(takeID: "provider-auth", ordinal: 0, units: ["whole"])
+    try authority.admit(takeID: "provider-auth", ordinal: 0, transferID: "provider-auth-first", unit: "whole") {}
     let unauthorized = ProviderTransportResponse(status: 401, body: "", url: "https://provider.example", headers: [:])
-    try GuardedProviderCompletion.retain(.success(unauthorized), authority: authority, takeID: "provider-failed", ordinal: 0, transferID: "provider-retry")
+    try GuardedProviderCompletion.retain(.success(unauthorized), authority: authority, takeID: "provider-auth", ordinal: 0, transferID: "provider-auth-first")
     do {
-      try authority.admit(takeID: "provider-failed", ordinal: 0, transferID: "provider-after-auth", unit: "whole") {}
+      try authority.admit(takeID: "provider-auth", ordinal: 0, transferID: "provider-after-auth", unit: "whole") {}
       preconditionFailure("An authentication refusal was retried")
     } catch TakeAuthority.AuthorityError.duplicateTransfer {}
     _ = try authority.createTake(id: "provider-server-error")

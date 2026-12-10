@@ -718,6 +718,26 @@ struct TakeAuthorityTests {
       preconditionFailure("An unclassified provider upload settled as silence")
     } catch TakeAuthority.AuthorityError.blocked {}
 
+    for (id, provider, completion) in [
+      ("cloud-unknown-transfer", TakeAuthority.AttemptProvider.cloud,
+       try JSONSerialization.data(withJSONObject: ["status": 0, "body": "", "errorDomain": "NSURLErrorDomain", "errorCode": -1001])),
+      ("provider-unknown-transfer", TakeAuthority.AttemptProvider.byok,
+       try JSONSerialization.data(withJSONObject: ["version": 1, "errorCode": "PROVIDER_TIMED_OUT"]))
+    ] {
+      _ = try relaunched.createTake(id: id)
+      try relaunched.bindAttemptProvider(takeID: id, ordinal: 0, provider: provider)
+      try relaunched.declareUnits(takeID: id, ordinal: 0, units: ["whole"])
+      try relaunched.admit(takeID: id, ordinal: 0, transferID: id + "-first", unit: "whole") {}
+      try relaunched.retainCompletion(takeID: id, ordinal: 0, transferID: id + "-first", completion: completion)
+      let reopened = TakeAuthority(journal: TakeJournal(directory: directory))
+      var sent = false
+      do {
+        try reopened.admit(takeID: id, ordinal: 0, transferID: id + "-second", unit: "whole") { sent = true }
+        preconditionFailure("An unknown transfer was automatically resent")
+      } catch TakeAuthority.AuthorityError.duplicateTransfer {}
+      precondition(!sent, "An unknown transfer reached the network again")
+    }
+
     _ = try relaunched.createTake(id: "temporary-cloud-error")
     try relaunched.declareUnits(takeID: "temporary-cloud-error", ordinal: 0, units: ["whole"])
     try relaunched.admit(takeID: "temporary-cloud-error", ordinal: 0, transferID: "upload-first", unit: "whole") {}
