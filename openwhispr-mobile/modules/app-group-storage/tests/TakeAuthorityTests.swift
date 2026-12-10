@@ -61,6 +61,31 @@ struct TakeAuthorityTests {
       preconditionFailure("Completed erasure retained its audio identity")
     } catch TakeAuthority.AuthorityError.blocked {}
 
+    let scrubDirectory = directory.appendingPathComponent("clear-payload")
+    try FileManager.default.createDirectory(at: scrubDirectory, withIntermediateDirectories: true)
+    let scrubJournal = TakeJournal(directory: scrubDirectory)
+    let scrubAuthority = TakeAuthority(journal: scrubJournal)
+    _ = try scrubAuthority.createTake(id: "clear-payload")
+    try scrubAuthority.bindContext(takeID: "clear-payload", context: Data("private context".utf8))
+    try scrubAuthority.bindAttemptProvider(takeID: "clear-payload", ordinal: 0, provider: .cloud)
+    try scrubAuthority.declareUnits(takeID: "clear-payload", ordinal: 0, units: ["whole"])
+    try scrubAuthority.admit(takeID: "clear-payload", ordinal: 0, transferID: "transfer-before-clear", unit: "whole") {}
+    try scrubAuthority.retainCompletion(takeID: "clear-payload", ordinal: 0, transferID: "transfer-before-clear", completion: Data("private response".utf8))
+    _ = try scrubAuthority.recordVerdict(takeID: "clear-payload", ordinal: 0, verdict: .success(Data("private transcript".utf8)))
+    try scrubAuthority.clear(verifiedActiveTakeID: nil)
+    do {
+      try scrubAuthority.confirmErasure(takeID: "clear-payload", verifyAbsent: { false })
+      preconditionFailure("Erasure completed while a file remained")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    try scrubAuthority.confirmErasure(takeID: "clear-payload", verifyAbsent: { true })
+    let scrubbed = try scrubJournal.transaction { record, _ in
+      try JSONDecoder().decode(TakeAuthority.State.self, from: record!.payload).takes[0]
+    }
+    precondition(scrubbed.context == nil && scrubbed.winnerOrdinal == nil && scrubbed.winnerVersion == nil)
+    precondition(scrubbed.attempts[0].verdictPayload == nil && scrubbed.attempts[0].transfers[0].completion == nil,
+                 "Confirmed Clear must remove retained transcript and response payloads")
+    precondition(scrubbed.attempts[0].transfers[0].id == "transfer-before-clear", "The transfer identity must remain fenced")
+
     let journal = TakeJournal(directory: directory)
     let authority = TakeAuthority(journal: journal)
     let birth = try authority.createTake(id: "keyboard-take-42")

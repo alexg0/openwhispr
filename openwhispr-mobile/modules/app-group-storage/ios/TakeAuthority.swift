@@ -400,6 +400,20 @@ public final class TakeAuthority {
       state.takes[index].erasurePending = false
       state.takes[index].retainedAudio = nil
       state.takes[index].retainedSourceAudio = nil
+      state.takes[index].context = nil
+      state.takes[index].winnerOrdinal = nil
+      state.takes[index].winnerVersion = nil
+      state.takes[index].historyAcknowledged = false
+      state.takes[index].initialDeliveryClaimed = false
+      state.takes[index].initialCopyClaimed = false
+      state.takes[index].deferredCopy = nil
+      for attempt in state.takes[index].attempts.indices {
+        state.takes[index].attempts[attempt].state = .failed
+        state.takes[index].attempts[attempt].verdictPayload = nil
+        for transfer in state.takes[index].attempts[attempt].transfers.indices {
+          state.takes[index].attempts[attempt].transfers[transfer].completion = nil
+        }
+      }
     }
   }
 
