@@ -70,10 +70,11 @@ final class HotkeyDictationSession {
 
     let started = await HotkeyDecision.waitUntil(
       timeoutMs: HotkeyDecision.warmStartTimeoutMs, nowMs: Self.nowMs, sleepMs: Self.sleepMs
-    ) { self.isRecording }
+    ) { self.defaults.synchronize() && self.defaults.string(forKey: HotkeyKeys.recordingJobId) == jobId && self.isRecording }
     if !started {
-      defaults.removeObject(forKey: HotkeyKeys.startRequestedAtMs)
-      defaults.synchronize()
+      _ = HotkeyCapturePublisher.cancelStartup(defaults: defaults,
+        authority: TakeAuthority(journal: TakeJournal(directory: container)), jobID: jobId,
+        stoppedAt: Self.nowMs(), notify: { self.post(HotkeyNotification.stopRecording) })
     }
     Self.log.info(
       "start jobId=\(jobId, privacy: .public) started=\(started, privacy: .public) latencyMs=\(Self.nowMs() - startedAt, privacy: .public)")

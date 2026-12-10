@@ -11,6 +11,7 @@ struct HotkeyCapturePublisherTests {
     defer { defaults.removePersistentDomain(forName: suite) }
     let journal = TakeJournal(directory: directory)
     let authority = TakeAuthority(journal: journal)
+    _ = try authority.createTake(id: "older-hotkey")
     defaults.set("old agent request", forKey: HotkeyKeys.agentRequest)
     defaults.set("old transcript", forKey: HotkeyKeys.pendingTranscript)
     defaults.set("1", forKey: HotkeyKeys.stopRequested)
@@ -41,6 +42,23 @@ struct HotkeyCapturePublisherTests {
     }
     precondition(defaults.string(forKey: HotkeyKeys.recordingJobId) == "hotkey-42" &&
       defaults.string(forKey: HotkeyKeys.startRequestedAtMs) == "1700000000000", "A refused hotkey start changed the previous owner")
-    print("PASS: hotkey publisher confirms its owner before notification and refuses lock contention")
+    let staleCancellation = HotkeyCapturePublisher.cancelStartup(defaults: defaults, authority: authority,
+      jobID: "older-hotkey", stoppedAt: 1700000000100) { notifications += 1 }
+    precondition(!staleCancellation && notifications == 1 &&
+      defaults.string(forKey: HotkeyKeys.recordingJobId) == "hotkey-42", "A stale timeout affected a newer owner")
+    var cancelledBeforeNotification = false
+    let cancelled = HotkeyCapturePublisher.cancelStartup(defaults: defaults, authority: authority,
+      jobID: "hotkey-42", stoppedAt: 1700000000101) {
+      notifications += 1
+      do {
+        try authority.admitCapture(takeID: "hotkey-42", ownerIsCurrent: { true }, start: {})
+      } catch {
+        cancelledBeforeNotification = true
+      }
+    }
+    precondition(cancelled && cancelledBeforeNotification && notifications == 2 &&
+      defaults.string(forKey: "keyboard_cancel_requested") == "1" &&
+      defaults.string(forKey: HotkeyKeys.stopRequested) == "1", "The timed-out hotkey was not fenced before Stop")
+    print("PASS: hotkey publication and exact-owner timeout cancellation")
   }
 }
