@@ -7,6 +7,7 @@ jest.mock('@/lib/keyboardInferenceRoute', () => ({
 }));
 jest.mock('@/lib/inferenceRouting', () => ({
   snapshotTranscriptionJob: () => ({ provider: 'cloud' }),
+  getPickedLocalModel: () => undefined,
 }));
 import { Linking } from 'react-native';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
@@ -45,7 +46,13 @@ let mockBackgroundStartedListener: (() => void) | undefined;
 jest.mock('../../../modules/app-group-storage/src', () => ({
   AppGroupStorage: {
     getItem: jest.fn(() => null),
-    takeAuthority: { createKeyboardCapture: jest.fn(), cancel: jest.fn() },
+    takeAuthority: {
+      createKeyboardCapture: jest.fn(),
+      bindContext: jest.fn(),
+      readContext: jest.fn(),
+      listBlocked: jest.fn(() => []),
+      cancel: jest.fn(),
+    },
     setItem: jest.fn(),
     removeItem: jest.fn(),
     setKeyboardStatus: jest.fn(),
@@ -213,7 +220,13 @@ import {
 
 const storage = AppGroupStorage as unknown as {
   getItem: jest.Mock;
-  takeAuthority: { createKeyboardCapture: jest.Mock; cancel: jest.Mock };
+  takeAuthority: {
+    createKeyboardCapture: jest.Mock;
+    bindContext: jest.Mock;
+    readContext: jest.Mock;
+    listBlocked: jest.Mock;
+    cancel: jest.Mock;
+  };
   setItem: jest.Mock;
   removeItem: jest.Mock;
   setKeyboardStatus: jest.Mock;
@@ -244,6 +257,7 @@ beforeEach(() => {
   // clearAllMocks keeps mockReturnValue overrides; reset the ones tests override.
   (readKeyboardProviderResult as jest.Mock).mockReset();
   (readKeyboardInferenceRoute as jest.Mock).mockImplementation(() => ({ provider: 'cloud' }));
+  (snapshotKeyboardInferenceRoute as jest.Mock).mockImplementation(() => ({ provider: 'cloud' }));
   (readKeyboardAgentJob as jest.Mock).mockReturnValue(null);
   storage.getItem.mockReturnValue(null);
   storage.setItem.mockReset().mockReturnValue(true);
@@ -251,6 +265,13 @@ beforeEach(() => {
     storage.setItem('keyboard_recording_job_id', jobId);
     return 1;
   });
+  const contexts = new Map<string, string>();
+  storage.takeAuthority.bindContext
+    .mockReset()
+    .mockImplementation((id: string, context: string) => contexts.set(id, context));
+  storage.takeAuthority.readContext
+    .mockReset()
+    .mockImplementation((id: string) => contexts.get(id) ?? null);
   storage.startNativeRecording.mockReturnValue(true);
   storage.returnToPreviousApp.mockResolvedValue({ status: 'opened', hostName: 'Slack' });
   mockCleanupTranscript.mockResolvedValue('clean transcript');
@@ -741,6 +762,44 @@ describe('provider job lifecycle', () => {
     expect(storage.returnToPreviousApp).toHaveBeenCalled();
     expect(snapshotKeyboardAgentRequest).toHaveBeenCalled();
     expect(storage.startNativeRecording).not.toHaveBeenCalled();
+  });
+
+  it('binds one capture snapshot for a warm-mic take even if its start event repeats', async () => {
+    storage.getItem.mockImplementation((key: string) =>
+      key === 'keyboard_recording_job_id' ? '300-job' : null,
+    );
+    mountWithInitialUrl('openwhispr://ignored');
+    await waitFor(() => expect(mockBackgroundStartedListener).toBeDefined());
+    act(() => {
+      mockBackgroundStartedListener?.();
+      mockBackgroundStartedListener?.();
+    });
+    expect(storage.takeAuthority.bindContext).toHaveBeenCalledTimes(1);
+    const [id, context] = storage.takeAuthority.bindContext.mock.calls[0];
+    expect(id).toBe('300-job');
+    expect(JSON.parse(context)).toMatchObject({
+      version: 1,
+      source: 'keyboard',
+      route: { provider: 'cloud' },
+    });
+    expect(storage.stopNativeRecording).not.toHaveBeenCalled();
+  });
+
+  it('stops a warm-mic recording when its native capture context is refused', async () => {
+    storage.takeAuthority.bindContext.mockImplementationOnce(() => {
+      throw new Error('storage unavailable');
+    });
+    storage.getItem.mockImplementation((key: string) =>
+      key === 'keyboard_recording_job_id' ? '300-job' : null,
+    );
+    mountWithInitialUrl('openwhispr://ignored');
+    await waitFor(() => expect(mockBackgroundStartedListener).toBeDefined());
+    act(() => mockBackgroundStartedListener?.());
+    expect(storage.takeAuthority.cancel).toHaveBeenCalledWith('300-job');
+    expect(storage.stopNativeRecording).toHaveBeenCalled();
+    storage.takeAuthority.listBlocked.mockReturnValueOnce(['300-job']);
+    await act(async () => mockRecordingStoppedListener?.(stopEvent('300-job')));
+    expect(mockTranscribeAndCleanup).not.toHaveBeenCalled();
   });
 
   it('stops a warm-mic recording whose route cannot be set up', async () => {

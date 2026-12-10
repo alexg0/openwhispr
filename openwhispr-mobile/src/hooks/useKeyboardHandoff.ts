@@ -14,6 +14,9 @@ import { useKeyboardRecoveryStore } from '@/store/useKeyboardRecoveryStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 import { useTranscriptStore } from '@/store/useTranscriptStore';
 import { useAuthStore } from '@/store/useAuthStore';
+import { useConfigStore } from '@/store/useConfigStore';
+import { getPickedLocalModel } from '@/lib/inferenceRouting';
+import { encodeNativeKeyboardContext } from '@/lib/nativeKeyboardContext';
 import type { AuthUser, CachedSession } from '@/lib/authClient';
 import {
   TranscriptionService,
@@ -249,6 +252,28 @@ export function useKeyboardHandoff(
       if (jobId && recordingHoldJobId !== jobId) return;
       recordingHoldJobId = null;
       TranscriptionService.setLocalRecordingActive?.(false);
+    };
+    const bindKeyboardTakeContext = (
+      jobId: string,
+      route: ReturnType<typeof snapshotKeyboardInferenceRoute>,
+      tone: ReturnType<typeof snapshotKeyboardTone>,
+      translationTarget: string | null,
+    ): void => {
+      const identity = dictationCaptureRef.current?.context.identity;
+      AppGroupStorage.takeAuthority.bindContext(
+        jobId,
+        encodeNativeKeyboardContext({
+          route,
+          tone,
+          translationTarget,
+          language: getPreferredTranscriptionLanguage() ?? null,
+          localModel: getPickedLocalModel('dictation') ?? null,
+          cleanupEnabled: useConfigStore.getState().config?.cleanupEnabled ?? true,
+          usageIdentity: identity
+            ? { userId: identity.userId, isAnonymous: identity.isAnonymous }
+            : null,
+        }),
+      );
     };
 
     const begin = (jobId?: string | null) => {
@@ -743,11 +768,18 @@ export function useKeyboardHandoff(
       }
       currentJobIdRef.current = jobId;
       begin(jobId);
-      snapshotKeyboardTone(jobId);
-      snapshotKeyboardTranslation(jobId, accountForJob());
+      const keyboardTone = snapshotKeyboardTone(jobId);
+      const translationTarget = snapshotKeyboardTranslation(jobId, accountForJob());
       try {
-        snapshotKeyboardInferenceRoute(jobId);
+        const route = snapshotKeyboardInferenceRoute(jobId);
+        captureDictationForJob(jobId);
+        bindKeyboardTakeContext(jobId, route, keyboardTone, translationTarget);
       } catch {
+        try {
+          AppGroupStorage.takeAuthority.cancel(jobId);
+        } catch (error) {
+          console.warn('[keyboard-handoff] Could not cancel an unstarted take:', error);
+        }
         setKeyboardStatus('setup_required', 'Complete provider setup in AI Models.');
         cleanup({ resetStatus: false });
         if (!selfHosted) {
@@ -875,6 +907,16 @@ export function useKeyboardHandoff(
           if (__DEV__) {
             console.warn(`[keyboard-handoff] ignoring stale recording stopped jobId=${jobId}`);
           }
+          return;
+        }
+
+        try {
+          if (AppGroupStorage.takeAuthority.listBlocked().includes(jobId)) {
+            cleanup({ resetStatus: false });
+            return;
+          }
+        } catch {
+          cleanup({ resetStatus: false });
           return;
         }
 
@@ -1330,16 +1372,22 @@ export function useKeyboardHandoff(
       let bgAgentJob: KeyboardAgentJob | null = null;
       if (bgJobId) {
         captureDictationForJob(bgJobId);
-        snapshotKeyboardTone(bgJobId);
-        snapshotKeyboardTranslation(bgJobId, accountForJob());
-        // Mirror the tone snapshot: capture a pending agent request for this
-        // job. No-op (null) when none is pending; idempotent per jobId.
-        bgAgentJob = snapshotKeyboardAgentRequest(bgJobId);
         try {
-          if (!readKeyboardInferenceRoute(bgJobId)) snapshotKeyboardInferenceRoute(bgJobId);
+          if (!AppGroupStorage.takeAuthority.readContext(bgJobId)) {
+            const tone = snapshotKeyboardTone(bgJobId);
+            const translationTarget = snapshotKeyboardTranslation(bgJobId, accountForJob());
+            bgAgentJob = snapshotKeyboardAgentRequest(bgJobId);
+            const route =
+              readKeyboardInferenceRoute(bgJobId) ?? snapshotKeyboardInferenceRoute(bgJobId);
+            bindKeyboardTakeContext(bgJobId, route, tone, translationTarget);
+          }
         } catch {
+          try {
+            AppGroupStorage.takeAuthority.cancel(bgJobId);
+          } catch (error) {
+            console.warn('[keyboard-handoff] Could not cancel an unprepared take:', error);
+          }
           cleanup({ resetStatus: false });
-          // The stop handler reports the missing route to the keyboard.
           AppGroupStorage.stopNativeRecording();
           return;
         }

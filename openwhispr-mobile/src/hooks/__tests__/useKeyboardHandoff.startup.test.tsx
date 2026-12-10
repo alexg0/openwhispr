@@ -39,7 +39,13 @@ let mockBackgroundStartedListener: (() => void) | undefined;
 jest.mock('../../../modules/app-group-storage/src', () => ({
   AppGroupStorage: {
     getItem: jest.fn(() => null),
-    takeAuthority: { createKeyboardCapture: jest.fn(), cancel: jest.fn() },
+    takeAuthority: {
+      createKeyboardCapture: jest.fn(),
+      bindContext: jest.fn(),
+      readContext: jest.fn(),
+      listBlocked: jest.fn(() => []),
+      cancel: jest.fn(),
+    },
     setItem: jest.fn(),
     removeItem: jest.fn(),
     setKeyboardStatus: jest.fn(),
@@ -193,7 +199,12 @@ jest.mock('expo-crypto', () => ({
 import { AppGroupStorage } from '../../../modules/app-group-storage/src';
 const storage = AppGroupStorage as unknown as {
   getItem: jest.Mock;
-  takeAuthority: { createKeyboardCapture: jest.Mock; cancel: jest.Mock };
+  takeAuthority: {
+    createKeyboardCapture: jest.Mock;
+    bindContext: jest.Mock;
+    readContext: jest.Mock;
+    cancel: jest.Mock;
+  };
   setItem: jest.Mock;
   removeItem: jest.Mock;
   setKeyboardStatus: jest.Mock;
@@ -413,6 +424,12 @@ beforeEach(async () => {
     items.set('keyboard_recording_job_id', jobId);
     return 1;
   });
+  storage.takeAuthority.bindContext.mockImplementation((jobId: string, context: string) => {
+    items.set(`native-context.${jobId}`, context);
+  });
+  storage.takeAuthority.readContext.mockImplementation(
+    (jobId: string) => items.get(`native-context.${jobId}`) ?? null,
+  );
   storage.startNativeRecording.mockReturnValue(true);
   storage.markHotkeyJsReady.mockReset();
   storage.returnToPreviousApp.mockResolvedValue({ status: 'opened', hostName: 'Slack' });
@@ -469,8 +486,10 @@ it('publishes the cold keyboard take before opening native capture', async () =>
     .mockResolvedValue('openwhispr://keyboard-dictation?intent=agent-recording');
   (snapshotKeyboardAgentRequest as jest.Mock).mockReturnValueOnce({ kind: 'compose' });
   let ownerAtStart: string | undefined;
+  let contextAtStart: string | undefined;
   storage.startNativeRecording.mockImplementation(() => {
     ownerAtStart = items.get('keyboard_recording_job_id');
+    contextAtStart = ownerAtStart ? items.get(`native-context.${ownerAtStart}`) : undefined;
     return true;
   });
   render(<RootLayout />);
@@ -479,8 +498,25 @@ it('publishes the cold keyboard take before opening native capture', async () =>
   expect(storage.startNativeRecording).toHaveBeenCalledTimes(1);
   expect(ownerAtStart).toEqual(expect.any(String));
   expect(storage.takeAuthority.createKeyboardCapture).toHaveBeenCalledWith(ownerAtStart);
+  expect(contextAtStart && JSON.parse(contextAtStart)).toMatchObject({
+    version: 1,
+    source: 'keyboard',
+  });
   expect(storage.startNativeRecording).toHaveBeenCalledWith(ownerAtStart);
   expect(snapshotKeyboardAgentRequest).toHaveBeenCalledWith(ownerAtStart);
+});
+
+it('does not open a cold recording when the native take context cannot be committed', async () => {
+  jest.mocked(Linking.getInitialURL).mockResolvedValue('openwhispr://keyboard-dictation');
+  storage.takeAuthority.bindContext.mockImplementationOnce(() => {
+    throw new Error('storage unavailable');
+  });
+  render(<RootLayout />);
+  await settle();
+  await restoreLocal();
+  const [takeId] = storage.takeAuthority.createKeyboardCapture.mock.calls[0];
+  expect(storage.startNativeRecording).not.toHaveBeenCalled();
+  expect(storage.takeAuthority.cancel).toHaveBeenCalledWith(takeId);
 });
 
 it('does not start or consume an assistant request when native publication is refused', async () => {
