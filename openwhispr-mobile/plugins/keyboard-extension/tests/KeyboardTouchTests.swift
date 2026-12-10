@@ -255,6 +255,50 @@ private extension KeyboardViewController {
     KeyboardViewController().keyboardRowsStack
   }
 
+  static func checkGuardedCancelPaths(_ checks: inout TouchChecks) {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let domain = "KeyboardGuardedCancelTests-\(UUID().uuidString)"
+    guard let defaults = UserDefaults(suiteName: domain) else { checks.check("guarded cancel: preferences open", false); return }
+    defer {
+      KeyboardHandoffProvider.guardedDeliveryTestStorage = nil
+      defaults.removePersistentDomain(forName: domain)
+      defaults.synchronize()
+      try? FileManager.default.removeItem(at: directory)
+      TestEnvironment.reset()
+    }
+    do {
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      let authority = TakeAuthority(journal: TakeJournal(directory: directory))
+      KeyboardHandoffProvider.guardedDeliveryTestStorage = (defaults, directory)
+      _ = try authority.createTake(id: "agent-take")
+      defaults.set("agent-take", forKey: "keyboard_recording_job_id")
+      let keyboard = KeyboardViewController.makeLaidOutKeyboard(width: 402)
+      keyboard.isAgentGenerating = true
+      keyboard.isAgentRecordingActive = true
+      keyboard.displayedProcessingJobId = "agent-take"
+      keyboard.handleProcessingCancelTapped()
+      checks.check("agent cancel: commits the displayed take before leaving", (try? authority.blockedTakeIDs().contains("agent-take")) == true && defaults.string(forKey: "keyboard_cancel_requested") == "1")
+
+      _ = try authority.createTake(id: "startup-take")
+      defaults.set("startup-take", forKey: "keyboard_recording_job_id")
+      keyboard.pendingStartJobId = "startup-take"
+      keyboard.isDarwinStartPending = true
+      keyboard.handleDarwinStartFallback()
+      checks.check("startup timeout: cancels its exact pending take", (try? authority.blockedTakeIDs().contains("startup-take")) == true && !keyboard.isDarwinStartPending)
+
+      _ = try authority.createTake(id: "stale-take")
+      _ = try authority.createTake(id: "newer-take")
+      defaults.set("newer-take", forKey: "keyboard_recording_job_id")
+      defaults.removeObject(forKey: "keyboard_cancel_requested")
+      keyboard.pendingStartJobId = "stale-take"
+      keyboard.isDarwinStartPending = true
+      keyboard.handleDarwinStartFallback()
+      checks.check("startup timeout: refuses to cancel a newer owner", (try? authority.liveTakeIDs().contains("newer-take")) == true && defaults.string(forKey: "keyboard_cancel_requested") == nil)
+    } catch {
+      checks.check("guarded cancel: fixture setup", false)
+    }
+  }
+
   static func checkGuardedDelivery(_ checks: inout TouchChecks) {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let domain = "KeyboardGuardedDeliveryTests-\(UUID().uuidString)"
@@ -593,6 +637,7 @@ private enum KeyboardTouchTests {
     checkMeetingHoldsMicrophone(&checks)
     checkMeetingHoldsAssistantMicrophone(&checks)
     KeyboardViewController.checkGuardedDelivery(&checks)
+    KeyboardViewController.checkGuardedCancelPaths(&checks)
     KeyboardViewController.checkDirectAssistant(&checks)
     KeyboardViewController.checkDirectRuntimeLifecycle(&checks)
     checkOptionsButton(&checks)
