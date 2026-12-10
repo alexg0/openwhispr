@@ -126,6 +126,25 @@ struct NativeLegacyAudioErasureTests {
     try recovered.finish(id: sourceID, history: emptyHistory, revision: emptyRevision, retire: { _, _ in }, verifyAbsent: { uri, source in
       !FileManager.default.fileExists(atPath: URL(string: uri)!.path) && !FileManager.default.fileExists(atPath: URL(string: source!)!.path)
     })
+    let otherID = "1700000000002-other"
+    let otherCopy = cache.appendingPathComponent("transcript-audio/\(otherID).m4a")
+    try Data("other".utf8).write(to: otherCopy)
+    _ = try restarted.createTake(id: otherID)
+    try restarted.retainAudio(takeID: otherID, uri: otherCopy.absoluteString, sourceURI: sourceFile.absoluteString) {}
+    let conflictingID = "1700000000003-conflict"
+    let conflictingCopy = cache.appendingPathComponent("transcript-audio/\(conflictingID).m4a")
+    try Data("conflict".utf8).write(to: conflictingCopy)
+    _ = try restarted.createTake(id: conflictingID)
+    try restarted.retainAudio(takeID: conflictingID, uri: conflictingCopy.absoluteString, sourceURI: sourceFile.absoluteString) {}
+    _ = try restarted.recordVerdict(takeID: otherID, ordinal: 0, verdict: .success(Data("finished".utf8)))
+    let otherWinner = try restarted.winner(takeID: otherID)!
+    try restarted.acknowledgeHistory(takeID: otherID, version: otherWinner.version)
+    do {
+      try recovered.begin(id: otherID, version: otherWinner.version, history: emptyHistory, revision: emptyRevision) { _, _ in
+        preconditionFailure("A shared native source reached deletion")
+      }
+      preconditionFailure("A shared native source passed ownership proof")
+    } catch LegacyAudioOwnership.ProofError.conflicting {}
     print("Fence-bound inventory blocks a pending Retry and recovers interrupted erasure")
   }
 }

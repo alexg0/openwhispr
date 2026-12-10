@@ -15,9 +15,7 @@ struct NativeLegacyAudioErasure {
                                              appGroupID: appGroupID, cacheDirectory: cacheDirectory,
                                              directDirectory: directDirectory)
     for entry in native {
-      guard let url = URL(string: entry.uri), url.isFileURL else { throw LegacyAudioInventory.InventoryError.unreadable }
-      guard url.deletingLastPathComponent().lastPathComponent == "transcript-audio" else { continue }
-      _ = try LegacyAudioOwnership.managedName(entry.uri)
+      guard try LegacyAudioOwnership.ownershipKey(entry.uri) != nil else { continue }
       refs.append(LegacyAudioReference(id: entry.id, uri: entry.uri, unsettled: false, retryableHistory: false, source: "native"))
     }
     return refs
