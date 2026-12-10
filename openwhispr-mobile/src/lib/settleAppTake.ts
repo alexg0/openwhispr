@@ -1,8 +1,8 @@
-import type { TakeVerdict, TakeWinner } from '../../modules/app-group-storage/src';
+import type { TakeWinner } from '../../modules/app-group-storage/src';
 import type { Transcript } from '@/types';
+import { recordNativeSuccess, type NativeSuccessAuthority } from './recordNativeSuccess';
 
-interface AppTakeAuthority {
-  recordVerdict(id: string, ordinal: number, verdict: TakeVerdict): number | null;
+interface AppTakeAuthority extends NativeSuccessAuthority {
   readWinner(id: string): TakeWinner | null;
   copyAppInitial(id: string, version: string): Promise<boolean>;
   claimAppDelivery(id: string, version: string): string | null;
@@ -12,6 +12,7 @@ export async function settleAppTake(input: {
   authority: AppTakeAuthority;
   row: Transcript;
   ordinal: number;
+  transferIds?: string[];
   saveWinner: (id: string) => Promise<boolean>;
   isCurrent: () => boolean;
   delivery: 'copy' | 'insert';
@@ -19,7 +20,7 @@ export async function settleAppTake(input: {
 }): Promise<'waiting' | 'saved' | 'delivered'> {
   const { authority, row, ordinal } = input;
   const payload = JSON.stringify(row);
-  authority.recordVerdict(row.id, ordinal, { kind: 'success', payload });
+  recordNativeSuccess(authority, row, ordinal, input.transferIds);
   const winner = authority.readWinner(row.id);
   if (!winner) return 'waiting';
   if (winner.silent) return 'saved';

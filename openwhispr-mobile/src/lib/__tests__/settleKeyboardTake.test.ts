@@ -29,6 +29,12 @@ function rig() {
       if (verdict.kind === 'success') payload = verdict.payload;
       return 0;
     },
+    recordRecoveredSuccess: (_id: string, _ordinal: number, ids: string[], text: string) => {
+      expect(ids).toEqual(['transfer-42']);
+      operations.push('settle');
+      payload = text;
+      return 0;
+    },
     readWinner: () =>
       payload
         ? {
@@ -58,7 +64,9 @@ function rig() {
 
 it('settles the captured text, saves History, then stages and copies once', async () => {
   const { authority, operations, save } = rig();
-  await expect(settleKeyboardTake(authority, row, save, () => true)).resolves.toEqual({
+  await expect(
+    settleKeyboardTake(authority, row, save, () => true, ['transfer-42']),
+  ).resolves.toEqual({
     staged: true,
   });
   expect(operations).toEqual(['settle', 'history', 'stage', 'copy']);
@@ -67,7 +75,9 @@ it('settles the captured text, saves History, then stages and copies once', asyn
 
 it('does not deliver a superseded take, but still saves its winner', async () => {
   const { authority, operations, save } = rig();
-  await expect(settleKeyboardTake(authority, row, save, () => false)).resolves.toEqual({
+  await expect(
+    settleKeyboardTake(authority, row, save, () => false, ['transfer-42']),
+  ).resolves.toEqual({
     staged: false,
   });
   expect(operations).toEqual(['settle', 'history']);
@@ -83,6 +93,7 @@ it('leaves a winning payload untouched when History refuses it', async () => {
         throw new Error('disk full');
       },
       () => true,
+      ['transfer-42'],
     ),
   ).rejects.toThrow('disk full');
   expect(operations).toEqual(['settle']);
@@ -97,6 +108,7 @@ it('does not stage when History did not acknowledge the winner', async () => {
       row,
       async () => undefined,
       () => true,
+      ['transfer-42'],
     ),
   ).rejects.toThrow('History has not acknowledged the winning take.');
   expect(operations).toEqual(['settle']);
@@ -107,8 +119,8 @@ it('does not copy if the native stage refuses ownership', async () => {
   authority.stageKeyboardDelivery = () => {
     throw new Error('owner changed');
   };
-  await expect(settleKeyboardTake(authority, row, save, () => true)).rejects.toThrow(
-    'owner changed',
-  );
+  await expect(
+    settleKeyboardTake(authority, row, save, () => true, ['transfer-42']),
+  ).rejects.toThrow('owner changed');
   expect(operations).toEqual(['settle', 'history']);
 });

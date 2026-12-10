@@ -1,14 +1,11 @@
 import type { NativeTakeContext } from './nativeKeyboardContext';
 import type { DictationProcessingResult } from './transcribeAndCleanup';
 import { settleAppTake } from './settleAppTake';
-import type {
-  TakeAttemptProvider,
-  TakeVerdict,
-  TakeWinner,
-} from '../../modules/app-group-storage/src';
+import type { NativeSuccessAuthority } from './recordNativeSuccess';
+import type { TakeAttemptProvider, TakeWinner } from '../../modules/app-group-storage/src';
 import type { Transcript, TranscriptionRequest } from '@/types';
 
-interface Authority {
+interface Authority extends NativeSuccessAuthority {
   retainAudio(
     id: string,
     source: string,
@@ -18,7 +15,6 @@ interface Authority {
   bindProvider(id: string, ordinal: number, provider: TakeAttemptProvider): void;
   classifyCloud(id: string, ordinal: number): string;
   classifyProvider(id: string, ordinal: number): string;
-  recordVerdict(id: string, ordinal: number, verdict: TakeVerdict): number | null;
   readWinner(id: string): TakeWinner | null;
   releaseAudio(id: string, version: string): Promise<boolean>;
   copyAppInitial(id: string, version: string): Promise<boolean>;
@@ -146,6 +142,7 @@ export async function processNativeAppTake(input: {
     authority,
     row,
     ordinal: 0,
+    transferIds: result.transcription.guardedTransferIds,
     saveWinner: input.saveWinner,
     isCurrent: input.isCurrent,
     delivery: input.delivery,

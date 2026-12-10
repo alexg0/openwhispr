@@ -924,6 +924,7 @@ export class TranscriptionService {
     return {
       text,
       originalText: originalText || undefined,
+      ...(response.guardedTransferId ? { guardedTransferIds: [response.guardedTransferId] } : {}),
       duration: 0,
       provider: 'cloud',
       ...(segments ? { segments } : {}),
@@ -995,6 +996,7 @@ export class TranscriptionService {
       }
       const texts: string[] = new Array(chunkUris.length);
       const chunkSegments: Array<WhisperSegment[] | undefined> = new Array(chunkUris.length);
+      const transferIds: string[] = new Array(chunkUris.length);
       let nextIndex = 0;
       let firstError: unknown = null;
       let heardNoSpeech = false;
@@ -1026,6 +1028,7 @@ export class TranscriptionService {
                 ),
               'transcribe',
             );
+            if (response.guardedTransferId) transferIds[index] = response.guardedTransferId;
             const parsedChunk = parseChunkTranscription(response);
             if (parsedChunk === null) heardNoSpeech = true;
             texts[index] = parsedChunk?.text ?? '';
@@ -1044,7 +1047,9 @@ export class TranscriptionService {
       // A wholly silent recording reports no speech as a single upload does, so callers
       // show their no-speech state rather than saving an empty transcript.
       if (!text && heardNoSpeech) throw new Error('No speech detected');
-      if (chunkSeconds === null) return { text, duration: 0, provider: 'cloud' };
+      const guardedTransferIds = guardedTake ? transferIds : undefined;
+      if (chunkSeconds === null)
+        return { text, duration: 0, provider: 'cloud', guardedTransferIds };
       // Per-chunk times let a meeting place this text on its recording's clock. When
       // the server returned phrase-level segments, shift them by the chunk offset.
       const segments: WhisperSegment[] = [];
@@ -1068,7 +1073,7 @@ export class TranscriptionService {
           t1: (index + 1) * chunkSeconds * 100,
         });
       });
-      return { text, duration: 0, provider: 'cloud', segments };
+      return { text, duration: 0, provider: 'cloud', segments, guardedTransferIds };
     } finally {
       await AudioTools.cleanup(chunkUris);
     }
@@ -1405,7 +1410,13 @@ export class TranscriptionService {
           }
           throw error;
         });
-        return { ...result, provider: 'byok', inferenceRoute: route, endpoint: route.providerId };
+        return {
+          ...result,
+          provider: 'byok',
+          inferenceRoute: route,
+          endpoint: route.providerId,
+          ...(guardedTransfer ? { guardedTransferIds: [guardedTransfer.transferId] } : {}),
+        };
       }
 
       case 'local':

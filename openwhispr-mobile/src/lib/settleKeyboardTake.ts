@@ -1,8 +1,8 @@
-import type { TakeVerdict, TakeWinner } from '../../modules/app-group-storage/src';
+import type { TakeWinner } from '../../modules/app-group-storage/src';
 import type { Transcript } from '@/types';
+import { recordNativeSuccess, type NativeSuccessAuthority } from './recordNativeSuccess';
 
-interface KeyboardTakeAuthority {
-  recordVerdict(id: string, ordinal: number, verdict: TakeVerdict): number | null;
+interface KeyboardTakeAuthority extends NativeSuccessAuthority {
   readWinner(id: string): TakeWinner | null;
   stageKeyboardDelivery(id: string, version: string): void;
   copyInitial(id: string, version: string): Promise<void>;
@@ -13,9 +13,10 @@ export async function settleKeyboardTake(
   row: Transcript,
   saveWinner: (id: string) => Promise<unknown>,
   isCurrent: () => boolean,
+  transferIds?: string[],
 ): Promise<{ staged: boolean; copyError?: unknown }> {
   const payload = JSON.stringify(row);
-  authority.recordVerdict(row.id, 0, { kind: 'success', payload });
+  recordNativeSuccess(authority, row, 0, transferIds);
   const winner = authority.readWinner(row.id);
   if (!winner) return { staged: false };
   await saveWinner(row.id);

@@ -1388,6 +1388,7 @@ export function useKeyboardHandoff(
               },
               (id) => useTranscriptStore.getState().saveTakeWinner(id),
               () => isCurrentJob(jobId),
+              processed.transcription.guardedTransferIds,
             );
             if (result.copyError)
               console.warn('[keyboard-handoff] clipboard delivery refused:', result.copyError);

@@ -1,13 +1,10 @@
-import type {
-  TakeAttemptProvider,
-  TakeVerdict,
-  TakeWinner,
-} from '../../modules/app-group-storage/src';
+import type { TakeAttemptProvider, TakeWinner } from '../../modules/app-group-storage/src';
 import type { NativeTakeContext } from '@/lib/nativeKeyboardContext';
 import type { DictationProcessingResult } from '@/lib/transcribeAndCleanup';
 import type { TranscriptionRequest, Transcript } from '@/types';
+import { recordNativeSuccess, type NativeSuccessAuthority } from './recordNativeSuccess';
 
-interface Authority {
+interface Authority extends NativeSuccessAuthority {
   readContext(id: string): string | null;
   readAudio(id: string): string | null;
   registerRetry(id: string): number;
@@ -15,7 +12,6 @@ interface Authority {
   bindProvider(id: string, ordinal: number, provider: TakeAttemptProvider): void;
   classifyCloud(id: string, ordinal: number): string;
   classifyProvider(id: string, ordinal: number): string;
-  recordVerdict(id: string, ordinal: number, verdict: TakeVerdict): number | null;
   readWinner(id: string): TakeWinner | null;
   releaseAudio(id: string, version: string): Promise<boolean>;
 }
@@ -133,7 +129,7 @@ export async function retryNativeKeyboardTake(input: {
     errorMessage: undefined,
     updatedAt: Date.now(),
   };
-  authority.recordVerdict(row.id, ordinal, { kind: 'success', payload: JSON.stringify(result) });
+  recordNativeSuccess(authority, result, ordinal, processed.transcription.guardedTransferIds);
   const winner = authority.readWinner(row.id);
   if (!winner) return 'waiting';
   if (winner.silent) {

@@ -40,7 +40,12 @@ const result = {
   originalText: 'we met monday',
   cleanupApplied: false,
   fusedCleanup: false,
-  transcription: { text: 'we met monday', provider: 'cloud' as const, duration: 1 },
+  transcription: {
+    text: 'we met monday',
+    provider: 'cloud' as const,
+    duration: 1,
+    guardedTransferIds: ['transfer-42'],
+  },
 };
 function setup() {
   const authority = {
@@ -53,6 +58,9 @@ function setup() {
     classifyProvider: jest.fn(() => 'pending'),
     recordVerdict: jest.fn(
       (_id: string, _ordinal: number, _verdict: TakeVerdict) => null as number | null,
+    ),
+    recordRecoveredSuccess: jest.fn(
+      (_id: string, _ordinal: number, _ids: string[], _payload: string) => null as number | null,
     ),
     readWinner: jest.fn(() => null as TakeWinner | null),
     releaseAudio: jest.fn(async () => true),
@@ -196,14 +204,13 @@ it('keeps a later success provisional and does not save, copy or release it whil
       jobId: 'take-42',
     }),
   );
-  expect(input.authority.recordVerdict).toHaveBeenCalledWith(
+  expect(input.authority.recordRecoveredSuccess).toHaveBeenCalledWith(
     'take-42',
     1,
-    expect.objectContaining({ kind: 'success' }),
+    ['transfer-42'],
+    expect.any(String),
   );
-  const verdict = input.authority.recordVerdict.mock.calls[0][2];
-  if (verdict.kind !== 'success') throw new Error('Expected a successful provisional result');
-  const payload = JSON.parse(verdict.payload);
+  const payload = JSON.parse(input.authority.recordRecoveredSuccess.mock.calls[0][3]);
   expect(payload).toMatchObject({
     id: 'take-42',
     text: 'We met Monday.',

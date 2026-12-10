@@ -88,10 +88,15 @@ struct TakeAuthorityTests {
     try scrubAuthority.bindContext(takeID: "clear-payload", context: Data("private context".utf8))
     try scrubAuthority.bindAttemptProvider(takeID: "clear-payload", ordinal: 0, provider: .cloud)
     try scrubAuthority.declareUnits(takeID: "clear-payload", ordinal: 0, units: ["whole"])
-    try scrubAuthority.admit(takeID: "clear-payload", ordinal: 0, transferID: "transfer-before-clear", unit: "whole") {}
-    try scrubAuthority.retainCompletion(takeID: "clear-payload", ordinal: 0, transferID: "transfer-before-clear", completion: Data("private response".utf8))
+    try scrubAuthority.admit(takeID: "clear-payload", ordinal: 0, transferID: "transfer-before-clear", unit: "whole", purpose: .cloudTranscribe) {}
+    let privateResponse = try JSONSerialization.data(withJSONObject: ["status": 200, "body": Data("{\"text\":\"private response\"}".utf8).base64EncodedString()])
+    try scrubAuthority.retainCompletion(takeID: "clear-payload", ordinal: 0, transferID: "transfer-before-clear", completion: privateResponse)
     let privateTranscript = Data(String(repeating: "private transcript ", count: 3000).utf8)
-    _ = try scrubAuthority.recordVerdict(takeID: "clear-payload", ordinal: 0, verdict: .success(privateTranscript))
+    do {
+      _ = try scrubAuthority.recordVerdict(takeID: "clear-payload", ordinal: 0, verdict: .success(privateTranscript))
+      preconditionFailure("A remote success bypassed its completion identity")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    _ = try scrubAuthority.recordRecoveredSuccess(takeID: "clear-payload", ordinal: 0, transferIDs: ["transfer-before-clear"], payload: privateTranscript)
     let databaseURL = scrubDirectory.appendingPathComponent("take-journal.sqlite")
     let encodedTranscript = Data(privateTranscript.base64EncodedString().prefix(512).utf8)
     let databaseBeforeErasure = try Data(contentsOf: databaseURL)
@@ -290,9 +295,11 @@ struct TakeAuthorityTests {
     let competingRetry = try relaunched.registerRetry(takeID: "competing-completions")
     try relaunched.declareUnits(takeID: "competing-completions", ordinal: 0, units: ["whole"])
     try relaunched.declareUnits(takeID: "competing-completions", ordinal: competingRetry, units: ["whole"])
-    try relaunched.admit(takeID: "competing-completions", ordinal: 0, transferID: "original-whole", unit: "whole") {}
+    try relaunched.admit(takeID: "competing-completions", ordinal: 0, transferID: "original-whole", unit: "whole", purpose: .cloudTranscribe) {}
     try relaunched.admit(takeID: "competing-completions", ordinal: competingRetry, transferID: "retry-whole", unit: "whole") {}
-    _ = try relaunched.recordVerdict(takeID: "competing-completions", ordinal: 0, verdict: .success(corrected))
+    let originalCompletion = try JSONSerialization.data(withJSONObject: ["status": 200, "body": Data("{\"text\":\"we met monday\"}".utf8).base64EncodedString()])
+    try relaunched.retainCompletion(takeID: "competing-completions", ordinal: 0, transferID: "original-whole", completion: originalCompletion)
+    _ = try relaunched.recordRecoveredSuccess(takeID: "competing-completions", ordinal: 0, transferIDs: ["original-whole"], payload: corrected)
     do {
       try relaunched.retainCompletion(takeID: "competing-completions", ordinal: competingRetry, transferID: "retry-whole", completion: completion)
       preconditionFailure("A later completion returned after a winner committed")

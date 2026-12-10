@@ -147,6 +147,7 @@ it('routes a guarded own-key recording through the declared native transfer', as
   transcribeWithProvider.mockResolvedValueOnce({ text: 'Hello world.', duration: 1 });
   const result = await TranscriptionService.transcribe({ ...request, provider: 'byok' });
   expect(result.text).toBe('Hello world.');
+  expect(result.guardedTransferIds).toEqual(['transfer-0']);
   expect(AppGroupStorage.takeAuthority.bindProvider).toHaveBeenCalledWith(
     'keyboard-take-42',
     1,
@@ -233,6 +234,7 @@ it('does not send a guarded provider recording without a transfer identity', asy
 it('declares the whole take before routing a small keyboard upload through native admission', async () => {
   const result = await TranscriptionService.transcribe(request);
   expect(result.text).toBe('Hello world.');
+  expect(result.guardedTransferIds).toEqual(['transfer-0']);
   expect(AppGroupStorage.takeAuthority.declareUnits).toHaveBeenCalledWith('keyboard-take-42', 1, [
     'whole',
   ]);
@@ -262,6 +264,7 @@ it('declares the complete chunk manifest and gives each native transfer its own 
   });
   const result = await TranscriptionService.transcribe(request);
   expect(result.text).toContain('Hello world.');
+  expect(result.guardedTransferIds).toEqual(['transfer-0', 'transfer-1']);
   expect(AppGroupStorage.takeAuthority.declareUnits).toHaveBeenCalledWith('keyboard-take-42', 1, [
     'chunk-0',
     'chunk-1',
@@ -291,7 +294,9 @@ it('assigns a new transfer identity to a transient upload retry', async () => {
       .mockResolvedValueOnce(response);
     const result = TranscriptionService.transcribe(request);
     await jest.runAllTimersAsync();
-    expect((await result).text).toBe('Hello world.');
+    const completed = await result;
+    expect(completed.text).toBe('Hello world.');
+    expect(completed.guardedTransferIds).toEqual(['transfer-1']);
     expect(
       jest
         .mocked(BackgroundUploader.upload)

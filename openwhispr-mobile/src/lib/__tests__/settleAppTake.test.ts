@@ -17,17 +17,21 @@ const row: Transcript = {
 function setup() {
   let winner: TakeWinner | null = null;
   const authority = {
-    recordVerdict: jest.fn((_id: string, ordinal: number, verdict: TakeVerdict): number | null => {
-      if (verdict.kind !== 'success') throw new Error('Expected success');
-      winner = {
-        ordinal,
-        version: 'winner-42',
-        payload: verdict.payload,
-        silent: false,
-        historyAcknowledged: false,
-      };
-      return ordinal;
-    }),
+    recordVerdict: jest.fn(
+      (_id: string, _ordinal: number, _verdict: TakeVerdict): number | null => null,
+    ),
+    recordRecoveredSuccess: jest.fn(
+      (_id: string, ordinal: number, _ids: string[], payload: string): number | null => {
+        winner = {
+          ordinal,
+          version: 'winner-42',
+          payload,
+          silent: false,
+          historyAcknowledged: false,
+        };
+        return ordinal;
+      },
+    ),
     readWinner: jest.fn(() => winner),
     copyAppInitial: jest.fn(async () => true),
     claimAppDelivery: jest.fn(() => 'We met Monday.'),
@@ -40,6 +44,7 @@ function setup() {
     row,
     authority,
     ordinal: 0,
+    transferIds: ['transfer-42'],
     saveWinner,
     isCurrent: () => true,
     delivery: 'insert' as const,
@@ -49,12 +54,28 @@ function setup() {
 it('saves and acknowledges before claiming an original app insertion', async () => {
   const input = setup();
   await expect(settleAppTake(input)).resolves.toBe('delivered');
+  expect(input.authority.recordRecoveredSuccess).toHaveBeenCalledWith(
+    'take-42',
+    0,
+    ['transfer-42'],
+    JSON.stringify(row),
+  );
+  expect(input.authority.recordVerdict).not.toHaveBeenCalled();
   expect(input.saveWinner).toHaveBeenCalledWith('take-42');
   expect(input.authority.claimAppDelivery).toHaveBeenCalledWith('take-42', 'winner-42');
   expect(input.insert).toHaveBeenCalledWith('We met Monday.');
   expect(input.saveWinner.mock.invocationCallOrder[0]).toBeLessThan(
     input.authority.claimAppDelivery.mock.invocationCallOrder[0],
   );
+});
+it('refuses a remote result without its completed transfer identity', async () => {
+  const input = setup();
+  await expect(settleAppTake({ ...input, transferIds: undefined })).rejects.toThrow(
+    'successful transfer identity is unavailable',
+  );
+  expect(input.authority.recordRecoveredSuccess).not.toHaveBeenCalled();
+  expect(input.saveWinner).not.toHaveBeenCalled();
+  expect(input.insert).not.toHaveBeenCalled();
 });
 it('uses native copy for a Home recording', async () => {
   const input = setup();
@@ -64,7 +85,7 @@ it('uses native copy for a Home recording', async () => {
 });
 it('never delivers a provisional retry, an old owner, or an unacknowledged winner', async () => {
   const provisional = setup();
-  provisional.authority.recordVerdict.mockImplementationOnce(() => null);
+  provisional.authority.recordRecoveredSuccess.mockImplementationOnce(() => null);
   await expect(settleAppTake({ ...provisional, ordinal: 1 })).resolves.toBe('waiting');
   expect(provisional.saveWinner).not.toHaveBeenCalled();
   const retry = setup();

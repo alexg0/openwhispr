@@ -943,6 +943,9 @@ public final class TakeAuthority {
         kind = .success; payload = text
       }
       let current = state.takes[index].attempts[ordinal]
+      if kind == .success && (current.provider == .cloud || current.provider == .byok) {
+        throw AuthorityError.blocked
+      }
       if kind == .failed {
         switch current.provider {
         case .byok: guard Self.classifyProvider(current) == .failure else { throw AuthorityError.blocked }

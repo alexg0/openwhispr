@@ -33,6 +33,18 @@ function setup() {
         winner = { ordinal, version: 'silent-42', silent: true, historyAcknowledged: false };
       return winner?.ordinal ?? null;
     }),
+    recordRecoveredSuccess: jest.fn(
+      (_id: string, ordinal: number, _ids: string[], payload: string): number | null => {
+        winner = {
+          ordinal,
+          version: 'winner-42',
+          silent: false,
+          historyAcknowledged: false,
+          payload,
+        };
+        return ordinal;
+      },
+    ),
     readWinner: jest.fn(() => winner),
     releaseAudio: jest.fn(async () => true),
     copyAppInitial: jest.fn(async () => true),
@@ -51,6 +63,7 @@ function setup() {
       text: 'We met Monday.',
       provider: 'cloud' as const,
       duration: 2,
+      guardedTransferIds: ['transfer-42'],
       run: { transcribeMs: 120 },
     },
   }));
@@ -86,10 +99,11 @@ it('retains audio before VAD and sends a quiet Cloud take through its captured g
     }),
   );
   expect(input.insert).toHaveBeenCalledWith('We met Monday.');
-  expect(input.authority.recordVerdict).toHaveBeenCalledWith(
+  expect(input.authority.recordRecoveredSuccess).toHaveBeenCalledWith(
     input.id,
     0,
-    expect.objectContaining({ kind: 'success', payload: expect.stringContaining('we met monday') }),
+    ['transfer-42'],
+    expect.stringContaining('we met monday'),
   );
 });
 it('processes a selected file with its captured upload scope and no automatic insertion', async () => {
@@ -112,10 +126,8 @@ it('processes a selected file with its captured upload scope and no automatic in
       clientTranscriptionId: `file-${input.id}`,
     }),
   );
-  const verdict = input.authority.recordVerdict.mock.calls[0][2];
-  expect(verdict.kind).toBe('success');
-  if (verdict.kind !== 'success') throw new Error('Expected success');
-  expect(JSON.parse(verdict.payload)).toMatchObject({
+  const payload = input.authority.recordRecoveredSuccess.mock.calls[0][3];
+  expect(JSON.parse(payload)).toMatchObject({
     requestContext: 'file',
     originalText: 'we met monday',
   });

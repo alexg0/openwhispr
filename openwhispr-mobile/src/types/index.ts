@@ -289,6 +289,7 @@ export interface TranscriptionRequest extends CleanupInferenceSnapshot {
 }
 
 export interface TranscriptionResponse extends CleanupInferenceSnapshot {
+  guardedTransferIds?: string[];
   run?: RunRecord;
   cleanupWarning?: string;
   inferenceRoute?: Extract<InferenceRoute, { mode: 'providers' }>;
