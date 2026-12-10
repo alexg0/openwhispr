@@ -23,6 +23,14 @@ import { fileURLToPath } from 'url';
 
 afterAll(() => rmSync(fileURLToPath(FileSystem.cacheDirectory!), { recursive: true, force: true }));
 
+test('Clear leaves files outside the managed recording directory untouched', async () => {
+  const directory = fileURLToPath(FileSystem.cacheDirectory!);
+  const outside = `${directory}/notes.m4a`;
+  writeFileSync(outside, 'personal recording');
+  await deleteManagedTranscriptAudio(`${FileSystem.cacheDirectory}transcript-audio/../notes.m4a`);
+  expect(existsSync(outside)).toBe(true);
+});
+
 test('Clear reports a managed recording that still exists after deletion', async () => {
   const uri = `${FileSystem.cacheDirectory}transcript-audio/1700000010000.m4a`;
   const path = fileURLToPath(uri);

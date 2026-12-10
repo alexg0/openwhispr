@@ -33,7 +33,9 @@ const sanitizePathPart = (value: string): string =>
     .slice(0, 80);
 
 export function isManagedTranscriptAudioUri(uri?: string | null): boolean {
-  return !!uri && !!FileSystem.cacheDirectory && uri.startsWith(TRANSCRIPT_AUDIO_DIR);
+  if (!uri || !FileSystem.cacheDirectory || !uri.startsWith(TRANSCRIPT_AUDIO_DIR)) return false;
+  const name = uri.slice(TRANSCRIPT_AUDIO_DIR.length);
+  return name !== '.' && name !== '..' && /^[a-zA-Z0-9._-]+$/.test(name);
 }
 
 /** The one path a meeting's recording lives at while the meeting records. */
