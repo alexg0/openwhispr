@@ -99,7 +99,7 @@ struct TakeAuthorityTests {
     try collisionAuthority.retainAudio(takeID: "original-job", uri: "file:///old/cache/transcript-audio/original-job.m4a") {}
     var copiedConflictingAudio = false
     do {
-      try collisionAuthority.retainAudio(takeID: "other-job", uri: "file:///new/cache/transcript-audio/original-job.m4a") {
+      try collisionAuthority.retainAudio(takeID: "other-job", uri: "file:///new/cache/transcript-audio/ORIGINAL-JOB.m4a") {
         copiedConflictingAudio = true
       }
       preconditionFailure("Different takes accepted the same managed recording filename")

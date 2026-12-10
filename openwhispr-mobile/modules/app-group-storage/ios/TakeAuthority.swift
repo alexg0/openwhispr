@@ -107,7 +107,7 @@ public final class TakeAuthority {
           guard let url = URL(string: raw), url.isFileURL else { throw AuthorityError.invalidState }
           let directory = url.deletingLastPathComponent().lastPathComponent
           guard directory == "transcript-audio" || directory == "direct-dictations" else { continue }
-          let key = "\(directory)/\(url.lastPathComponent)"
+          let key = "\(directory.lowercased())/\(url.lastPathComponent.lowercased())"
           if let owner = audioOwners[key], owner != take.id { throw AuthorityError.invalidState }
           audioOwners[key] = take.id
         }
