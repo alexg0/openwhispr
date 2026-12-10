@@ -63,6 +63,22 @@ struct NativeCaptureAdmissionTests {
     }
     precondition(!failedStart && !attempt("uncertain-capture") && started.filter { $0 == "uncertain-capture" }.count == 1,
       "Native capture replayed a failed or uncertain start")
+    var appOwner: String? = nil
+    _ = try authority.createPublishedCapture(takeID: "app-take", context: Data("settings".utf8), publish: {
+      appOwner = "app-take"
+    }, ownerIsCurrent: { appOwner == "app-take" })
+    var ownerReads = 0
+    let replacedAppOwner = NativeCaptureAdmission.start(expectedTakeID: "app-take", ownerIsCurrent: {
+      ownerReads += 1
+      if ownerReads == 2 { appOwner = "newer-app-take" }
+      return appOwner == "app-take"
+    }, authority: authority) { id in started.append(id); return true }
+    precondition(!replacedAppOwner && !started.contains("app-take"), "An app capture started after its owner changed")
+    appOwner = "app-take"
+    let appStarted = NativeCaptureAdmission.start(expectedTakeID: "app-take", ownerIsCurrent: {
+      appOwner == "app-take"
+    }, authority: authority) { id in started.append(id); return true }
+    precondition(appStarted && started.last == "app-take", "The current app capture did not start")
     print("PASS: native capture admission enforces owner, fence, cancellation and one-shot start")
   }
 }

@@ -3,16 +3,19 @@ import Foundation
 enum NativeCaptureAdmission {
   static func start(expectedTakeID: String, defaults: UserDefaults, authority: TakeAuthority,
                     start: (String) -> Bool) -> Bool {
-    let ownerKey = "keyboard_recording_job_id"
+    Self.start(expectedTakeID: expectedTakeID, ownerIsCurrent: {
+      defaults.synchronize() && defaults.string(forKey: "keyboard_recording_job_id") == expectedTakeID
+    }, authority: authority, start: start)
+  }
+
+  static func start(expectedTakeID: String, ownerIsCurrent: () -> Bool, authority: TakeAuthority,
+                    start: (String) -> Bool) -> Bool {
     guard !expectedTakeID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-          defaults.synchronize(), defaults.string(forKey: ownerKey) == expectedTakeID else { return false }
-    let takeID = expectedTakeID
+          ownerIsCurrent() else { return false }
     var started = false
     do {
-      try authority.admitCapture(takeID: takeID, ownerIsCurrent: {
-        defaults.synchronize() && defaults.string(forKey: ownerKey) == takeID
-      }, start: {
-        started = start(takeID)
+      try authority.admitCapture(takeID: expectedTakeID, ownerIsCurrent: ownerIsCurrent, start: {
+        started = start(expectedTakeID)
       })
     } catch {
       return false
