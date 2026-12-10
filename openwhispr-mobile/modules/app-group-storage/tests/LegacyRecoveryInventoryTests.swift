@@ -20,7 +20,7 @@ struct LegacyRecoveryInventoryTests {
     try Data("recording".utf8).write(to: direct.appendingPathComponent("direct-42.partial.m4a"))
     try Data("log".utf8).write(to: direct.appendingPathComponent("local-model.log"))
     let oldRecovery = directory.appendingPathComponent("\(suite).keyboard_cloud_recovery")
-    try Data("[{\"jobId\":\"old-upload\",\"audioPath\":\"recording.m4a\"}]".utf8).write(to: oldRecovery)
+    try Data("[{\"version\":1,\"jobId\":\"old-upload\",\"audioUri\":\"file:///app/Library/Caches/transcript-audio/old-upload.m4a\",\"usageId\":\"old-upload\",\"route\":{\"mode\":\"openwhispr\"}}]".utf8).write(to: oldRecovery)
     try Data("{\"jobId\":\"old-result\",\"text\":\"The meeting starts at nine.\"}".utf8)
       .write(to: directory.appendingPathComponent("\(suite).keyboard_pending_transcript_take"))
     func inventory() throws -> [String] {
