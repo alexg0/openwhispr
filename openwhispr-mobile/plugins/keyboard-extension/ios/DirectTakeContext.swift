@@ -1,6 +1,6 @@
 import Foundation
 
-/// The cookie-free settings that the direct keyboard take passes to the native authority.
+/// Builds cookie-free take settings from the direct keyboard's captured configuration.
 enum DirectTakeContext {
   enum ContextError: Error { case invalidTone }
 
