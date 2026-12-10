@@ -211,6 +211,21 @@ it('recovers an expressly approved Cloud fallback in On-Device mode without wide
   input.authority.recordRecoveredSuccess.mockClear();
   await expect(settleRecoveredTake({ ...input, ordinal: 1 })).resolves.toBe('waiting');
   expect(input.authority.recordRecoveredSuccess).not.toHaveBeenCalled();
+
+  input.currentIdentity
+    .mockReturnValueOnce({
+      initialized: true,
+      identity: { userId: 'user-42', isAnonymous: false },
+      localOnlyMode: true,
+    })
+    .mockReturnValue({
+      initialized: true,
+      identity: { userId: 'other', isAnonymous: false },
+      localOnlyMode: true,
+    });
+  await expect(settleRecoveredTake({ ...input, ordinal: 1 })).resolves.toBe('waiting');
+  expect(input.finish).toHaveBeenCalledTimes(1);
+  expect(input.authority.recordRecoveredSuccess).not.toHaveBeenCalled();
 });
 
 it('does not save a provisional retry or an unclassified completion', async () => {
