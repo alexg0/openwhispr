@@ -5747,6 +5747,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   @discardableResult
   private func consumePendingTranscriptIfAvailable(trigger: String) -> Bool {
+    let guarded = KeyboardHandoffProvider.shared.consumeGuardedTranscript { pending in
+      self.insertSmartText(self.formatTranscription(pending))
+    }
+    if guarded == .inserted {
+      showTransientRecordState(title: "Inserted", systemImage: "checkmark", background: Palette.accent, duration: 1.1)
+      return true
+    }
+    if guarded == .held { return false }
     // A transcript that lands for a cancelled job (the app raced past its cancel
     // checkpoint) must be dropped, never inserted into the field.
     if let cancelledProcessingJobId,
@@ -7226,8 +7234,25 @@ private struct KeyboardHandoffProvider {
     return normalized
   }()
 
+  enum GuardedTranscriptResult { case none, inserted, held }
+  static var guardedDeliveryTestStorage: (defaults: UserDefaults, container: URL)?
+
+  func consumeGuardedTranscript(insert: (String) -> Void) -> GuardedTranscriptResult {
+    guard let defaults = Self.guardedDeliveryTestStorage?.defaults ?? UserDefaults(suiteName: appGroupId),
+          defaults.synchronize() else { return .held }
+    guard defaults.object(forKey: NativeKeyboardDelivery.pendingKey) != nil else { return .none }
+    guard let container = Self.guardedDeliveryTestStorage?.container ?? containerURL() else { return .held }
+    do {
+      let consumed = try NativeKeyboardDelivery.consume(
+        authority: TakeAuthority(journal: TakeJournal(directory: container)), defaults: defaults, insert: insert)
+      return consumed ? .inserted : .held
+    } catch {
+      return .held
+    }
+  }
+
   func consumePendingTranscript() -> String? {
-    guard let sharedDefaults = UserDefaults(suiteName: appGroupId) else {
+    guard let sharedDefaults = Self.guardedDeliveryTestStorage?.defaults ?? UserDefaults(suiteName: appGroupId) else {
       KeyboardLog.storage.error("Unable to open app-group defaults for keyboard handoff.")
       KeyboardLog.echo("Unable to open app-group defaults for keyboard handoff.")
       return nil

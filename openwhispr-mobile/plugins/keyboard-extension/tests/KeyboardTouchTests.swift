@@ -255,6 +255,47 @@ private extension KeyboardViewController {
     KeyboardViewController().keyboardRowsStack
   }
 
+  static func checkGuardedDelivery(_ checks: inout TouchChecks) {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let domain = "KeyboardGuardedDeliveryTests-\(UUID().uuidString)"
+    guard let defaults = UserDefaults(suiteName: domain) else { checks.check("guarded delivery: preferences open", false); return }
+    defer {
+      KeyboardHandoffProvider.guardedDeliveryTestStorage = nil
+      defaults.removePersistentDomain(forName: domain)
+      defaults.synchronize()
+      try? FileManager.default.removeItem(at: directory)
+      TestEnvironment.reset()
+    }
+    do {
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      let authority = TakeAuthority(journal: TakeJournal(directory: directory))
+      let payload = Data("{\"id\":\"take-1\",\"text\":\"The meeting starts at noon.\"}".utf8)
+      _ = try authority.createTake(id: "take-1")
+      _ = try authority.recordVerdict(takeID: "take-1", ordinal: 0, verdict: .success(payload))
+      let version = try authority.winner(takeID: "take-1")!.version
+      defaults.set("take-1", forKey: "keyboard_recording_job_id")
+      try NativeKeyboardDelivery.stage(authority: authority, defaults: defaults, takeID: "take-1", version: version)
+      KeyboardHandoffProvider.guardedDeliveryTestStorage = (defaults, directory)
+      TestEnvironment.proxy = TestTextProxy()
+      let keyboard = KeyboardViewController.makeLaidOutKeyboard(width: 402)
+      let inserted = keyboard.consumePendingTranscriptIfAvailable(trigger: "test")
+      checks.check("guarded delivery: inserts the winner", inserted && TestEnvironment.proxy.inserted == ["The meeting starts at noon."])
+      checks.check("guarded delivery: does not insert twice", !keyboard.consumePendingTranscriptIfAvailable(trigger: "test") && TestEnvironment.proxy.inserted.count == 1)
+      _ = try authority.createTake(id: "take-2")
+      let second = Data("{\"id\":\"take-2\",\"text\":\"A later message.\"}".utf8)
+      _ = try authority.recordVerdict(takeID: "take-2", ordinal: 0, verdict: .success(second))
+      let nextVersion = try authority.winner(takeID: "take-2")!.version
+      defaults.set("take-2", forKey: "keyboard_recording_job_id")
+      try NativeKeyboardDelivery.stage(authority: authority, defaults: defaults, takeID: "take-2", version: nextVersion)
+      defaults.set("stale legacy text", forKey: "keyboard_pending_transcript")
+      try authority.clear(verifiedActiveTakeID: nil)
+      checks.check("guarded delivery: Clear blocks insertion and legacy fallback",
+        !keyboard.consumePendingTranscriptIfAvailable(trigger: "test") && TestEnvironment.proxy.inserted.count == 1)
+    } catch {
+      checks.check("guarded delivery: setup and consumption succeed", false)
+    }
+  }
+
   /// The production keyboard laid out at `width` and its content height (or `height`), in
   /// the stubbed TestEnvironment.
   static func makeLaidOutKeyboard(
@@ -540,6 +581,7 @@ private enum KeyboardTouchTests {
     checkDirectHeldDictation(&checks)
     checkMeetingHoldsMicrophone(&checks)
     checkMeetingHoldsAssistantMicrophone(&checks)
+    KeyboardViewController.checkGuardedDelivery(&checks)
     KeyboardViewController.checkDirectAssistant(&checks)
     KeyboardViewController.checkDirectRuntimeLifecycle(&checks)
     checkOptionsButton(&checks)
