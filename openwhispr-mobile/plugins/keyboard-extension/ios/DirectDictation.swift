@@ -272,6 +272,9 @@ final class DirectDictation {
     var attempt = 0
     var durationMs = 0
     var transferID: String?
+    var transcribeMs: Int?
+    var cleanupMs: Int?
+    var translateMs: Int?
     /// Set for a spoken instruction: its text goes to the assistant and is never typed.
     var assistant: AssistantTake?
   }
@@ -1293,8 +1296,10 @@ final class DirectDictation {
     languageHint: String?,
     token: Int
   ) {
+    let startedAt = deps.store.now()
     inFlight = transcriber.transcribe(wavURL: wav, languageHint: languageHint) { [weak self] result in
       guard let self, self.job?.token == token else { return }
+      self.job?.transcribeMs = Int(max(0, self.deps.store.now() - startedAt))
       self.inFlight = nil
       switch result {
       // No words is a failed take (its PCM kept for a retry), never an empty insert.
@@ -1337,8 +1342,11 @@ final class DirectDictation {
       }
       guard let request else { throw CocoaError(.fileWriteUnknown) }
       let token = current.token
+      let startedAt = store.now()
       let completion: (Int, Data) -> Void = { [weak self] status, body in
-        self?.transcribed(token: token, status: status, body: body)
+        guard let self, self.job?.token == token else { return }
+        self.job?.transcribeMs = Int(max(0, store.now() - startedAt))
+        self.transcribed(token: token, status: status, body: body)
       }
       let bodyURL = store.bodyURL(jobId: current.jobId)
       if current.assistant == nil && deps.takeCaptureAuthority != nil {
@@ -1468,8 +1476,10 @@ final class DirectDictation {
       return
     }
     do {
+      let startedAt = deps.store.now()
       inFlight = try sendCloud(context: context, request: request) { [weak self] status, body in
         guard let self, self.job?.token == token else { return }
+        self.job?.cleanupMs = Int(max(0, self.deps.store.now() - startedAt))
         self.inFlight = nil
         let cleaned = DirectDictationRequests.parseReason(status: status, body: body)
         self.translateThenFinish(text: cleaned ?? raw, original: original, cleanupApplied: cleaned != nil, token: token)
@@ -1511,8 +1521,10 @@ final class DirectDictation {
       return
     }
     do {
+      let startedAt = deps.store.now()
       inFlight = try sendCloud(context: context, request: request) { [weak self] status, body in
         guard let self, self.job?.token == token else { return }
+        self.job?.translateMs = Int(max(0, self.deps.store.now() - startedAt))
         self.inFlight = nil
         let outcome = DirectDictationRequests.parseTranslation(status: status, body: body, input: expanded)
         if case let .translated(translated) = outcome {
@@ -1538,7 +1550,8 @@ final class DirectDictation {
         try deps.store.complete(
           jobId: current.jobId, text: text, originalText: original, cleanupApplied: cleanupApplied,
           translatedTo: translatedTo, translationFailed: translationFailed, durationMs: current.durationMs,
-          preserveAudio: current.assistant == nil
+          preserveAudio: current.assistant == nil, transcribeMs: current.transcribeMs,
+          cleanupMs: current.cleanupMs, translateMs: current.translateMs
         )
       }
     } catch {

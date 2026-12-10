@@ -30,6 +30,9 @@ struct DirectDictationRecord: Codable, Equatable {
   var translationFailed: Bool?
   var transferUncertain: Bool? = nil
   var takeTracked: Bool? = nil
+  var transcribeMs: Int? = nil
+  var cleanupMs: Int? = nil
+  var translateMs: Int? = nil
 
   static let cloudEngine = "cloud"
   /// The spoken instruction of a voice assistant request. Never resumed as a dictation and never
@@ -97,7 +100,8 @@ final class DirectDictationStore {
 
   func complete(
     jobId: String, text: String, originalText: String?, cleanupApplied: Bool?, translatedTo: String?,
-    translationFailed: Bool, durationMs: Int, preserveAudio: Bool = false
+    translationFailed: Bool, durationMs: Int, preserveAudio: Bool = false,
+    transcribeMs: Int? = nil, cleanupMs: Int? = nil, translateMs: Int? = nil
   ) throws {
     guard var record = record(jobId: jobId) else { throw CocoaError(.fileReadNoSuchFile) }
     record.status = .completed
@@ -109,6 +113,9 @@ final class DirectDictationStore {
     record.cleanupApplied = cleanupApplied
     record.translatedTo = translatedTo
     record.translationFailed = translationFailed
+    record.transcribeMs = transcribeMs
+    record.cleanupMs = cleanupMs
+    record.translateMs = translateMs
     try write(record)
     var disposable = [bodyURL(jobId: jobId), partialURL(jobId: jobId), wavURL(jobId: jobId)]
     if !preserveAudio { disposable += [pcmURL(jobId: jobId), audioURL(jobId: jobId)] }

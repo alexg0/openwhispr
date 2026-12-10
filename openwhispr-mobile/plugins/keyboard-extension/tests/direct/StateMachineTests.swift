@@ -513,7 +513,10 @@ extension DirectDictationTests {
            "direct recording orders capture through its take authority")
     expect(harness.capture.stopCount, 1, "direct stop closes its capture")
     expect(harness.guardedUploads, 1, "tracked direct recording uses guarded Cloud upload")
+    harness.clock.ms += 1200
     harness.transport.uploads.first?.complete(200, sentText)
+    expect(harness.store.record(jobId: "job-1")?.transcribeMs, 1200, "the recorded run measures the actual Cloud upload")
+    expect(harness.store.record(jobId: "job-1")?.cleanupMs == nil, true, "fused cleanup is not assigned a separate measured time")
     expect(harness.files().contains("job-1.m4a"), true, "direct success retains audio for History acknowledgement")
     expect(harness.store.record(jobId: "job-1")?.status, .completed, "direct success records its result")
     expect(harness.directSettlements, 1, "tracked direct success settles before delivery")
@@ -1432,10 +1435,14 @@ extension DirectDictationTests {
     h.transport.uploads.first?.complete(200, #"{"text":"raw words","cleanupApplied":false}"#)
     expect(h.transport.sends.count, 1, "cleanup then translate: cleanup first")
     expect(sentBody(h.transport.sends.first)["purpose"] as? String, "cleanup", "cleanup then translate: cleanup call")
+    h.clock.ms += 350
     h.transport.sends.first?.complete(200, #"{"text":"Clean words."}"#)
     expect(h.transport.sends.count, 2, "cleanup then translate: then translation")
     expect(sentBody(h.transport.sends.last)["text"] as? String, "Clean words.", "cleanup then translate: translates the cleaned text")
+    h.clock.ms += 600
     h.transport.sends.last?.complete(200, #"{"text":"Palabras limpias."}"#)
+    expect(h.store.record(jobId: "job-1")?.cleanupMs, 350, "a separate cleanup retains its actual elapsed time")
+    expect(h.store.record(jobId: "job-1")?.translateMs, 600, "translation retains its own elapsed time")
     expect(h.texts, ["Palabras limpias."], "cleanup then translate: translation typed")
     let record = h.store.record(jobId: "job-1")
     expect(record?.cleanupApplied, true, "cleanup then translate: cleaned")

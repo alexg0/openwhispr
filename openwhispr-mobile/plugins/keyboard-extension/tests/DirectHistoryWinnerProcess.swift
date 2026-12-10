@@ -13,7 +13,7 @@ struct DirectHistoryWinnerProcess {
                     translationTarget: nil, translationLabel: nil)
     try store.complete(jobId: id, text: "Send the report tomorrow.", originalText: "send the report tomorrow",
                        cleanupApplied: true, translatedTo: nil, translationFailed: false, durationMs: 1800,
-                       preserveAudio: true)
+                       preserveAudio: true, transcribeMs: 1200, cleanupMs: 350, translateMs: 600)
     let record = store.record(jobId: id)!
     try authority.declareUnits(takeID: id, ordinal: 0, units: ["whole"])
     try authority.admit(takeID: id, ordinal: 0, transferID: "cloud-transfer", unit: "whole") {}
@@ -34,6 +34,11 @@ struct DirectHistoryWinnerProcess {
     precondition(row["originalText"] as? String == "send the report tomorrow" && row["keyboardTone"] as? String == "formal",
                  "The History winner lost the original text or tone")
     precondition(row["createdAt"] as? Int64 == 1_795_005_600_000 && row["duration"] as? Double == 1.8)
+    let run = row["run"] as! [String: Any]
+    precondition(run["transcribeMs"] as? Int == 1200 && run["cleanupMs"] as? Int == 350 && run["translateMs"] as? Int == 600,
+                 "The winning History row lost measured stage times")
+    precondition(run["speechModel"] == nil && run["textModel"] == nil,
+                 "A Cloud model was inferred without evidence")
     var inserted: [String] = []
     do {
       try DirectHistoryWinner.deliver(takeID: id, version: winner.version, authority: authority,
@@ -61,6 +66,8 @@ struct DirectHistoryWinnerProcess {
     let localRow = try JSONSerialization.jsonObject(with: local.payload!) as! [String: Any]
     precondition(localRow["provider"] as? String == "local" && localRow["localOnly"] as? Bool == true,
                  "The local winner lost its local-only route")
+    precondition((localRow["run"] as? [String: Any])?["speechModel"] as? String == "parakeet-v2",
+                 "The History row lost the model that ran locally")
     let silentID = "1795005602000-58CB9D95-0418-43A8-8705-5884A1F3DBE0"
     _ = try authority.createTake(id: silentID)
     try authority.bindAttemptProvider(takeID: silentID, ordinal: 0, provider: .cloud)

@@ -22,6 +22,12 @@ enum DirectHistoryWinner {
       "takeTracked": true,
     ]
     if !record.isCloud { row["localOnly"] = true }
+    var run: [String: Any] = [:]
+    if !record.isCloud, let model = record.engine { run["speechModel"] = model }
+    if let elapsed = record.transcribeMs { run["transcribeMs"] = elapsed }
+    if let elapsed = record.cleanupMs { run["cleanupMs"] = elapsed }
+    if let elapsed = record.translateMs { run["translateMs"] = elapsed }
+    if !run.isEmpty { row["run"] = run }
     if let translatedTo = record.translatedTo { row["translatedTo"] = translatedTo }
     return try JSONSerialization.data(withJSONObject: row, options: [.sortedKeys])
   }
