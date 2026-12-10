@@ -1,0 +1,40 @@
+import Foundation
+
+final class NativeRetainedAudio {
+  enum AudioError: Error { case invalidPath, conflictingAudio }
+  private let authority: TakeAuthority
+  private let root: URL
+  private let files: FileManager
+
+  init(authority: TakeAuthority, cacheDirectory: URL, files: FileManager = .default) {
+    self.authority = authority
+    self.root = cacheDirectory.appendingPathComponent("transcript-audio", isDirectory: true)
+    self.files = files
+  }
+
+  func retain(takeID: String, source: URL, extension ext: String) throws -> String {
+    let allowedID = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
+    let allowedExtension = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789")
+    guard !takeID.isEmpty, takeID.utf8.count <= 80, takeID.unicodeScalars.allSatisfy({ allowedID.contains($0) }),
+          !ext.isEmpty, ext.utf8.count <= 8, ext.unicodeScalars.allSatisfy({ allowedExtension.contains($0) }),
+          source.isFileURL else { throw AudioError.invalidPath }
+    let destination = root.appendingPathComponent("\(takeID).\(ext)")
+    let temporary = root.appendingPathComponent("\(takeID).\(ext).pending")
+    try authority.retainAudio(takeID: takeID, uri: destination.absoluteString) {
+      try files.createDirectory(at: root, withIntermediateDirectories: true)
+      if files.fileExists(atPath: destination.path) {
+        guard files.contentsEqual(atPath: source.path, andPath: destination.path) else { throw AudioError.conflictingAudio }
+        return
+      }
+      try? files.removeItem(at: temporary)
+      do {
+        try files.copyItem(at: source, to: temporary)
+        try files.moveItem(at: temporary, to: destination)
+      } catch {
+        try? files.removeItem(at: temporary)
+        throw error
+      }
+    }
+    return destination.absoluteString
+  }
+}
