@@ -366,6 +366,7 @@ const KEYBOARD_SOURCES = [
   'DirectDictationStore.swift',
   'DirectHistoryWinner.swift',
   'DirectLocalTranscription.swift',
+  'DirectTakeBinding.swift',
   'DirectTakeContext.swift',
   'EmojiCatalog.swift',
   'EmojiPanelView.swift',
