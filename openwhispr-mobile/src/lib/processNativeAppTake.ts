@@ -31,7 +31,10 @@ export async function processNativeAppTake(input: {
   analyze: (uri: string) => Promise<{ noSpeechLikely: boolean } | null>;
   process: (request: TranscriptionRequest) => Promise<DictationProcessingResult>;
   saveWinner: (id: string) => Promise<boolean>;
-  onFailed: (row: Transcript, mayWrite: () => boolean) => Promise<void>;
+  onFailed: (
+    row: Transcript & { audioUrl: string; errorMessage: string },
+    mayWrite: () => boolean,
+  ) => Promise<void>;
   isCurrent: () => boolean;
   mayWrite: () => boolean;
   delivery: 'copy' | 'insert';
@@ -85,7 +88,7 @@ export async function processNativeAppTake(input: {
       }
     }
     const timestamp = Number(id.split('-')[0]);
-    const failed: Transcript = {
+    const failed: Transcript & { audioUrl: string; errorMessage: string } = {
       id,
       jobId: id,
       takeTracked: true,

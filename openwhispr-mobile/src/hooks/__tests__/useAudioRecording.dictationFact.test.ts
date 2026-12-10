@@ -1,5 +1,6 @@
 // The dashboard's dictation_completed fact as the app's own recorder reports it.
 import { act, renderHook } from '@testing-library/react-native';
+import { Platform } from 'react-native';
 import { useAudioRecording, type UseAudioRecordingOptions } from '../useAudioRecording';
 import { transcribeAndCleanup } from '@/lib/transcribeAndCleanup';
 import { isLocalModelMissingError } from '@/services/transcription/TranscriptionService';
@@ -127,7 +128,9 @@ async function recordAndStop(options: UseAudioRecordingOptions): Promise<{ stopE
   return { stopError };
 }
 
+const originalPlatform = Platform.OS;
 beforeEach(() => {
+  Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
   mockProductEvents = createProductEventsCaptureRig();
   jest.clearAllMocks();
   mockTranscribe.mockReset();
@@ -137,6 +140,7 @@ beforeEach(() => {
 });
 
 afterEach(async (): Promise<void> => {
+  Object.defineProperty(Platform, 'OS', { configurable: true, value: originalPlatform });
   await mockProductEvents.settle();
 });
 
