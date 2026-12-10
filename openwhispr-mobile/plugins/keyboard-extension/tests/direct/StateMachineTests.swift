@@ -324,6 +324,8 @@ final class Harness {
   /// The App Group the capture-lease heartbeat is read from; nil reads as no meeting.
   var meetingDefaults: UserDefaults?
   var takeCaptureAuthority: DirectTakeCaptureAuthority?
+  var guardedCloudAvailable = true
+  var guardedUploads = 0
   var encodeError: Error?
   var encodeGains: [Float] = []
   var texts: [String] = []
@@ -387,7 +389,11 @@ final class Harness {
         self.audioHoldDrops += 1
         self.holdingOtherAudio = false
       },
-      takeCaptureAuthority: takeCaptureAuthority
+      takeCaptureAuthority: takeCaptureAuthority,
+      guardedCloudUpload: guardedCloudAvailable ? { [unowned self] _, request, body, completion in
+        self.guardedUploads += 1
+        return self.transport.upload(request, fromFile: body, completion: completion)
+      } : nil
     ))
     machine.readDocumentID = { [unowned self] in self.documentID }
     machine.readContextBefore = { [unowned self] in self.contextBefore }
@@ -461,9 +467,18 @@ extension DirectDictationTests {
     expect(authority.events, ["begin:job-1", "started:job-1", "stopping:job-1", "stopped:job-1", "write:job-1", "write:job-1"],
            "direct recording orders capture through its take authority")
     expect(harness.capture.stopCount, 1, "direct stop closes its capture")
+    expect(harness.guardedUploads, 1, "tracked direct recording uses guarded Cloud upload")
     harness.transport.uploads.first?.complete(200, sentText)
     expect(harness.files().contains("job-1.m4a"), true, "direct success retains audio for History acknowledgement")
     expect(harness.store.record(jobId: "job-1")?.status, .completed, "direct success records its result")
+
+    let missingGuard = Harness()
+    missingGuard.takeCaptureAuthority = FakeTakeCaptureAuthority()
+    missingGuard.guardedCloudAvailable = false
+    missingGuard.record()
+    missingGuard.dictation.confirm()
+    expect(missingGuard.transport.uploads.count, 0, "tracked direct recording never sends without its guard")
+    expect(missingGuard.state, .failed(.tryAgain), "missing direct Cloud guard refuses the upload")
 
     let heldResultAuthority = FakeTakeCaptureAuthority()
     let heldResult = Harness()

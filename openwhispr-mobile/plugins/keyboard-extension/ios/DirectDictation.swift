@@ -131,6 +131,8 @@ struct DirectDependencies {
   /// expired across suspension or a phone call became active).
   var dropHeldOtherAudio: () -> Void = {}
   var takeCaptureAuthority: DirectTakeCaptureAuthority? = nil
+  var guardedCloudUpload: ((_ context: DirectRequestContext, _ request: URLRequest, _ body: URL,
+                            _ completion: @escaping (Int, Data) -> Void) throws -> DirectCancellable)? = nil
 }
 
 /// A dictation the keyboard records and transcribes itself when the app isn't running: uploaded
@@ -1274,8 +1276,15 @@ final class DirectDictation {
       }
       guard let request else { throw CocoaError(.fileWriteUnknown) }
       let token = current.token
-      inFlight = deps.transport.upload(request, fromFile: store.bodyURL(jobId: current.jobId)) { [weak self] status, body in
+      let completion: (Int, Data) -> Void = { [weak self] status, body in
         self?.transcribed(token: token, status: status, body: body)
+      }
+      let bodyURL = store.bodyURL(jobId: current.jobId)
+      if current.assistant == nil && deps.takeCaptureAuthority != nil {
+        guard let guarded = deps.guardedCloudUpload else { throw CocoaError(.fileWriteUnknown) }
+        inFlight = try guarded(context, request, bodyURL, completion)
+      } else {
+        inFlight = deps.transport.upload(request, fromFile: bodyURL, completion: completion)
       }
     } catch {
       failJob(.tryAgain, turnOff: false)
