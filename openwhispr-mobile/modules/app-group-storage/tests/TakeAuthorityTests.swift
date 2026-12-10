@@ -127,14 +127,14 @@ struct TakeAuthorityTests {
     let sourcedWinner = try sourceAuthority.winner(takeID: sourcedID)!
     try sourceAuthority.acknowledgeHistory(takeID: sourcedID, version: sourcedWinner.version)
     do {
-      try sourceAuthority.beginAudioErasure(takeID: sourcedID, winnerVersion: sourcedWinner.version, historyRevision: "history-before", proof: { _, refs in refs.map(\.id) }, erase: { _, _ in
+      try sourceAuthority.beginAudioErasure(takeID: sourcedID, winnerVersion: sourcedWinner.version, historyRevision: "history-before", proof: { _, _, refs in refs.map(\.id) }, erase: { _, _ in
         preconditionFailure("An unproved source reached deletion")
       })
       preconditionFailure("An unproved source was admitted to recording erasure")
     } catch TakeAuthority.AuthorityError.blocked {}
     enum InterruptedErasure: Error { case interrupted }
     do {
-      try proofAuthority.beginAudioErasure(takeID: proofID, winnerVersion: proofWinner.version, historyRevision: "history-before", proof: { _, refs in
+      try proofAuthority.beginAudioErasure(takeID: proofID, winnerVersion: proofWinner.version, historyRevision: "history-before", proof: { _, _, refs in
         refs.map(\.id)
       }, erase: { uri, _ in
         try FileManager.default.removeItem(at: URL(string: uri)!)
@@ -151,19 +151,19 @@ struct TakeAuthorityTests {
       preconditionFailure("Clear retired an unfinished recording erasure intent")
     } catch TakeAuthority.AuthorityError.blocked {}
     do {
-      try proofAfterRestart.finishAudioErasure(takeID: proofID, historyRevision: "history-after", proof: { _, refs in
+      try proofAfterRestart.finishAudioErasure(takeID: proofID, historyRevision: "history-after", proof: { _, _, refs in
         refs.map(\.id) + ["another-owner"]
       }, retire: { _, _ in preconditionFailure("A new owner was retired") }, verifyAbsent: { _, _ in true })
       preconditionFailure("A new recording reference was accepted after deletion")
     } catch TakeAuthority.AuthorityError.blocked {}
     do {
-      try proofAfterRestart.finishAudioErasure(takeID: proofID, historyRevision: "history-after", proof: { _, refs in refs.map(\.id) },
+      try proofAfterRestart.finishAudioErasure(takeID: proofID, historyRevision: "history-after", proof: { _, _, refs in refs.map(\.id) },
                                              retire: { _, _ in preconditionFailure("An unverified deletion was retired") },
                                              verifyAbsent: { _, _ in false })
       preconditionFailure("An unverified deletion was accepted")
     } catch TakeAuthority.AuthorityError.blocked {}
     var retiredIDs: [String] = []
-    try proofAfterRestart.finishAudioErasure(takeID: proofID, historyRevision: "history-after", proof: { _, refs in
+    try proofAfterRestart.finishAudioErasure(takeID: proofID, historyRevision: "history-after", proof: { _, _, refs in
       refs.map(\.id)
     }, retire: { ids, revision in
       precondition(revision == "history-after")

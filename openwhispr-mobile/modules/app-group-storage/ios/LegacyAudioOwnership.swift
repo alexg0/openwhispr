@@ -33,12 +33,28 @@ enum LegacyAudioOwnership {
     return name
   }
 
+  static func ownershipKey(_ raw: String) throws -> String? {
+    let parsed = raw.hasPrefix("/") ? URL(fileURLWithPath: raw) : URL(string: raw)
+    guard let url = parsed, url.isFileURL, url.query == nil, url.fragment == nil,
+          !raw.contains("/../") else { throw ProofError.unreadable }
+    let parent = url.deletingLastPathComponent().lastPathComponent
+    let name = url.lastPathComponent
+    if parent == "transcript-audio" { return "history/" + (try managedName(raw)).lowercased() }
+    let category: String
+    if parent == "direct-dictations" { category = "direct" }
+    else if parent == "tmp", name.hasPrefix("openwhispr_recording_") { category = "temporary" }
+    else if parent == "DocumentPicker" { category = "picker" }
+    else { return nil }
+    guard !name.isEmpty, name != ".", name != ".." else { throw ProofError.unreadable }
+    return category + "/" + name.lowercased()
+  }
+
   static func verify(owner id: String, uri: String, references: [LegacyAudioReference]) throws -> [String] {
     let expectedOwner = try owner(id)
-    let name = try managedName(uri).lowercased()
+    guard let name = try ownershipKey(uri) else { throw ProofError.unreadable }
     var matchingIDs = Set<String>()
     for reference in references {
-      guard try managedName(reference.uri).lowercased() == name else { continue }
+      guard try ownershipKey(reference.uri) == name else { continue }
       guard try owner(reference.id) == expectedOwner else { throw ProofError.conflicting }
       guard !reference.unsettled, !reference.retryableHistory else { throw ProofError.inUse }
       matchingIDs.insert(reference.id)

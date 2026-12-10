@@ -482,7 +482,7 @@ public final class TakeAuthority {
 
   @discardableResult
   func beginAudioErasure(takeID: String, winnerVersion: String?, historyRevision: String,
-                         proof: (String, [(id: String, uri: String)]) throws -> [String],
+                         proof: (String, String?, [(id: String, uri: String)]) throws -> [String],
                          erase: (String, String?) throws -> Void) throws -> AudioErasureIntent {
     guard !historyRevision.isEmpty, historyRevision.utf8.count <= 256 else { throw AuthorityError.invalidState }
     return try change(afterCommit: { intent in try erase(intent.uri, intent.source) }) { state -> AudioErasureIntent in
@@ -495,7 +495,7 @@ public final class TakeAuthority {
       let references = state.takes.flatMap { entry in
         [entry.retainedAudio, entry.retainedSourceAudio].compactMap { $0 }.map { (id: entry.id, uri: $0) }
       }
-      let ids = try proof(uri, references).sorted()
+      let ids = try proof(uri, take.retainedSourceAudio, references).sorted()
       guard ids.contains(takeID), ids.allSatisfy({ !$0.isEmpty }), Set(ids).count == ids.count else { throw AuthorityError.invalidState }
       let intent = AudioErasureIntent(uri: uri, source: take.retainedSourceAudio,
                                       historyRevision: historyRevision, referenceIDs: ids)
@@ -505,7 +505,7 @@ public final class TakeAuthority {
   }
 
   func finishAudioErasure(takeID: String, historyRevision: String,
-                          proof: (String, [(id: String, uri: String)]) throws -> [String],
+                          proof: (String, String?, [(id: String, uri: String)]) throws -> [String],
                           retire: ([String], String) throws -> Void,
                           verifyAbsent: (String, String?) throws -> Bool) throws {
     try change { state in
@@ -516,7 +516,7 @@ public final class TakeAuthority {
       let references = state.takes.flatMap { entry in
         [entry.retainedAudio, entry.retainedSourceAudio].compactMap { $0 }.map { (id: entry.id, uri: $0) }
       }
-      let ids = try proof(intent.uri, references)
+      let ids = try proof(intent.uri, intent.source, references)
       guard Set(ids).isSubset(of: Set(intent.referenceIDs)), try verifyAbsent(intent.uri, intent.source) else {
         throw AuthorityError.blocked
       }

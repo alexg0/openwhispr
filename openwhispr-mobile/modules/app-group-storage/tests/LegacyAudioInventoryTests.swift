@@ -27,7 +27,7 @@ struct LegacyAudioInventoryTests {
     defaults.set(String(data: try data(["version": 1, "jobIds": [retry]]), encoding: .utf8)!, forKey: "provider_pending_jobs")
     let result = try LegacyAudioInventory.read(history: history, defaults: defaults, directory: root, appGroupID: suite, cacheDirectory: cache, directDirectory: direct)
     precondition(Set(result.filter { $0.id == id }.map(\.source)) == Set(["handoff", "cloud"]), "Unsaved and Cloud references were not both inventoried")
-    precondition(!result.contains { $0.id == "direct-job" }, "An unrelated direct recording was treated as a managed cache file")
+    precondition(result.contains { $0.id == "direct-job" && $0.retryableHistory }, "A direct recording in History was missed")
     precondition(result.contains { $0.id == retry && $0.retryableHistory }, "The recovered Retry History reference was missed")
     precondition(result.contains { $0.id == retry && $0.unsettled && !$0.retryableHistory }, "The pending Retry provider reference was missed")
     do {
@@ -40,6 +40,14 @@ struct LegacyAudioInventoryTests {
     do {
       _ = try LegacyAudioOwnership.verify(owner: id, uri: uri, references: orphanedProvider)
       preconditionFailure("A provider reference missing from its index did not hold the recording")
+    } catch LegacyAudioOwnership.ProofError.inUse {}
+    defaults.removeObject(forKey: "keyboard_upload_audio.\(retry)")
+    let sourceURI = "file:///old/tmp/openwhispr_recording_1700000000000.m4a"
+    defaults.set(sourceURI, forKey: "keyboard_upload_audio.\(retry)")
+    let sourced = try LegacyAudioInventory.read(history: completedHistory, defaults: defaults, directory: root, appGroupID: suite, cacheDirectory: cache, directDirectory: direct)
+    do {
+      _ = try LegacyAudioOwnership.verify(owner: id, uri: sourceURI, references: sourced)
+      preconditionFailure("A provider Retry using the original source did not prevent erasure")
     } catch LegacyAudioOwnership.ProofError.inUse {}
     defaults.removeObject(forKey: "keyboard_upload_audio.\(retry)")
     defaults.set(String(data: try data(["version": 1, "jobIds": [retry]]), encoding: .utf8)!, forKey: "provider_pending_jobs")

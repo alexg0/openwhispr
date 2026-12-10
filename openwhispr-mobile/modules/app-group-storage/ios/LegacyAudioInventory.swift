@@ -18,8 +18,7 @@ struct LegacyAudioInventory {
       guard !uri.isEmpty else { return }
       let parsed = uri.hasPrefix("/") ? URL(fileURLWithPath: uri) : URL(string: uri)
       guard let url = parsed, url.isFileURL, url.query == nil, url.fragment == nil else { throw InventoryError.unreadable }
-      guard url.deletingLastPathComponent().lastPathComponent == "transcript-audio" else { return }
-      _ = try LegacyAudioOwnership.managedName(uri)
+      guard try LegacyAudioOwnership.ownershipKey(uri) != nil else { return }
       _ = try LegacyAudioOwnership.owner(id)
       references.append(LegacyAudioReference(id: id, uri: uri, unsettled: unsettled, retryableHistory: retryable, source: source))
     }
