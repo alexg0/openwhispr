@@ -73,8 +73,8 @@ describe('cleanupTranscript keeps the raw transcript', () => {
       expect(signal).toBeDefined();
       cancelled = true;
       jest.advanceTimersByTime(250);
-      await expect(result).resolves.toBe('um hello there');
       expect(signal?.aborted).toBe(true);
+      await expect(result).resolves.toBe('um hello there');
       expect(mockProcessText).toHaveBeenCalledTimes(1);
     } finally {
       jest.useRealTimers();
