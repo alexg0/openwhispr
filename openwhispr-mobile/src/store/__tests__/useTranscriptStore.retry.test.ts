@@ -1,9 +1,14 @@
+const mockRetryNativeKeyboardTake = jest.fn();
+jest.mock('@/lib/retryNativeKeyboardTake', () => ({
+  retryNativeKeyboardTake: (...args: unknown[]) => mockRetryNativeKeyboardTake(...args),
+}));
 const mockListPendingProviderRecoveryJobs = jest.fn((): unknown[] => []);
 const mockClearKeyboardProviderRecovery = jest.fn();
 jest.mock('@/lib/keyboardInferenceRoute', () => ({
   listPendingProviderRecoveryJobs: mockListPendingProviderRecoveryJobs,
   clearKeyboardProviderRecovery: mockClearKeyboardProviderRecovery,
 }));
+const mockTakeReadWinner = jest.fn();
 const mockAppGroupGetItem = jest.fn((_key: string): string | null => null);
 const mockAppGroupRemoveItem = jest.fn();
 const mockTranslationSnapshot = jest.fn((_jobId: string): string | null => null);
@@ -18,7 +23,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
   AppGroupStorage: {
     getItem: mockAppGroupGetItem,
     removeItem: mockAppGroupRemoveItem,
-    takeAuthority: { listLive: () => [], listBlocked: () => [] },
+    takeAuthority: { listLive: () => [], listBlocked: () => [], readWinner: mockTakeReadWinner },
   },
   APP_GROUP_KEYS: {
     KEYBOARD_RECORDING_JOB_ID: 'keyboard_recording_job_id',
@@ -230,10 +235,53 @@ describe('useTranscriptStore retry support', () => {
     const row = useTranscriptStore.getState().transcripts.find((item) => item.id === 'take-42');
     expect(row).toMatchObject({ takeTracked: true, audioUrl: 'file:///app-group/take-42.m4a' });
     expect(mockRetainTranscriptAudio).not.toHaveBeenCalled();
+    mockRetryNativeKeyboardTake.mockResolvedValueOnce('waiting');
     await expect(useTranscriptStore.getState().retryTranscript('take-42')).rejects.toThrow(
-      'guarded retry',
+      'earlier attempt',
     );
+    expect(mockRetryNativeKeyboardTake).toHaveBeenCalledWith(expect.objectContaining({ row }));
     expect(mockTranscribeAndCleanup).not.toHaveBeenCalled();
+  });
+
+  it('returns the History winner after a guarded retry saves it', async () => {
+    const original = failedTranscript({ takeTracked: true });
+    useTranscriptStore.setState({ transcripts: [original] });
+    mockRetryNativeKeyboardTake.mockImplementationOnce(async () => {
+      useTranscriptStore.setState({
+        transcripts: [
+          {
+            ...original,
+            text: 'Finished transcript',
+            originalText: 'finished transcript',
+            status: 'completed',
+          },
+        ],
+      });
+      return 'saved';
+    });
+    const result = await useTranscriptStore.getState().retryTranscript('t1');
+    expect(result.text).toBe('Finished transcript');
+    expect(mockTranscribeAndCleanup).not.toHaveBeenCalled();
+  });
+
+  it('removes the failed row only after native settlement confirms silence', async () => {
+    useTranscriptStore.setState({ transcripts: [failedTranscript({ takeTracked: true })] });
+    mockRetryNativeKeyboardTake.mockResolvedValueOnce('silent');
+    mockTakeReadWinner.mockReturnValueOnce({ silent: true });
+    await expect(useTranscriptStore.getState().retryTranscript('t1')).rejects.toThrow('No speech');
+    expect(useTranscriptStore.getState().transcripts).toEqual([]);
+    expect(mockSaveTranscripts).toHaveBeenCalledWith([]);
+  });
+
+  it('keeps the failed row when the native silent winner is no longer available', async () => {
+    useTranscriptStore.setState({ transcripts: [failedTranscript({ takeTracked: true })] });
+    mockRetryNativeKeyboardTake.mockResolvedValueOnce('silent');
+    mockTakeReadWinner.mockReturnValueOnce(null);
+    await expect(useTranscriptStore.getState().retryTranscript('t1')).rejects.toThrow(
+      'no longer available',
+    );
+    expect(useTranscriptStore.getState().transcripts).toHaveLength(1);
+    expect(mockSaveTranscripts).not.toHaveBeenCalled();
   });
 
   it('retries a failed transcript and updates the same row on success', async () => {

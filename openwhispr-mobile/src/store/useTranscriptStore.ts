@@ -9,6 +9,9 @@ import {
 import { AudioTools } from '../../modules/audio-tools/src';
 import { transcribeAndCleanup } from '@/lib/transcribeAndCleanup';
 import { saveHistoryWinner } from '@/lib/historyWinner';
+import { retryNativeKeyboardTake } from '@/lib/retryNativeKeyboardTake';
+import { decodeNativeKeyboardContext } from '@/lib/nativeKeyboardContext';
+import { useAuthStore } from '@/store/useAuthStore';
 import {
   getPreferredTranscriptionLanguage,
   getUploadAndMeetingLanguage,
@@ -668,7 +671,42 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       await ensureLoaded();
       const current = get().transcripts.find((t) => t.id === id);
       if (!current) throw new Error('Transcript not found');
-      if (current.takeTracked) throw new Error('This recording is awaiting guarded retry.');
+      if (current.takeTracked) {
+        const auth = useAuthStore.getState();
+        const identity = auth.user
+          ? { userId: auth.user.id, isAnonymous: auth.user.isAnonymous }
+          : null;
+        set({ isLoading: true, error: null });
+        try {
+          const outcome = await retryNativeKeyboardTake({
+            row: current,
+            authority: AppGroupStorage.takeAuthority,
+            decodeContext: decodeNativeKeyboardContext,
+            identity,
+            initialized: auth.isInitialized,
+            localOnlyMode: useProcessingModeStore.getState().activeMode === 'private',
+            process: transcribeAndCleanup,
+            saveWinner: get().saveTakeWinner,
+          });
+          if (outcome === 'waiting') throw new Error('An earlier attempt is still settling.');
+          if (outcome === 'silent') {
+            await exclusive(async () => {
+              const winner = AppGroupStorage.takeAuthority.readWinner(id);
+              if (!winner?.silent) throw new Error('The winning take is no longer available.');
+              const transcripts = get().transcripts.filter((row) => row.id !== id);
+              await StorageService.saveTranscripts(transcripts);
+              set({ transcripts });
+            });
+            throw new Error('No speech detected.');
+          }
+          const saved = get().transcripts.find((row) => row.id === id);
+          if (!saved || saved.status !== 'completed')
+            throw new Error('The winning take is not saved in History.');
+          return saved;
+        } finally {
+          set({ isLoading: false });
+        }
+      }
       if (!current.audioUrl) throw new Error('Audio file not found');
 
       if (!(await transcriptAudioExists(current.audioUrl))) {
