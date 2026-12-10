@@ -326,6 +326,18 @@ public class AppGroupStorageModule: Module {
       return try self.takeAuthority().recordVerdict(takeID: id, ordinal: ordinal, verdict: verdict)
     }
 
+    Function("listTakeRecoveryAttempts") { (id: String) throws -> [[String: Any]] in
+      try self.takeAuthority().recoveryAttempts(takeID: id).map { attempt in
+        var result: [String: Any] = [
+          "ordinal": attempt.ordinal,
+          "transfers": attempt.transfers.map { ["unit": $0.unit, "transferId": $0.transferID, "completed": $0.completed] as [String: Any] }
+        ]
+        if let provider = attempt.provider { result["provider"] = provider.rawValue }
+        if let units = attempt.expectedUnits { result["expectedUnits"] = units }
+        return result
+      }
+    }
+
     Function("readTakeCompletion") { (id: String, ordinal: Int, transferID: String) throws -> String? in
       guard let data = try self.takeAuthority().completion(takeID: id, ordinal: ordinal, transferID: transferID) else { return nil }
       guard let text = String(data: data, encoding: .utf8) else { throw TakeAuthority.AuthorityError.invalidState }

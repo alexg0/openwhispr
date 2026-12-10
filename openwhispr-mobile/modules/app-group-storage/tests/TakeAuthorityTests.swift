@@ -59,6 +59,12 @@ struct TakeAuthorityTests {
     try TakeAuthority(journal: TakeJournal(directory: directory)).retainCompletion(
       takeID: "keyboard-take-42", ordinal: 0, transferID: "original-chunk-0", completion: completion
     )
+    let recovery = try TakeAuthority(journal: TakeJournal(directory: directory)).recoveryAttempts(takeID: "keyboard-take-42")
+    precondition(recovery.map(\.ordinal) == [0, 1])
+    precondition(recovery[0].expectedUnits == ["chunk-0", "chunk-1"])
+    precondition(recovery[0].transfers.map(\.transferID) == ["original-chunk-0", "original-chunk-1"])
+    precondition(recovery[0].transfers.map(\.completed) == [true, false])
+    precondition(recovery[1].transfers.map(\.transferID) == ["retry-1-whole"])
     do {
       try authority.retainCompletion(takeID: "keyboard-take-42", ordinal: 0, transferID: "original-chunk-0", completion: Data("different".utf8))
       preconditionFailure("A duplicate completion replaced its original")
@@ -119,6 +125,10 @@ struct TakeAuthorityTests {
     do {
       try relaunched.acknowledgeHistory(takeID: "keyboard-take-44", version: savedWinner.version)
       preconditionFailure("A covered winner was acknowledged")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    do {
+      _ = try relaunched.recoveryAttempts(takeID: "keyboard-take-42")
+      preconditionFailure("A covered take exposed its recovery attempts")
     } catch TakeAuthority.AuthorityError.blocked {}
     do {
       try relaunched.retainCompletion(takeID: "keyboard-take-42", ordinal: 0, transferID: "original-chunk-1", completion: completion)
@@ -263,6 +273,9 @@ struct TakeAuthorityTests {
       preconditionFailure("A fallback accepted a different source transfer")
     } catch TakeAuthority.AuthorityError.blocked {}
     try fallbackReopened.admit(takeID: "fallback-cloud", ordinal: 0, transferID: "fallback-chunk-0", unit: "chunk-0") {}
+    let fallbackRecovery = try fallbackReopened.recoveryAttempts(takeID: "fallback-cloud")
+    precondition(fallbackRecovery[0].expectedUnits == ["chunk-0", "chunk-1"])
+    precondition(fallbackRecovery[0].transfers.map(\.transferID) == ["fallback-chunk-0"])
     try fallbackReopened.admit(takeID: "fallback-cloud", ordinal: 0, transferID: "fallback-chunk-1", unit: "chunk-1") {}
     try fallbackReopened.retainCompletion(takeID: "fallback-cloud", ordinal: 0, transferID: "fallback-chunk-0", completion: cloudCompletion(422, "{\"error\":\"No speech detected\"}"))
     let incompleteFallback = try fallbackReopened.classifyCloud(takeID: "fallback-cloud", ordinal: 0)

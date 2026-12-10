@@ -38,6 +38,7 @@ interface AppGroupStorageModule {
     kind: TakeVerdict['kind'],
     payload: string | null,
   ): number | null;
+  listTakeRecoveryAttempts?(id: string): TakeRecoveryAttempt[];
   readTakeCompletion?(id: string, ordinal: number, transferId: string): string | null;
   readTakeWinner?(id: string): TakeWinner | null;
   acknowledgeTakeHistory?(id: string, version: string): void;
@@ -70,6 +71,12 @@ interface AppGroupStorageModule {
 export type TakeAttemptProvider = 'local' | 'byok' | 'cloud';
 export type TakeTransferDisposition = 'pending' | 'silence' | 'needsProcessing' | 'unclassified';
 export type TakeVerdict = { kind: 'failure' | 'silence' } | { kind: 'success'; payload: string };
+export interface TakeRecoveryAttempt {
+  ordinal: number;
+  provider?: TakeAttemptProvider;
+  expectedUnits?: string[];
+  transfers: { unit: string; transferId: string; completed: boolean }[];
+}
 
 export interface TakeWinner {
   ordinal: number;
@@ -221,6 +228,11 @@ export const AppGroupStorage = {
         verdict.kind,
         verdict.kind === 'success' ? verdict.payload : null,
       );
+    },
+    listRecoveryAttempts(id: string): TakeRecoveryAttempt[] {
+      if (!NativeModule?.listTakeRecoveryAttempts)
+        throw new Error('Take authority is unavailable.');
+      return NativeModule.listTakeRecoveryAttempts(id);
     },
     readCompletion(id: string, ordinal: number, transferId: string): string | null {
       if (!NativeModule?.readTakeCompletion) throw new Error('Take authority is unavailable.');

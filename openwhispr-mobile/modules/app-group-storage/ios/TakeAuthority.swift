@@ -655,6 +655,38 @@ public final class TakeAuthority {
     return allSilent ? .silence : .needsProcessing
   }
 
+  public struct RecoveryTransfer {
+    public let unit: String
+    public let transferID: String
+    public let completed: Bool
+  }
+
+  public struct RecoveryAttempt {
+    public let ordinal: Int
+    public let provider: AttemptProvider?
+    public let expectedUnits: [String]?
+    public let transfers: [RecoveryTransfer]
+  }
+
+  public func recoveryAttempts(takeID: String) throws -> [RecoveryAttempt] {
+    try journal.transaction { record, _ in
+      guard let record else { throw AuthorityError.unknownTake }
+      let state: State
+      do { state = try JSONDecoder().decode(State.self, from: record.payload) }
+      catch { throw AuthorityError.invalidState }
+      try state.validate()
+      guard let take = state.takes.first(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
+      guard !take.cancelled, !state.covers(take) else { throw AuthorityError.blocked }
+      return take.attempts.filter { $0.state == .pending && (take.winnerOrdinal == nil || take.winnerOrdinal == $0.ordinal) }.map { attempt in
+        let generation = attempt.previousManifests?.count ?? 0
+        let transfers = attempt.transfers.filter { ($0.manifest ?? 0) == generation }
+        return RecoveryAttempt(ordinal: attempt.ordinal, provider: attempt.provider,
+          expectedUnits: attempt.expectedUnits,
+          transfers: transfers.map { RecoveryTransfer(unit: $0.unit, transferID: $0.id, completed: $0.completion != nil) })
+      }
+    }
+  }
+
   public func completion(takeID: String, ordinal: Int, transferID: String) throws -> Data? {
     try journal.transaction { record, _ in
       guard let record else { throw AuthorityError.unknownTake }

@@ -12,6 +12,7 @@ jest.mock('expo', () => {
     readTakeContext: jest.fn(),
     replaceTakeManifestAfterFallback: jest.fn(),
     bindTakeProvider: jest.fn(),
+    listTakeRecoveryAttempts: jest.fn(),
     readTakeCompletion: jest.fn(),
     readTakeWinner: jest.fn(),
     acknowledgeTakeHistory: jest.fn(),
@@ -90,6 +91,32 @@ it('uses the native authority to enumerate live takes and read each context', ()
 it('reads blocked take identities through the native authority', () => {
   expect(AppGroupStorage.takeAuthority.listBlocked()).toEqual(['cleared-take-42']);
   expect(native.listBlockedTakes).toHaveBeenCalledTimes(1);
+});
+
+it('reads each pending attempt and its exact transfer identities for recovery', () => {
+  const attempts = [
+    {
+      ordinal: 1,
+      provider: 'cloud',
+      expectedUnits: ['whole'],
+      transfers: [{ unit: 'whole', transferId: 'transfer-42', completed: true }],
+    },
+  ];
+  native.listTakeRecoveryAttempts.mockReturnValueOnce(attempts);
+  expect(AppGroupStorage.takeAuthority.listRecoveryAttempts('take-42')).toEqual(attempts);
+  expect(native.listTakeRecoveryAttempts).toHaveBeenCalledWith('take-42');
+});
+
+it('refuses recovery enumeration without the native authority', () => {
+  const list = native.listTakeRecoveryAttempts;
+  native.listTakeRecoveryAttempts = undefined;
+  try {
+    expect(() => AppGroupStorage.takeAuthority.listRecoveryAttempts('take-42')).toThrow(
+      'Take authority is unavailable.',
+    );
+  } finally {
+    native.listTakeRecoveryAttempts = list;
+  }
 });
 
 it('binds the exact attempt to the provider that ran', () => {
