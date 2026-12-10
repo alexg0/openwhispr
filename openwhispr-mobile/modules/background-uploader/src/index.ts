@@ -91,10 +91,14 @@ const NativeModule: NativeBackgroundUploader | null =
 
 export const BackgroundUploader = {
   listProviderRecoveryJobIds(): string[] {
+    if (Platform.OS === 'ios' && !NativeModule?.listProviderRecoveryJobIds)
+      throw new Error('The provider recovery inventory is unavailable.');
     return NativeModule?.listProviderRecoveryJobIds?.() ?? [];
   },
 
   clearProviderRecovery(jobId: string): boolean {
+    if (Platform.OS === 'ios' && !NativeModule?.clearProviderRecovery)
+      throw new Error('Provider recovery erasure is unavailable.');
     if (!NativeModule?.clearProviderRecovery) return false;
     NativeModule.clearProviderRecovery(jobId);
     return true;

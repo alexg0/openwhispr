@@ -1370,7 +1370,7 @@ describe('clearing history', () => {
           mockErasePendingAudio.mockResolvedValueOnce(['take-42']);
         else mockErasePendingAudio.mockRejectedValueOnce(new Error('unreadable'));
         await expect(useTranscriptStore.getState().clearTranscripts()).rejects.toThrow(
-          'History was cleared, but some recording files could not be erased.',
+          'History was cleared, but some recovery data could not be erased.',
         );
         expect(mockTakeClear).toHaveBeenCalled();
         expect(mockClearTranscripts).toHaveBeenCalled();
@@ -1381,6 +1381,18 @@ describe('clearing history', () => {
       }
     },
   );
+
+  it('reports an unreadable legacy recovery inventory after committing Clear', async () => {
+    useTranscriptStore.setState({ transcripts: [failedTranscript()], isLoaded: true });
+    mockListPendingProviderRecoveryJobs.mockImplementationOnce(() => {
+      throw new Error('unreadable inventory');
+    });
+    await expect(useTranscriptStore.getState().clearTranscripts()).rejects.toThrow(
+      'History was cleared, but some recovery data could not be erased.',
+    );
+    expect(mockClearTranscripts).toHaveBeenCalled();
+    expect(useTranscriptStore.getState().transcripts).toEqual([]);
+  });
 
   beforeEach(() => {
     useHandoffStore.setState({ isActive: false, isTranscribing: false });
@@ -1475,7 +1487,7 @@ describe('clearing history', () => {
     );
   });
 
-  it('resolves and finishes remaining cleanup when post-commit recovery, outbox, or audio cleanup fails', async () => {
+  it('reports an unreadable inventory and finishes the other cleanup after Clear', async () => {
     await load([failedTranscript({ updatedAt: Date.now() })]);
     mockListPendingProviderRecoveryJobs.mockImplementationOnce(() => {
       throw new Error('app group unavailable');
@@ -1483,12 +1495,14 @@ describe('clearing history', () => {
     mockClearKeyboardDirectOutbox.mockRejectedValueOnce(new Error('outbox io'));
     mockDeleteManagedTranscriptAudio.mockRejectedValueOnce(new Error('fs busy'));
 
-    await expect(useTranscriptStore.getState().clearTranscripts()).resolves.toBeUndefined();
+    await expect(useTranscriptStore.getState().clearTranscripts()).rejects.toThrow(
+      'History was cleared, but some recovery data could not be erased.',
+    );
 
     expect(useTranscriptStore.getState().transcripts).toEqual([]);
     expect(useTranscriptStore.getState().currentTranscript).toBeNull();
     expect(useTranscriptStore.getState().isLoading).toBe(false);
-    expect(useTranscriptStore.getState().error).toBeNull();
+    expect(useTranscriptStore.getState().error).toMatch(/could not be erased/);
     // Managed audio deletion and orphan cleanup still ran despite provider recovery throwing.
     expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledWith(
       'file://docs/transcript-audio/t1.m4a',

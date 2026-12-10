@@ -229,7 +229,9 @@ let historyEpoch = 0;
 // user delete and queue permanent cloud deletes.
 let accountSwitchEpoch = 0;
 
-function clearIdleKeyboardRecovery(audioToDelete: Set<string>): void {
+// True when recovery entries could not be listed or removed, so Clear cannot claim a full erase.
+function clearIdleKeyboardRecovery(audioToDelete: Set<string>): boolean {
+  let incomplete = false;
   // Only treat keyboard_recording_job_id as live while a handoff or capture is active;
   // a finished handoff leaves the id behind until the keyboard consumes or relaunches.
   const handoffActive =
@@ -249,6 +251,7 @@ function clearIdleKeyboardRecovery(audioToDelete: Set<string>): void {
       }
     }
   } catch (cleanupError) {
+    incomplete = true;
     if (__DEV__) {
       console.warn('[transcripts] failed to clear provider recovery:', cleanupError);
     }
@@ -263,6 +266,7 @@ function clearIdleKeyboardRecovery(audioToDelete: Set<string>): void {
     AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT_JOB_ID);
     AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_ORPHANED_TRANSCRIPT_CLEANED_JOB_ID);
   }
+  return incomplete;
 }
 
 function deleteAudioBestEffort(uri: string | undefined, message: string): Promise<void> {
@@ -1054,14 +1058,14 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         let queuedCloudDeletes = false;
         await exclusive(async () => {
           set({ isLoading: true, error: null });
-          let coveredAudioErasureIncomplete = false;
+          let erasureIncomplete = false;
           if (Platform.OS === 'ios') {
             AppGroupStorage.takeAuthority.clear();
             try {
-              coveredAudioErasureIncomplete =
+              erasureIncomplete =
                 (await AppGroupStorage.takeAuthority.erasePendingAudio()).length > 0;
             } catch (error) {
-              coveredAudioErasureIncomplete = true;
+              erasureIncomplete = true;
               if (__DEV__) console.warn('[transcripts] could not erase covered audio:', error);
             }
           }
@@ -1094,7 +1098,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
               }
             }
 
-            clearIdleKeyboardRecovery(audioToDelete);
+            if (clearIdleKeyboardRecovery(audioToDelete)) erasureIncomplete = true;
 
             // Drop queued keyboard direct-dictation outbox records and cancel any in-flight drain.
             await clearDirectOutbox().catch((cleanupError) => {
@@ -1112,8 +1116,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           } finally {
             set({ isLoading: false });
           }
-          if (coveredAudioErasureIncomplete) {
-            throw new Error('History was cleared, but some recording files could not be erased.');
+          if (erasureIncomplete) {
+            throw new Error('History was cleared, but some recovery data could not be erased.');
           }
         });
         if (queuedCloudDeletes) {

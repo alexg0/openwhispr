@@ -42,6 +42,13 @@ beforeEach(() => {
   supportsGuardedProvider.mockReset().mockReturnValue(true);
 });
 
+it('does not treat a missing native recovery inventory or eraser as empty or erased', () => {
+  expect(() => BackgroundUploader.listProviderRecoveryJobIds()).toThrow('inventory is unavailable');
+  expect(() => BackgroundUploader.clearProviderRecovery('take-42')).toThrow(
+    'erasure is unavailable',
+  );
+});
+
 it('passes the exact take and transfer identity with the original provider recovery request', async () => {
   await BackgroundUploader.requestProvider({ ...request, guardedTake });
   expect(requestProvider).toHaveBeenCalledWith({
