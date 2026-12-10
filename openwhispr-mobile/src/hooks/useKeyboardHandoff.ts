@@ -1160,6 +1160,17 @@ export function useKeyboardHandoff(
         const agentJob = readKeyboardAgentJob(jobId);
 
         try {
+          if (nativeContext && !agentJob) {
+            retainedAudioUrl = await AppGroupStorage.takeAuthority.retainAudio(
+              jobId,
+              fileUri,
+              extensionForAudio({
+                audioUrl: fileUri,
+                audioFileName: fileName,
+                audioMimeType: mimeType,
+              }),
+            );
+          }
           markTiming('vad_start');
           const speechAnalysis = await analyzeSpeechActivity(fileUri, 'keyboard');
           markTiming('vad_done');
@@ -1202,22 +1213,15 @@ export function useKeyboardHandoff(
             return;
           }
 
-          retainedAudioUrl = nativeContext
-            ? await AppGroupStorage.takeAuthority.retainAudio(
-                jobId,
-                fileUri,
-                extensionForAudio({
-                  audioUrl: fileUri,
-                  audioFileName: fileName,
-                  audioMimeType: mimeType,
-                }),
-              )
-            : await retainTranscriptAudio(fileUri, {
-                transcriptId,
-                audioFileName: fileName,
-                audioMimeType: mimeType,
-              });
+          if (!nativeContext) {
+            retainedAudioUrl = await retainTranscriptAudio(fileUri, {
+              transcriptId,
+              audioFileName: fileName,
+              audioMimeType: mimeType,
+            });
+          }
 
+          if (!retainedAudioUrl) throw new Error('The recorded audio could not be retained.');
           if (nativeContext) AppGroupStorage.takeAuthority.bindProvider(jobId, 0, provider);
           let transcribeStartedAt = Date.now();
           let cleanupStartedAt = Date.now();

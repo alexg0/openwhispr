@@ -1206,6 +1206,12 @@ describe('native keyboard capture context', () => {
         await mockRecordingStoppedListener?.(stopEvent('100-job'));
       });
       expect(storage.takeAuthority.bindProvider).toHaveBeenCalledWith('100-job', 0, 'local');
+      expect(storage.takeAuthority.retainAudio).toHaveBeenCalledWith(
+        '100-job',
+        'file://recording.m4a',
+        'm4a',
+      );
+      expect(storage.takeAuthority.releaseAudio).toHaveBeenCalledWith('100-job', 'winner-1');
       expect(storage.takeAuthority.recordVerdict).toHaveBeenCalledWith('100-job', 0, {
         kind: 'silence',
       });
