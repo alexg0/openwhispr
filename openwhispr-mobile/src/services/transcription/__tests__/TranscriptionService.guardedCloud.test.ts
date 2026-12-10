@@ -239,6 +239,7 @@ it('declares the whole take before routing a small keyboard upload through nativ
   expect(BackgroundUploader.upload).toHaveBeenCalledWith(
     expect.objectContaining({
       guardedTake: { ...guardedTake, transferId: 'transfer-0', unit: 'whole' },
+      guardedPurpose: 'cloudTranscribe',
     }),
   );
   expect(
@@ -272,6 +273,9 @@ it('declares the complete chunk manifest and gives each native transfer its own 
     { ...guardedTake, transferId: 'transfer-0', unit: 'chunk-0' },
     { ...guardedTake, transferId: 'transfer-1', unit: 'chunk-1' },
   ]);
+  expect(
+    jest.mocked(BackgroundUploader.upload).mock.calls.map(([options]) => options.guardedPurpose),
+  ).toEqual(['cloudTranscribe', 'cloudTranscribe']);
   expect(
     jest.mocked(AppGroupStorage.takeAuthority.declareUnits).mock.invocationCallOrder[0],
   ).toBeLessThan(jest.mocked(BackgroundUploader.upload).mock.invocationCallOrder[0]);
@@ -499,6 +503,9 @@ it('carries the rejected fused upload identity into the serial pipeline fallback
     cleanupRoute: { mode: 'openwhispr', scope: 'cleanup' },
   });
   expect(result.text).toBe('Hello world.');
+  expect(
+    jest.mocked(BackgroundUploader.upload).mock.calls.map(([options]) => options.guardedPurpose),
+  ).toEqual(['cloudFused', 'cloudTranscribe']);
   expect(AppGroupStorage.takeAuthority.replaceManifestAfterFallback).toHaveBeenCalledWith(
     'keyboard-take-42',
     1,

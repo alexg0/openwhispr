@@ -105,9 +105,9 @@ struct TakeAuthorityTests {
     } catch TakeAuthority.AuthorityError.blocked {}
     try authority.declareUnits(takeID: "keyboard-take-42", ordinal: 0, units: ["chunk-0", "chunk-1"])
     try authority.declareUnits(takeID: "keyboard-take-42", ordinal: 1, units: ["whole"])
-    try authority.admit(takeID: "keyboard-take-42", ordinal: 1, transferID: "retry-1-whole", unit: "whole") { sends += 1 }
+    try authority.admit(takeID: "keyboard-take-42", ordinal: 1, transferID: "retry-1-whole", unit: "whole", purpose: .cloudFused) { sends += 1 }
     precondition(sends == 1, "The approved ordering permits Retry to run while the original is unresolved")
-    try authority.admit(takeID: "keyboard-take-42", ordinal: 0, transferID: "original-chunk-0", unit: "chunk-0") { sends += 1 }
+    try authority.admit(takeID: "keyboard-take-42", ordinal: 0, transferID: "original-chunk-0", unit: "chunk-0", purpose: .cloudTranscribe) { sends += 1 }
     try authority.admit(takeID: "keyboard-take-42", ordinal: 0, transferID: "original-chunk-1", unit: "chunk-1") { sends += 1 }
     do {
       try authority.admit(takeID: "keyboard-take-42", ordinal: 0, transferID: "duplicate-chunk-0", unit: "chunk-0") { sends += 1 }
@@ -124,7 +124,9 @@ struct TakeAuthorityTests {
     precondition(recovery[0].expectedUnits == ["chunk-0", "chunk-1"])
     precondition(recovery[0].transfers.map(\.transferID) == ["original-chunk-0", "original-chunk-1"])
     precondition(recovery[0].transfers.map(\.completed) == [true, false])
+    precondition(recovery[0].transfers.map(\.purpose) == [.cloudTranscribe, nil])
     precondition(recovery[1].transfers.map(\.transferID) == ["retry-1-whole"])
+    precondition(recovery[1].transfers[0].purpose == .cloudFused)
     do {
       try authority.retainCompletion(takeID: "keyboard-take-42", ordinal: 0, transferID: "original-chunk-0", completion: Data("different".utf8))
       preconditionFailure("A duplicate completion replaced its original")

@@ -18,6 +18,7 @@ public final class TakeAuthority {
   }
 
   public enum AttemptProvider: String, Codable { case local, byok, cloud }
+  public enum TransferPurpose: String, Codable { case cloudTranscribe, cloudFused, providerTranscribe }
   public enum LegacyMigration: Equatable { case absent, imported, existing, blocked }
 
   public enum Verdict: Equatable {
@@ -30,6 +31,7 @@ public final class TakeAuthority {
     let id: String
     let unit: String
     var manifest: Int? = nil
+    var purpose: TransferPurpose? = nil
     var completion: Data? = nil
   }
 
@@ -524,12 +526,18 @@ public final class TakeAuthority {
     }
   }
 
-  public func admit(takeID: String, ordinal: Int, transferID: String, unit: String, resume: () throws -> Void) throws {
+  public func admit(takeID: String, ordinal: Int, transferID: String, unit: String,
+                    purpose: TransferPurpose? = nil, resume: () throws -> Void) throws {
     try change(afterCommit: { _ in try resume() }) { state in
       guard !transferID.isEmpty, !unit.isEmpty else { throw AuthorityError.invalidState }
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
       let take = state.takes[index]
       guard take.attempts.indices.contains(ordinal) else { throw AuthorityError.unknownAttempt }
+      if let purpose {
+        let provider = take.attempts[ordinal].provider
+        guard (provider == .cloud && (purpose == .cloudTranscribe || purpose == .cloudFused)) ||
+              (provider == .byok && purpose == .providerTranscribe) else { throw AuthorityError.invalidState }
+      }
       guard !take.cancelled, !state.covers(take), take.winnerOrdinal == nil, take.attempts[ordinal].state == .pending,
             take.attempts[ordinal].expectedUnits?.contains(unit) == true,
             !take.attempts.prefix(ordinal).contains(where: { $0.state == .success || $0.state == .silence }) else {
@@ -543,7 +551,7 @@ public final class TakeAuthority {
          !Self.canRetryCompletion(previous.completion, provider: take.attempts[ordinal].provider) {
         throw AuthorityError.duplicateTransfer
       }
-      state.takes[index].attempts[ordinal].transfers.append(Transfer(id: transferID, unit: unit, manifest: generation == 0 ? nil : generation))
+      state.takes[index].attempts[ordinal].transfers.append(Transfer(id: transferID, unit: unit, manifest: generation == 0 ? nil : generation, purpose: purpose))
     }
   }
 
@@ -755,6 +763,7 @@ public final class TakeAuthority {
     public let unit: String
     public let transferID: String
     public let completed: Bool
+    public let purpose: TransferPurpose?
   }
 
   public struct RecoveryAttempt {
@@ -778,7 +787,7 @@ public final class TakeAuthority {
         let transfers = attempt.transfers.filter { ($0.manifest ?? 0) == generation }
         return RecoveryAttempt(ordinal: attempt.ordinal, provider: attempt.provider,
           expectedUnits: attempt.expectedUnits,
-          transfers: transfers.map { RecoveryTransfer(unit: $0.unit, transferID: $0.id, completed: $0.completion != nil) })
+          transfers: transfers.map { RecoveryTransfer(unit: $0.unit, transferID: $0.id, completed: $0.completion != nil, purpose: $0.purpose) })
       }
     }
   }

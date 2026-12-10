@@ -379,7 +379,11 @@ public class AppGroupStorageModule: Module {
       try self.takeAuthority().recoveryAttempts(takeID: id).map { attempt in
         var result: [String: Any] = [
           "ordinal": attempt.ordinal,
-          "transfers": attempt.transfers.map { ["unit": $0.unit, "transferId": $0.transferID, "completed": $0.completed] as [String: Any] }
+          "transfers": attempt.transfers.map { transfer -> [String: Any] in
+            var row: [String: Any] = ["unit": transfer.unit, "transferId": transfer.transferID, "completed": transfer.completed]
+            if let purpose = transfer.purpose { row["purpose"] = purpose.rawValue }
+            return row
+          }
         ]
         if let provider = attempt.provider { result["provider"] = provider.rawValue }
         if let units = attempt.expectedUnits { result["expectedUnits"] = units }

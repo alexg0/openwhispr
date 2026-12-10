@@ -84,7 +84,12 @@ export interface TakeRecoveryAttempt {
   ordinal: number;
   provider?: TakeAttemptProvider;
   expectedUnits?: string[];
-  transfers: { unit: string; transferId: string; completed: boolean }[];
+  transfers: {
+    unit: string;
+    transferId: string;
+    completed: boolean;
+    purpose?: 'cloudTranscribe' | 'cloudFused' | 'providerTranscribe';
+  }[];
 }
 
 export interface TakeWinner {

@@ -16,6 +16,7 @@ private struct UploadRequest: Record {
   @Field var guardedAttempt: Int?
   @Field var guardedTransferId: String?
   @Field var guardedUnit: String?
+  @Field var guardedPurpose: String?
 }
 
 private struct ProviderRequest: Record {
@@ -579,7 +580,7 @@ public class BackgroundUploaderModule: Module {
     pending.bodyFileUrl = bodyFileUrl
     pending.bodyBuildMs = bodyBuildMs
     let guardFieldsPresent = request.guardedTakeId != nil || request.guardedAttempt != nil ||
-      request.guardedTransferId != nil || request.guardedUnit != nil
+      request.guardedTransferId != nil || request.guardedUnit != nil || request.guardedPurpose != nil
     if guardFieldsPresent {
       guard let takeID = request.guardedTakeId, let ordinal = request.guardedAttempt,
             let transferID = request.guardedTransferId, let unit = request.guardedUnit,
@@ -597,8 +598,18 @@ public class BackgroundUploaderModule: Module {
       }
       task.taskDescription = description
       do {
+        let purpose: TakeAuthority.TransferPurpose?
+        if let rawPurpose = request.guardedPurpose {
+          guard let value = TakeAuthority.TransferPurpose(rawValue: rawPurpose),
+                value == .cloudTranscribe || value == .cloudFused else {
+            throw NSError(domain: "BackgroundUploader", code: 1)
+          }
+          purpose = value
+        } else {
+          purpose = nil
+        }
         try TakeAuthority(journal: TakeJournal(directory: container)).admit(
-          takeID: takeID, ordinal: ordinal, transferID: transferID, unit: unit
+          takeID: takeID, ordinal: ordinal, transferID: transferID, unit: unit, purpose: purpose
         ) {
           UploadDelegate.shared.track(taskIdentifier: task.taskIdentifier, upload: pending)
           task.resume()

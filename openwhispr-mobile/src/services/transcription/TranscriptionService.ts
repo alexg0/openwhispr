@@ -785,6 +785,11 @@ export class TranscriptionService {
                 parameters,
                 timeoutSeconds,
                 headers,
+                guardedPurpose: guarded
+                  ? options.fusedCleanup
+                    ? 'cloudFused'
+                    : 'cloudTranscribe'
+                  : undefined,
                 guardedTake:
                   guarded && transferId
                     ? {
@@ -1100,6 +1105,7 @@ export class TranscriptionService {
         fileFieldName: 'file',
         fileMimeType: mimeType,
         parameters,
+        guardedPurpose: guardedTake ? 'cloudTranscribe' : undefined,
         guardedTake:
           guardedTake && unit && transferId
             ? { takeId: guardedTake.takeId, attempt: guardedTake.attempt, transferId, unit }

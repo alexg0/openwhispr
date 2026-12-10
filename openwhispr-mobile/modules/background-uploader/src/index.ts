@@ -18,6 +18,7 @@ export interface BackgroundUploadOptions {
   headers?: Record<string, string>;
   timeoutSeconds?: number;
   guardedTake?: GuardedUploadIdentity;
+  guardedPurpose?: 'cloudTranscribe' | 'cloudFused';
 }
 
 export interface BackgroundUploadResult {
@@ -81,6 +82,7 @@ interface NativeBackgroundUploader {
     guardedAttempt?: number;
     guardedTransferId?: string;
     guardedUnit?: string;
+    guardedPurpose?: 'cloudTranscribe' | 'cloudFused';
   }): Promise<BackgroundUploadResult>;
 }
 
@@ -168,6 +170,7 @@ export const BackgroundUploader = {
       guardedAttempt: options.guardedTake?.attempt,
       guardedTransferId: options.guardedTake?.transferId,
       guardedUnit: options.guardedTake?.unit,
+      guardedPurpose: options.guardedPurpose,
     });
   },
 };

@@ -22,9 +22,10 @@ beforeEach(() => {
 });
 
 it('passes the exact take and transfer identity to the native upload boundary', async () => {
-  await BackgroundUploader.upload({ ...upload, guardedTake });
+  await BackgroundUploader.upload({ ...upload, guardedTake, guardedPurpose: 'cloudFused' });
   expect(mockUpload).toHaveBeenCalledWith(
     expect.objectContaining({
+      guardedPurpose: 'cloudFused',
       guardedTakeId: 'take-42',
       guardedAttempt: 1,
       guardedTransferId: 'transfer-42',

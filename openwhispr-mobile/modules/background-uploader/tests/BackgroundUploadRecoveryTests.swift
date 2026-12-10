@@ -282,6 +282,9 @@ private struct BackgroundUploadRecoveryTests {
       preconditionFailure("A provider response must be retained under its transfer before delivery")
     }
     let retainedProvider = try! JSONDecoder().decode(GuardedProviderCompletion.self, from: providerCompletion)
+    let providerAttempts = try! TakeAuthority(journal: TakeJournal(directory: RecoveryTestEnvironment.container)).recoveryAttempts(takeID: "provider-valid")
+    precondition(providerAttempts[0].transfers[0].purpose == .providerTranscribe,
+                 "The provider transfer must retain its processing purpose after reopening")
     precondition(retainedProvider.status == 200 && retainedProvider.body == "{\"text\":\"Provider transcript\"}",
                  "The retained provider response must match what the server sent")
     precondition(defaults.string(forKey: "keyboard_upload_route.provider-valid") != nil,

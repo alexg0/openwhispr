@@ -12,7 +12,7 @@ struct GuardedProviderRequest {
   let preserveOriginal: () throws -> Void
 
   func admit(_ resume: () -> Void) throws {
-    try authority.admit(takeID: takeID, ordinal: ordinal, transferID: transferID, unit: unit) {
+    try authority.admit(takeID: takeID, ordinal: ordinal, transferID: transferID, unit: unit, purpose: .providerTranscribe) {
       try preserveOriginal()
       resume()
     }
