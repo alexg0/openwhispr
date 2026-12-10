@@ -1198,6 +1198,36 @@ struct TakeAuthorityTests {
     let persistedMarker = try markerInventory.migrateLegacyInventory { [(id: "1700000000002-after", context: one)] }
     precondition(persistedMarker["1700000000002-after"] == .blocked, "A removed historical marker reopened legacy migration")
 
+    do {
+      let winnerDirectory = directory.appendingPathComponent("legacy-winner")
+      try FileManager.default.createDirectory(at: winnerDirectory, withIntermediateDirectories: true)
+      let winnerAuthority = TakeAuthority(journal: TakeJournal(directory: winnerDirectory))
+      let legacyID = "1700000010000-report"
+      let legacyContext = Data(#"{"version":1,"source":"keyboard","route":{"provider":"cloud"}}"#.utf8)
+      let legacyPayload = Data(#"{"id":"1700000010000-report","text":"Send the report.","originalText":"send the report"}"#.utf8)
+      let importedWinner = try winnerAuthority.migrateLegacyWinner(id: legacyID) { (context: legacyContext, payload: legacyPayload) }
+      precondition(importedWinner == .imported, "A proven completed legacy take was not imported")
+      let legacyWinner = try winnerAuthority.winner(takeID: legacyID)!
+      precondition(legacyWinner.payload == legacyPayload, "Legacy migration changed the completed text")
+      let repeatedWinner = try winnerAuthority.migrateLegacyWinner(id: legacyID) { (context: legacyContext, payload: legacyPayload) }
+      let repeatedVersion = try winnerAuthority.winner(takeID: legacyID)?.version
+      precondition(repeatedWinner == .existing && repeatedVersion == legacyWinner.version,
+                   "Legacy migration did not retain its immutable winner")
+      do {
+        _ = try winnerAuthority.migrateLegacyWinner(id: legacyID) { (context: legacyContext, payload: Data("changed".utf8)) }
+        preconditionFailure("A changed legacy source replaced the winner")
+      } catch TakeAuthority.AuthorityError.invalidState {}
+      do {
+        try winnerAuthority.claimInitialDelivery(takeID: legacyID, version: legacyWinner.version, ownerIsCurrent: { true }) { _ in }
+        preconditionFailure("A migrated result was replayed into a field")
+      } catch TakeAuthority.AuthorityError.blocked {}
+      try winnerAuthority.clear(verifiedActiveTakeID: nil)
+      let clearedWinner = try winnerAuthority.migrateLegacyWinner(id: legacyID) { (context: legacyContext, payload: legacyPayload) }
+      precondition(clearedWinner == .blocked, "A cleared imported legacy winner returned")
+      let lateWinner = try winnerAuthority.migrateLegacyWinner(id: "1700000010001-late") { (context: legacyContext, payload: legacyPayload) }
+      precondition(lateWinner == .blocked, "A completed legacy take discovered after Clear escaped its fence")
+    }
+
     let legacyDirectory = directory.appendingPathComponent("legacy")
     try FileManager.default.createDirectory(at: legacyDirectory, withIntermediateDirectories: true)
     let legacy = TakeAuthority(journal: TakeJournal(directory: legacyDirectory))

@@ -223,6 +223,41 @@ public final class TakeAuthority {
     }
   }
 
+  public func migrateLegacyWinner(id: String, read: () throws -> (context: Data, payload: Data)?) throws -> LegacyMigration {
+    guard !id.isEmpty else { throw AuthorityError.invalidState }
+    return try change { state in
+      var markers = state.legacyMarkers ?? TakeJournal.LegacyMarkers(cutoff: nil, exemption: nil, dropped: [])
+      try markers.merge(journal.legacyMarkers())
+      state.legacyMarkers = markers
+      guard let source = try read() else { return .absent }
+      guard !source.context.isEmpty, !source.payload.isEmpty else { throw AuthorityError.invalidState }
+      let allowed = try markers.allows(id)
+      if let index = state.takes.firstIndex(where: { $0.id == id }) {
+        if state.takes[index].legacyMigrated == true && !allowed {
+          state.takes[index].cancelled = true
+          state.takes[index].erasurePending = true
+        }
+        let take = state.takes[index]
+        if take.cancelled || state.covers(take) { return .blocked }
+        guard take.legacyMigrated == true, take.context == source.context,
+              take.winnerOrdinal == 0, take.attempts[0].verdictPayload == source.payload else {
+          throw AuthorityError.invalidState
+        }
+        return .existing
+      }
+      guard state.nextBirth < Int64.max else { throw AuthorityError.invalidState }
+      let blocked = state.clearThrough != nil || !allowed
+      let attempt = Attempt(ordinal: 0, state: blocked ? .pending : .success, transfers: [],
+                            verdictPayload: blocked ? nil : source.payload)
+      state.takes.append(Take(id: id, birth: state.nextBirth, context: blocked ? nil : source.context,
+                              directOutbox: true, cancelled: blocked, captureAdmitted: true,
+                              legacyMigrated: true, erasurePending: blocked, attempts: [attempt],
+                              winnerOrdinal: blocked ? nil : 0, winnerVersion: blocked ? nil : UUID().uuidString))
+      state.nextBirth += 1
+      return blocked ? .blocked : .imported
+    }
+  }
+
   public func createPublishedCapture(takeID: String, context: Data? = nil,
                                      publish: () throws -> Void, ownerIsCurrent: () throws -> Bool) throws -> Int64 {
     let birth = try createTake(id: takeID, context: context, afterCreate: publish)
