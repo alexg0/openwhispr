@@ -118,38 +118,24 @@ export class LocalWhisperService {
 
   static async transcribe(
     audioUri: string,
-    options:
-      | {
-          modelName?: string;
-          language?: string;
-          /** The picked languages, preferred first; checked against what auto-detect hears. */
-          pickedLanguages?: string[];
-          wordTimestamps?: boolean;
-          prompt?: string;
-        }
-      | string = {},
-    language: string = 'en',
+    options: {
+      modelName?: string;
+      language?: string;
+      /** The picked languages, preferred first; checked against what auto-detect hears. */
+      pickedLanguages?: string[];
+      wordTimestamps?: boolean;
+      prompt?: string;
+    } = {},
   ): Promise<TranscriptionResponse> {
-    // Back-compat: existing callers pass (uri, modelName, language) positionally.
-    const modelName = typeof options === 'string' ? options : (options.modelName ?? 'base');
-    const opts =
-      typeof options === 'string'
-        ? {
-            modelName,
-            language,
-            wordTimestamps: false,
-            prompt: undefined as string | undefined,
-            pickedLanguages: [] as string[],
-          }
-        : {
-            modelName,
-            // An English-only model has no language tokens, so detection would only add an encoder pass.
-            language:
-              options.language ?? (modelName.endsWith('.en') ? 'en' : WHISPER_AUTO_LANGUAGE),
-            pickedLanguages: options.pickedLanguages ?? [],
-            wordTimestamps: options.wordTimestamps ?? false,
-            prompt: options.prompt,
-          };
+    const modelName = options.modelName ?? 'base';
+    const opts = {
+      modelName,
+      // An English-only model has no language tokens, so detection would only add an encoder pass.
+      language: options.language ?? (modelName.endsWith('.en') ? 'en' : WHISPER_AUTO_LANGUAGE),
+      pickedLanguages: options.pickedLanguages ?? [],
+      wordTimestamps: options.wordTimestamps ?? false,
+      prompt: options.prompt,
+    };
 
     if (!this.isAvailable()) {
       throw new Error(

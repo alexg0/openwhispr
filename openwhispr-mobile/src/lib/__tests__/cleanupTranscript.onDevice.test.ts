@@ -397,6 +397,44 @@ describe('OpenWhispr Text Edit GGUF on-device cleanup', () => {
       cleanSpy.mockRestore();
     }
   });
+
+  it('omits Chinese script pick when several dictation languages are picked', async () => {
+    const { LocalCleanupModelService } =
+      require('@/services/reasoning/LocalCleanupModelService') as typeof import('@/services/reasoning/LocalCleanupModelService');
+    const availSpy = jest.spyOn(LocalCleanupModelService, 'isAvailable').mockReturnValue(true);
+    const downloadedSpy = jest
+      .spyOn(LocalCleanupModelService, 'getDownloadedMap')
+      .mockResolvedValue({
+        'openwhispr-text-edit-0.8b-v1-q8_0': false,
+        'openwhispr-text-edit-2b-v1-q4_k_m': true,
+        'openwhispr-text-edit-4b-v1-q4_k_m': false,
+      });
+    const cleanSpy = jest
+      .spyOn(LocalCleanupModelService, 'cleanText')
+      .mockResolvedValue({ text: 'Hello there.', model: 'openwhispr-text-edit-2b-v1-q4_k_m' });
+
+    const prevPreferred = mockPreferredLanguage;
+    const prevPicked = mockPickedLanguages;
+    mockPreferredLanguage = 'zh-TW';
+    mockPickedLanguages = ['en', 'zh-TW'];
+
+    try {
+      await expect(
+        cleanupTranscript('um hello there', {
+          inferenceRoute: onDeviceRoute,
+          context: 'recording',
+        }),
+      ).resolves.toBe('Hello there.');
+      expect(cleanSpy).toHaveBeenCalledTimes(1);
+      expect(cleanSpy.mock.calls[0][1].language).toBeUndefined();
+    } finally {
+      mockPreferredLanguage = prevPreferred;
+      mockPickedLanguages = prevPicked;
+      availSpy.mockRestore();
+      downloadedSpy.mockRestore();
+      cleanSpy.mockRestore();
+    }
+  });
 });
 
 // Intent (user): offline cleanup keeps the source language.
