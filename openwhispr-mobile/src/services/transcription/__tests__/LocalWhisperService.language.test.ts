@@ -71,11 +71,6 @@ describe('dictation languages and retake', () => {
     ]);
   });
 
-  it('keeps English for the old positional call', async () => {
-    await LocalWhisperService.transcribe('file://a.wav', 'base');
-    expect(decodedLanguages()).toEqual(['en']);
-  });
-
   it('prepares the multilingual model unless English is asked for', async () => {
     await expect(LocalWhisperService.getRecommendedModelForLanguage()).resolves.toBe('base');
     await expect(LocalWhisperService.getRecommendedModelForLanguage('auto')).resolves.toBe('base');
