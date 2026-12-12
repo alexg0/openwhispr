@@ -1364,14 +1364,16 @@ extension DirectDictationTests {
   }
 
   /// WebKit's capture pauses other audio and never tells it to resume, so the keyboard blocks
-  /// direct capture while other audio plays unless `pauseOtherAudio` is on, always blocks during
-  /// active calls, and otherwise asks iOS to resume once capture finishes releasing audio.
+  /// direct dictation while other audio plays unless the stored dictation switch (read through
+  /// `readPausesOtherAudioForDictation`, not the snapshot) is on, always blocks during active
+  /// calls, and otherwise asks iOS to resume once capture finishes releasing audio. The
+  /// assistant's gate is the snapshot's `pauseOtherAudio`, pinned in `assistantPauseAudio`.
   static func machineResumesPausedAudio() {
     let delay = DirectAudioRoute.resumeOtherAudioDelay
     // The snapshot never carries the dictation preference: each take reads the stored preference.
     let pausingConfig = validConfig
 
-    // Default (pauseOtherAudio false) blocks eligibility and start while other audio plays.
+    // Default (stored switch off) blocks eligibility and start while other audio plays.
     do {
       let blocked = Harness()
       defer { blocked.cleanup() }
