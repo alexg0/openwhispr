@@ -1444,6 +1444,9 @@ public class AppGroupStorageModule: Module {
       self.recordingFileUrl = target.1
       self.isClipRecording = true
       self.clipStartedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
+      self.clipStartedUptime = ProcessInfo.processInfo.systemUptime
+      self.clipWrittenFrames = 0
+      self.clipTargetSampleRate = target.0.processingFormat.sampleRate
       self.currentRecordingJobId = id
       self.currentCaptureOwner = .app
       self.latestAudioLevel = 0
