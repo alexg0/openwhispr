@@ -1368,7 +1368,7 @@ extension DirectDictationTests {
   /// active calls, and otherwise asks iOS to resume once capture finishes releasing audio.
   static func machineResumesPausedAudio() {
     let delay = DirectAudioRoute.resumeOtherAudioDelay
-    // The snapshot never carries the dictation choice: each take reads the stored preference.
+    // The snapshot never carries the dictation preference: each take reads the stored preference.
     let pausingConfig = validConfig
 
     // Default (pauseOtherAudio false) blocks eligibility and start while other audio plays.

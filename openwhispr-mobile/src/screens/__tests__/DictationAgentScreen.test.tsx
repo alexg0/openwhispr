@@ -107,7 +107,7 @@ describe('the assistant pause switch', () => {
     if (originalVersion) Object.defineProperty(Platform, 'Version', originalVersion);
   });
 
-  it('is on by default and saves the opt-out', () => {
+  it('is on by default and calls the config toggle for the opt-out', () => {
     render(<DictationAgentScreen />);
     const toggle = screen.getByLabelText('Pause audio for the assistant');
     expect(toggle.props.value).toBe(true);

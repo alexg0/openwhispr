@@ -155,7 +155,7 @@ export function DictationAgentScreen(): React.JSX.Element {
               icon="pause.circle"
               mdIcon="CirclePause"
               title="Pause audio for the assistant"
-              description="Beta. Pauses music or a podcast while you use the voice assistant in the keyboard, then tries to resume it (some apps stay paused). On by default. When off, the assistant can’t record in the keyboard while audio plays: OpenWhispr records instead, in place if its microphone is already open, otherwise by opening the app. Dictation has its own switch in Keyboard settings."
+              description="Beta. Tries to pause music or a podcast while you use the voice assistant in the keyboard, then asks iOS to resume it (best effort; some apps stay paused). On by default. When off, the assistant can’t record in the keyboard while audio plays: OpenWhispr records instead, in place if its microphone is already open, otherwise by opening the app. Dictation has its own switch in Keyboard settings."
               rightElement={
                 <SettingsSwitch
                   accessibilityLabel="Pause audio for the assistant"

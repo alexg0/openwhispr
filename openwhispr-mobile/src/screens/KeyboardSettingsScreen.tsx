@@ -243,7 +243,7 @@ export default function KeyboardSettingsScreen() {
             icon="pause.circle"
             mdIcon="CirclePause"
             title="Pause audio when dictating"
-            description="Tries to pause music or a podcast during each dictation, then asks iOS to resume it (some apps stay paused). If iOS refuses when OpenWhispr records, it records over the audio; in the keyboard the pause is best effort. When off, audio keeps playing and dictation in the keyboard hands off to the app. The voice assistant has its own switch in Voice Assistant settings."
+            description="Tries to pause music or a podcast during each dictation, then asks iOS to resume it (some apps stay paused). If iOS refuses when OpenWhispr records, it records over the audio; in the keyboard the pause is best effort. When off, audio keeps playing and dictation in the keyboard hands off to the app. Where the keyboard can run the voice assistant, it has its own switch in Voice Assistant settings."
             rightElement={
               <SettingsSwitch
                 accessibilityLabel="Pause audio when dictating"
@@ -263,7 +263,7 @@ export default function KeyboardSettingsScreen() {
             icon="pause.circle"
             mdIcon="CirclePause"
             title="Pause audio to dictate"
-            description="Beta. Pauses music or a podcast while you dictate or use the voice assistant in the keyboard, then tries to resume it (some apps stay paused). When off, keyboard dictation can’t record in the keyboard while audio plays: OpenWhispr records instead, in place if its microphone is already open, otherwise by opening the app."
+            description="Beta. Tries to pause music or a podcast while you dictate or use the voice assistant in the keyboard, then asks iOS to resume it (best effort; some apps stay paused). When off, keyboard dictation can’t record in the keyboard while audio plays: OpenWhispr records instead, in place if its microphone is already open, otherwise by opening the app."
             rightElement={
               <SettingsSwitch
                 accessibilityLabel="Pause audio to dictate"

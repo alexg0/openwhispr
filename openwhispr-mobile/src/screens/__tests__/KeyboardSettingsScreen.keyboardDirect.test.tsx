@@ -113,7 +113,7 @@ describe('KeyboardSettingsScreen — dictate without opening the app', () => {
 
   // A same-runtime update can leave the keyboard on a build that only reads the shared snapshot
   // field, so the one switch stays editable there and still covers the assistant.
-  it('keeps the older shared pause switch on a build without warm-mic settings', () => {
+  it('keeps the older shared pause switch, calling its config toggle, on a build without warm-mic settings', () => {
     AppGroupStorage.supportsWarmMicSettings = false;
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     render(<KeyboardSettingsScreen />);

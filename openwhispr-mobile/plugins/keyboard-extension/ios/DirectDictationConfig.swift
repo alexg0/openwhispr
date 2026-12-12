@@ -64,8 +64,10 @@ struct DirectDictationConfig: Equatable {
   /// nil for snapshots written before the keyboard could run the assistant, and whenever the app
   /// keeps the assistant for itself.
   var assistant: Assistant? = nil
-  /// The user chose to dictate here while other audio plays: the take pauses it, and the
-  /// keyboard asks iOS to resume it afterwards. False keeps the handoff, which mixes with it.
+  /// The voice assistant's own choice (`keyboardDirectPauseAudio`) to record here while other
+  /// audio plays: the keyboard tries to pause it for the take and asks iOS to resume it
+  /// afterwards. False keeps the handoff. Ordinary dictation reads the App Group's
+  /// `pause_other_audio` instead (`readPausesOtherAudioForDictation`), never this field.
   var pausesOtherAudio = false
   /// The user's written speech prompt, empty in snapshots written before it. The Cloud request
   /// doesn't send it: that sends `dictionary.prompt` only, as the app does.

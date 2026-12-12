@@ -24,7 +24,7 @@ export function keyboardDirectDictationEnabled(config: UserConfig | null): boole
 
 /**
  * Pausing other audio from the keyboard requires a native build whose keyboard extension reads
- * `pauseOtherAudio` and sends `.notifyOthersOnDeactivation` after capture ends (an OTA update
+ * `pauseOtherAudio` (the voice assistant's choice) and sends `.notifyOthersOnDeactivation` after capture ends (an OTA update
  * can land on an older build that doesn't).
  */
 export function keyboardDirectPauseAudioSupported(): boolean {
