@@ -14,6 +14,12 @@ import {
   type ComposerContextBlock,
 } from '@/services/agent/composerContext';
 import { useAuthStore } from '@/store/useAuthStore';
+import {
+  keyboardDirectDictationEnabled,
+  keyboardDirectPauseAudioEnabled,
+  keyboardDirectPauseAudioSupported,
+} from '@/lib/keyboardDirectSetting';
+import { AppGroupStorage } from '../../modules/app-group-storage/src';
 import { safeHaptics } from '@/lib/utils';
 import { useThemePalette } from '@/hooks/useThemePalette';
 import { AppFont } from '@/lib/fonts';
@@ -60,6 +66,13 @@ export function DictationAgentScreen(): React.JSX.Element {
   const usesNotes = dictationAgentUsesNotes(config, activeMode, user);
   // Where the switch can't apply, it is dimmed and says why instead of taking taps.
   const useNotesBlock = composerContextBlock(config, activeMode, user);
+  const handleTogglePauseAudio = useConfigToggle('keyboardDirectPauseAudio');
+  // Builds without warm-mic settings keep the one shared switch in Keyboard settings, which
+  // already covers the assistant.
+  const showPauseAudio =
+    AppGroupStorage.supportsWarmMicSettings &&
+    keyboardDirectPauseAudioSupported() &&
+    keyboardDirectDictationEnabled(config);
 
   const commitName = useCallback((): void => {
     const trimmed = nameValue.trim();
@@ -174,6 +187,26 @@ export function DictationAgentScreen(): React.JSX.Element {
             showChevron={false}
           />
         </SettingsSection>
+
+        {showPauseAudio ? (
+          <SettingsSection>
+            <SettingsRow
+              iconStyle="line"
+              icon="pause.circle"
+              mdIcon="CirclePause"
+              title="Pause audio for the assistant"
+              description="Beta. Tries to pause music or a podcast while you use the voice assistant in the keyboard, then asks iOS to resume it (best effort; some apps stay paused). On by default. When off, the assistant can’t record in the keyboard while audio plays: OpenWhispr records instead, in place if its microphone is already open, otherwise by opening the app. Dictation has its own switch in Keyboard settings."
+              rightElement={
+                <SettingsSwitch
+                  accessibilityLabel="Pause audio for the assistant"
+                  value={keyboardDirectPauseAudioEnabled(config)}
+                  onValueChange={handleTogglePauseAudio}
+                />
+              }
+              showChevron={false}
+            />
+          </SettingsSection>
+        ) : null}
       </SettingsScreen>
     </View>
   );

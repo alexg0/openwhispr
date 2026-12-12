@@ -208,6 +208,7 @@ final class DirectDictationRuntime {
         MainActor.assumeIsolated { !capture.isPrewarming && !capture.isReleasingAudio }
           && AVAudioSession.sharedInstance().isOtherAudioPlaying
       },
+      readPausesOtherAudioForDictation: { defaults?.string(forKey: "pause_other_audio") == "1" },
       isCallActive: { callObserver.calls.contains { !$0.hasEnded } },
       holdOtherAudio: { audioResumer.hold() },
       resumeOtherAudio: { audioResumer.resume() },
