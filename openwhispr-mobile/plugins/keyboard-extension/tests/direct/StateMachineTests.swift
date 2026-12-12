@@ -1411,7 +1411,7 @@ extension DirectDictationTests {
       expect(on.audioHolds, 1, "stored pause on, snapshot field off: audio paused for the take")
     }
 
-    // Active phone/VoIP call blocks eligibility and start even when pauseOtherAudio is true.
+    // Active phone/VoIP call blocks eligibility and start even when the stored dictation switch is on.
     do {
       let call = Harness()
       defer { call.cleanup() }
@@ -1419,13 +1419,13 @@ extension DirectDictationTests {
       call.pausesForDictation = true
       call.callActive = true
       call.otherAudioPlaying = true
-      expect(call.dictation.isEligible, false, "active call: ineligible even with pauseOtherAudio")
+      expect(call.dictation.isEligible, false, "active call: ineligible even with the stored dictation switch on")
       call.dictation.start()
       expect(call.capture.startCount, 0, "active call: start refused")
       expect(call.state, .idle, "active call: stays idle")
     }
 
-    // Quiet take with pauseOtherAudio enabled: nothing was playing, nothing to resume.
+    // Quiet take with the stored dictation switch on: nothing was playing, nothing to resume.
     do {
       let quiet = Harness()
       defer { quiet.cleanup() }
