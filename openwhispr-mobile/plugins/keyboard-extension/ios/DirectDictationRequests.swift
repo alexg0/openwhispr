@@ -208,12 +208,13 @@ enum DirectDictationRequests {
       let template = config.cleanup.customStyleTemplate, !template.isEmpty
     {
       payload["customPrompt"] = "\(template)\n\n\(DirectStyleRule.formatCleanupBlock(customStyle))"
-    } else {
-      if let tone = appliedTone(context) { payload["tone"] = tone }
-      if let prompt = config.cleanup.customPrompt {
-        payload["customPrompt"] = prompt
-        if let name = config.cleanup.agentName { payload["agentName"] = name }
-      }
+    } else if let prompt = config.cleanup.customPrompt {
+      // A custom prompt is the user's own instruction, which the tone's priority sentence would
+      // override, so it goes without one, as the app's cleanup request does.
+      payload["customPrompt"] = prompt
+      if let name = config.cleanup.agentName { payload["agentName"] = name }
+    } else if let tone = appliedTone(context) {
+      payload["tone"] = tone
     }
 
     var request = baseRequest(context, base: base, path: "api/reason", timeout: reasonTimeout)

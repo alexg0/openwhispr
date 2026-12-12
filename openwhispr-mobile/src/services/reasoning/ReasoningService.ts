@@ -140,11 +140,12 @@ export class ReasoningService {
         body.customPrompt = appendCustomStyleToTemplate(DEFAULT_CLEANUP_PROMPT, trimmedCustomStyle);
       } else if (options.fromStyleRule && options.tone && options.tone !== 'default') {
         body.tone = options.tone;
-      } else {
-        if (options.tone && options.tone !== 'default') {
-          body.tone = options.tone;
-        }
-        if (options.customPrompt) body.customPrompt = options.customPrompt;
+      } else if (options.customPrompt) {
+        // A custom cleanup prompt is the user's own instruction, which the tone's priority sentence
+        // would override, so it goes without one, as buildProviderPrompt does on the other routes.
+        body.customPrompt = options.customPrompt;
+      } else if (options.tone && options.tone !== 'default') {
+        body.tone = options.tone;
       }
     }
 

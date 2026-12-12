@@ -137,7 +137,8 @@ extension DirectDictationTests {
     let plainBody = (try? JSONSerialization.jsonObject(with: (try! DirectDictationRequests.makeReasonRequest(plain, rawText: "x")).httpBody ?? Data())) as? [String: Any] ?? [:]
     expect(Set(plainBody.keys), ["text", "promptMode", "purpose", "clientType", "customDictionary"], "reason keys without optional values")
 
-    // A custom prompt rides on the cleanup request beside everything else the app sends with it.
+    // A custom prompt rides on the cleanup request beside everything else the app sends with it,
+    // except a tone: a custom prompt takes none on any path (CLAUDE.md, Tone & Style).
     let prompted = DirectRequestContext(
       config: makeConfig(customPrompt: "Write as {{agentName}} would.", agentName: "Jarvis"), jobId: "j1",
       tone: "formal", cookie: "c", translationTarget: nil, translationLabel: nil
@@ -146,7 +147,7 @@ extension DirectDictationTests {
     expect(promptedBody["promptMode"] as? String, "cleanup", "custom prompt: promptMode")
     expect(promptedBody["customPrompt"] as? String, "Write as {{agentName}} would.", "custom prompt: sent as a template")
     expect(promptedBody["agentName"] as? String, "Jarvis", "custom prompt: agent name")
-    expect(promptedBody["tone"] as? String, "formal", "custom prompt: tone kept")
+    expect(promptedBody["tone"] == nil, true, "custom prompt: no tone")
     expect(promptedBody["language"] as? String, "en", "custom prompt: language kept")
     expect(promptedBody["customDictionary"] as? [String], ["Kubernetes"], "custom prompt: dictionary kept")
     expect(promptedBody["sharedDictionary"] as? [String], ["Gizmo"], "custom prompt: shared dictionary kept")
