@@ -1527,7 +1527,7 @@ describe('clearing history', () => {
       return null;
     });
     mockListPendingProviderRecoveryJobs.mockReturnValue([
-      { jobId: 'job-idle', audioUri: 'file://docs/transcript-audio/idle.m4a' },
+      { jobId: 'job-idle' },
       { jobId: 'job-handoff', audioUri: 'file://docs/transcript-audio/handoff.m4a' },
       { jobId: 'job-provider-live', audioUri: 'file://docs/transcript-audio/provider.m4a' },
     ]);
@@ -1549,14 +1549,26 @@ describe('clearing history', () => {
     expect(mockAppGroupRemoveItem).not.toHaveBeenCalledWith('keyboard_orphaned_raw_transcript');
   });
 
+  it('keeps an idle provider recovery record whose audio is not proved erased and reports Clear incomplete', async () => {
+    await load([failedTranscript({ updatedAt: Date.now() })]);
+    mockListPendingProviderRecoveryJobs.mockReturnValue([
+      { jobId: 'job-idle', audioUri: 'file://docs/transcript-audio/idle.m4a' },
+    ]);
+
+    await expect(useTranscriptStore.getState().clearTranscripts()).rejects.toThrow(
+      'History was cleared, but some recovery data could not be erased.',
+    );
+
+    expect(mockClearKeyboardProviderRecovery).not.toHaveBeenCalled();
+    expect(mockDeleteManagedTranscriptAudio).not.toHaveBeenCalled();
+  });
+
   it('drops recovery entry for a stale keyboard_recording_job_id when no handoff is active', async () => {
     await load([failedTranscript({ updatedAt: Date.now() })]);
     mockAppGroupGetItem.mockImplementation((key) =>
       key === 'keyboard_recording_job_id' ? 'job-stale' : null,
     );
-    mockListPendingProviderRecoveryJobs.mockReturnValue([
-      { jobId: 'job-stale', audioUri: 'file://docs/transcript-audio/stale.m4a' },
-    ]);
+    mockListPendingProviderRecoveryJobs.mockReturnValue([{ jobId: 'job-stale' }]);
 
     await useTranscriptStore.getState().clearTranscripts();
 

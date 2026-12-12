@@ -398,9 +398,11 @@ public class AppGroupStorageModule: Module {
           let legacyFile = group.appendingPathComponent("\(self.appGroupId).keyboard_cloud_recovery")
           let (guarder, audio) = try self.verifiedAudioErasure()
           guard let defaults = UserDefaults(suiteName: self.appGroupId) else { throw TakeAuthority.AuthorityError.blocked }
-          try LegacyCloudRecovery.stageCovered(authority: authority, file: legacyFile, cacheDirectory: cache,
-                                               handoffAudio: { try guarder.handoffAudio(history: bytes) }) {
-            try self.legacyRecoveryIDs()
+          try guarder.withLegacyLock {
+            try LegacyCloudRecovery.stageCovered(authority: authority, file: legacyFile, cacheDirectory: cache,
+                                                 handoffAudio: { try guarder.handoffAudio(history: bytes) }) {
+              try self.legacyRecoveryIDs()
+            }
           }
           let refused = try guarder.erasePending(history: bytes, revision: revision, audio: audio) { keep in
             let keepsOwner: (String) -> Bool = { id in ((try? LegacyAudioOwnership.owner(id)).map(keep.contains)) ?? true }

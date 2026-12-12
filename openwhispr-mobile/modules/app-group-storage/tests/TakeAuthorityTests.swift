@@ -147,6 +147,42 @@ struct TakeAuthorityTests {
     try silentAuthority.beginAudioErasure(takeID: "1700000000002-silent", winnerVersion: silentWinnerRecord.version, historyRevision: "history-before",
                                           proof: { _, _, _ in ["1700000000002-silent"] }, erase: { _, _ in silentErased = true })
     precondition(silentErased, "A silent winner could not release its retained audio")
+    // A corrupted journal whose winner ordinal is out of range is invalid state, never a crash.
+    let rangeDirectory = proofDirectory.appendingPathComponent("corrupt-proof")
+    try FileManager.default.createDirectory(at: rangeDirectory, withIntermediateDirectories: true)
+    let rangeJournal = TakeJournal(directory: rangeDirectory)
+    let rangeAuthority = TakeAuthority(journal: rangeJournal)
+    _ = try rangeAuthority.createTake(id: "1700000000003-range")
+    try rangeAuthority.retainAudio(takeID: "1700000000003-range", uri: "file:///cache/transcript-audio/corrupt.m4a") {}
+    try rangeJournal.transaction { record, write in
+      var object = try JSONSerialization.jsonObject(with: record!.payload) as! [String: Any]
+      var takes = object["takes"] as! [[String: Any]]
+      takes[0]["winnerOrdinal"] = 99
+      takes[0]["winnerVersion"] = "forged"
+      takes[0]["audioErasureIntent"] = ["uri": "file:///cache/transcript-audio/corrupt.m4a", "historyRevision": "r", "referenceIDs": ["1700000000003-range"]]
+      object["takes"] = takes
+      try write(JSONSerialization.data(withJSONObject: object))
+    }
+    do {
+      _ = try rangeAuthority.pendingErasures()
+      preconditionFailure("A journal with an out-of-range winner was accepted")
+    } catch TakeAuthority.AuthorityError.invalidState {}
+    // A native take is never staged by a legacy record; a live take blocks source erasure.
+    let stageDirectory = proofDirectory.appendingPathComponent("stage-proof")
+    try FileManager.default.createDirectory(at: stageDirectory, withIntermediateDirectories: true)
+    let stageAuthority = TakeAuthority(journal: TakeJournal(directory: stageDirectory))
+    _ = try stageAuthority.createTake(id: "1700000000004-native")
+    try stageAuthority.clear(verifiedActiveTakeID: nil)
+    try stageAuthority.stageLegacyAudioErasure { [(id: "1700000000004-native", uri: "file:///cache/transcript-audio/native.m4a")] }
+    let stagedNative = try stageAuthority.erasureAudio(takeID: "1700000000004-native")
+    precondition(stagedNative == nil, "A legacy record staged audio onto a native take")
+    _ = try stageAuthority.createTake(id: "1700000000005-live")
+    do {
+      try stageAuthority.eraseCoveredSource(takeID: "1700000000005-live", proof: { _, _ in }, erase: { _ in
+        preconditionFailure("A live take's source reached deletion")
+      })
+      preconditionFailure("A live take's source was admitted to erasure")
+    } catch TakeAuthority.AuthorityError.blocked {}
     enum InterruptedErasure: Error { case interrupted }
     do {
       try proofAuthority.beginAudioErasure(takeID: proofID, winnerVersion: proofWinner.version, historyRevision: "history-before", proof: { _, _, refs in

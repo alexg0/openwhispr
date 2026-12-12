@@ -129,7 +129,7 @@ public final class TakeAuthority {
                 Set(intent.referenceIDs).count == intent.referenceIDs.count,
                 take.retainedAudio == intent.uri, take.retainedSourceAudio == intent.source,
                 take.cancelled || covers(take) || take.historyAcknowledged ||
-                  take.winnerOrdinal.map({ take.attempts[$0].state == .silence }) == true else { throw AuthorityError.invalidState }
+                  take.winnerOrdinal.map({ take.attempts.indices.contains($0) && take.attempts[$0].state == .silence }) == true else { throw AuthorityError.invalidState }
         }
         let eligible = take.attempts.firstIndex(where: { $0.state != .failed })
         let expectedWinner = eligible.flatMap { index in
@@ -596,8 +596,9 @@ public final class TakeAuthority {
         guard let index = state.takes.firstIndex(where: { $0.id == entry.id }) else { continue }
         let take = state.takes[index]
         guard take.cancelled || state.covers(take) else { continue }
-        guard take.legacyMigrated == true, take.directOutbox != true,
-              take.retainedAudio == nil || take.retainedAudio == entry.uri else { throw AuthorityError.invalidState }
+        // A native take's audio is owned by its own record; a legacy record naming it stages nothing.
+        guard take.legacyMigrated == true, take.directOutbox != true else { continue }
+        guard take.retainedAudio == nil || take.retainedAudio == entry.uri else { throw AuthorityError.invalidState }
         state.takes[index].retainedAudio = entry.uri
         state.takes[index].erasurePending = true
       }
@@ -623,6 +624,40 @@ public final class TakeAuthority {
       }
       let live = Set(state.takes.filter { !($0.cancelled || state.covers($0)) }.map(\.id))
       try erase(covered, native, live)
+    }
+  }
+
+  /// Ids of takes the Clear fence and cancellation do not cover.
+  public func uncoveredTakeIDs() throws -> Set<String> {
+    try journal.transaction { record, _ in
+      guard let record else { return [] }
+      let state: State
+      do { state = try JSONDecoder().decode(State.self, from: record.payload) }
+      catch { throw AuthorityError.invalidState }
+      try state.validate()
+      return Set(state.takes.filter { !($0.cancelled || state.covers($0)) }.map(\.id))
+    }
+  }
+
+  /// Erases a covered take's source-only recording inside one journal transaction, so the proof's
+  /// view of every native reference cannot change before the file goes.
+  public func eraseCoveredSource(takeID: String,
+                                 proof: (String, [(id: String, uri: String)]) throws -> Void,
+                                 erase: (String) throws -> Void) throws {
+    try journal.transaction { record, _ in
+      guard let record else { throw AuthorityError.unknownTake }
+      let state: State
+      do { state = try JSONDecoder().decode(State.self, from: record.payload) }
+      catch { throw AuthorityError.invalidState }
+      try state.validate()
+      guard let take = state.takes.first(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
+      guard take.cancelled || state.covers(take), take.retainedAudio == nil,
+            let source = take.retainedSourceAudio else { throw AuthorityError.blocked }
+      let references = state.takes.flatMap { entry in
+        [entry.retainedAudio, entry.retainedSourceAudio].compactMap { $0 }.map { (id: entry.id, uri: $0) }
+      }
+      try proof(source, references)
+      try erase(source)
     }
   }
 

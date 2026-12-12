@@ -25,7 +25,7 @@ struct NativeLegacyAudioErasure {
     SHA256.hash(data: history).map { String(format: "%02x", $0) }.joined()
   }
 
-  private func withLegacyLock<T>(_ body: () throws -> T) throws -> T {
+  func withLegacyLock<T>(_ body: () throws -> T) throws -> T {
     let url = directory.appendingPathComponent("\(appGroupID).handoff.lock")
     let fd = open(url.path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, S_IRUSR | S_IWUSR)
     guard fd >= 0 else { throw TakeJournal.JournalError.lockUnavailable }
@@ -42,7 +42,7 @@ struct NativeLegacyAudioErasure {
   }
 
   private func verify(id: String, uri: String, source: String?, history: Data, native: [(id: String, uri: String)],
-                      requireHistoryRemoved: Bool = false, retiringLegacy: Bool = false) throws -> [String] {
+                      live: Set<String>, requireHistoryRemoved: Bool = false, retiringLegacy: Bool = false) throws -> [String] {
     let refs = try references(history: history, native: native)
     var ids = Set<String>()
     for candidate in [uri, source].compactMap({ $0 }) {
@@ -50,7 +50,7 @@ struct NativeLegacyAudioErasure {
       guard let name = try LegacyAudioOwnership.ownershipKey(candidate) else { throw TakeAuthority.AuthorityError.blocked }
       // Removing a direct take's audio removes every companion file of its group, so each holder of any of them counts.
       if let stem = LegacyAudioOwnership.directStem(name) {
-        try LegacyAudioOwnership.verifyDirectGroup(id: id, stem: stem, references: refs)
+        try LegacyAudioOwnership.verifyDirectGroup(id: id, stem: stem, references: refs, live: live)
       }
       for reference in refs where try LegacyAudioOwnership.ownershipKey(reference.uri) == name {
         // A covered take's own recovery records are retired right after its audio is verified
@@ -67,8 +67,9 @@ struct NativeLegacyAudioErasure {
              erase: (String, String?) throws -> Void) throws -> TakeAuthority.AudioErasureIntent {
     guard revision == Self.revision(history) else { throw TakeAuthority.AuthorityError.blocked }
     return try withLegacyLock {
-      try authority.beginAudioErasure(takeID: id, winnerVersion: version, historyRevision: revision, proof: { uri, source, native in
-        try verify(id: id, uri: uri, source: source, history: history, native: native, requireHistoryRemoved: true)
+      let live = try authority.uncoveredTakeIDs()
+      return try authority.beginAudioErasure(takeID: id, winnerVersion: version, historyRevision: revision, proof: { uri, source, native in
+        try verify(id: id, uri: uri, source: source, history: history, native: native, live: live, requireHistoryRemoved: true)
       }, erase: erase)
     }
   }
@@ -77,8 +78,9 @@ struct NativeLegacyAudioErasure {
               verifyAbsent: (String, String?) throws -> Bool) throws {
     guard revision == Self.revision(history) else { throw TakeAuthority.AuthorityError.blocked }
     try withLegacyLock {
+      let live = try authority.uncoveredTakeIDs()
       try authority.finishAudioErasure(takeID: id, historyRevision: revision, proof: { uri, source, native in
-        try verify(id: id, uri: uri, source: source, history: history, native: native, requireHistoryRemoved: true)
+        try verify(id: id, uri: uri, source: source, history: history, native: native, live: live, requireHistoryRemoved: true)
       }, retire: retire, verifyAbsent: verifyAbsent)
     }
   }
@@ -101,8 +103,12 @@ struct NativeLegacyAudioErasure {
     let held = Set(try authority.nativeAudioReferences().map(\.id))
     var found: [String: String?] = [:]
     for reference in try references(history: history, native: []) where reference.source == "handoff" && !held.contains(reference.id) {
-      if let existing = found[reference.id], existing != reference.uri { found[reference.id] = .some(nil) }
-      else if found[reference.id] == nil { found[reference.id] = reference.uri }
+      // Only the app's own recording folder is stageable, rebased as cloud recovery paths are.
+      guard try LegacyAudioOwnership.ownershipKey(reference.uri)?.hasPrefix("history/") == true else { continue }
+      let name = (reference.uri as NSString).lastPathComponent
+      let uri = cacheDirectory.appendingPathComponent("transcript-audio", isDirectory: true).appendingPathComponent(name).absoluteString
+      if let existing = found[reference.id], existing != uri { found[reference.id] = .some(nil) }
+      else if found[reference.id] == nil { found[reference.id] = uri }
     }
     return found.compactMap { id, uri in uri.map { (id: id, uri: $0) } }.sorted { $0.id < $1.id }
   }
@@ -120,8 +126,9 @@ struct NativeLegacyAudioErasure {
         do {
           let uri = try authority.erasureAudio(takeID: id)
           let source = try authority.erasureSourceAudio(takeID: id)
+          let live = try authority.uncoveredTakeIDs()
           let proof: (String, String?, [(id: String, uri: String)]) throws -> [String] = { uri, source, native in
-            try verify(id: id, uri: uri, source: source, history: history, native: native,
+            try verify(id: id, uri: uri, source: source, history: history, native: native, live: live,
                        requireHistoryRemoved: true, retiringLegacy: true)
           }
           if uri != nil {
@@ -132,8 +139,9 @@ struct NativeLegacyAudioErasure {
                                              retire: { _, _ in },
                                              verifyAbsent: { try audio.audioAbsent(uri: $0, source: $1) })
           } else if let source {
-            _ = try proof(source, nil, try authority.nativeAudioReferences())
-            guard try audio.removeAudio(uri: nil, source: source) else { throw TakeAuthority.AuthorityError.blocked }
+            try authority.eraseCoveredSource(takeID: id, proof: { source, native in _ = try proof(source, nil, native) }) { source in
+              guard try audio.removeAudio(uri: nil, source: source) else { throw TakeAuthority.AuthorityError.blocked }
+            }
           }
           try authority.confirmErasure(takeID: id) { try audio.audioAbsent(uri: uri, source: source) }
         } catch {
@@ -142,8 +150,10 @@ struct NativeLegacyAudioErasure {
       }
       var keep = Set(try refused.map { try LegacyAudioOwnership.owner($0) })
       for reference in try references(history: history, native: []) where reference.source != "history" {
-        guard let url = reference.uri.hasPrefix("/") ? URL(fileURLWithPath: reference.uri) : URL(string: reference.uri),
-              FileManager.default.fileExists(atPath: url.path) else { continue }
+        guard let url = reference.uri.hasPrefix("/") ? URL(fileURLWithPath: reference.uri) : URL(string: reference.uri) else { continue }
+        var metadata = stat()
+        // Anything but a confirmed absence keeps the owner's records.
+        if lstat(url.path, &metadata) != 0 && errno == ENOENT { continue }
         keep.insert(try LegacyAudioOwnership.owner(reference.id))
       }
       try retire(keep)

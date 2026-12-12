@@ -16,10 +16,12 @@ enum LegacyCloudRecovery {
                            handoffAudio: () throws -> [(id: String, uri: String)] = { [] },
                            inventory: () throws -> [String]) throws {
     _ = try NativeLegacyFence.blocked(authority: authority, historyIDs: [], inventory: inventory)
+    // Read before the journal transaction opens: the handoff inventory reads the journal itself.
+    let handoff = try handoffAudio()
     try authority.stageLegacyAudioErasure {
       let cloud = try read(file: file, cacheDirectory: cacheDirectory).map { (id: $0.jobID, uri: $0.audioURL.absoluteString) }
       let taken = Set(cloud.map(\.id))
-      return cloud + (try handoffAudio()).filter { !taken.contains($0.id) }
+      return cloud + handoff.filter { !taken.contains($0.id) }
     }
   }
 

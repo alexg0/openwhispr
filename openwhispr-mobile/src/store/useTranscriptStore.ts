@@ -250,8 +250,14 @@ function clearIdleKeyboardRecovery(audioToDelete: Set<string>): boolean {
   try {
     for (const job of listPendingProviderRecoveryJobs()) {
       if (job.jobId === activeKeyboardJobId || isProviderJobActive(job.jobId)) continue;
+      // On iOS provider audio is never proved for deletion here, so its recovery record
+      // stays with it and Clear reports the erasure as incomplete.
+      if (Platform.OS === 'ios' && job.audioUri) {
+        incomplete = true;
+        continue;
+      }
       clearKeyboardProviderRecovery(job.jobId);
-      if (Platform.OS !== 'ios' && job.audioUri && !activeRetryAudioUris.has(job.audioUri)) {
+      if (job.audioUri && !activeRetryAudioUris.has(job.audioUri)) {
         audioToDelete.add(job.audioUri);
       }
     }

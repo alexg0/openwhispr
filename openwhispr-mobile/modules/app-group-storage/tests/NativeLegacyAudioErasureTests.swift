@@ -265,6 +265,53 @@ struct NativeLegacyAudioErasureTests {
     precondition(retiredKeep == [strayID], "Retirement kept \(String(describing: retiredKeep)) instead of the owner whose handoff audio is still on disk")
     let handoffUris = try retireGuarder.handoffAudio(history: emptyHistory)
     precondition(handoffUris.map(\.id) == [strayID] && handoffUris[0].uri == strayOther.absoluteString, "Handoff audio was not inventoried for staging")
+    // A live sibling retry's direct file holds the covered take's group, on begin as on eraseDirect.
+    let siblingRoot = root.appendingPathComponent("sibling-journal")
+    try FileManager.default.createDirectory(at: siblingRoot, withIntermediateDirectories: true)
+    let siblingAuthority = TakeAuthority(journal: TakeJournal(directory: siblingRoot))
+    let siblingGuarder = NativeLegacyAudioErasure(authority: siblingAuthority, defaults: defaults, directory: siblingRoot,
+                                                  appGroupID: suite, cacheDirectory: cache, directDirectory: direct)
+    let coveredID = "1700000000050-dir"
+    _ = try siblingAuthority.createTake(id: coveredID)
+    try siblingAuthority.retainAudio(takeID: coveredID, uri: direct.appendingPathComponent("\(coveredID).m4a").absoluteString) {}
+    try siblingAuthority.cancel(takeID: coveredID)
+    _ = try siblingAuthority.createTake(id: "\(coveredID)-retry-1700000001234")
+    try siblingAuthority.retainAudio(takeID: "\(coveredID)-retry-1700000001234", uri: direct.appendingPathComponent("\(coveredID).pcm").absoluteString) {}
+    do {
+      try siblingGuarder.begin(id: coveredID, version: nil, history: emptyHistory, revision: emptyRevision) { _, _ in
+        preconditionFailure("A live sibling's companion file reached deletion")
+      }
+      preconditionFailure("A live sibling's companion file passed the proof")
+    } catch LegacyAudioOwnership.ProofError.inUse {}
+
+    // Handoff audio with a bare or old-container path is rebased, staged and erased with its records retired.
+    let e2eRoot = root.appendingPathComponent("e2e-journal")
+    try FileManager.default.createDirectory(at: e2eRoot, withIntermediateDirectories: true)
+    let e2eAuthority = TakeAuthority(journal: TakeJournal(directory: e2eRoot))
+    let e2eGuarder = NativeLegacyAudioErasure(authority: e2eAuthority, defaults: defaults, directory: e2eRoot,
+                                              appGroupID: suite, cacheDirectory: cache, directDirectory: direct)
+    let e2eAudio = NativeRetainedAudio(authority: e2eAuthority, cacheDirectory: cache, directDirectory: direct)
+    let nativeCovered = "1700000000060-native"
+    let legacyCovered = "1700000000061-legacy"
+    _ = try e2eAuthority.createTake(id: nativeCovered)
+    try e2eAuthority.clear(verifiedActiveTake: { nil }, legacyIDs: { [legacyCovered] })
+    let legacyFile = managed.appendingPathComponent("\(legacyCovered).m4a")
+    try Data("handoff audio".utf8).write(to: legacyFile)
+    try json([["jobId": legacyCovered, "audioUrl": "/var/old/Library/Caches/transcript-audio/\(legacyCovered).m4a"],
+              ["jobId": nativeCovered, "audioUrl": "/var/old/Library/Caches/transcript-audio/\(nativeCovered).m4a"]])
+      .write(to: e2eRoot.appendingPathComponent("\(suite).keyboard_unsaved_takes"))
+    let staged = try e2eGuarder.handoffAudio(history: emptyHistory)
+    precondition(staged.first(where: { $0.id == legacyCovered })?.uri == legacyFile.absoluteString, "Handoff audio was not rebased into the cache folder")
+    try e2eGuarder.withLegacyLock {
+      try LegacyCloudRecovery.stageCovered(authority: e2eAuthority, file: e2eRoot.appendingPathComponent("\(suite).keyboard_cloud_recovery"),
+                                           cacheDirectory: cache, handoffAudio: { staged }) { [legacyCovered, nativeCovered] }
+    }
+    var retiredOwners: Set<String>?
+    let e2eRefused = try e2eGuarder.erasePending(history: emptyHistory, revision: emptyRevision, audio: e2eAudio) { retiredOwners = $0 }
+    precondition(e2eRefused.isEmpty, "Staged handoff audio was refused: \(e2eRefused)")
+    precondition(!FileManager.default.fileExists(atPath: legacyFile.path), "Staged handoff audio survived its verified erasure")
+    precondition(retiredOwners == [], "Records stayed after their audio was verified absent: \(String(describing: retiredOwners))")
+
     print("Fence-bound inventory blocks a pending Retry and recovers interrupted erasure")
   }
 }
