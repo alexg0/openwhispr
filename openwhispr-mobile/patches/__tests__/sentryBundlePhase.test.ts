@@ -54,7 +54,7 @@ test("Sentry's bundle phase passes react-native-xcode.sh's path whole when it ho
 
     execFileSync(phase.shellPath, ['-c', bundleLine as string], {
       cwd: join(app, 'ios'),
-      env: { PATH: process.env.PATH, NODE_BINARY: process.execPath },
+      env: { ...process.env, NODE_BINARY: process.execPath },
     });
 
     const received = await readFile(join(scratch, 'arguments.txt'), 'utf8');
