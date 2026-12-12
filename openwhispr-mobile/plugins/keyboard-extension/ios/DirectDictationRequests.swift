@@ -141,10 +141,13 @@ enum DirectDictationRequests {
     if let language = config.cleanup.language {
       payload["language"] = language
     }
-    if let tone = appliedTone(context) { payload["tone"] = tone }
+    // A custom prompt is the user's own instruction, which the tone's priority sentence would
+    // override, so it goes without one, as the app's cleanup request does.
     if let prompt = config.cleanup.customPrompt {
       payload["customPrompt"] = prompt
       if let name = config.cleanup.agentName { payload["agentName"] = name }
+    } else if let tone = appliedTone(context) {
+      payload["tone"] = tone
     }
 
     var request = baseRequest(context, base: base, path: "api/reason", timeout: reasonTimeout)
