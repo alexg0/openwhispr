@@ -54,7 +54,7 @@ export async function processNativeAppTake(input: {
   if (speech?.noSpeechLikely && provider === 'local') {
     authority.recordVerdict(id, 0, { kind: 'silence' });
     const winner = authority.readWinner(id);
-    if (winner?.silent) await releaseWinnerAudio(authority, id, winner.version);
+    if (winner?.silent) await releaseWinnerAudio(authority, id, winner.version).catch(() => false);
     return winner?.silent ? 'silent' : 'waiting';
   }
   const requestContext = context.source === 'upload' ? 'file' : 'recording';
@@ -89,7 +89,7 @@ export async function processNativeAppTake(input: {
       authority.recordVerdict(id, 0, { kind: disposition });
       const winner = authority.readWinner(id);
       if (winner?.silent) {
-        await releaseWinnerAudio(authority, id, winner.version);
+        await releaseWinnerAudio(authority, id, winner.version).catch(() => false);
         return 'silent';
       }
     }

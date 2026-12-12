@@ -149,6 +149,20 @@ it('settles local VAD silence without an upload', async () => {
   expect(input.authority.recordVerdict).toHaveBeenCalledWith(input.id, 0, { kind: 'silence' });
   expect(mockReleaseWinnerAudio).toHaveBeenCalledWith(input.authority, input.id, 'silent-42');
 });
+it('still reports local silence when releasing its audio rejects', async () => {
+  const input = setup();
+  mockReleaseWinnerAudio.mockRejectedValueOnce(new Error('TAKE_AUDIO_UNAVAILABLE'));
+  await expect(
+    processNativeAppTake({ ...input, context: { ...context, route: { provider: 'local' } } }),
+  ).resolves.toBe('silent');
+});
+it('still reports silence after a failed provider when releasing its audio rejects', async () => {
+  const input = setup();
+  input.authority.classifyCloud.mockReturnValueOnce('silence');
+  input.process.mockRejectedValueOnce(new Error('empty'));
+  mockReleaseWinnerAudio.mockRejectedValueOnce(new Error('TAKE_AUDIO_UNAVAILABLE'));
+  await expect(processNativeAppTake(input)).resolves.toBe('silent');
+});
 it('keeps incomplete remote failure pending and does not write after Clear', async () => {
   const input = setup();
   input.process.mockRejectedValueOnce(new Error('Network interrupted'));

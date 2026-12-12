@@ -12,6 +12,8 @@ const mockSave = jest.fn();
 const mockSaveWinner = jest.fn(async () => true);
 const mockMigrateWinner = jest.fn((_id: string, _userId: string) => 'imported');
 const mockEraseCovered = jest.fn();
+const mockReleaseWinnerAudio = jest.fn();
+let mockWinnerAcknowledged = false;
 let mockActiveUserId = 'u1';
 let mockOnAuth: (() => void) | undefined;
 
@@ -58,14 +60,16 @@ jest.mock('@/lib/eraseVerifiedDirectOutbox', () => ({
   eraseVerifiedDirectOutbox: () => mockEraseCovered(),
   eraseVerifiedDirectOutboxJob: jest.fn(),
 }));
-jest.mock('@/lib/releaseWinnerAudio', () => ({ releaseWinnerAudio: jest.fn() }));
+jest.mock('@/lib/releaseWinnerAudio', () => ({
+  releaseWinnerAudio: (...args: unknown[]) => mockReleaseWinnerAudio(...args),
+}));
 jest.mock('../../../modules/app-group-storage/src', () => ({
   AppGroupStorage: {
     getAppGroupContainerPath: () => '/group',
     takeAuthority: {
       eraseCoveredDirectOutbox: () => mockEraseCovered(),
       migrateLegacyDirectWinner: (id: string, userId: string) => mockMigrateWinner(id, userId),
-      readWinner: () => ({ version: 'winner-1', historyAcknowledged: false }),
+      readWinner: () => ({ version: 'winner-1', historyAcknowledged: mockWinnerAcknowledged }),
     },
   },
 }));
@@ -163,6 +167,28 @@ it('drains the new account after a switch interrupts an in-flight pass', async (
     expect(mockSave).not.toHaveBeenCalled();
   } finally {
     stop();
+  }
+});
+
+it('keeps draining later jobs when releasing an acknowledged winner rejects', async () => {
+  mockWinnerAcknowledged = true;
+  mockReleaseWinnerAudio.mockRejectedValue(new Error('TAKE_AUDIO_UNAVAILABLE'));
+  mockList.mockResolvedValueOnce(['job-1.json', 'job-2.json']);
+  mockRead.mockImplementation(async (path: string) =>
+    JSON.stringify(record({ jobId: path.includes('job-1') ? 'job-1' : 'job-2' })),
+  );
+  mockActiveUserId = 'u1';
+  const stop = startKeyboardDirectOutbox();
+  try {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(mockMigrateWinner).toHaveBeenCalledWith('job-1', 'u1');
+    expect(mockMigrateWinner).toHaveBeenCalledWith('job-2', 'u1');
+    expect(mockReleaseWinnerAudio).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
+    mockWinnerAcknowledged = false;
+    mockReleaseWinnerAudio.mockReset();
   }
 });
 

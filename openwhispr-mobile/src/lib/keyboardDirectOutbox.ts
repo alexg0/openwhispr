@@ -376,7 +376,9 @@ function defaultOutboxDeps(): OutboxDeps {
       const winner = AppGroupStorage.takeAuthority.readWinner(jobId);
       if (!winner) return false;
       if (winner.historyAcknowledged) {
-        await releaseWinnerAudio(AppGroupStorage.takeAuthority, jobId, winner.version);
+        await releaseWinnerAudio(AppGroupStorage.takeAuthority, jobId, winner.version).catch(
+          () => false,
+        );
         return useTranscriptStore.getState().transcripts.some((row) => row.id === jobId);
       }
       return useTranscriptStore.getState().saveTakeWinner(jobId);
