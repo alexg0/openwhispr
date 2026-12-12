@@ -20,8 +20,13 @@ enum LegacyCloudRecovery {
     }
   }
 
-  static func retireCovered(authority: TakeAuthority, file: URL, cacheDirectory: URL) throws {
-    try authority.withCoveredLegacy(read: { try read(file: file, cacheDirectory: cacheDirectory).map(\.jobID) }) { covered in
+  /// `keeping` names takes whose audio erasure was refused: their records stay until a later
+  /// proof deletes the audio, so a record never outlives its audio's verification or vice versa.
+  static func retireCovered(authority: TakeAuthority, file: URL, cacheDirectory: URL,
+                            keeping: Set<String> = []) throws {
+    try authority.withCoveredLegacy(read: {
+      try read(file: file, cacheDirectory: cacheDirectory).map(\.jobID).filter { !keeping.contains($0) }
+    }) { covered in
       guard !covered.isEmpty else { return }
       guard let data = try contents(file: file),
             let rows = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { throw RecoveryError.unreadable }

@@ -384,9 +384,10 @@ public class AppGroupStorageModule: Module {
       promise.resolve(false)
     }
 
-    AsyncFunction("erasePendingTakeAudio") { (promise: Promise) in
+    AsyncFunction("erasePendingTakeAudio") { (history: String, revision: String, promise: Promise) in
       DispatchQueue.global(qos: .userInitiated).async {
         do {
+          guard let bytes = history.data(using: .utf8) else { throw TakeAuthority.AuthorityError.invalidState }
           guard let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
             throw NativeRetainedAudio.AudioError.invalidPath
           }
@@ -398,13 +399,13 @@ public class AppGroupStorageModule: Module {
           try LegacyCloudRecovery.stageCovered(authority: authority, file: legacyFile, cacheDirectory: cache) {
             try self.legacyRecoveryIDs()
           }
-          let audio = NativeRetainedAudio(authority: authority, cacheDirectory: cache,
-                                          directDirectory: group.appendingPathComponent("direct-dictations"))
-          let refused = try audio.erasePending()
-          try LegacyCloudRecovery.retireCovered(authority: authority, file: legacyFile, cacheDirectory: cache)
+          let (guarder, audio) = try self.verifiedAudioErasure()
+          let refused = try guarder.erasePending(history: bytes, revision: revision, audio: audio)
+          let kept = Set(refused)
+          try LegacyCloudRecovery.retireCovered(authority: authority, file: legacyFile, cacheDirectory: cache, keeping: kept)
           guard let defaults = UserDefaults(suiteName: self.appGroupId) else { throw TakeAuthority.AuthorityError.blocked }
           try LegacyHandoffErasure.erase(authority: authority, directory: group, appGroupID: self.appGroupId, defaults: defaults) {
-            try self.legacyRecoveryIDs()
+            try self.legacyRecoveryIDs().filter { !kept.contains($0) }
           }
           promise.resolve(refused)
         } catch {

@@ -177,6 +177,37 @@ struct NativeLegacyAudioErasureTests {
     for name in directNames { precondition(FileManager.default.fileExists(atPath: direct.appendingPathComponent(name).path)) }
     try recovered.eraseDirect(history: emptyHistory, revision: emptyRevision, outbox: outbox)
     for name in directNames { precondition(!FileManager.default.fileExists(atPath: direct.appendingPathComponent(name).path), "\(name) survived proven erasure") }
+    // Clear: covered audio goes only after the proof, and a refusal keeps files and obligation.
+    let clearRoot = root.appendingPathComponent("clear-journal")
+    try FileManager.default.createDirectory(at: clearRoot, withIntermediateDirectories: true)
+    let clearAuthority = TakeAuthority(journal: TakeJournal(directory: clearRoot))
+    let clearGuarder = NativeLegacyAudioErasure(authority: clearAuthority, defaults: defaults, directory: clearRoot,
+                                                appGroupID: suite, cacheDirectory: cache, directDirectory: direct)
+    let clearAudio = NativeRetainedAudio(authority: clearAuthority, cacheDirectory: cache, directDirectory: direct)
+    let clearOwned = managed.appendingPathComponent("1700000000020-clear.m4a")
+    let clearHeld = managed.appendingPathComponent("1700000000021-held.m4a")
+    for (takeID, url) in [("1700000000020-clear", clearOwned), ("1700000000021-held", clearHeld)] {
+      _ = try clearAuthority.createTake(id: takeID)
+      try Data("audio".utf8).write(to: url)
+      try clearAuthority.retainAudio(takeID: takeID, uri: url.absoluteString) {}
+    }
+    try clearAuthority.clear(verifiedActiveTakeID: nil)
+    let heldByOther = try json([["id": "1700000000099-other", "status": "completed", "audioUrl": clearHeld.absoluteString]])
+    let heldRefused = try clearGuarder.erasePending(history: heldByOther, revision: NativeLegacyAudioErasure.revision(heldByOther), audio: clearAudio)
+    precondition(heldRefused == ["1700000000021-held"], "Another owner's History reference did not refuse Clear erasure: \(heldRefused)")
+    precondition(FileManager.default.fileExists(atPath: clearHeld.path), "A refused Clear erasure deleted the held audio")
+    precondition(!FileManager.default.fileExists(atPath: clearOwned.path), "Clear erasure left proven audio behind")
+    let pendingHeld = try clearAuthority.pendingErasures()
+    precondition(pendingHeld == ["1700000000021-held"], "A refused take lost its erasure obligation")
+    do {
+      _ = try clearGuarder.erasePending(history: emptyHistory, revision: "stale", audio: clearAudio)
+      preconditionFailure("A stale History revision reached Clear erasure")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    precondition(FileManager.default.fileExists(atPath: clearHeld.path))
+    let clearRefused = try clearGuarder.erasePending(history: emptyHistory, revision: emptyRevision, audio: clearAudio)
+    precondition(clearRefused.isEmpty && !FileManager.default.fileExists(atPath: clearHeld.path))
+    let pendingDone = try clearAuthority.pendingErasures()
+    precondition(pendingDone.isEmpty, "Verified erasure left its obligation pending")
     print("Fence-bound inventory blocks a pending Retry and recovers interrupted erasure")
   }
 }

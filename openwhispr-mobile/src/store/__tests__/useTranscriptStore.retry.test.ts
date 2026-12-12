@@ -14,6 +14,9 @@ const mockTakeReadWinner = jest.fn();
 const mockTakeClear = jest.fn();
 const mockErasePendingAudio = jest.fn(async (): Promise<string[]> => []);
 const mockEraseCoveredDirectOutbox = jest.fn();
+jest.mock('@/lib/erasePendingVerifiedAudio', () => ({
+  erasePendingVerifiedAudio: () => mockErasePendingAudio(),
+}));
 jest.mock('@/lib/eraseVerifiedDirectOutbox', () => ({
   eraseVerifiedDirectOutbox: () => mockEraseCoveredDirectOutbox(),
 }));
@@ -1335,7 +1338,7 @@ describe('clearing history', () => {
     }
   });
 
-  it('commits the native fence before clearing History and refuses an unconfirmed fence', async () => {
+  it('commits the native fence, clears History, then proves and erases covered audio, refusing an unconfirmed fence', async () => {
     const descriptor = Object.getOwnPropertyDescriptor(Platform, 'OS')!;
     Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' });
     try {
@@ -1350,10 +1353,10 @@ describe('clearing history', () => {
       expect(useTranscriptStore.getState().transcripts).toHaveLength(1);
       await useTranscriptStore.getState().clearTranscripts();
       expect(mockTakeClear.mock.invocationCallOrder[1]).toBeLessThan(
-        mockErasePendingAudio.mock.invocationCallOrder[0],
-      );
-      expect(mockErasePendingAudio.mock.invocationCallOrder[0]).toBeLessThan(
         mockClearTranscripts.mock.invocationCallOrder[0],
+      );
+      expect(mockClearTranscripts.mock.invocationCallOrder[0]).toBeLessThan(
+        mockErasePendingAudio.mock.invocationCallOrder[0],
       );
       expect(useTranscriptStore.getState().transcripts).toEqual([]);
     } finally {

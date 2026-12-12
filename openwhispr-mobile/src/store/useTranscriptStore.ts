@@ -3,6 +3,7 @@ import { APP_GROUP_KEYS, AppGroupStorage } from '../../modules/app-group-storage
 import { create } from 'zustand';
 import { Platform } from 'react-native';
 import * as Crypto from 'expo-crypto';
+import { erasePendingVerifiedAudio } from '@/lib/erasePendingVerifiedAudio';
 import { eraseVerifiedDirectOutbox } from '@/lib/eraseVerifiedDirectOutbox';
 import { releaseVerifiedTakeAudio } from '@/lib/releaseVerifiedTakeAudio';
 import {
@@ -633,7 +634,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       });
       if (Platform.OS === 'ios') {
         try {
-          await AppGroupStorage.takeAuthority.erasePendingAudio();
+          await erasePendingVerifiedAudio();
         } catch (error) {
           if (__DEV__) console.warn('[transcripts] could not erase covered audio:', error);
         }
@@ -1194,13 +1195,6 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
                 : await StorageService.getTranscripts().catch(() => []);
           if (Platform.OS === 'ios') {
             AppGroupStorage.takeAuthority.clear(JSON.stringify(stored));
-            try {
-              erasureIncomplete =
-                (await AppGroupStorage.takeAuthority.erasePendingAudio()).length > 0;
-            } catch (error) {
-              erasureIncomplete = true;
-              if (__DEV__) console.warn('[transcripts] could not erase covered audio:', error);
-            }
           }
           historyEpoch += 1;
           await StorageService.clearTranscripts();
@@ -1222,6 +1216,16 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
               historyErasureUnconfirmed = true;
           } catch {
             historyErasureUnconfirmed = true;
+          }
+          if (Platform.OS === 'ios') {
+            // The proof reads History, so it runs only once the rows that named this audio are gone.
+            try {
+              if (historyErasureUnconfirmed) throw new Error('History was not cleared.');
+              erasureIncomplete = (await erasePendingVerifiedAudio()).length > 0;
+            } catch (error) {
+              erasureIncomplete = true;
+              if (__DEV__) console.warn('[transcripts] could not erase covered audio:', error);
+            }
           }
           set({ transcripts: [], currentTranscript: null, isLoaded: true });
 

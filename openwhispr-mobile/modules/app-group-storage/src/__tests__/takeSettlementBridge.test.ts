@@ -297,8 +297,10 @@ it('retains and reads audio through the exact take authority', async () => {
 
 it('returns refused covered-audio identities from native erasure', async () => {
   native.erasePendingTakeAudio.mockResolvedValueOnce(['take-42']);
-  await expect(AppGroupStorage.takeAuthority.erasePendingAudio()).resolves.toEqual(['take-42']);
-  expect(native.erasePendingTakeAudio).toHaveBeenCalledTimes(1);
+  await expect(AppGroupStorage.takeAuthority.erasePendingAudio('[]', 'digest')).resolves.toEqual([
+    'take-42',
+  ]);
+  expect(native.erasePendingTakeAudio).toHaveBeenCalledWith('[]', 'digest');
 });
 
 it('reads blocked take identities through the native authority', () => {

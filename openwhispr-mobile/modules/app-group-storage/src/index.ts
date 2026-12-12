@@ -37,7 +37,7 @@ interface AppGroupStorageModule {
     revision: string,
   ): Promise<{ uri: string; referenceIDs: string[] }>;
   finishVerifiedAudioErasure?(id: string, history: string, revision: string): Promise<boolean>;
-  erasePendingTakeAudio?(): Promise<string[]>;
+  erasePendingTakeAudio?(history: string, revision: string): Promise<string[]>;
   readTakeAudio?(id: string): string | null;
   readTakeContext?(id: string): string | null;
   cancelTake?(id: string): void;
@@ -305,9 +305,9 @@ export const AppGroupStorage = {
         throw new Error('Take authority is unavailable.');
       return NativeModule.finishVerifiedAudioErasure(id, history, revision);
     },
-    erasePendingAudio(): Promise<string[]> {
+    erasePendingAudio(history: string, revision: string): Promise<string[]> {
       if (!NativeModule?.erasePendingTakeAudio) throw new Error('Take authority is unavailable.');
-      return NativeModule.erasePendingTakeAudio();
+      return NativeModule.erasePendingTakeAudio(history, revision);
     },
     readAudio(id: string): string | null {
       if (!NativeModule?.readTakeAudio) throw new Error('Take authority is unavailable.');
