@@ -24,7 +24,7 @@ class StopHost {
   let audioStateLock = NSLock()
   var isClipRecording = true
   var recordingFile: Int?
-  var recordingFileUrl: URL? = URL(fileURLWithPath: "/take.wav")
+  var recordingFileUrl: URL? = FileManager.default.temporaryDirectory.appendingPathComponent("native-stop-\(UUID().uuidString).wav")
   var recordingConverter: Int?
   var recordingTargetFormat: Int?
   var clipStartedAtMs: Int64 = 0
@@ -32,7 +32,7 @@ class StopHost {
   var clipWrittenFrames: Int64 = 16_000
   var clipTargetSampleRate: Double = 16_000
   static let minSpeechDurationMs: Double = 250
-  var appGroupId = "group.test"
+  var appGroupId = "native-stop-tests.\(UUID().uuidString)"
   var currentRecordingJobId: String? = "take"
   var latestAudioLevel: Float = 0
   var didLogFileWriteError = false
@@ -73,7 +73,10 @@ struct NativeStopTests {
     func expect(_ name: String, _ expected: [String], teardownFollows: Bool = false, _ setUp: (Recorder) -> Void) {
       Events.log = []
       let recorder = Recorder()
-      UserDefaults(suiteName: recorder.appGroupId)?.removeObject(forKey: "keyboard_cancel_requested")
+      defer {
+        if let url = recorder.recordingFileUrl { try? FileManager.default.removeItem(at: url) }
+        UserDefaults(suiteName: recorder.appGroupId)?.removePersistentDomain(forName: recorder.appGroupId)
+      }
       setUp(recorder)
       if recorder.cancelRequested {
         UserDefaults(suiteName: recorder.appGroupId)?.set("1", forKey: "keyboard_cancel_requested")

@@ -989,7 +989,7 @@ public class AppGroupStorageModule: Module {
       outputs: session.currentRoute.outputs.map(\.portType))
     let pausesOtherAudio = otherAudioPlaying && warmMicPolicy().pausesOtherAudio
     var engineAlreadyRunning = isAudioEngineRunning() && isInputFlowing()
-    // A warm session mixes with other audio, so pausing it takes a rebuild.
+    // A warm session mixes with other audio unless a take paused it, so pausing takes a rebuild.
     if pausesOtherAudio {
       stopAudioEngine()
       engineAlreadyRunning = false
