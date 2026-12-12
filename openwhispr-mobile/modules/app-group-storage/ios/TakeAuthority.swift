@@ -128,7 +128,8 @@ public final class TakeAuthority {
                 intent.referenceIDs.allSatisfy({ !$0.isEmpty }),
                 Set(intent.referenceIDs).count == intent.referenceIDs.count,
                 take.retainedAudio == intent.uri, take.retainedSourceAudio == intent.source,
-                take.cancelled || covers(take) || take.historyAcknowledged else { throw AuthorityError.invalidState }
+                take.cancelled || covers(take) || take.historyAcknowledged ||
+                  take.winnerOrdinal.map({ take.attempts[$0].state == .silence }) == true else { throw AuthorityError.invalidState }
         }
         let eligible = take.attempts.firstIndex(where: { $0.state != .failed })
         let expectedWinner = eligible.flatMap { index in
@@ -489,7 +490,8 @@ public final class TakeAuthority {
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
       let take = state.takes[index]
       guard take.cancelled || state.covers(take) ||
-              (take.historyAcknowledged && take.winnerVersion == winnerVersion && winnerVersion != nil),
+              (take.winnerVersion == winnerVersion && winnerVersion != nil &&
+                (take.historyAcknowledged || take.winnerOrdinal.map { take.attempts[$0].state == .silence } == true)),
             let uri = take.retainedAudio else { throw AuthorityError.blocked }
       let references = state.takes.flatMap { entry in
         [entry.retainedAudio, entry.retainedSourceAudio].compactMap { $0 }.map { (id: entry.id, uri: $0) }
@@ -603,7 +605,7 @@ public final class TakeAuthority {
   }
 
   public func eraseCoveredDirectOutbox(read: () throws -> [String],
-                                       erase: ([String], [(id: String, uri: String)]) throws -> Void) throws {
+                                       erase: ([String], [(id: String, uri: String)], Set<String>) throws -> Void) throws {
     try journal.transaction { record, _ in
       guard let record else { throw AuthorityError.invalidState }
       let state: State
@@ -619,7 +621,22 @@ public final class TakeAuthority {
       let native = state.takes.flatMap { take in
         [take.retainedAudio, take.retainedSourceAudio].compactMap { $0 }.map { (id: take.id, uri: $0) }
       }
-      try erase(covered, native)
+      let live = Set(state.takes.filter { !($0.cancelled || state.covers($0)) }.map(\.id))
+      try erase(covered, native, live)
+    }
+  }
+
+  /// Every native audio reference with the take that holds it, read in one transaction.
+  public func nativeAudioReferences() throws -> [(id: String, uri: String)] {
+    try journal.transaction { record, _ in
+      guard let record else { return [] }
+      let state: State
+      do { state = try JSONDecoder().decode(State.self, from: record.payload) }
+      catch { throw AuthorityError.invalidState }
+      try state.validate()
+      return state.takes.flatMap { take in
+        [take.retainedAudio, take.retainedSourceAudio].compactMap { $0 }.map { (id: take.id, uri: $0) }
+      }
     }
   }
 

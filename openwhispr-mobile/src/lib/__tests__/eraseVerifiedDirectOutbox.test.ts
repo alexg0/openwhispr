@@ -30,9 +30,15 @@ it('hands native the exact History snapshot and its digest', async () => {
   expect(mockErase).toHaveBeenCalledWith(history, `digest:${history.length}`);
 });
 
-it('fails when History changes while the proof runs', async () => {
+it('removes nothing when History changes before native code runs', async () => {
   mockRead.mockResolvedValueOnce([row]).mockResolvedValueOnce([]);
-  await expect(eraseVerifiedDirectOutbox()).rejects.toThrow('History changed');
+  await expect(eraseVerifiedDirectOutbox()).rejects.toThrow('History changed before');
+  expect(mockErase).not.toHaveBeenCalled();
+});
+
+it('reports a History change that lands during the native call', async () => {
+  mockRead.mockResolvedValueOnce([row]).mockResolvedValueOnce([row]).mockResolvedValueOnce([]);
+  await expect(eraseVerifiedDirectOutbox()).rejects.toThrow('History changed while');
 });
 
 it('surfaces a native refusal', async () => {

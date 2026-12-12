@@ -146,6 +146,15 @@ struct NativeRetainedAudioTests {
     precondition(removed && !FileManager.default.fileExists(atPath: retainedURL.path))
     let stillUnconfirmed = try authority.pendingErasures()
     precondition(stillUnconfirmed.contains("take-42"), "Audio removal alone must not acknowledge all erasure obligations")
+    let sourceOnly = temp.appendingPathComponent("openwhispr_recording_source_only.m4a")
+    try Data("source".utf8).write(to: sourceOnly)
+    let sourceOnlyRemoved = try ownedAudio.removeAudio(uri: nil, source: sourceOnly.absoluteString)
+    precondition(sourceOnlyRemoved, "A source-only recording was refused")
+    precondition(!FileManager.default.fileExists(atPath: sourceOnly.path), "A source-only recording survived erasure")
+    do {
+      _ = try ownedAudio.removeAudio(uri: nil, source: "file:///private/var/other.m4a")
+      preconditionFailure("A source outside the app's folders was removed")
+    } catch NativeRetainedAudio.AudioError.invalidPath {}
     print("Native retained audio copies and erases under the take fence")
   }
 }

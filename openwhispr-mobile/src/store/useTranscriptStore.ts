@@ -251,7 +251,7 @@ function clearIdleKeyboardRecovery(audioToDelete: Set<string>): boolean {
     for (const job of listPendingProviderRecoveryJobs()) {
       if (job.jobId === activeKeyboardJobId || isProviderJobActive(job.jobId)) continue;
       clearKeyboardProviderRecovery(job.jobId);
-      if (job.audioUri && !activeRetryAudioUris.has(job.audioUri)) {
+      if (Platform.OS !== 'ios' && job.audioUri && !activeRetryAudioUris.has(job.audioUri)) {
         audioToDelete.add(job.audioUri);
       }
     }
@@ -274,7 +274,10 @@ function clearIdleKeyboardRecovery(audioToDelete: Set<string>): boolean {
   return incomplete;
 }
 
+// On iOS a recording is deleted only through the fence-bound ownership proof (releaseWinnerAudio,
+// erasePendingVerifiedAudio): another record may still name the same file, which a path delete cannot see.
 function deleteAudioBestEffort(uri: string | undefined, message: string): Promise<void> {
+  if (Platform.OS === 'ios') return Promise.resolve();
   return deleteManagedTranscriptAudio(uri).catch((cleanupError) => {
     if (__DEV__) {
       console.warn(`[transcripts] ${message}:`, cleanupError);
@@ -806,11 +809,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         // Release any retained copy (e.g. a previously-failed row with the same id
         // whose retry just succeeded) once the completed state is persisted.
         // Best-effort: deletion is idempotent and a leftover file is only waste.
-        await deleteManagedTranscriptAudio(transcript.audioUrl).catch((cleanupError) => {
-          if (__DEV__) {
-            console.warn('[transcripts] failed to release retained audio:', cleanupError);
-          }
-        });
+        await deleteAudioBestEffort(transcript.audioUrl, 'failed to release retained audio');
       } catch (error) {
         set({ error: (error as Error).message, isLoading: false });
         throw error;
@@ -1159,6 +1158,17 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           if (deletedCloudId) {
             queueCloudTranscriptionDelete(deletedCloudId);
           }
+          if (Platform.OS === 'ios') {
+            try {
+              if (target) AppGroupStorage.takeAuthority.cancel(target.id);
+              await erasePendingVerifiedAudio();
+            } catch (cleanupError) {
+              if (__DEV__)
+                console.warn('[transcripts] could not erase deleted audio:', cleanupError);
+            }
+          } else {
+            await deleteManagedTranscriptAudio(target?.audioUrl);
+          }
           const current = get().currentTranscript;
           set({
             transcripts,
@@ -1232,7 +1242,11 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           try {
             const audioToDelete = new Set<string>();
             for (const row of stored) {
-              if (row.audioUrl && !activeRetryAudioUris.has(row.audioUrl)) {
+              if (
+                Platform.OS !== 'ios' &&
+                row.audioUrl &&
+                !activeRetryAudioUris.has(row.audioUrl)
+              ) {
                 audioToDelete.add(row.audioUrl);
               }
             }

@@ -12,6 +12,7 @@ jest.mock('@/lib/keyboardInferenceRoute', () => ({
 }));
 const mockTakeReadWinner = jest.fn();
 const mockTakeClear = jest.fn();
+const mockTakeCancel = jest.fn();
 const mockErasePendingAudio = jest.fn(async (): Promise<string[]> => []);
 const mockEraseCoveredDirectOutbox = jest.fn();
 jest.mock('@/lib/erasePendingVerifiedAudio', () => ({
@@ -39,6 +40,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
       listBlocked: () => [],
       readWinner: mockTakeReadWinner,
       clear: mockTakeClear,
+      cancel: mockTakeCancel,
       erasePendingAudio: mockErasePendingAudio,
       eraseCoveredDirectOutbox: mockEraseCoveredDirectOutbox,
     },
@@ -403,9 +405,7 @@ describe('useTranscriptStore retry support', () => {
 
     const updated = await useTranscriptStore.getState().retryTranscript('t1');
 
-    expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledWith(
-      'file://docs/transcript-audio/t1.m4a',
-    );
+    expect(mockDeleteManagedTranscriptAudio).not.toHaveBeenCalled(); // iOS deletes only through the native proof
     expect(updated.audioUrl).toBeUndefined();
     expect(useTranscriptStore.getState().transcripts[0].audioUrl).toBeUndefined();
   });
@@ -437,9 +437,7 @@ describe('useTranscriptStore retry support', () => {
     });
 
     expect(mockRetainTranscriptAudio).not.toHaveBeenCalled();
-    expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledWith(
-      'file://docs/transcript-audio/t1.m4a',
-    );
+    expect(mockDeleteManagedTranscriptAudio).not.toHaveBeenCalled(); // iOS deletes only through the native proof
     const [row] = useTranscriptStore.getState().transcripts;
     expect(row).toEqual(
       expect.objectContaining({ id: 't1', status: 'completed', audioUrl: undefined }),
@@ -1414,10 +1412,42 @@ describe('clearing history', () => {
     },
   );
 
+  it('proves nothing against a History that still holds rows after Clear on iOS', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(Platform, 'OS')!;
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' });
+    try {
+      useTranscriptStore.setState({ transcripts: [failedTranscript()], isLoaded: true });
+      mockGetTranscripts.mockResolvedValueOnce([failedTranscript()]);
+      mockGetTranscripts.mockResolvedValueOnce([failedTranscript()]);
+      await expect(useTranscriptStore.getState().clearTranscripts()).rejects.toThrow(
+        'Failed to clear transcription history',
+      );
+      expect(mockErasePendingAudio).not.toHaveBeenCalled();
+      expect(mockDeleteManagedTranscriptAudio).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(Platform, 'OS', descriptor);
+    }
+  });
+
+  it("deletes a row's recording on iOS only through the native proof", async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(Platform, 'OS')!;
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' });
+    try {
+      useTranscriptStore.setState({ transcripts: [failedTranscript()], isLoaded: true });
+      await useTranscriptStore.getState().deleteTranscript('t1');
+      expect(mockTakeCancel).toHaveBeenCalledWith('t1');
+      expect(mockErasePendingAudio).toHaveBeenCalledTimes(1);
+      expect(mockDeleteManagedTranscriptAudio).not.toHaveBeenCalled();
+      expect(useTranscriptStore.getState().transcripts).toEqual([]);
+    } finally {
+      Object.defineProperty(Platform, 'OS', descriptor);
+    }
+  });
+
   it('reports a retained recording deletion failure after committing Clear', async () => {
     useTranscriptStore.setState({ transcripts: [failedTranscript()], isLoaded: true });
     mockGetTranscripts.mockResolvedValueOnce([failedTranscript()]);
-    mockDeleteManagedTranscriptAudio.mockRejectedValueOnce(new Error('recording locked'));
+    mockErasePendingAudio.mockResolvedValueOnce(['t1']);
     await expect(useTranscriptStore.getState().clearTranscripts()).rejects.toThrow(
       'History was cleared, but some recovery data could not be erased.',
     );
@@ -1482,9 +1512,7 @@ describe('clearing history', () => {
     expect(useTranscriptStore.getState().currentTranscript).toBeNull();
     expect(useTranscriptStore.getState().isLoading).toBe(false);
     expect(useTranscriptStore.getState().error).toBeNull();
-    expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledWith(
-      'file://docs/transcript-audio/t1.m4a',
-    );
+    expect(mockDeleteManagedTranscriptAudio).not.toHaveBeenCalled(); // iOS deletes only through the native proof
     expect(mockClearKeyboardDirectOutbox).toHaveBeenCalledTimes(1);
     expect(mockErasePendingAudio).toHaveBeenCalled();
     expect(mockAppGroupRemoveItem).not.toHaveBeenCalledWith('keyboard_orphaned_raw_transcript');
@@ -1510,9 +1538,7 @@ describe('clearing history', () => {
 
     expect(mockClearKeyboardProviderRecovery).toHaveBeenCalledTimes(1);
     expect(mockClearKeyboardProviderRecovery).toHaveBeenCalledWith('job-idle');
-    expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledWith(
-      'file://docs/transcript-audio/idle.m4a',
-    );
+    expect(mockDeleteManagedTranscriptAudio).not.toHaveBeenCalled(); // iOS deletes only through the native proof
     expect(mockDeleteManagedTranscriptAudio).not.toHaveBeenCalledWith(
       'file://docs/transcript-audio/handoff.m4a',
     );
@@ -1535,9 +1561,7 @@ describe('clearing history', () => {
     await useTranscriptStore.getState().clearTranscripts();
 
     expect(mockClearKeyboardProviderRecovery).toHaveBeenCalledWith('job-stale');
-    expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledWith(
-      'file://docs/transcript-audio/stale.m4a',
-    );
+    expect(mockDeleteManagedTranscriptAudio).not.toHaveBeenCalled(); // iOS deletes only through the native proof
   });
 
   it('reports an unreadable inventory and finishes the other cleanup after Clear', async () => {
@@ -1546,7 +1570,7 @@ describe('clearing history', () => {
       throw new Error('app group unavailable');
     });
     mockClearKeyboardDirectOutbox.mockRejectedValueOnce(new Error('outbox io'));
-    mockDeleteManagedTranscriptAudio.mockRejectedValueOnce(new Error('fs busy'));
+    mockErasePendingAudio.mockResolvedValueOnce(['t1']);
 
     await expect(useTranscriptStore.getState().clearTranscripts()).rejects.toThrow(
       'History was cleared, but some recovery data could not be erased.',
@@ -1556,9 +1580,7 @@ describe('clearing history', () => {
     expect(useTranscriptStore.getState().currentTranscript).toBeNull();
     expect(useTranscriptStore.getState().isLoading).toBe(false);
     expect(useTranscriptStore.getState().error).toMatch(/could not be erased/);
-    expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledWith(
-      'file://docs/transcript-audio/t1.m4a',
-    );
+    expect(mockDeleteManagedTranscriptAudio).not.toHaveBeenCalled(); // iOS deletes only through the native proof
     expect(mockErasePendingAudio).toHaveBeenCalled();
   });
 
@@ -1597,9 +1619,7 @@ describe('clearing history', () => {
     await expect(retryPromise).rejects.toThrow('network down');
 
     expect(useTranscriptStore.getState().transcripts).toEqual([]);
-    expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledWith(
-      'file://docs/transcript-audio/t1.m4a',
-    );
+    expect(mockDeleteManagedTranscriptAudio).not.toHaveBeenCalled(); // iOS deletes only through the native proof
   });
 
   it('keeps history and reports the failure when storage refuses', async () => {

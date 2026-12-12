@@ -193,21 +193,78 @@ struct NativeLegacyAudioErasureTests {
     }
     try clearAuthority.clear(verifiedActiveTakeID: nil)
     let heldByOther = try json([["id": "1700000000099-other", "status": "completed", "audioUrl": clearHeld.absoluteString]])
-    let heldRefused = try clearGuarder.erasePending(history: heldByOther, revision: NativeLegacyAudioErasure.revision(heldByOther), audio: clearAudio)
+    let heldRefused = try clearGuarder.erasePending(history: heldByOther, revision: NativeLegacyAudioErasure.revision(heldByOther), audio: clearAudio, retire: { _ in })
     precondition(heldRefused == ["1700000000021-held"], "Another owner's History reference did not refuse Clear erasure: \(heldRefused)")
     precondition(FileManager.default.fileExists(atPath: clearHeld.path), "A refused Clear erasure deleted the held audio")
     precondition(!FileManager.default.fileExists(atPath: clearOwned.path), "Clear erasure left proven audio behind")
     let pendingHeld = try clearAuthority.pendingErasures()
     precondition(pendingHeld == ["1700000000021-held"], "A refused take lost its erasure obligation")
     do {
-      _ = try clearGuarder.erasePending(history: emptyHistory, revision: "stale", audio: clearAudio)
+      _ = try clearGuarder.erasePending(history: emptyHistory, revision: "stale", audio: clearAudio, retire: { _ in })
       preconditionFailure("A stale History revision reached Clear erasure")
     } catch TakeAuthority.AuthorityError.blocked {}
     precondition(FileManager.default.fileExists(atPath: clearHeld.path))
-    let clearRefused = try clearGuarder.erasePending(history: emptyHistory, revision: emptyRevision, audio: clearAudio)
+    let clearRefused = try clearGuarder.erasePending(history: emptyHistory, revision: emptyRevision, audio: clearAudio, retire: { _ in })
     precondition(clearRefused.isEmpty && !FileManager.default.fileExists(atPath: clearHeld.path))
     let pendingDone = try clearAuthority.pendingErasures()
     precondition(pendingDone.isEmpty, "Verified erasure left its obligation pending")
+    // Direct group: a pending record or a live sibling retry holds the files of its owner.
+    let liveRoot = root.appendingPathComponent("live-journal")
+    try FileManager.default.createDirectory(at: liveRoot, withIntermediateDirectories: true)
+    let liveAuthority = TakeAuthority(journal: TakeJournal(directory: liveRoot))
+    let liveGuarder = NativeLegacyAudioErasure(authority: liveAuthority, defaults: defaults, directory: liveRoot,
+                                               appGroupID: suite, cacheDirectory: cache, directDirectory: direct)
+    let liveID = "dlive1"
+    _ = try liveAuthority.createTake(id: liveID)
+    try liveAuthority.cancel(takeID: liveID)
+    _ = try liveAuthority.createTake(id: "\(liveID)-retry-1700000001234")
+    try liveAuthority.retainAudio(takeID: "\(liveID)-retry-1700000001234", uri: direct.appendingPathComponent("\(liveID).m4a").absoluteString) {}
+    let liveFiles = ["\(liveID).m4a", "\(liveID).pcm"].map { direct.appendingPathComponent($0) }
+    for file in liveFiles { try Data("direct".utf8).write(to: file) }
+    let liveOutbox = DirectOutboxErasure(directory: direct, authority: liveAuthority)
+    do {
+      try liveGuarder.eraseDirect(history: emptyHistory, revision: emptyRevision, outbox: liveOutbox)
+      preconditionFailure("A live sibling retry's recording was erased")
+    } catch DirectOutboxErasure.ErasureError.incomplete {}
+    for file in liveFiles { precondition(FileManager.default.fileExists(atPath: file.path), "\(file.lastPathComponent) was erased under a live sibling") }
+    try json(["jobId": liveID, "status": "pending", "audioUrl": liveFiles[0].absoluteString]).write(to: direct.appendingPathComponent("\(liveID).json"))
+    try liveAuthority.cancel(takeID: "\(liveID)-retry-1700000001234")
+    do {
+      try liveGuarder.eraseDirect(history: emptyHistory, revision: emptyRevision, outbox: liveOutbox)
+      preconditionFailure("A pending direct record's recording was erased")
+    } catch DirectOutboxErasure.ErasureError.incomplete {}
+    for file in liveFiles { precondition(FileManager.default.fileExists(atPath: file.path)) }
+    try FileManager.default.removeItem(at: direct.appendingPathComponent("\(liveID).json"))
+    try liveGuarder.eraseDirect(history: emptyHistory, revision: emptyRevision, outbox: liveOutbox)
+    for file in liveFiles { precondition(!FileManager.default.fileExists(atPath: file.path)) }
+
+    // Legacy retirement runs under the lock and keeps the records of a refused or still-present owner.
+    let retireRoot = root.appendingPathComponent("retire-journal")
+    try FileManager.default.createDirectory(at: retireRoot, withIntermediateDirectories: true)
+    let retireAuthority = TakeAuthority(journal: TakeJournal(directory: retireRoot))
+    let retireGuarder = NativeLegacyAudioErasure(authority: retireAuthority, defaults: defaults, directory: retireRoot,
+                                                 appGroupID: suite, cacheDirectory: cache, directDirectory: direct)
+    let retireAudio = NativeRetainedAudio(authority: retireAuthority, cacheDirectory: cache, directDirectory: direct)
+    let goneID = "1700000000030-gone"
+    let strayID = "1700000000031-stray"
+    let gone = managed.appendingPathComponent("\(goneID).m4a")
+    let strayOwn = managed.appendingPathComponent("\(strayID).m4a")
+    let strayOther = managed.appendingPathComponent("\(strayID)-extra.m4a")
+    for (takeID, url) in [(goneID, gone), (strayID, strayOwn)] {
+      _ = try retireAuthority.createTake(id: takeID)
+      try Data("audio".utf8).write(to: url)
+      try retireAuthority.retainAudio(takeID: takeID, uri: url.absoluteString) {}
+    }
+    try Data("left behind".utf8).write(to: strayOther)
+    try json([["jobId": strayID, "audioUrl": strayOther.absoluteString]])
+      .write(to: retireRoot.appendingPathComponent("\(suite).keyboard_unsaved_takes"))
+    try retireAuthority.clear(verifiedActiveTakeID: nil)
+    var retiredKeep: Set<String>?
+    let retireRefused = try retireGuarder.erasePending(history: emptyHistory, revision: emptyRevision, audio: retireAudio) { retiredKeep = $0 }
+    precondition(retireRefused.isEmpty, "Erasure of unheld audio was refused: \(retireRefused)")
+    precondition(retiredKeep == [strayID], "Retirement kept \(String(describing: retiredKeep)) instead of the owner whose handoff audio is still on disk")
+    let handoffUris = try retireGuarder.handoffAudio(history: emptyHistory)
+    precondition(handoffUris.map(\.id) == [strayID] && handoffUris[0].uri == strayOther.absoluteString, "Handoff audio was not inventoried for staging")
     print("Fence-bound inventory blocks a pending Retry and recovers interrupted erasure")
   }
 }

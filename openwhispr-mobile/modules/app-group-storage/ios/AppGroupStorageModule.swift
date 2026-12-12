@@ -396,16 +396,18 @@ public class AppGroupStorageModule: Module {
           }
           let authority = try self.takeAuthority()
           let legacyFile = group.appendingPathComponent("\(self.appGroupId).keyboard_cloud_recovery")
-          try LegacyCloudRecovery.stageCovered(authority: authority, file: legacyFile, cacheDirectory: cache) {
+          let (guarder, audio) = try self.verifiedAudioErasure()
+          guard let defaults = UserDefaults(suiteName: self.appGroupId) else { throw TakeAuthority.AuthorityError.blocked }
+          try LegacyCloudRecovery.stageCovered(authority: authority, file: legacyFile, cacheDirectory: cache,
+                                               handoffAudio: { try guarder.handoffAudio(history: bytes) }) {
             try self.legacyRecoveryIDs()
           }
-          let (guarder, audio) = try self.verifiedAudioErasure()
-          let refused = try guarder.erasePending(history: bytes, revision: revision, audio: audio)
-          let kept = Set(refused)
-          try LegacyCloudRecovery.retireCovered(authority: authority, file: legacyFile, cacheDirectory: cache, keeping: kept)
-          guard let defaults = UserDefaults(suiteName: self.appGroupId) else { throw TakeAuthority.AuthorityError.blocked }
-          try LegacyHandoffErasure.erase(authority: authority, directory: group, appGroupID: self.appGroupId, defaults: defaults) {
-            try self.legacyRecoveryIDs().filter { !kept.contains($0) }
+          let refused = try guarder.erasePending(history: bytes, revision: revision, audio: audio) { keep in
+            let keepsOwner: (String) -> Bool = { id in ((try? LegacyAudioOwnership.owner(id)).map(keep.contains)) ?? true }
+            try LegacyCloudRecovery.retireCovered(authority: authority, file: legacyFile, cacheDirectory: cache, keeping: keepsOwner)
+            try LegacyHandoffErasure.erase(authority: authority, directory: group, appGroupID: self.appGroupId, defaults: defaults) {
+              try self.legacyRecoveryIDs().filter { !keepsOwner($0) }
+            }
           }
           promise.resolve(refused)
         } catch {

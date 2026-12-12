@@ -27,6 +27,12 @@ struct LegacyHistoryErasureTests {
       _ = try LegacyHistoryErasure.read(try json([["id": id, "audioUrl": "https://example.com/audio.m4a"]]), cacheDirectory: cache, directDirectory: direct)
       preconditionFailure("An unowned recording path entered the erasure queue")
     } catch LegacyAudioOwnership.ProofError.unreadable {}
+    let skipped = try LegacyHistoryErasure.read(try json([
+      ["id": "1700000000002-empty", "audioUrl": ""],
+      ["id": "1700000000003-none"],
+      ["id": "1700000000004-tmp", "audioUrl": "file:///private/var/tmp/openwhispr_recording_x.m4a"],
+    ]), cacheDirectory: cache, directDirectory: direct)
+    precondition(skipped.audio.isEmpty && skipped.ids.count == 3, "A row with no managed recording blocked the inventory")
     print("Clear inventories cross-ID History recordings without inventing ownership")
   }
 }

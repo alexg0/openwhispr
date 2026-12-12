@@ -25,7 +25,9 @@ struct LegacyHistoryErasure {
       let audioOwner = tracked ? id : owner
       ids.formUnion([id, job, owner, audioOwner])
       guard !tracked, let value = row["audioUrl"], !(value is NSNull) else { continue }
-      guard let raw = value as? String, !raw.isEmpty, let key = try LegacyAudioOwnership.ownershipKey(raw) else { throw InventoryError.unreadable }
+      guard let raw = value as? String else { throw InventoryError.unreadable }
+      // Rows with no audio, or audio outside the app's managed folders, own nothing native code can erase.
+      guard !raw.isEmpty, let key = try LegacyAudioOwnership.ownershipKey(raw) else { continue }
       let parsed = raw.hasPrefix("/") ? URL(fileURLWithPath: raw) : URL(string: raw)!
       let destination: URL
       if key.hasPrefix("history/") {
@@ -33,7 +35,7 @@ struct LegacyHistoryErasure {
       } else if key.hasPrefix("direct/") {
         destination = directDirectory.appendingPathComponent(parsed.lastPathComponent)
       } else {
-        throw InventoryError.unreadable
+        continue
       }
       if let previous = audio[audioOwner], previous.key != key { throw InventoryError.conflicting }
       if let previousOwner = owners[key], previousOwner != audioOwner { throw InventoryError.conflicting }

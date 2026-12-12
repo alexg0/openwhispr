@@ -13,19 +13,22 @@ enum LegacyCloudRecovery {
   }
 
   static func stageCovered(authority: TakeAuthority, file: URL, cacheDirectory: URL,
+                           handoffAudio: () throws -> [(id: String, uri: String)] = { [] },
                            inventory: () throws -> [String]) throws {
     _ = try NativeLegacyFence.blocked(authority: authority, historyIDs: [], inventory: inventory)
     try authority.stageLegacyAudioErasure {
-      try read(file: file, cacheDirectory: cacheDirectory).map { (id: $0.jobID, uri: $0.audioURL.absoluteString) }
+      let cloud = try read(file: file, cacheDirectory: cacheDirectory).map { (id: $0.jobID, uri: $0.audioURL.absoluteString) }
+      let taken = Set(cloud.map(\.id))
+      return cloud + (try handoffAudio()).filter { !taken.contains($0.id) }
     }
   }
 
   /// `keeping` names takes whose audio erasure was refused: their records stay until a later
   /// proof deletes the audio, so a record never outlives its audio's verification or vice versa.
   static func retireCovered(authority: TakeAuthority, file: URL, cacheDirectory: URL,
-                            keeping: Set<String> = []) throws {
+                            keeping: (String) -> Bool = { _ in false }) throws {
     try authority.withCoveredLegacy(read: {
-      try read(file: file, cacheDirectory: cacheDirectory).map(\.jobID).filter { !keeping.contains($0) }
+      try read(file: file, cacheDirectory: cacheDirectory).map(\.jobID).filter { !keeping($0) }
     }) { covered in
       guard !covered.isEmpty else { return }
       guard let data = try contents(file: file),

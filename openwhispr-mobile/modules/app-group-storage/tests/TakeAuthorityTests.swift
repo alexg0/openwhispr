@@ -135,6 +135,18 @@ struct TakeAuthorityTests {
       })
       preconditionFailure("An unproved source was admitted to recording erasure")
     } catch TakeAuthority.AuthorityError.blocked {}
+    let silentDirectory = proofDirectory.appendingPathComponent("silent-proof")
+    try FileManager.default.createDirectory(at: silentDirectory, withIntermediateDirectories: true)
+    let silentAuthority = TakeAuthority(journal: TakeJournal(directory: silentDirectory))
+    _ = try silentAuthority.createTake(id: "1700000000002-silent")
+    try silentAuthority.retainAudio(takeID: "1700000000002-silent", uri: "file:///cache/transcript-audio/silent.m4a") {}
+    try silentAuthority.bindAttemptProvider(takeID: "1700000000002-silent", ordinal: 0, provider: .local)
+    _ = try silentAuthority.recordVerdict(takeID: "1700000000002-silent", ordinal: 0, verdict: .silence)
+    let silentWinnerRecord = try silentAuthority.winner(takeID: "1700000000002-silent")!
+    var silentErased = false
+    try silentAuthority.beginAudioErasure(takeID: "1700000000002-silent", winnerVersion: silentWinnerRecord.version, historyRevision: "history-before",
+                                          proof: { _, _, _ in ["1700000000002-silent"] }, erase: { _, _ in silentErased = true })
+    precondition(silentErased, "A silent winner could not release its retained audio")
     enum InterruptedErasure: Error { case interrupted }
     do {
       try proofAuthority.beginAudioErasure(takeID: proofID, winnerVersion: proofWinner.version, historyRevision: "history-before", proof: { _, _, refs in

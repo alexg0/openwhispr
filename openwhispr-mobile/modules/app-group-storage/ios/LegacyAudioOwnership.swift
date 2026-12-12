@@ -76,12 +76,14 @@ enum LegacyAudioOwnership {
   /// Passes only when every reference to any file of the direct take belongs to the same original take.
   /// A reference from the take's own direct record (`source == "direct"`) is the record this erasure
   /// removes, so it does not count as another holder.
-  static func verifyDirectGroup(id: String, references: [LegacyAudioReference]) throws {
+  static func verifyDirectGroup(id: String, stem: String? = nil, references: [LegacyAudioReference],
+                                live: Set<String> = []) throws {
     let expectedOwner = try owner(id)
-    let stem = "direct/" + id.lowercased()
+    let stem = stem ?? "direct/" + id.lowercased()
     for reference in references {
       guard let key = try ownershipKey(reference.uri), directStem(key) == stem else { continue }
       guard try owner(reference.id) == expectedOwner else { throw ProofError.conflicting }
+      guard !reference.unsettled, !live.contains(reference.id) else { throw ProofError.inUse }
       guard reference.source == "direct" || reference.source == "native" else { throw ProofError.inUse }
     }
   }

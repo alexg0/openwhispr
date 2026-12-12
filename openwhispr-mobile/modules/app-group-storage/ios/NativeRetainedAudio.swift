@@ -95,7 +95,7 @@ final class NativeRetainedAudio {
   }
 
   private func audioPaths(uri: String?, source: String?) throws -> [URL]? {
-    guard let uri else { return source == nil ? [] : nil }
+    guard let uri else { return try sourcePath(source).map { [$0] } ?? [] }
     guard let destination = URL(string: uri), destination.isFileURL else { throw AudioError.invalidPath }
     let directory = destination.deletingLastPathComponent().standardizedFileURL
     let isDirect = directDirectory != nil && directory == directDirectory && destination.pathExtension == "m4a"
@@ -110,14 +110,17 @@ final class NativeRetainedAudio {
       }
       paths += ["pcm", "wav", "body", "json", "partial.m4a"].map { directory.appendingPathComponent("\(id).\($0)") }
     }
-    if let source {
-      guard let sourceURL = URL(string: source), sourceURL.isFileURL else { throw AudioError.invalidPath }
-      let directory = sourceURL.deletingLastPathComponent().standardizedFileURL
-      guard (directory == temporaryDirectory.standardizedFileURL && sourceURL.lastPathComponent.hasPrefix("openwhispr_recording_")) ||
-            directory == pickerRoot.standardizedFileURL else { throw AudioError.invalidPath }
-      paths.append(sourceURL)
-    }
+    if let sourceURL = try sourcePath(source) { paths.append(sourceURL) }
     return paths
+  }
+
+  private func sourcePath(_ source: String?) throws -> URL? {
+    guard let source else { return nil }
+    guard let sourceURL = URL(string: source), sourceURL.isFileURL else { throw AudioError.invalidPath }
+    let directory = sourceURL.deletingLastPathComponent().standardizedFileURL
+    guard (directory == temporaryDirectory.standardizedFileURL && sourceURL.lastPathComponent.hasPrefix("openwhispr_recording_")) ||
+          directory == pickerRoot.standardizedFileURL else { throw AudioError.invalidPath }
+    return sourceURL
   }
 
   private func exists(_ url: URL) throws -> Bool {
