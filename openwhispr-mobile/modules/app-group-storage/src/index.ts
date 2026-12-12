@@ -54,7 +54,7 @@ interface AppGroupStorageModule {
   classifyTakeCloud?(id: string, ordinal: number): TakeTransferDisposition;
   classifyTakeProvider?(id: string, ordinal: number): TakeTransferDisposition;
   clearTakeRecords?(history: string): void;
-  eraseCoveredDirectOutbox?(): void;
+  eraseCoveredDirectOutbox?(history: string, revision: string): Promise<boolean>;
   stageKeyboardTake?(id: string, version: string): void;
   copyInitialTake?(id: string, version: string): Promise<void>;
   copyDeferredTake?(id: string, version: string): Promise<boolean>;
@@ -360,10 +360,10 @@ export const AppGroupStorage = {
       if (!NativeModule?.clearTakeRecords) throw new Error('Take authority is unavailable.');
       NativeModule.clearTakeRecords(history);
     },
-    eraseCoveredDirectOutbox(): void {
+    async eraseCoveredDirectOutbox(history: string, revision: string): Promise<void> {
       if (!NativeModule?.eraseCoveredDirectOutbox)
         throw new Error('Direct outbox erasure is unavailable.');
-      NativeModule.eraseCoveredDirectOutbox();
+      await NativeModule.eraseCoveredDirectOutbox(history, revision);
     },
     stageKeyboardDelivery(id: string, version: string): void {
       if (!NativeModule?.stageKeyboardTake) throw new Error('Take authority is unavailable.');

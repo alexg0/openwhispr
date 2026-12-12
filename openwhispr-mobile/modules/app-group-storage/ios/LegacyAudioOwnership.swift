@@ -61,4 +61,28 @@ enum LegacyAudioOwnership {
     }
     return matchingIDs.sorted()
   }
+
+  /// A direct-outbox take owns every file named `<id>.<suffix>`; a reference to any one of them
+  /// therefore claims the whole group, so the group is compared by its stem rather than by exact name.
+  static let directSuffixes = ["partial.m4a", "m4a", "pcm", "wav", "body", "json"]
+
+  static func directStem(_ key: String) -> String? {
+    guard key.hasPrefix("direct/") else { return nil }
+    let name = String(key.dropFirst("direct/".count))
+    guard let suffix = directSuffixes.first(where: { name.hasSuffix("." + $0) }) else { return key }
+    return "direct/" + String(name.dropLast(suffix.count + 1))
+  }
+
+  /// Passes only when every reference to any file of the direct take belongs to the same original take.
+  /// A reference from the take's own direct record (`source == "direct"`) is the record this erasure
+  /// removes, so it does not count as another holder.
+  static func verifyDirectGroup(id: String, references: [LegacyAudioReference]) throws {
+    let expectedOwner = try owner(id)
+    let stem = "direct/" + id.lowercased()
+    for reference in references {
+      guard let key = try ownershipKey(reference.uri), directStem(key) == stem else { continue }
+      guard try owner(reference.id) == expectedOwner else { throw ProofError.conflicting }
+      guard reference.source == "direct" || reference.source == "native" else { throw ProofError.inUse }
+    }
+  }
 }

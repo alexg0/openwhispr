@@ -602,8 +602,25 @@ public final class TakeAuthority {
     }
   }
 
-  public func eraseCoveredDirectOutbox(read: () throws -> [String], erase: ([String]) throws -> Void) throws {
-    try withCoveredLegacy(read: read, erase: erase)
+  public func eraseCoveredDirectOutbox(read: () throws -> [String],
+                                       erase: ([String], [(id: String, uri: String)]) throws -> Void) throws {
+    try journal.transaction { record, _ in
+      guard let record else { throw AuthorityError.invalidState }
+      let state: State
+      do { state = try JSONDecoder().decode(State.self, from: record.payload) }
+      catch { throw AuthorityError.invalidState }
+      try state.validate()
+      let ids = try read()
+      guard Set(ids).count == ids.count, ids.allSatisfy({ !$0.isEmpty }) else { throw AuthorityError.invalidState }
+      let covered = ids.filter { id in
+        guard let take = state.takes.first(where: { $0.id == id }) else { return state.clearThrough != nil }
+        return take.cancelled || state.covers(take)
+      }
+      let native = state.takes.flatMap { take in
+        [take.retainedAudio, take.retainedSourceAudio].compactMap { $0 }.map { (id: take.id, uri: $0) }
+      }
+      try erase(covered, native)
+    }
   }
 
   public func withCoveredLegacy(read: () throws -> [String], erase: ([String]) throws -> Void) throws {

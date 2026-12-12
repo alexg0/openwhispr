@@ -3,6 +3,7 @@ import { AppState, Platform } from 'react-native';
 import { requiresRealAccount } from '@/lib/accountAccess';
 import { captureDictationContext, recordDictationCompleted } from '@/lib/productEvents';
 import { translationFailureReason } from '@/lib/keyboardTranslation';
+import { eraseVerifiedDirectOutbox } from '@/lib/eraseVerifiedDirectOutbox';
 import { countSpokenWords } from '@/lib/wordCount';
 import { normalizeSpokenDurationMs } from '@/lib/dictationStats';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -149,7 +150,7 @@ export async function drainKeyboardDirectOutbox(
   isActive: () => boolean = () => true,
 ): Promise<OutboxResult> {
   if (!deps && Platform.OS === 'ios') {
-    AppGroupStorage.takeAuthority.eraseCoveredDirectOutbox();
+    await eraseVerifiedDirectOutbox();
   }
   deps ??= defaultOutboxDeps();
   const result: OutboxResult = { completed: 0, failed: 0, dropped: 0 };
@@ -398,7 +399,7 @@ function defaultOutboxDeps(): OutboxDeps {
 export async function clearKeyboardDirectOutbox(files?: OutboxFiles | null): Promise<void> {
   clearGeneration += 1;
   if (Platform.OS === 'ios' && files === undefined) {
-    AppGroupStorage.takeAuthority.eraseCoveredDirectOutbox();
+    await eraseVerifiedDirectOutbox();
     return;
   }
   files = files === undefined ? appGroupFiles() : files;

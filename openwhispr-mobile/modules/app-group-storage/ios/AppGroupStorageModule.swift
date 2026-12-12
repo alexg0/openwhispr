@@ -533,12 +533,22 @@ public class AppGroupStorageModule: Module {
       }
     }
 
-    Function("eraseCoveredDirectOutbox") { () throws in
-      guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: self.appGroupId) else {
-        throw NSError(domain: "TakeAuthority", code: 1, userInfo: [NSLocalizedDescriptionKey: "Take storage is unavailable."])
+    AsyncFunction("eraseCoveredDirectOutbox") { (history: String, revision: String, promise: Promise) in
+      DispatchQueue.global(qos: .userInitiated).async {
+        do {
+          guard let bytes = history.data(using: .utf8) else { throw TakeAuthority.AuthorityError.invalidState }
+          guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: self.appGroupId) else {
+            throw TakeAuthority.AuthorityError.blocked
+          }
+          let (guarder, _) = try self.verifiedAudioErasure()
+          let outbox = DirectOutboxErasure(directory: container.appendingPathComponent("direct-dictations", isDirectory: true),
+                                           authority: try self.takeAuthority())
+          try guarder.eraseDirect(history: bytes, revision: revision, outbox: outbox)
+          promise.resolve(true)
+        } catch {
+          promise.reject("TAKE_AUDIO_UNAVAILABLE", "Unable to verify and erase the direct recordings.")
+        }
       }
-      try DirectOutboxErasure(directory: container.appendingPathComponent("direct-dictations", isDirectory: true),
-                              authority: self.takeAuthority()).eraseCovered()
     }
 
     Function("classifyTakeCloud") { (id: String, ordinal: Int) throws -> String in

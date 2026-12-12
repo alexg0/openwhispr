@@ -152,19 +152,19 @@ it('refuses app recording when the native capture bridge is unavailable', async 
   }
 });
 
-it('requires native fenced direct-outbox erasure', () => {
-  AppGroupStorage.takeAuthority.eraseCoveredDirectOutbox();
-  expect(native.eraseCoveredDirectOutbox).toHaveBeenCalledTimes(1);
-  native.eraseCoveredDirectOutbox.mockImplementationOnce(() => {
-    throw new Error('erasure refused');
-  });
-  expect(() => AppGroupStorage.takeAuthority.eraseCoveredDirectOutbox()).toThrow('erasure refused');
+it('requires native direct-outbox erasure bound to the History snapshot it was proved against', async () => {
+  await AppGroupStorage.takeAuthority.eraseCoveredDirectOutbox('[]', 'digest');
+  expect(native.eraseCoveredDirectOutbox).toHaveBeenCalledWith('[]', 'digest');
+  native.eraseCoveredDirectOutbox.mockRejectedValueOnce(new Error('erasure refused'));
+  await expect(
+    AppGroupStorage.takeAuthority.eraseCoveredDirectOutbox('[]', 'digest'),
+  ).rejects.toThrow('erasure refused');
   const erase = native.eraseCoveredDirectOutbox;
   native.eraseCoveredDirectOutbox = undefined;
   try {
-    expect(() => AppGroupStorage.takeAuthority.eraseCoveredDirectOutbox()).toThrow(
-      'Direct outbox erasure is unavailable.',
-    );
+    await expect(
+      AppGroupStorage.takeAuthority.eraseCoveredDirectOutbox('[]', 'digest'),
+    ).rejects.toThrow('Direct outbox erasure is unavailable.');
   } finally {
     native.eraseCoveredDirectOutbox = erase;
   }

@@ -145,6 +145,38 @@ struct NativeLegacyAudioErasureTests {
       }
       preconditionFailure("A shared native source passed ownership proof")
     } catch LegacyAudioOwnership.ProofError.conflicting {}
+    try FileManager.default.createDirectory(at: direct, withIntermediateDirectories: true)
+    let directID = "dcov1"
+    _ = try restarted.createTake(id: directID, directOutbox: true)
+    try restarted.cancel(takeID: directID)
+    let directNames = ["json", "m4a", "pcm", "partial.m4a"].map { "\(directID).\($0)" }
+    func writeDirect() throws {
+      try json(["jobId": directID, "status": "failed"]).write(to: direct.appendingPathComponent("\(directID).json"))
+      for name in directNames where !name.hasSuffix(".json") { try Data("direct".utf8).write(to: direct.appendingPathComponent(name)) }
+    }
+    try writeDirect()
+    let outbox = DirectOutboxErasure(directory: direct, authority: restarted)
+    let directReference = try json([["id": "1700000000009-holder", "status": "completed",
+                                     "audioUrl": direct.appendingPathComponent("\(directID).m4a").absoluteString]])
+    do {
+      try recovered.eraseDirect(history: directReference, revision: NativeLegacyAudioErasure.revision(directReference), outbox: outbox)
+      preconditionFailure("Another owner's History reference did not block direct erasure")
+    } catch DirectOutboxErasure.ErasureError.incomplete {}
+    for name in directNames { precondition(FileManager.default.fileExists(atPath: direct.appendingPathComponent(name).path), "A blocked proof deleted \(name)") }
+    do {
+      try recovered.eraseDirect(history: emptyHistory, revision: "stale", outbox: outbox)
+      preconditionFailure("A stale History revision reached direct deletion")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    for name in directNames { precondition(FileManager.default.fileExists(atPath: direct.appendingPathComponent(name).path)) }
+    let companionOnly = try json([["id": "1700000000010-holder", "status": "completed",
+                                   "audioUrl": direct.appendingPathComponent("\(directID).partial.m4a").absoluteString]])
+    do {
+      try recovered.eraseDirect(history: companionOnly, revision: NativeLegacyAudioErasure.revision(companionOnly), outbox: outbox)
+      preconditionFailure("A companion-file reference did not claim the whole direct group")
+    } catch DirectOutboxErasure.ErasureError.incomplete {}
+    for name in directNames { precondition(FileManager.default.fileExists(atPath: direct.appendingPathComponent(name).path)) }
+    try recovered.eraseDirect(history: emptyHistory, revision: emptyRevision, outbox: outbox)
+    for name in directNames { precondition(!FileManager.default.fileExists(atPath: direct.appendingPathComponent(name).path), "\(name) survived proven erasure") }
     print("Fence-bound inventory blocks a pending Retry and recovers interrupted erasure")
   }
 }

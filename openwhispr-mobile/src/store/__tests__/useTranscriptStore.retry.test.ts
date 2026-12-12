@@ -14,6 +14,9 @@ const mockTakeReadWinner = jest.fn();
 const mockTakeClear = jest.fn();
 const mockErasePendingAudio = jest.fn(async (): Promise<string[]> => []);
 const mockEraseCoveredDirectOutbox = jest.fn();
+jest.mock('@/lib/eraseVerifiedDirectOutbox', () => ({
+  eraseVerifiedDirectOutbox: () => mockEraseCoveredDirectOutbox(),
+}));
 const mockAppGroupGetItem = jest.fn((_key: string): string | null => null);
 const mockAppGroupRemoveItem = jest.fn();
 const mockTranslationSnapshot = jest.fn((_jobId: string): string | null => null);

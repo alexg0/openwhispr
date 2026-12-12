@@ -54,6 +54,9 @@ jest.mock('@/lib/productEvents', () => ({
   captureDictationContext: jest.fn(),
   recordDictationCompleted: jest.fn(),
 }));
+jest.mock('@/lib/eraseVerifiedDirectOutbox', () => ({
+  eraseVerifiedDirectOutbox: () => mockEraseCovered(),
+}));
 jest.mock('../../../modules/app-group-storage/src', () => ({
   AppGroupStorage: {
     getAppGroupContainerPath: () => '/group',
@@ -141,6 +144,7 @@ it('drains the new account after a switch interrupts an in-flight pass', async (
   mockActiveUserId = 'u1';
   const stop = startKeyboardDirectOutbox();
   try {
+    await new Promise<void>((resolve) => setImmediate(resolve));
     mockActiveUserId = 'u2';
     mockOnAuth?.();
     finishListing(['job-1.json']);

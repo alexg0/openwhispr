@@ -17,7 +17,9 @@ final class DirectOutboxErasure {
     self.remove = remove ?? { try files.removeItem(at: $0) }
   }
 
-  func eraseCovered() throws {
+  /// `proof` runs inside the authority transaction, with the native audio references of every take,
+  /// before any file of an id is removed; an id it refuses keeps all of its files.
+  func eraseCovered(proof: ((String, [String], [(id: String, uri: String)]) throws -> Void)? = nil) throws {
     var inventory: [String: [String]] = [:]
     try authority.eraseCoveredDirectOutbox(read: {
       var metadata = stat()
@@ -37,11 +39,14 @@ final class DirectOutboxErasure {
         inventory[id, default: []].append(name)
       }
       return inventory.keys.sorted()
-    }, erase: { ids in
+    }, erase: { ids, native in
       guard !ids.isEmpty else { return }
       var failed = false
       for id in ids {
         let names = inventory[id] ?? []
+        if let proof {
+          do { try proof(id, names, native) } catch { failed = true; continue }
+        }
         let audio = names.filter { !$0.hasSuffix(".json") }
         var audioFailed = false
         for name in audio {

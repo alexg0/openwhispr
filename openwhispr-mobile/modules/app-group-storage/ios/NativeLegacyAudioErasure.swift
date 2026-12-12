@@ -75,4 +75,16 @@ struct NativeLegacyAudioErasure {
       }, retire: retire, verifyAbsent: verifyAbsent)
     }
   }
+
+  /// Direct-outbox deletion under the same legacy lock and History snapshot as retained-audio
+  /// erasure: a take's files go only when every reference to any file of its group is its own.
+  func eraseDirect(history: Data, revision: String, outbox: DirectOutboxErasure) throws {
+    guard revision == Self.revision(history) else { throw TakeAuthority.AuthorityError.blocked }
+    try withLegacyLock {
+      try outbox.eraseCovered(proof: { id, _, native in
+        let refs = try references(history: history, native: native)
+        try LegacyAudioOwnership.verifyDirectGroup(id: id, references: refs)
+      })
+    }
+  }
 }

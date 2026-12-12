@@ -3,6 +3,7 @@ import { APP_GROUP_KEYS, AppGroupStorage } from '../../modules/app-group-storage
 import { create } from 'zustand';
 import { Platform } from 'react-native';
 import * as Crypto from 'expo-crypto';
+import { eraseVerifiedDirectOutbox } from '@/lib/eraseVerifiedDirectOutbox';
 import { releaseVerifiedTakeAudio } from '@/lib/releaseVerifiedTakeAudio';
 import {
   listPendingProviderRecoveryJobs,
@@ -637,7 +638,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           if (__DEV__) console.warn('[transcripts] could not erase covered audio:', error);
         }
         try {
-          AppGroupStorage.takeAuthority.eraseCoveredDirectOutbox();
+          await eraseVerifiedDirectOutbox();
         } catch (error) {
           if (__DEV__) console.warn('[transcripts] could not erase covered outbox:', error);
         }
