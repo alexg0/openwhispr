@@ -196,6 +196,11 @@ jest.mock('@/lib/transcriptAudio', () => ({
   extensionForAudio: jest.requireActual('@/lib/transcriptAudio').extensionForAudio,
   retainTranscriptAudio: (...args: unknown[]) => mockRetainTranscriptAudio(...args),
 }));
+jest.mock('@/lib/releaseWinnerAudio', () => ({ releaseWinnerAudio: jest.fn(async () => false) }));
+jest.mock('@/lib/eraseVerifiedDirectOutbox', () => ({
+  eraseVerifiedDirectOutbox: jest.fn(async () => undefined),
+  eraseVerifiedDirectOutboxJob: jest.fn(async () => undefined),
+}));
 jest.mock('@/lib/permissions', () => ({ isNoSpeechError: () => false }));
 jest.mock('expo-application', () => ({ applicationId: 'com.gizmolabs.openwhispr' }));
 jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn() }));
