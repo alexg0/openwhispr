@@ -3,13 +3,23 @@ import Foundation
 // Intent, from the request for these settings: a take ending closes the mic or leaves it open for
 // the chosen time. The stop method under test is compiled from the module by
 // run-native-stop-tests.py; everything it calls is recorded here.
+// One log for every stand-in, so the order of the background task and the mic release is checked.
+enum Events { static var log: [String] = [] }
+
 final class UIApplication {
   static let shared = UIApplication()
-  func beginBackgroundTask(withName: String, expirationHandler: @escaping () -> Void) -> Int { 1 }
+  func beginBackgroundTask(withName: String, expirationHandler: @escaping () -> Void) -> Int {
+    Events.log.append("beginTask")
+    return 1
+  }
 }
 
 class StopHost {
-  var calls: [String] = []
+  var calls: [String] {
+    get { Events.log }
+    set { Events.log = newValue }
+  }
+  var cancelRequested = false
   let audioPipelineLock = NSRecursiveLock()
   let audioStateLock = NSLock()
   var isClipRecording = true
@@ -61,8 +71,13 @@ struct NativeStopTests {
   static func main() {
     var failures = 0
     func expect(_ name: String, _ expected: [String], teardownFollows: Bool = false, _ setUp: (Recorder) -> Void) {
+      Events.log = []
       let recorder = Recorder()
+      UserDefaults(suiteName: recorder.appGroupId)?.removeObject(forKey: "keyboard_cancel_requested")
       setUp(recorder)
+      if recorder.cancelRequested {
+        UserDefaults(suiteName: recorder.appGroupId)?.set("1", forKey: "keyboard_cancel_requested")
+      }
       recorder.stop(teardownFollows: teardownFollows)
       if recorder.calls != expected {
         failures += 1
@@ -70,11 +85,15 @@ struct NativeStopTests {
       }
     }
 
-    expect("right after releases before the file work", ["release", "rewriteFile"]) { $0.idleSeconds = 0 }
-    expect("a time sets its deadline", ["deadline 60", "rewriteFile"]) { $0.idleSeconds = 60 }
-    expect("a dead input releases", ["release", "rewriteFile"]) { $0.inputFlowing = false }
-    expect("paused audio is given back", ["resumeOtherAudio", "rewriteFile"]) { $0.takePausedOtherAudio = true }
-    expect("a teardown caller cleans up itself", ["rewriteFile"], teardownFollows: true) { $0.idleSeconds = 0 }
+    expect("right after holds the transcription task, then releases", ["beginTask", "release", "rewriteFile"]) { $0.idleSeconds = 0 }
+    expect("a time sets its deadline after the task", ["beginTask", "deadline 60", "rewriteFile"]) { $0.idleSeconds = 60 }
+    expect("a dead input holds the task, then releases", ["beginTask", "release", "rewriteFile"]) { $0.inputFlowing = false }
+    expect("paused audio is given back after the task", ["beginTask", "resumeOtherAudio", "rewriteFile"]) { $0.takePausedOtherAudio = true }
+    expect("a teardown caller cleans up itself", ["beginTask", "rewriteFile"], teardownFollows: true) { $0.idleSeconds = 0 }
+    // A stalled take (no frames after 250 ms or more) discards the file and releases once.
+    expect("a stalled take releases once", ["release"]) { $0.clipWrittenFrames = 0 }
+    expect("a cancelled stalled take releases once", ["release"]) { $0.clipWrittenFrames = 0; $0.cancelRequested = true }
+    expect("a stalled take left to teardown releases nothing", [], teardownFollows: true) { $0.clipWrittenFrames = 0 }
 
     if failures > 0 {
       print("\(failures) failure(s)")

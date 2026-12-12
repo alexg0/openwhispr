@@ -2,8 +2,9 @@ import { AppGroupStorage } from '../../modules/app-group-storage/src';
 
 /**
  * How long the keyboard's microphone stays open after a take, and what a take does to other
- * audio. The App Group is the only store: WarmMicPolicy.swift reads these keys and choices in
- * the app, and the keyboard reads the pause key.
+ * audio while the app records. The App Group is the only store: WarmMicPolicy.swift reads these
+ * keys in the app. The keyboard's own pause setting for direct capture is separate
+ * (`keyboardDirectPauseAudio`).
  */
 export const WARM_MIC_KEYS = {
   micTime: 'warm_mic_seconds',

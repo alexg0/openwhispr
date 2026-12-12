@@ -138,8 +138,8 @@ function explainDirectDictation(supportsPauseAudio: boolean): void {
   Alert.alert(
     DIRECT_DICTATION_HELP_TITLE,
     supportsPauseAudio
-      ? 'When dictation and the voice assistant both use OpenWhispr Cloud, you can use both in the keyboard. In Local Mode, OpenWhispr Ribbon 1 and Parakeet type your words without cleanup and the assistant uses the app.\n\nThe app still opens for Bring Your Own Key, Whisper, a custom cleanup prompt in Local Mode, or when other audio is playing unless Pause audio to dictate is on. You can’t record from the keyboard while OpenWhispr records a meeting.'
-      : 'When dictation and the voice assistant both use OpenWhispr Cloud, you can use both in the keyboard. In Local Mode, OpenWhispr Ribbon 1 and Parakeet type your words without cleanup and the assistant uses the app.\n\nThe app still opens for Bring Your Own Key, Whisper, a custom cleanup prompt in Local Mode, or when other audio is playing. You can’t record from the keyboard while OpenWhispr records a meeting.',
+      ? 'When dictation and the voice assistant both use OpenWhispr Cloud, you can use both in the keyboard. In Local Mode, OpenWhispr Ribbon 1 and Parakeet type your words without cleanup and the assistant uses the app.\n\nThe app still opens for Bring Your Own Key, Whisper, a custom cleanup prompt in Local Mode, or when other audio is playing unless Pause audio to dictate is on. Then, with OpenWhispr’s microphone already open in the background, it records in place and the keyboard stays in front; otherwise the app opens. You can’t record from the keyboard while OpenWhispr records a meeting.'
+      : 'When dictation and the voice assistant both use OpenWhispr Cloud, you can use both in the keyboard. In Local Mode, OpenWhispr Ribbon 1 and Parakeet type your words without cleanup and the assistant uses the app.\n\nThe app still opens for Bring Your Own Key, Whisper, a custom cleanup prompt in Local Mode, or when other audio is playing. Then, with OpenWhispr’s microphone already open in the background, it records in place and the keyboard stays in front; otherwise the app opens. You can’t record from the keyboard while OpenWhispr records a meeting.',
   );
 }
 
@@ -236,7 +236,7 @@ export default function KeyboardSettingsScreen() {
             icon="pause.circle"
             mdIcon="CirclePause"
             title="Pause audio to dictate"
-            description="Beta. Pauses music or a podcast while you dictate or use the voice assistant in the keyboard, then tries to resume it (some apps stay paused). When off, the app opens and your audio keeps playing."
+            description="Beta. Pauses music or a podcast while you dictate or use the voice assistant in the keyboard, then tries to resume it (some apps stay paused). When off, keyboard dictation can’t record in the keyboard while audio plays: OpenWhispr records instead, in place if its microphone is already open, otherwise by opening the app."
             rightElement={
               <SettingsSwitch
                 accessibilityLabel="Pause audio to dictate"
@@ -339,7 +339,7 @@ export default function KeyboardSettingsScreen() {
             icon="speaker.slash"
             mdIcon="VolumeX"
             title="Pause audio when the app records"
-            description="When OpenWhispr itself records, pause music while you dictate and resume it afterwards. Keyboard dictation has its own setting above."
+            description="Applies when OpenWhispr records your keyboard dictation (after the app opens, or in place while its microphone is open): pauses music for the take, then asks iOS to resume it (some apps stay paused). Recordings made inside the app are unchanged. Dictating in the keyboard itself uses the setting above."
             rightElement={
               <SettingsSwitch
                 accessibilityLabel="Pause audio when the app records"

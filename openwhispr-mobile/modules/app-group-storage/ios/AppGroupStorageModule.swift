@@ -1142,20 +1142,27 @@ public class AppGroupStorageModule: Module {
     case .transcribe, .interruptedBeforeSpeech, .cancelledBeforeSpeech(releaseWarmMic: false):
       shouldReleaseWarmMic = false
     }
-    if shouldReleaseWarmMic {
-      releaseWarmMic(reason: "stopRecording.zeroFrames")
+
+    // Taken before the mic is released or its session deactivated: a "Right after" release must
+    // not suspend the app before the transcript is handed over.
+    if fileUrl != nil, case .transcribe = stopOutcome {
+      endBackgroundTask()
+      backgroundTaskId = UIApplication.shared.beginBackgroundTask(withName: "OpenWhisprTranscription") {
+        self.endBackgroundTask()
+      }
     }
 
     let engineRunning = !shouldReleaseWarmMic && isAudioEngineRunning() && isInputFlowing()
     let closesMic = warmMicIdleSeconds() == 0
     setSharedRecordingState(active: false, ready: engineRunning && !closesMic, clearStopRequested: true, clearAudioLevel: true)
 
-    // Settled before the file work, so "Right after" doesn't wait for the WAV rewrite. A caller
-    // that tears down next owns the cleanup.
+    // Settled before the file work, so "Right after" doesn't wait for the WAV rewrite. This is the
+    // only place a stop releases the mic (a stalled take included), so a take gets one deactivation
+    // and one release notice. A caller that tears down next owns the cleanup.
     if teardownFollows {
       logMarker("stopRecording.leftToTeardown", extra: "reason=\(reason)")
     } else if closesMic || !engineRunning {
-      releaseWarmMic(reason: "takeEnded")
+      releaseWarmMic(reason: shouldReleaseWarmMic ? "stopRecording.zeroFrames" : "takeEnded")
     } else if takePausedOtherAudio {
       resumeOtherAudioKeepingMicWarm()
     } else {
@@ -1192,10 +1199,6 @@ public class AppGroupStorageModule: Module {
           extra: "reason=\(reason) frames=\(writtenFrames) audioMs=\(Int(capturedAudioMs)) durationMs=\(durationMs)"
         )
       case .transcribe:
-        endBackgroundTask()
-        backgroundTaskId = UIApplication.shared.beginBackgroundTask(withName: "OpenWhisprTranscription") {
-          self.endBackgroundTask()
-        }
         setKeyboardStatus("transcribing")
         rewriteAsCanonicalWav(at: fileUrl)
         let fileSize = fileSizeBytes(for: fileUrl)
