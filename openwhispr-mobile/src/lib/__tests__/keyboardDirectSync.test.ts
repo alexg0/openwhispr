@@ -794,6 +794,7 @@ describe('startKeyboardDirectSync', () => {
     let current = initial;
     const listeners: (() => void)[] = [];
     const written: string[] = [];
+    const mirrored: boolean[] = [];
     const stop = startKeyboardDirectSync({
       gather: () => current,
       subscribe: (listener) => {
@@ -804,9 +805,14 @@ describe('startKeyboardDirectSync', () => {
         written.push(json);
         return true;
       },
+      mirrorPauseOtherAudio: (value) => {
+        mirrored.push(value);
+        return true;
+      },
     });
     return {
       written,
+      mirrored,
       stop,
       change(next: Partial<KeyboardDirectInputs>) {
         current = { ...current, ...next };
@@ -830,6 +836,18 @@ describe('startKeyboardDirectSync', () => {
       enabled: false,
       disabledReason: 'setting_off',
     });
+    sync.stop();
+  });
+
+  // Intent: the app's warm mic reads the keyboard's one pause switch from the App Group, so the
+  // mirror follows the switch on start and on each change, and nothing else writes it.
+  it('mirrors the pause switch to the App Group on start and on each change only', () => {
+    const sync = harness(inputs({ pauseOtherAudio: false }));
+    expect(sync.mirrored).toEqual([false]);
+    sync.change({ settingEnabled: false });
+    expect(sync.mirrored).toEqual([false]);
+    sync.change({ pauseOtherAudio: true });
+    expect(sync.mirrored).toEqual([false, true]);
     sync.stop();
   });
 

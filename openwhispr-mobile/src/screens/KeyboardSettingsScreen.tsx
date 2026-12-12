@@ -36,26 +36,41 @@ import {
   setKeyboardTypingLanguage,
   setKeyboardTypingLayout,
 } from '@/lib/keyboardTypingSync';
+import {
+  BLUETOOTH_MIC_TIME_OPTIONS,
+  MIC_TIME_OPTIONS,
+  bluetoothMicTime,
+  micTime,
+  setBluetoothMicTime,
+  setMicTime,
+} from '@/lib/warmMicSettings';
 import { safeHaptics } from '@/lib/utils';
+import { AppGroupStorage } from '../../modules/app-group-storage/src';
 import { LiveActivity } from '../../modules/live-activity/src';
 
 const AUTOMATIC = 'automatic';
 
-type TypingPickerProps<Value extends string> = {
+function alertNotSaved(): void {
+  Alert.alert('Couldn’t save that setting', 'Your previous choice still applies. Try again.');
+}
+
+type MenuPickerProps<Value extends string> = {
   label: string;
   options: { value: Value; label: string }[];
-  // null is Automatic: the keyboard picks.
   value: Value | null;
   onChange: (value: Value | null) => void;
+  // Puts Automatic first: a null value, where the keyboard picks.
+  hasAutomatic?: boolean;
 };
 
-// A row's value that opens a menu of choices, with Automatic first.
-function TypingPicker<Value extends string>({
+// A row's value that opens a menu of choices.
+function MenuPicker<Value extends string>({
   label,
   options,
   value,
   onChange,
-}: TypingPickerProps<Value>): React.ReactElement {
+  hasAutomatic = false,
+}: MenuPickerProps<Value>): React.ReactElement {
   const current = options.find((option) => option.value === value);
   const currentLabel = current?.label ?? 'Automatic';
   return (
@@ -63,7 +78,15 @@ function TypingPicker<Value extends string>({
       title={label}
       shouldOpenOnLongPress={false}
       actions={[
-        { id: AUTOMATIC, title: 'Automatic', state: current ? 'off' : 'on' },
+        ...(hasAutomatic
+          ? [
+              {
+                id: AUTOMATIC,
+                title: 'Automatic',
+                state: current ? ('off' as const) : ('on' as const),
+              },
+            ]
+          : []),
         ...options.map((option) => ({
           id: option.value,
           title: option.label,
@@ -109,12 +132,12 @@ function confirmClearLearnedWords(): void {
 
 const DIRECT_DICTATION_HELP_TITLE = 'When OpenWhispr still opens';
 
-function explainDirectDictation(supportsPauseAudio: boolean): void {
+function explainDirectDictation(pauseSwitch: string | null): void {
   Alert.alert(
     DIRECT_DICTATION_HELP_TITLE,
-    supportsPauseAudio
-      ? 'When dictation and the voice assistant both use OpenWhispr Cloud, you can use both in the keyboard. In Local Mode, OpenWhispr Ribbon 1 and Parakeet type your words without cleanup and the assistant uses the app.\n\nThe app still opens for Bring Your Own Key, Whisper, a custom cleanup prompt in Local Mode, or when other audio is playing unless Pause audio to dictate is on. You can’t record from the keyboard while OpenWhispr records a meeting.'
-      : 'When dictation and the voice assistant both use OpenWhispr Cloud, you can use both in the keyboard. In Local Mode, OpenWhispr Ribbon 1 and Parakeet type your words without cleanup and the assistant uses the app.\n\nThe app still opens for Bring Your Own Key, Whisper, a custom cleanup prompt in Local Mode, or when other audio is playing. You can’t record from the keyboard while OpenWhispr records a meeting.',
+    pauseSwitch
+      ? `When dictation and the voice assistant both use OpenWhispr Cloud, you can use both in the keyboard. In Local Mode, OpenWhispr Ribbon 1 and Parakeet type your words without cleanup and the assistant uses the app.\n\nThe keyboard hands the take to OpenWhispr for Bring Your Own Key, Whisper, a custom cleanup prompt in Local Mode, or while other audio is playing (unless ${pauseSwitch} is on). OpenWhispr records in place, with the keyboard staying in front, if its microphone is already open in the background; otherwise the app opens. You can’t record from the keyboard while OpenWhispr records a meeting.`
+      : 'When dictation and the voice assistant both use OpenWhispr Cloud, you can use both in the keyboard. In Local Mode, OpenWhispr Ribbon 1 and Parakeet type your words without cleanup and the assistant uses the app.\n\nThe keyboard hands the take to OpenWhispr for Bring Your Own Key, Whisper, a custom cleanup prompt in Local Mode, or while other audio is playing. OpenWhispr records in place, with the keyboard staying in front, if its microphone is already open in the background; otherwise the app opens. You can’t record from the keyboard while OpenWhispr records a meeting.',
   );
 }
 
@@ -134,10 +157,16 @@ export default function KeyboardSettingsScreen() {
   const supportsDirectDictation = keyboardDirectDictationSupported();
   const directDictation = keyboardDirectDictationEnabled(config);
   const handleToggleDirectDictation = useConfigToggle('keyboardDirectDictation');
+  // Builds with warm-mic settings own the one dictation switch; an older build whose keyboard
+  // only reads the shared snapshot field keeps its single switch, which also covers the assistant.
+  // One switch for dictation and the assistant: upstream's keyboard pause setting.
   const supportsPauseAudio = keyboardDirectPauseAudioSupported();
-  const pausesAudio = keyboardDirectPauseAudioEnabled(config);
   const handleTogglePauseAudio = useConfigToggle('keyboardDirectPauseAudio');
   const [dictationMode, setDictationMode] = useState(() => LiveActivity.isDictationModeEnabled());
+  const [warmMic, setWarmMic] = useState(() => ({
+    micTime: micTime(),
+    bluetoothTime: bluetoothMicTime(),
+  }));
 
   return (
     <SettingsScreen>
@@ -179,7 +208,7 @@ export default function KeyboardSettingsScreen() {
                 hitSlop={10}
                 accessibilityRole="button"
                 accessibilityLabel={DIRECT_DICTATION_HELP_TITLE}
-                onPress={() => explainDirectDictation(supportsPauseAudio)}
+                onPress={() => explainDirectDictation(supportsPauseAudio ? 'Pause audio to dictate' : null)}
                 style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}
               >
                 <SystemIcon
@@ -206,11 +235,11 @@ export default function KeyboardSettingsScreen() {
             icon="pause.circle"
             mdIcon="CirclePause"
             title="Pause audio to dictate"
-            description="Beta. Pauses music or a podcast while you dictate or use the voice assistant in the keyboard, then tries to resume it (some apps stay paused). When off, the app opens and your audio keeps playing."
+            description="Beta. Tries to pause music or a podcast while you dictate or use the voice assistant in the keyboard, then asks iOS to resume it (best effort; some apps stay paused). When off, keyboard dictation can’t record in the keyboard while audio plays: OpenWhispr records instead, in place if its microphone is already open, otherwise by opening the app."
             rightElement={
               <SettingsSwitch
                 accessibilityLabel="Pause audio to dictate"
-                value={pausesAudio}
+                value={keyboardDirectPauseAudioEnabled(config)}
                 onValueChange={handleTogglePauseAudio}
               />
             }
@@ -262,6 +291,50 @@ export default function KeyboardSettingsScreen() {
           onPress={() => router.push('/(account)/dictation-agent')}
         />
       </SettingsSection>
+      {AppGroupStorage.supportsWarmMicSettings ? (
+        <SettingsSection title="Microphone and audio">
+          <SettingsRow
+            iconStyle="line"
+            icon="mic"
+            mdIcon="Mic"
+            title="Mic stays open"
+            description="How long after a dictation"
+            rightElement={
+              <MenuPicker
+                label="Mic stays open"
+                options={MIC_TIME_OPTIONS}
+                value={warmMic.micTime}
+                onChange={(next) => {
+                  if (!next) return;
+                  if (!setMicTime(next)) return alertNotSaved();
+                  setWarmMic((current) => ({ ...current, micTime: next }));
+                }}
+              />
+            }
+            showChevron={false}
+          />
+          <SettingsRow
+            iconStyle="line"
+            icon="headphones"
+            mdIcon="Headphones"
+            title="With Bluetooth audio"
+            description="If audio was playing over Bluetooth when you started"
+            rightElement={
+              <MenuPicker
+                label="With Bluetooth audio"
+                options={BLUETOOTH_MIC_TIME_OPTIONS}
+                value={warmMic.bluetoothTime}
+                onChange={(next) => {
+                  if (!next) return;
+                  if (!setBluetoothMicTime(next)) return alertNotSaved();
+                  setWarmMic((current) => ({ ...current, bluetoothTime: next }));
+                }}
+              />
+            }
+            showChevron={false}
+          />
+        </SettingsSection>
+      ) : null}
       {Platform.OS === 'ios' ? (
         <SettingsSection title="Typing">
           <SettingsRow
@@ -271,7 +344,8 @@ export default function KeyboardSettingsScreen() {
             title="Typing language"
             subtitle="Suggestions and autocorrect work in English, German, Spanish and French"
             rightElement={
-              <TypingPicker
+              <MenuPicker
+                hasAutomatic
                 label="Typing language"
                 options={KEYBOARD_TYPING_LANGUAGES}
                 value={keyboardTypingLanguage(config)}
@@ -286,7 +360,8 @@ export default function KeyboardSettingsScreen() {
             mdIcon="Keyboard"
             title="Layout"
             rightElement={
-              <TypingPicker
+              <MenuPicker
+                hasAutomatic
                 label="Layout"
                 options={offeredKeyboardTypingLayouts(
                   keyboardTypingLanguage(config),

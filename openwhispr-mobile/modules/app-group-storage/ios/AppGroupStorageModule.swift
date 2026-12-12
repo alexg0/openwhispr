@@ -106,7 +106,14 @@ public class AppGroupStorageModule: Module {
   private var keepAliveHeartbeatActive: Bool = false
   private var warmMicIdleTimer: Timer?
   private var warmMicIdleTimerGeneration: UInt64 = 0
-  private let warmMicIdleTimeoutSeconds: TimeInterval = 10 * 60  // 10 min, tunable (spec §3)
+  /// The latest take started while music played to a Bluetooth output, so the mic closes
+  /// after the Bluetooth time until it is released.
+  private var takeHadBluetoothPlayback = false
+  /// The last take was for the voice assistant, which keeps the untouched settings: the new
+  /// timer and playback choices are about keyboard dictation.
+  private var takeIsAssistant = false
+  /// The running take paused other audio: the session isn't mixing until the take ends.
+  private var takePausedOtherAudio = false
   private let dictationModeEnabledKey = "dictation_mode_enabled"
   private var backgroundTaskId: UIBackgroundTaskIdentifier = .invalid
   private var hardwareKeyboardObserverTokens: [NSObjectProtocol] = []
@@ -318,6 +325,14 @@ public class AppGroupStorageModule: Module {
       }
     }
 
+    // A changed mic time reaches an idle mic that is already open. Unlike armWarmMic this never
+    // opens one: writing a setting must not start the microphone.
+    Function("refreshWarmMicTimer") { () -> Void in
+      DispatchQueue.main.async {
+        self.refreshWarmMicTimer()
+      }
+    }
+
     // Resolves only once the warm mic is parked, so meeting capture never
     // starts while the keyboard pipeline still owns the session.
     AsyncFunction("acquireCaptureLease") { (owner: String, promise: Promise) in
@@ -335,7 +350,7 @@ public class AppGroupStorageModule: Module {
 
     OnDestroy {
       DispatchQueue.main.async {
-        self.stopRecording(reason: "module.onDestroy")
+        self.stopRecording(reason: "module.onDestroy", teardownFollows: true)
         self.shutdownAudioPipeline(reason: "module.onDestroy")
         self.endBackgroundTask()
         self.removeDarwinStartObserver()
@@ -976,12 +991,51 @@ public class AppGroupStorageModule: Module {
     // isInputFlowing guards against a zombie engine (suspended-and-resumed
     // with a dead session): reusing one records pure silence, so re-activate
     // the session and let ensureAudioEngineRunning rebuild instead.
-    let engineAlreadyRunning = isAudioEngineRunning() && isInputFlowing()
+    // Other audio and the route are read before this take configures the session.
+    let session = AVAudioSession.sharedInstance()
+    let otherAudioPlaying = session.isOtherAudioPlaying
+    let shared = UserDefaults(suiteName: appGroupId)
+    takeIsAssistant = WarmMicPolicy.isAssistantTake(
+      jobId: jobId,
+      request: shared?.string(forKey: agentRequestKey),
+      job: shared?.string(forKey: agentJobKey),
+      nowMs: Date().timeIntervalSince1970 * 1000,
+      freshMs: Self.agentOneShotFreshMs)
+    takeHadBluetoothPlayback = !takeIsAssistant && WarmMicPolicy.isBluetoothPlayback(
+      otherAudioPlaying: otherAudioPlaying,
+      outputs: session.currentRoute.outputs.map(\.portType))
+    let pausesOtherAudio = otherAudioPlaying && warmMicPolicy().pausesOtherAudio
+    var engineAlreadyRunning = isAudioEngineRunning() && isInputFlowing()
+    // A warm session mixes with other audio unless a take paused it, so pausing takes a rebuild.
+    if pausesOtherAudio {
+      stopAudioEngine()
+      engineAlreadyRunning = false
+      takePausedOtherAudio = true
+    }
+    // A start that fails after pausing must give the other audio back.
+    defer {
+      if !didStart && takePausedOtherAudio { releaseWarmMic(reason: "startRecording.failed") }
+    }
     if !engineAlreadyRunning {
       do {
-        try configureAudioSessionForCapture(isCancelled: {
-          self.isDarwinStartCancelled(trigger: trigger)
-        })
+        if pausesOtherAudio {
+          do {
+            try configureAudioSessionForCapture(mixesWithOthers: false, isCancelled: {
+              self.isDarwinStartCancelled(trigger: trigger)
+            })
+          } catch {
+            // iOS can refuse to interrupt others from the background; record over them.
+            logMarker("startRecording.pauseRefused", extra: "err=\(error.localizedDescription)")
+            takePausedOtherAudio = false
+            try configureAudioSessionForCapture(isCancelled: {
+              self.isDarwinStartCancelled(trigger: trigger)
+            })
+          }
+        } else {
+          try configureAudioSessionForCapture(isCancelled: {
+            self.isDarwinStartCancelled(trigger: trigger)
+          })
+        }
       } catch {
         if error is CancellationError || isDarwinStartCancelled(trigger: trigger) {
           abortCancelledDarwinStart(trigger: trigger, jobId: jobId)
@@ -1060,14 +1114,18 @@ public class AppGroupStorageModule: Module {
     addDarwinStopObserver()
     startMeteringTimer()
     startKeepAliveHeartbeat()
-    resetWarmMicIdleTimer()
+    refreshKeepAliveHeartbeat()
+    // The idle time counts from the end of the take.
+    stopWarmMicIdleTimer()
 
     didStart = true
     logMarker("startRecording.success", extra: "trigger=\(trigger) jobId=\(jobId)")
     return true
   }
 
-  private func stopRecording(reason: String, isAudioInterruption: Bool = false) {
+  /// `teardownFollows` marks the callers that drop the pipeline next, because the mic now belongs
+  /// to someone else or the session is gone: restoring other audio there would reopen it.
+  private func stopRecording(reason: String, isAudioInterruption: Bool = false, teardownFollows: Bool = false) {
     audioPipelineLock.lock()
     defer { audioPipelineLock.unlock() }
     logMarker("stopRecording.begin", extra: "reason=\(reason)")
@@ -1135,15 +1193,38 @@ public class AppGroupStorageModule: Module {
       shouldReleaseWarmMic = false
     }
     let relinquishWarmMic = shouldReleaseWarmMic || cancelledForFallback
-    if relinquishWarmMic {
-      releaseWarmMic(
-        reason: cancelledForFallback ? "stopRecording.cancelledForFallback" : "stopRecording.zeroFrames",
-        notifyOthers: !cancelledForFallback
-      )
+
+    // Taken before the mic is released or its session deactivated: a "Right after" release must
+    // not suspend the app before the transcript is handed over.
+    if fileUrl != nil, case .transcribe = stopOutcome {
+      endBackgroundTask()
+      backgroundTaskId = UIApplication.shared.beginBackgroundTask(withName: "OpenWhisprTranscription") {
+        self.endBackgroundTask()
+      }
     }
 
     let engineRunning = !relinquishWarmMic && isAudioEngineRunning() && isInputFlowing()
-    setSharedRecordingState(active: false, ready: engineRunning, clearStopRequested: true, clearAudioLevel: true)
+    let closesMic = warmMicIdleSeconds() == 0
+    setSharedRecordingState(active: false, ready: engineRunning && !closesMic, clearStopRequested: true, clearAudioLevel: true)
+
+    // Settled before the file work, so "Right after" doesn't wait for the WAV rewrite. This is the
+    // only place a stop releases the mic (a stalled take included), so a take gets one deactivation
+    // and one release notice. A caller that tears down next owns the cleanup.
+    if teardownFollows {
+      logMarker("stopRecording.leftToTeardown", extra: "reason=\(reason)")
+    } else if relinquishWarmMic || closesMic || !engineRunning {
+      releaseWarmMic(
+        reason: cancelledForFallback ? "stopRecording.cancelledForFallback" : (shouldReleaseWarmMic ? "stopRecording.zeroFrames" : "takeEnded"),
+        notifyOthers: !cancelledForFallback
+      )
+    } else if takePausedOtherAudio {
+      resumeOtherAudioKeepingMicWarm()
+    } else {
+      setWarmMicState(isWarm: true)
+      startKeepAliveHeartbeat()
+      refreshKeepAliveHeartbeat()
+      resetWarmMicIdleTimer()
+    }
 
     if let fileUrl {
       if cancelledForFallback {
@@ -1186,10 +1267,6 @@ public class AppGroupStorageModule: Module {
             extra: "reason=\(reason) frames=\(writtenFrames) audioMs=\(Int(capturedAudioMs)) durationMs=\(durationMs)"
           )
         case .transcribe:
-          endBackgroundTask()
-          backgroundTaskId = UIApplication.shared.beginBackgroundTask(withName: "OpenWhisprTranscription") {
-            self.endBackgroundTask()
-          }
           setKeyboardStatus("transcribing")
           rewriteAsCanonicalWav(at: fileUrl)
           let fileSize = fileSizeBytes(for: fileUrl)
@@ -1215,16 +1292,6 @@ public class AppGroupStorageModule: Module {
         "message": "Recording stopped but no file URL was available"
       ])
       logMarker("stopRecording.missingFileUrl", extra: "reason=\(reason)")
-    }
-
-    if engineRunning {
-      setWarmMicState(isWarm: true)
-      startKeepAliveHeartbeat()
-      resetWarmMicIdleTimer()
-    } else {
-      setWarmMicState(isWarm: false)
-      stopKeepAliveHeartbeat()
-      logMarker("stopRecording.engineNotRunning", extra: "reason=\(reason)")
     }
 
     logMarker("stopRecording.success", extra: "reason=\(reason)")
@@ -1322,23 +1389,6 @@ public class AppGroupStorageModule: Module {
 
   // MARK: - Audio Engine
 
-  // The warm mic keeps this session live for minutes after a take, so these
-  // options decide how the user's music sounds all that time. Bluetooth HFP
-  // alone (call mode) left AirPods muffled and mono while the mic was warm.
-  // On iOS 26, AirPods that support high-quality recording record and play
-  // at full bandwidth instead; iOS falls back to HFP for any headset that
-  // doesn't, so its mic is still used. A2DP only reaches output-only devices
-  // (speakers, car audio), since iOS prefers HFP on a device that has both.
-  private static var captureCategoryOptions: AVAudioSession.CategoryOptions {
-    var options: AVAudioSession.CategoryOptions = [
-      .defaultToSpeaker, .allowBluetoothHFP, .allowBluetoothA2DP, .mixWithOthers,
-    ]
-    if #available(iOS 26.0, *) {
-      options.insert(.bluetoothHighQualityRecording)
-    }
-    return options
-  }
-
   // Which mic the session got and, for a Bluetooth one, whether it records at
   // full bandwidth or fell back to call mode. Port types only, never names.
   private func logCaptureRoute(_ session: AVAudioSession) {
@@ -1354,7 +1404,7 @@ public class AppGroupStorageModule: Module {
     logMarker("audioSession.route", extra: extra)
   }
 
-  private func configureAudioSessionForCapture(isCancelled: (() -> Bool)? = nil) throws {
+  private func configureAudioSessionForCapture(mixesWithOthers: Bool = true, isCancelled: (() -> Bool)? = nil) throws {
     let session = AVAudioSession.sharedInstance()
     // .default (not .measurement) so iOS applies its normal input gain/AGC to
     // the mic. .measurement disables that conditioning for "raw" audio, which
@@ -1365,7 +1415,7 @@ public class AppGroupStorageModule: Module {
     try session.setCategory(
       .playAndRecord,
       mode: .default,
-      options: Self.captureCategoryOptions
+      options: WarmMicPolicy.captureOptions(mixesWithOthers: mixesWithOthers)
     )
 
     // During a cold launch handed off from another app — and equally during a
@@ -1495,11 +1545,10 @@ public class AppGroupStorageModule: Module {
     didLogFileWriteError = false
     audioStateLock.unlock()
 
-    if let audioEngine {
-      audioEngine.inputNode.removeTap(onBus: 0)
-      audioEngine.stop()
-      self.audioEngine = nil
-    }
+    stopAudioEngine()
+    takeIsAssistant = false
+    takeHadBluetoothPlayback = false
+    takePausedOtherAudio = false
 
     setWarmMicState(isWarm: false)
     stopKeepAliveHeartbeat()
@@ -1526,6 +1575,34 @@ public class AppGroupStorageModule: Module {
       name: Notification.Name("\(Self.notificationPrefix).warmMicReleased"), object: nil)
 
     logMarker("audioEngine.stopped", extra: "reason=\(reason)")
+  }
+
+  private func stopAudioEngine() {
+    guard let audioEngine else { return }
+    audioEngine.inputNode.removeTap(onBus: 0)
+    audioEngine.stop()
+    self.audioEngine = nil
+  }
+
+  /// Only deactivating tells the paused app it may play again, so the warm mic is closed and
+  /// reopened on a mixing session. When iOS refuses to reopen it, it stays closed.
+  private func resumeOtherAudioKeepingMicWarm() {
+    takePausedOtherAudio = false
+    stopAudioEngine()
+    do {
+      try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+      try configureAudioSessionForCapture()
+    } catch {
+      logMarker("resumeOtherAudio.failed", extra: "err=\(error.localizedDescription)")
+      releaseWarmMic(reason: "resumeOtherAudio")
+      return
+    }
+    guard ensureAudioEngineRunning(reason: "resumeOtherAudio") else {
+      releaseWarmMic(reason: "resumeOtherAudio")
+      return
+    }
+    setSharedRecordingState(active: false, ready: true, clearStopRequested: false, clearAudioLevel: true)
+    resetWarmMicIdleTimer()
   }
 
   private func isAudioEngineRunning() -> Bool {
@@ -2263,7 +2340,7 @@ public class AppGroupStorageModule: Module {
       if recording {
         // Finalize the clip so speech captured before the interruption still
         // gets transcribed; stopRecording handles the file and the JS handoff.
-        stopRecording(reason: "audioSession.interruption", isAudioInterruption: true)
+        stopRecording(reason: "audioSession.interruption", isAudioInterruption: true, teardownFollows: true)
       }
       // The system already took the mic; drop the warm pipeline and shared
       // flags now so the keyboard falls back to Activate immediately instead
@@ -2294,7 +2371,7 @@ public class AppGroupStorageModule: Module {
     audioStateLock.unlock()
     logMarker("audioSession.mediaServicesReset", extra: "recording=\(recording)")
     if recording {
-      stopRecording(reason: "audioSession.mediaServicesReset", isAudioInterruption: true)
+      stopRecording(reason: "audioSession.mediaServicesReset", isAudioInterruption: true, teardownFollows: true)
     }
     shutdownAudioPipelineLocked(reason: "audioSession.mediaServicesReset")
     armWarmMic(reason: "mediaServicesReset")
@@ -2410,7 +2487,13 @@ public class AppGroupStorageModule: Module {
     guard !recording else {
       // A live clip owns the shared flags (active=1); don't clobber them.
       logMarker("armWarmMic.skippedRecording", extra: "reason=\(reason)")
-      resetWarmMicIdleTimer()
+      return
+    }
+    // "Right after a take" keeps no mic open between takes. Only a pipeline of our own is
+    // shut down: deactivating the session otherwise would stop whatever else is using it.
+    guard warmMicIdleSeconds() > 0 else {
+      logMarker("armWarmMic.skippedZeroTime", extra: "reason=\(reason)")
+      if audioEngine != nil { releaseWarmMic(reason: "zeroTime") }
       return
     }
     // isRunning alone is not proof of warmth — a suspended-and-resumed engine
@@ -2484,7 +2567,7 @@ public class AppGroupStorageModule: Module {
     let recording = isClipRecording
     audioStateLock.unlock()
     if recording {
-      stopRecording(reason: "captureLease")
+      stopRecording(reason: "captureLease", teardownFollows: true)
     }
     // The lease is already held, so this stops the engine (and idle timer) while
     // leaving the session active for the meeting.
@@ -2559,17 +2642,40 @@ public class AppGroupStorageModule: Module {
     return current
   }
 
+  private func warmMicPolicy() -> WarmMicPolicy {
+    WarmMicPolicy(defaults: takeIsAssistant ? nil : UserDefaults(suiteName: appGroupId))
+  }
+
+  private func warmMicIdleSeconds() -> TimeInterval {
+    warmMicPolicy().idleSeconds(afterBluetoothPlayback: takeHadBluetoothPlayback)
+  }
+
+  /// Only an idle open mic has a timer: a take stops it, and every release does.
+  private func refreshWarmMicTimer() {
+    audioPipelineLock.lock()
+    defer { audioPipelineLock.unlock() }
+    guard warmMicIdleTimer != nil else { return }
+    // A new choice counts for the open mic even after an assistant take.
+    takeIsAssistant = false
+    if warmMicIdleSeconds() > 0 {
+      resetWarmMicIdleTimer()
+    } else {
+      releaseWarmMic(reason: "micTimeChanged")
+    }
+  }
+
   private func resetWarmMicIdleTimer() {
     let generation = nextWarmMicIdleTimerGeneration()
+    let seconds = warmMicIdleSeconds()
     let reset = { [weak self] in
       guard let self, self.isCurrentWarmMicIdleTimerGeneration(generation) else { return }
       self.warmMicIdleTimer?.invalidate()
-      let timer = Timer(timeInterval: self.warmMicIdleTimeoutSeconds, repeats: false) { [weak self] _ in
+      let timer = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in
         self?.onWarmMicIdleTimeout()
       }
       RunLoop.main.add(timer, forMode: .common)
       self.warmMicIdleTimer = timer
-      self.logMarker("warmMicIdleTimer.reset", extra: "seconds=\(Int(self.warmMicIdleTimeoutSeconds))")
+      self.logMarker("warmMicIdleTimer.reset", extra: "seconds=\(Int(seconds))")
     }
     if Thread.isMainThread {
       reset()
@@ -2596,9 +2702,9 @@ public class AppGroupStorageModule: Module {
     audioStateLock.lock()
     let recording = isClipRecording
     audioStateLock.unlock()
+    // The take's end starts a new idle time; rescheduling here would spin on a zero time.
     guard !recording else {
       logMarker("warmMicIdle.skippedRecording")
-      resetWarmMicIdleTimer()
       return
     }
     logMarker("warmMicIdle.releasing")
@@ -2635,6 +2741,13 @@ public class AppGroupStorageModule: Module {
     } else {
       DispatchQueue.main.async(execute: start)
     }
+  }
+
+  /// Writes the heartbeat now, for a take starting or ending between ticks.
+  private func refreshKeepAliveHeartbeat() {
+    keepAliveHeartbeatLock.lock()
+    defer { keepAliveHeartbeatLock.unlock() }
+    updateKeepAliveHeartbeatLocked()
   }
 
   private func onKeepAliveHeartbeatTick() {

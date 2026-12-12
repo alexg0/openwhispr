@@ -23,6 +23,7 @@ interface AppGroupStorageModule {
   stopNativeRecording(): void;
   endProcessingTask(): void;
   armWarmMic(): void;
+  refreshWarmMicTimer?(): void;
   acquireCaptureLease(owner: string): Promise<void>;
   releaseCaptureLease(owner: string): void;
   isHardwareKeyboardConnected(): boolean;
@@ -91,6 +92,8 @@ export const AppGroupStorage = {
   supportsKeyboardDirectDictation: typeof NativeModule?.setKeyboardSessionCredential === 'function',
   supportsKeyboardDirectPauseAudio: Boolean(NativeModule?.supportsKeyboardDirectPauseAudio),
   supportsKeyboardAppleCleanup: Boolean(NativeModule?.supportsKeyboardAppleCleanup),
+  /** False on a build whose recorder and keyboard don't read the mic time and audio settings. */
+  supportsWarmMicSettings: typeof NativeModule?.refreshWarmMicTimer === 'function',
 
   setItem(key: string, value: string): boolean {
     if (!NativeModule) return false;
@@ -217,6 +220,11 @@ export const AppGroupStorage = {
   armWarmMic(): void {
     if (!NativeModule) return;
     NativeModule.armWarmMic();
+  },
+
+  /** Applies a changed mic time to an idle mic that is already open; never opens one. */
+  refreshWarmMicTimer(): void {
+    NativeModule?.refreshWarmMicTimer?.();
   },
 
   /**

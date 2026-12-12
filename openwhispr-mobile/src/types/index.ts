@@ -60,8 +60,9 @@ export interface UserConfig {
   // Records and transcribes in the keyboard, without opening the app. Unset is on; read it
   // through keyboardDirectDictationEnabled.
   keyboardDirectDictation?: boolean;
-  // Dictating in the keyboard while other audio plays pauses it for the take instead of opening
-  // the app. Unset is on; read it through keyboardDirectPauseAudioEnabled.
+  // The one keyboard switch for pausing other audio during a take, for dictation and the voice
+  // assistant alike (snapshot `pauseOtherAudio`; the app mirrors it for its warm mic). Unset is
+  // on; read it through keyboardDirectPauseAudioEnabled.
   keyboardDirectPauseAudio?: boolean;
   // The keyboard's typing help (src/lib/keyboardTypingSync.ts), apart from the dictation language.
   // Unset or null follows the device's languages / the typing language; haptics and word

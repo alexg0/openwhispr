@@ -1,4 +1,5 @@
 import { AppGroupStorage, APP_GROUP_KEYS } from '../../modules/app-group-storage/src';
+import { mirrorPauseOtherAudio } from '@/lib/warmMicSettings';
 import {
   localModelKeyForParakeetVersion,
   type LocalEngineChoice,
@@ -77,15 +78,15 @@ export interface KeyboardDirectConfig {
    */
   assistant: { prompt: ComposerPromptParts } | null;
   /**
-   * The keyboard records while other audio plays, pausing it for the take, instead of handing
-   * off to the app (which plays along with it).
+   * The voice assistant records in the keyboard while other audio plays, pausing it for the
+   * take, instead of handing off to the app. Dictation reads its own stored switch instead.
    */
   pauseOtherAudio: boolean;
 }
 
 export interface KeyboardDirectInputs {
   settingEnabled: boolean;
-  /** The user's "Pause audio to dictate" choice. */
+  /** The assistant's pause choice (`keyboardDirectPauseAudio`). */
   pauseOtherAudio: boolean;
   /** The signed-in real account's id; null for a guest, an anonymous session or nobody. */
   userId: string | null;
@@ -307,19 +308,30 @@ export interface KeyboardDirectSyncDeps {
   gather: () => KeyboardDirectInputs;
   subscribe: (listener: () => void) => () => void;
   write: (json: string) => boolean;
+  /** Mirrors the pause switch for the app's warm mic, which reads it from the App Group. */
+  mirrorPauseOtherAudio: (value: boolean) => boolean;
 }
 
 const defaultDeps: KeyboardDirectSyncDeps = {
   gather: gatherKeyboardDirectInputs,
   subscribe: subscribeKeyboardDirectInputs,
   write: (json) => AppGroupStorage.setItem(APP_GROUP_KEYS.KEYBOARD_DIRECT_CONFIG, json),
+  mirrorPauseOtherAudio,
 };
 
-/** Keeps `keyboard_direct_config` up to date, writing only when the snapshot changes. */
+/**
+ * Keeps `keyboard_direct_config` up to date, writing only when the snapshot changes, and mirrors
+ * the pause switch the same way.
+ */
 export function startKeyboardDirectSync(deps: KeyboardDirectSyncDeps = defaultDeps): () => void {
   let written: string | null = null;
+  let mirroredPause: boolean | null = null;
   const sync = (): void => {
-    const json = JSON.stringify(buildKeyboardDirectConfig(deps.gather()));
+    const inputs = deps.gather();
+    if (inputs.pauseOtherAudio !== mirroredPause && deps.mirrorPauseOtherAudio(inputs.pauseOtherAudio)) {
+      mirroredPause = inputs.pauseOtherAudio;
+    }
+    const json = JSON.stringify(buildKeyboardDirectConfig(inputs));
     if (json === written) return;
     if (deps.write(json)) written = json;
   };
