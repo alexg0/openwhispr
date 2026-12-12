@@ -339,7 +339,7 @@ export default function KeyboardSettingsScreen() {
             icon="speaker.slash"
             mdIcon="VolumeX"
             title="Pause audio when the app records"
-            description="Applies when OpenWhispr records your keyboard dictation (after the app opens, or in place while its microphone is open): pauses music for the take, then asks iOS to resume it (some apps stay paused). Recordings made inside the app are unchanged. Dictating in the keyboard itself uses the setting above."
+            description="Applies when OpenWhispr records your keyboard dictation (after the app opens, or in place while its microphone is open): tries to pause music for the take (if iOS refuses, it records over the music), then asks iOS to resume it (some apps stay paused). Recordings made inside the app are unchanged. Dictating in the keyboard itself uses the setting above."
             rightElement={
               <SettingsSwitch
                 accessibilityLabel="Pause audio when the app records"
