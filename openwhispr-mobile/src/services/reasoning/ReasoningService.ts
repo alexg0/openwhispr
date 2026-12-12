@@ -127,10 +127,13 @@ export class ReasoningService {
       if (options.sharedDictionary && options.sharedDictionary.length > 0) {
         body.sharedDictionary = options.sharedDictionary;
       }
-      if (options.tone && options.tone !== 'default') {
+      // A custom cleanup prompt is the user's own instruction, which the tone's priority sentence
+      // would override, so it goes without one, as buildProviderPrompt does on the other routes.
+      if (options.customPrompt) {
+        body.customPrompt = options.customPrompt;
+      } else if (options.tone && options.tone !== 'default') {
         body.tone = options.tone;
       }
-      if (options.customPrompt) body.customPrompt = options.customPrompt;
     }
 
     if (options.agentName) {

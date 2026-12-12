@@ -30,4 +30,13 @@ describe('ReasoningService tone on the wire', () => {
     expect(body.tone).toBeUndefined();
     expect(body.systemPrompt).toBe('custom');
   });
+
+  // A custom cleanup prompt takes no tone on any path (CLAUDE.md, Tone & Style), as
+  // buildProviderPrompt already does for providers and On-Device cleanup.
+  it('omits tone when a custom cleanup prompt is set', async () => {
+    await ReasoningService.processText({ text: 'hi', customPrompt: 'Be terse.', tone: 'formal' });
+    const body = mockPost.mock.calls[0][1] as Record<string, unknown>;
+    expect(body).not.toHaveProperty('tone');
+    expect(body.customPrompt).toBe('Be terse.');
+  });
 });

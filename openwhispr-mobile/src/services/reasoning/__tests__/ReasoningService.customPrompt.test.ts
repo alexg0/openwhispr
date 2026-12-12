@@ -28,7 +28,6 @@ describe('ReasoningService custom cleanup prompt on the wire', () => {
       language: 'en',
       locale: 'en',
       customDictionary: ['Whispr'],
-      tone: 'formal',
       agentName: 'Aria',
     });
     const body = lastBody();
@@ -37,7 +36,6 @@ describe('ReasoningService custom cleanup prompt on the wire', () => {
     expect(body.language).toBe('en');
     expect(body.locale).toBe('en');
     expect(body.customDictionary).toEqual(['Whispr']);
-    expect(body.tone).toBe('formal');
     expect(body.agentName).toBe('Aria');
   });
 
