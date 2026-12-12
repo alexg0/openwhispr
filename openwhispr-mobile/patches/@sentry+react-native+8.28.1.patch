@@ -1,0 +1,27 @@
+diff --git a/node_modules/@sentry/react-native/plugin/build/withSentryIOS.js b/node_modules/@sentry/react-native/plugin/build/withSentryIOS.js
+index e8e3014..1230e32 100644
+--- a/node_modules/@sentry/react-native/plugin/build/withSentryIOS.js
++++ b/node_modules/@sentry/react-native/plugin/build/withSentryIOS.js
+@@ -108,11 +108,17 @@ Run npx expo prebuild --clean`);
+ }
+ function addSentryWithBundledScriptsToBundleShellScript(script, disableAutoUpload = false) {
+     const disableAutoUploadExport = disableAutoUpload ? `${SENTRY_DISABLE_AUTO_UPLOAD_EXPORT}\n` : '';
+-    // Match through end-of-line so the full react-native-xcode.sh invocation (which in the bare/monorepo
+-    // templates is a backtick command substitution ending in `'"` + backtick) stays inside `${match}`.
+-    // Both the Sentry script path and the original invocation are wrapped in double quotes so paths
+-    // containing spaces are passed as single arguments instead of being word-split. See issue #6583.
+-    return script.replace(/^.*?(packager|scripts)\/react-native-xcode\.sh.*$/m, (match) => `${disableAutoUploadExport}/bin/sh "${SENTRY_REACT_NATIVE_XCODE_PATH}" "${match}"`);
++    // OpenWhispr: backported from @sentry/react-native 8.29.0. Expo SDK 58 pins the 8.28 line, whose
++    // extra quotes left the path of react-native-xcode.sh unquoted in Expo's template.
++    // Match through end-of-line so command substitutions in Expo templates stay intact.
++    // Quote unquoted invocations so paths containing spaces remain one argument (#6583).
++    // Preserve existing outer double quotes: adding another pair would expose the
++    // command substitution's result to word splitting.
++    return script.replace(/^.*?(packager|scripts)\/react-native-xcode\.sh.*$/m, (match) => {
++        const invocation = match.trim();
++        const argument = invocation.startsWith('"') && invocation.endsWith('"') ? invocation : `"${invocation}"`;
++        return `${disableAutoUploadExport}/bin/sh "${SENTRY_REACT_NATIVE_XCODE_PATH}" ${argument}`;
++    });
+ }
+ function getDebugFilesUploadScript(disableAutoUpload = false) {
+     // The resolved script path is wrapped in double quotes so a project path containing spaces is
