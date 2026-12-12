@@ -24,9 +24,13 @@ jest.mock('@react-native-menu/menu', () =>
 jest.mock('../../../modules/app-group-storage/src', () => ({
   AppGroupStorage: {
     setItem: jest.fn(),
+    getItem: jest.fn(() => null),
+    armWarmMic: jest.fn(),
+    refreshWarmMicTimer: jest.fn(),
     removeItem: jest.fn(),
     supportsKeyboardDirectDictation: true,
     supportsKeyboardDirectPauseAudio: true,
+    supportsWarmMicSettings: true,
   },
 }));
 jest.mock('../../../modules/live-activity/src', () => ({
@@ -154,5 +158,85 @@ describe('KeyboardSettingsScreen — keyboard sections', () => {
     expect(screen.getByText('Setup')).toBeTruthy();
     expect(screen.getByText('Dictation')).toBeTruthy();
     expect(screen.getByText('Typing')).toBeTruthy();
+  });
+});
+
+// Intent: mic time, a separate Bluetooth time and pausing other audio are the user's own settings;
+// the App Group keys are what the native recorder and the keyboard read.
+describe('KeyboardSettingsScreen — microphone and audio', () => {
+  const originalOS = Platform.OS;
+  const store: Record<string, string> = {};
+  beforeEach(() => {
+    Platform.OS = 'ios';
+    Object.keys(store).forEach((key) => delete store[key]);
+    jest.mocked(AppGroupStorage.getItem).mockImplementation((key) => store[key] ?? null);
+    jest.mocked(AppGroupStorage.setItem).mockImplementation((key, value) => {
+      store[key] = value;
+      return true;
+    });
+    jest.mocked(AppGroupStorage.armWarmMic).mockClear();
+    jest.mocked(AppGroupStorage.refreshWarmMicTimer).mockClear();
+  });
+  afterEach(() => {
+    Platform.OS = originalOS;
+    AppGroupStorage.supportsWarmMicSettings = true;
+  });
+
+  // Intent: an over-the-air update on an older build offers nothing that build can't honour.
+  it('hides the settings on a native build without them', () => {
+    AppGroupStorage.supportsWarmMicSettings = false;
+    render(<KeyboardSettingsScreen />);
+    expect(screen.queryByText('Microphone and audio')).toBeNull();
+  });
+
+  it('starts at 10 minutes, 1 minute for Bluetooth audio, and no pausing', () => {
+    render(<KeyboardSettingsScreen />);
+    expect(screen.getByLabelText('Mic stays open: 10 minutes')).toBeTruthy();
+    expect(screen.getByLabelText('With Bluetooth audio: 1 minute')).toBeTruthy();
+    expect(screen.getByLabelText('Pause audio when the app records').props.value).toBe(false);
+  });
+
+  it('saves each choice for the recorder and shows it again later', () => {
+    const view = render(<KeyboardSettingsScreen />);
+    fireEvent.press(screen.getByTestId('menu-1800'));
+    fireEvent.press(screen.getByTestId('menu-same'));
+    fireEvent(screen.getByLabelText('Pause audio when the app records'), 'valueChange', true);
+    expect(store).toMatchObject({
+      warm_mic_seconds: '1800',
+      warm_mic_bluetooth_seconds: 'same',
+      pause_other_audio: '1',
+    });
+    view.unmount();
+
+    render(<KeyboardSettingsScreen />);
+    expect(screen.getByLabelText('Mic stays open: 30 minutes')).toBeTruthy();
+    expect(screen.getByLabelText('With Bluetooth audio: Same as mic')).toBeTruthy();
+    expect(screen.getByLabelText('Pause audio when the app records').props.value).toBe(true);
+  });
+
+  // Intent: a settings write may close or retime an open mic but never open one.
+  it('asks only for an open mic to be retimed when the mic time is saved', () => {
+    render(<KeyboardSettingsScreen />);
+    // The first "Right after" belongs to the mic time menu.
+    fireEvent.press(screen.getAllByTestId('menu-0')[0]);
+    expect(store.warm_mic_seconds).toBe('0');
+    expect(AppGroupStorage.refreshWarmMicTimer).toHaveBeenCalledTimes(1);
+    expect(AppGroupStorage.armWarmMic).not.toHaveBeenCalled();
+  });
+
+  // Intent: the screen shows what the recorder will use, so a failed write must not appear saved.
+  it('keeps the saved choices and says so when a write fails', () => {
+    jest.mocked(AppGroupStorage.setItem).mockReturnValue(false);
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    render(<KeyboardSettingsScreen />);
+    fireEvent.press(screen.getByTestId('menu-1800'));
+    fireEvent.press(screen.getByTestId('menu-same'));
+    fireEvent(screen.getByLabelText('Pause audio when the app records'), 'valueChange', true);
+    expect(screen.getByLabelText('Mic stays open: 10 minutes')).toBeTruthy();
+    expect(screen.getByLabelText('With Bluetooth audio: 1 minute')).toBeTruthy();
+    expect(screen.getByLabelText('Pause audio when the app records').props.value).toBe(false);
+    expect(alert).toHaveBeenCalledTimes(3);
+    expect(AppGroupStorage.refreshWarmMicTimer).not.toHaveBeenCalled();
+    alert.mockRestore();
   });
 });
