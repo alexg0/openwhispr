@@ -95,6 +95,10 @@ struct DirectDependencies {
   var isMeetingRecording: () -> Bool = { false }
   /// Another app's audio is playing (`AVAudioSession.isOtherAudioPlaying`).
   var isOtherAudioPlaying: () -> Bool = { false }
+  /// The user's Pause audio when dictating switch, read from the App Group as each take is
+  /// judged (never the snapshot, which the app rewrites separately and may be older). Ordinary
+  /// dictation follows it; the assistant follows the snapshot's `pausesOtherAudio` instead.
+  var readPausesOtherAudioForDictation: () -> Bool = { false }
   /// A phone or VoIP call is active (`CXCallObserver`).
   var isCallActive: () -> Bool = { false }
   /// Takes a non-mixable audio session of the keyboard's own just before capture starts while
@@ -1155,7 +1159,7 @@ final class DirectDictation {
   /// matter: nothing spoken is typed.
   var canAssist: Bool {
     guard !deps.isMeetingRecording(), let (config, _, _) = assistContext() else { return false }
-    return !audioRouteBlocks(config)
+    return !audioRouteBlocks(config, assistant: true)
   }
 
   /// The take being recorded or transcribed is an instruction, or the assistant is writing.
@@ -1240,7 +1244,7 @@ final class DirectDictation {
     }
     if assistantNeedsSignIn { return .signInAgain }
     guard job == nil, generation == nil, !deps.isMeetingRecording(), let documentID = readDocumentID?(),
-      let (config, cookie, _) = assistContext(), !audioRouteBlocks(config)
+      let (config, cookie, _) = assistContext(), !audioRouteBlocks(config, assistant: true)
     else { return .tryAgain }
     if let sessionId {
       guard liveSession(sessionId, owner: AssistantOwner(config, cookie)) != nil else { return .sessionExpired }
@@ -1460,10 +1464,10 @@ final class DirectDictation {
 
   // MARK: - Eligibility
 
-  private func audioRouteBlocks(_ config: DirectDictationConfig) -> Bool {
+  private func audioRouteBlocks(_ config: DirectDictationConfig, assistant: Bool = false) -> Bool {
     DirectAudioRoute.blocksDirectCapture(
       otherAudioPlaying: deps.isOtherAudioPlaying(),
-      pausesOtherAudio: config.pausesOtherAudio,
+      pausesOtherAudio: assistant ? config.pausesOtherAudio : deps.readPausesOtherAudioForDictation(),
       callActive: deps.isCallActive()
     )
   }
