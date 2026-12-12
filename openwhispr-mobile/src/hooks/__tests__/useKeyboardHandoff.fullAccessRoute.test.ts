@@ -183,8 +183,7 @@ jest.mock('@/lib/keyboardAgentSync', () => ({
 jest.mock('@/lib/snippets', () => ({ expandSnippets: (text: string) => text }));
 jest.mock('@/lib/speechActivity', () => ({
   analyzeSpeechActivity: (...args: unknown[]) => mockAnalyzeSpeechActivity(...args),
-  serializeSpeechActivityMetrics:
-    jest.requireActual('@/lib/speechActivity').serializeSpeechActivityMetrics,
+  serializeSpeechActivityMetrics: jest.fn(() => ({})),
 }));
 jest.mock('@/lib/transcriptionLanguage', () => ({
   getPreferredTranscriptionLanguage: () => 'en',
