@@ -810,6 +810,15 @@ extension DirectDictationTests {
       expect(a.h.capture.startCount, 0, "assistant pause off: no capture started")
     }
 
+    // The dictation switch doesn't let the assistant record over other audio.
+    do {
+      let a = AssistantHarness(config: assistantConfig.replacingOccurrences(
+        of: #","futureField":1"#, with: #","pauseOtherAudioDictation":true"#))
+      defer { a.h.cleanup() }
+      a.h.otherAudioPlaying = true
+      expect(a.h.dictation.canAssist, false, "dictation pause on: assistant still blocked while other audio plays")
+    }
+
     // Blocked when a call is active even with pauseOtherAudio true.
     do {
       let a = AssistantHarness(config: pausingAssistantConfig)

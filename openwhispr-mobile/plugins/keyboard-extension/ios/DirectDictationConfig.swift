@@ -64,9 +64,12 @@ struct DirectDictationConfig: Equatable {
   /// nil for snapshots written before the keyboard could run the assistant, and whenever the app
   /// keeps the assistant for itself.
   var assistant: Assistant? = nil
-  /// The user chose to dictate here while other audio plays: the take pauses it, and the
-  /// keyboard asks iOS to resume it afterwards. False keeps the handoff, which mixes with it.
+  /// The assistant may be asked here while other audio plays: the turn pauses it, and the
+  /// keyboard asks iOS to resume it afterwards. False keeps the handoff.
   var pausesOtherAudio = false
+  /// The same for dictation takes (the user's "Pause audio when dictating"). Snapshots written
+  /// before it carry only `pauseOtherAudio`, which then governed both.
+  var pausesOtherAudioForDictation = false
   /// The user's written speech prompt, empty in snapshots written before it. The Cloud request
   /// doesn't send it: that sends `dictionary.prompt` only, as the app does.
   var speechPrompt: String = ""
@@ -107,6 +110,7 @@ struct DirectDictationConfig: Equatable {
       ),
       assistant: decodeAssistant(raw, engine: engine),
       pausesOtherAudio: raw.pauseOtherAudio ?? false,
+      pausesOtherAudioForDictation: raw.pauseOtherAudioDictation ?? raw.pauseOtherAudio ?? false,
       speechPrompt: raw.speechPrompt ?? ""
     )
   }
@@ -203,6 +207,7 @@ struct DirectDictationConfig: Equatable {
     let translation: RawTranslation?
     let assistant: RawAssistant?
     let pauseOtherAudio: Bool?
+    let pauseOtherAudioDictation: Bool?
     let speechPrompt: String?
   }
 }

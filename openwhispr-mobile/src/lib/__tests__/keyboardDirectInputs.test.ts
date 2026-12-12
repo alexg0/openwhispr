@@ -14,6 +14,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
     setItem: jest.fn(() => true),
     supportsKeyboardDirectDictation: true,
     supportsKeyboardDirectPauseAudio: true,
+    supportsWarmMicSettings: true,
   },
   APP_GROUP_KEYS: {},
 }));
@@ -209,6 +210,23 @@ describe('gatherKeyboardDirectInputs', () => {
         config: { ...baseConfig, keyboardDirectPauseAudio: false },
       });
       expect(gatherKeyboardDirectInputs().pauseOtherAudio).toBe(false);
+    });
+
+    // Intent (captain, one dictation switch): the dictation pause is the App Group choice, off by
+    // default, and leaves the assistant's own preference alone.
+    it('takes the dictation pause from the saved switch, off by default, apart from the assistant', () => {
+      expect(gatherKeyboardDirectInputs().pauseOtherAudioDictation).toBe(false);
+      jest
+        .mocked(AppGroupStorage.getItem)
+        .mockImplementation((key) => (key === 'pause_other_audio' ? '1' : null));
+      const inputs = gatherKeyboardDirectInputs();
+      expect(inputs.pauseOtherAudioDictation).toBe(true);
+      expect(inputs.pauseOtherAudio).toBe(true);
+      useConfigStore.setState({ config: { ...baseConfig, keyboardDirectPauseAudio: false } });
+      const apart = gatherKeyboardDirectInputs();
+      expect(apart.pauseOtherAudioDictation).toBe(true);
+      expect(apart.pauseOtherAudio).toBe(false);
+      jest.mocked(AppGroupStorage.getItem).mockImplementation(() => null);
     });
 
     it('forces pauseOtherAudio to false when direct dictation is off or native build is older', () => {

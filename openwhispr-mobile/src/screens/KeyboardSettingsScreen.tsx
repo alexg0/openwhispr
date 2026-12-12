@@ -19,8 +19,6 @@ import { getDictationAgentName } from '@/lib/dictationAgent';
 import {
   keyboardDirectDictationEnabled,
   keyboardDirectDictationSupported,
-  keyboardDirectPauseAudioEnabled,
-  keyboardDirectPauseAudioSupported,
 } from '@/lib/keyboardDirectSetting';
 import {
   KEYBOARD_TYPING_LANGUAGES,
@@ -138,7 +136,7 @@ function explainDirectDictation(supportsPauseAudio: boolean): void {
   Alert.alert(
     DIRECT_DICTATION_HELP_TITLE,
     supportsPauseAudio
-      ? 'When dictation and the voice assistant both use OpenWhispr Cloud, you can use both in the keyboard. In Local Mode, OpenWhispr Ribbon 1 and Parakeet type your words without cleanup and the assistant uses the app.\n\nThe keyboard hands the take to OpenWhispr for Bring Your Own Key, Whisper, a custom cleanup prompt in Local Mode, or while other audio is playing (unless Pause audio to dictate is on). OpenWhispr records in place, with the keyboard staying in front, if its microphone is already open in the background; otherwise the app opens. You can’t record from the keyboard while OpenWhispr records a meeting.'
+      ? 'When dictation and the voice assistant both use OpenWhispr Cloud, you can use both in the keyboard. In Local Mode, OpenWhispr Ribbon 1 and Parakeet type your words without cleanup and the assistant uses the app.\n\nThe keyboard hands the take to OpenWhispr for Bring Your Own Key, Whisper, a custom cleanup prompt in Local Mode, or while other audio is playing (unless Pause audio when dictating is on). OpenWhispr records in place, with the keyboard staying in front, if its microphone is already open in the background; otherwise the app opens. You can’t record from the keyboard while OpenWhispr records a meeting.'
       : 'When dictation and the voice assistant both use OpenWhispr Cloud, you can use both in the keyboard. In Local Mode, OpenWhispr Ribbon 1 and Parakeet type your words without cleanup and the assistant uses the app.\n\nThe keyboard hands the take to OpenWhispr for Bring Your Own Key, Whisper, a custom cleanup prompt in Local Mode, or while other audio is playing. OpenWhispr records in place, with the keyboard staying in front, if its microphone is already open in the background; otherwise the app opens. You can’t record from the keyboard while OpenWhispr records a meeting.',
   );
 }
@@ -159,9 +157,7 @@ export default function KeyboardSettingsScreen() {
   const supportsDirectDictation = keyboardDirectDictationSupported();
   const directDictation = keyboardDirectDictationEnabled(config);
   const handleToggleDirectDictation = useConfigToggle('keyboardDirectDictation');
-  const supportsPauseAudio = keyboardDirectPauseAudioSupported();
-  const pausesAudio = keyboardDirectPauseAudioEnabled(config);
-  const handleTogglePauseAudio = useConfigToggle('keyboardDirectPauseAudio');
+  const supportsPauseAudio = AppGroupStorage.supportsWarmMicSettings;
   const [dictationMode, setDictationMode] = useState(() => LiveActivity.isDictationModeEnabled());
   const [warmMic, setWarmMic] = useState(() => ({
     micTime: micTime(),
@@ -230,18 +226,21 @@ export default function KeyboardSettingsScreen() {
             showChevron={false}
           />
         ) : null}
-        {supportsPauseAudio && directDictation ? (
+        {AppGroupStorage.supportsWarmMicSettings ? (
           <SettingsRow
             iconStyle="line"
             icon="pause.circle"
             mdIcon="CirclePause"
-            title="Pause audio to dictate"
-            description="Beta. Pauses music or a podcast while you dictate or use the voice assistant in the keyboard, then tries to resume it (some apps stay paused). When off, keyboard dictation can’t record in the keyboard while audio plays: OpenWhispr records instead, in place if its microphone is already open, otherwise by opening the app."
+            title="Pause audio when dictating"
+            description="Tries to pause music or a podcast for each dictation, wherever OpenWhispr records it (in the keyboard, or in the app), then asks iOS to resume it (some apps stay paused). If iOS refuses, it records over the audio. When off, audio keeps playing and dictation in the keyboard hands off to the app. The voice assistant is unchanged."
             rightElement={
               <SettingsSwitch
-                accessibilityLabel="Pause audio to dictate"
-                value={pausesAudio}
-                onValueChange={handleTogglePauseAudio}
+                accessibilityLabel="Pause audio when dictating"
+                value={warmMic.pausesOtherAudio}
+                onValueChange={(next) => {
+                  if (!setPausesOtherAudio(next)) return alertNotSaved();
+                  setWarmMic((current) => ({ ...current, pausesOtherAudio: next }));
+                }}
               />
             }
             showChevron={false}
@@ -329,24 +328,6 @@ export default function KeyboardSettingsScreen() {
                   if (!next) return;
                   if (!setBluetoothMicTime(next)) return alertNotSaved();
                   setWarmMic((current) => ({ ...current, bluetoothTime: next }));
-                }}
-              />
-            }
-            showChevron={false}
-          />
-          <SettingsRow
-            iconStyle="line"
-            icon="speaker.slash"
-            mdIcon="VolumeX"
-            title="Pause audio when the app records"
-            description="Applies when OpenWhispr records your keyboard dictation (after the app opens, or in place while its microphone is open): tries to pause music for the take (if iOS refuses, it records over the music), then asks iOS to resume it (some apps stay paused). Recordings made inside the app are unchanged. Dictating in the keyboard itself uses the setting above."
-            rightElement={
-              <SettingsSwitch
-                accessibilityLabel="Pause audio when the app records"
-                value={warmMic.pausesOtherAudio}
-                onValueChange={(next) => {
-                  if (!setPausesOtherAudio(next)) return alertNotSaved();
-                  setWarmMic((current) => ({ ...current, pausesOtherAudio: next }));
                 }}
               />
             }

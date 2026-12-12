@@ -1380,6 +1380,24 @@ extension DirectDictationTests {
       expect(blocked.audioResumes, 0, "pause audio off: no resume fired")
     }
 
+    // The dictation field alone lets dictation record over other audio.
+    do {
+      let split = Harness()
+      defer { split.cleanup() }
+      split.configJSON = validConfig.replacingOccurrences(
+        of: #","futureField":1"#, with: #","pauseOtherAudio":false,"pauseOtherAudioDictation":true"#)
+      split.otherAudioPlaying = true
+      expect(split.dictation.isEligible, true, "dictation pause on: eligible while other audio plays")
+    }
+    do {
+      let split = Harness()
+      defer { split.cleanup() }
+      split.configJSON = validConfig.replacingOccurrences(
+        of: #","futureField":1"#, with: #","pauseOtherAudio":true,"pauseOtherAudioDictation":false"#)
+      split.otherAudioPlaying = true
+      expect(split.dictation.isEligible, false, "dictation pause off: the assistant's field doesn't let dictation record")
+    }
+
     // Active phone/VoIP call blocks eligibility and start even when pauseOtherAudio is true.
     do {
       let call = Harness()

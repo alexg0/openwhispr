@@ -15,6 +15,8 @@ import {
   keyboardDirectDictationEnabled,
   keyboardDirectPauseAudioEnabled,
 } from '@/lib/keyboardDirectSetting';
+import { AppGroupStorage } from '../../modules/app-group-storage/src';
+import { pausesOtherAudio, subscribePausesOtherAudio } from '@/lib/warmMicSettings';
 import { getSpeechPrompt } from '@/lib/speechHints';
 import { isToneApplicable } from '@/lib/keyboardTone';
 import { isTranslationApplicable } from '@/lib/keyboardTranslation';
@@ -91,6 +93,10 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
   return {
     settingEnabled: keyboardDirectDictationEnabled(config),
     pauseOtherAudio: keyboardDirectPauseAudioEnabled(config),
+    pauseOtherAudioDictation:
+      keyboardDirectDictationEnabled(config) &&
+      AppGroupStorage.supportsWarmMicSettings &&
+      pausesOtherAudio(),
     userId: guest ? null : (user?.id ?? null),
     hasSessionCookie: Boolean(sessionCookie?.trim()),
     route,
@@ -144,6 +150,7 @@ export function subscribeKeyboardDirectInputs(listener: () => void): () => void 
     useSharedDictionaryStore.subscribe(listener),
     useCustomPromptsStore.subscribe(listener),
     useUsageStore.subscribe(listener),
+    subscribePausesOtherAudio(listener),
   ];
   const appState = AppState.addEventListener('change', (state) => {
     if (state !== 'active') return;

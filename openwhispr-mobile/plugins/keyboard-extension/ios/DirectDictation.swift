@@ -1155,7 +1155,7 @@ final class DirectDictation {
   /// matter: nothing spoken is typed.
   var canAssist: Bool {
     guard !deps.isMeetingRecording(), let (config, _, _) = assistContext() else { return false }
-    return !audioRouteBlocks(config)
+    return !audioRouteBlocks(config, assistant: true)
   }
 
   /// The take being recorded or transcribed is an instruction, or the assistant is writing.
@@ -1240,7 +1240,7 @@ final class DirectDictation {
     }
     if assistantNeedsSignIn { return .signInAgain }
     guard job == nil, generation == nil, !deps.isMeetingRecording(), let documentID = readDocumentID?(),
-      let (config, cookie, _) = assistContext(), !audioRouteBlocks(config)
+      let (config, cookie, _) = assistContext(), !audioRouteBlocks(config, assistant: true)
     else { return .tryAgain }
     if let sessionId {
       guard liveSession(sessionId, owner: AssistantOwner(config, cookie)) != nil else { return .sessionExpired }
@@ -1460,10 +1460,10 @@ final class DirectDictation {
 
   // MARK: - Eligibility
 
-  private func audioRouteBlocks(_ config: DirectDictationConfig) -> Bool {
+  private func audioRouteBlocks(_ config: DirectDictationConfig, assistant: Bool = false) -> Bool {
     DirectAudioRoute.blocksDirectCapture(
       otherAudioPlaying: deps.isOtherAudioPlaying(),
-      pausesOtherAudio: config.pausesOtherAudio,
+      pausesOtherAudio: assistant ? config.pausesOtherAudio : config.pausesOtherAudioForDictation,
       callActive: deps.isCallActive()
     )
   }
