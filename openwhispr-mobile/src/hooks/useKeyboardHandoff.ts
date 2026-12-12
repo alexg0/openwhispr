@@ -13,6 +13,7 @@ import { useHandoffStore } from '@/store/useHandoffStore';
 import { useKeyboardRecoveryStore } from '@/store/useKeyboardRecoveryStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 import { useTranscriptStore } from '@/store/useTranscriptStore';
+import { releaseWinnerAudio } from '@/lib/releaseWinnerAudio';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useConfigStore } from '@/store/useConfigStore';
 import { getPickedLocalModel } from '@/lib/inferenceRouting';
@@ -993,12 +994,12 @@ export function useKeyboardHandoff(
           AppGroupStorage.takeAuthority.recordVerdict(jobId, 0, { kind: 'silence' });
           const winner = AppGroupStorage.takeAuthority.readWinner(jobId);
           if (winner?.silent) {
-            void AppGroupStorage.takeAuthority
-              .releaseAudio(jobId, winner.version)
-              .catch((error) => {
+            void releaseWinnerAudio(AppGroupStorage.takeAuthority, jobId, winner.version).catch(
+              (error) => {
                 if (__DEV__)
                   console.warn('[keyboard-handoff] could not release silent audio:', error);
-              });
+              },
+            );
             if (isCurrentJob(jobId)) flagNoSpeech();
             else cleanup({ resetStatus: false });
           } else cleanup({ resetStatus: false });
@@ -1481,9 +1482,11 @@ export function useKeyboardHandoff(
                 AppGroupStorage.takeAuthority.recordVerdict(jobId, 0, { kind: 'failure' });
                 const winner = AppGroupStorage.takeAuthority.readWinner(jobId);
                 if (winner?.silent) {
-                  await AppGroupStorage.takeAuthority
-                    .releaseAudio(jobId, winner.version)
-                    .catch(() => false);
+                  await releaseWinnerAudio(
+                    AppGroupStorage.takeAuthority,
+                    jobId,
+                    winner.version,
+                  ).catch(() => false);
                   if (isCurrentJob(jobId)) flagNoSpeech();
                   else cleanup({ resetStatus: false });
                   return;

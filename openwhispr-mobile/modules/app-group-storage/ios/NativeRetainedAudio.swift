@@ -53,32 +53,6 @@ final class NativeRetainedAudio {
     return destination.absoluteString
   }
 
-  func release(takeID: String, version: String) throws -> Bool {
-    var removed = false
-    try authority.releaseAcknowledgedAudio(takeID: takeID, version: version) { uri, source in
-      removed = try self.removeAudio(uri: uri, source: source)
-    }
-    return removed
-  }
-
-  func erase(takeID: String) throws -> Bool {
-    let uri = try authority.erasureAudio(takeID: takeID)
-    let source = try authority.erasureSourceAudio(takeID: takeID)
-    return try removeAudio(uri: uri, source: source)
-  }
-
-  func erasePending() throws -> [String] {
-    var refused: [String] = []
-    for id in try authority.pendingErasures() {
-      do {
-        if try !erase(takeID: id) { refused.append(id) }
-      } catch {
-        refused.append(id)
-      }
-    }
-    return refused
-  }
-
   func removeAudio(uri: String?, source: String?) throws -> Bool {
     guard let paths = try audioPaths(uri: uri, source: source) else { return false }
     for url in paths where try exists(url) {

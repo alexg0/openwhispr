@@ -72,4 +72,31 @@ final class DirectOutboxErasure {
       }
     })
   }
+
+  /// Removes one drained job's files after `proof` passes against every reference to any file of
+  /// its group; a refused proof, or a file that stays, keeps the manifest so the job is found again.
+  func eraseJob(id: String, proof: () throws -> Void) throws {
+    let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
+    guard !id.isEmpty, id.utf8.count <= 80, id.unicodeScalars.allSatisfy({ allowed.contains($0) }) else {
+      throw ErasureError.unreadable
+    }
+    try proof()
+    let names = Self.suffixes.map { "\(id).\($0)" }
+    let present = names.filter { name in
+      var metadata = stat()
+      return lstat(directory.appendingPathComponent(name).path, &metadata) == 0
+    }
+    var failed = false
+    for name in present where !name.hasSuffix(".json") {
+      do { try remove(directory.appendingPathComponent(name)) } catch { failed = true }
+    }
+    for name in present where !name.hasSuffix(".json") {
+      var metadata = stat()
+      if lstat(directory.appendingPathComponent(name).path, &metadata) == 0 || errno != ENOENT { failed = true }
+    }
+    if failed { throw ErasureError.incomplete }
+    for name in present where name.hasSuffix(".json") {
+      try remove(directory.appendingPathComponent(name))
+    }
+  }
 }

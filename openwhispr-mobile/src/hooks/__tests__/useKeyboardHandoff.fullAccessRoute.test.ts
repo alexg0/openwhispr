@@ -36,6 +36,10 @@ const mockSubscription = { remove: jest.fn() };
 const mockMarkRecoveryDeepLink = jest.fn();
 const mockAddTranscript = jest.fn();
 const mockSaveTakeWinner = jest.fn();
+const mockReleaseWinnerAudio = jest.fn(async (..._args: unknown[]) => undefined);
+jest.mock('@/lib/releaseWinnerAudio', () => ({
+  releaseWinnerAudio: (...args: unknown[]) => mockReleaseWinnerAudio(...args),
+}));
 const mockAddFailedTranscript = jest.fn();
 const mockCleanupTranscript = jest.fn();
 const mockTranscribeAndCleanup = jest.fn();
@@ -52,7 +56,6 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
       createKeyboardCapture: jest.fn(),
       bindContext: jest.fn(),
       retainAudio: jest.fn(),
-      releaseAudio: jest.fn(async () => true),
       readContext: jest.fn(),
       listBlocked: jest.fn(() => []),
       bindProvider: jest.fn(),
@@ -240,7 +243,6 @@ const storage = AppGroupStorage as unknown as {
     createKeyboardCapture: jest.Mock;
     bindContext: jest.Mock;
     retainAudio: jest.Mock;
-    releaseAudio: jest.Mock;
     readContext: jest.Mock;
     listBlocked: jest.Mock;
     bindProvider: jest.Mock;
@@ -1266,7 +1268,11 @@ describe('native keyboard capture context', () => {
         kind: 'silence',
       });
       expect(storage.takeAuthority.stageKeyboardDelivery).not.toHaveBeenCalled();
-      expect(storage.takeAuthority.releaseAudio).toHaveBeenCalledWith('100-job', 'winner-1');
+      expect(mockReleaseWinnerAudio).toHaveBeenCalledWith(
+        storage.takeAuthority,
+        '100-job',
+        'winner-1',
+      );
       act(() => jest.runOnlyPendingTimers());
     } finally {
       jest.useRealTimers();
@@ -1349,7 +1355,11 @@ describe('native keyboard capture context', () => {
         'file://recording.m4a',
         'm4a',
       );
-      expect(storage.takeAuthority.releaseAudio).toHaveBeenCalledWith('100-job', 'winner-1');
+      expect(mockReleaseWinnerAudio).toHaveBeenCalledWith(
+        storage.takeAuthority,
+        '100-job',
+        'winner-1',
+      );
       expect(storage.takeAuthority.recordVerdict).toHaveBeenCalledWith('100-job', 0, {
         kind: 'silence',
       });

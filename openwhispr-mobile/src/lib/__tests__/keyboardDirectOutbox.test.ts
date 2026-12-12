@@ -56,7 +56,9 @@ jest.mock('@/lib/productEvents', () => ({
 }));
 jest.mock('@/lib/eraseVerifiedDirectOutbox', () => ({
   eraseVerifiedDirectOutbox: () => mockEraseCovered(),
+  eraseVerifiedDirectOutboxJob: jest.fn(),
 }));
+jest.mock('@/lib/releaseWinnerAudio', () => ({ releaseWinnerAudio: jest.fn() }));
 jest.mock('../../../modules/app-group-storage/src', () => ({
   AppGroupStorage: {
     getAppGroupContainerPath: () => '/group',
@@ -89,7 +91,12 @@ function record(overrides: Record<string, unknown> = {}) {
 
 function harness(
   files: Record<string, string>,
-  options: { userId?: string | null; history?: string[]; wrapFails?: boolean } = {},
+  options: {
+    userId?: string | null;
+    history?: string[];
+    wrapFails?: boolean;
+    removeVerified?: (jobId: string) => Promise<void>;
+  } = {},
 ) {
   const disk = { ...files };
   const added: unknown[] = [];
@@ -105,6 +112,7 @@ function harness(
       },
       uri: (name) => `file:///group/direct-dictations/${name}`,
     },
+    ...(options.removeVerified ? { removeVerified: options.removeVerified } : {}),
     now: () => NOW,
     userId: () => (options.userId === undefined ? 'u1' : options.userId),
     hasTranscript: async (jobId) => (options.history ?? []).includes(jobId),
@@ -316,6 +324,37 @@ describe('drainKeyboardDirectOutbox', () => {
     const h = harness({ 'job-1.json': JSON.stringify(record()), 'job-1.partial.m4a': 'partial' });
     await drainKeyboardDirectOutbox(h.deps);
     expect(h.disk).toEqual({});
+  });
+
+  it('removes a drained job only through the native ownership proof when one is wired', async () => {
+    const removed: string[] = [];
+    const h = harness(
+      { 'job-1.json': JSON.stringify(record()) },
+      {
+        removeVerified: async (jobId) => {
+          removed.push(jobId);
+        },
+      },
+    );
+    await drainKeyboardDirectOutbox(h.deps);
+    expect(removed).toEqual(['job-1']);
+    expect(h.disk).toHaveProperty(['job-1.json']);
+  });
+
+  it('keeps the files of an already-imported job when the ownership proof refuses', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const h = harness(
+      { 'job-1.json': JSON.stringify(record()), 'job-1.m4a': 'audio' },
+      {
+        history: ['job-1'],
+        removeVerified: async () => {
+          throw new Error('audio still owned');
+        },
+      },
+    );
+    await expect(drainKeyboardDirectOutbox(h.deps)).resolves.toEqual(expect.anything());
+    expect(Object.keys(h.disk).sort()).toEqual(['job-1.json', 'job-1.m4a']);
+    warn.mockRestore();
   });
 
   it('adds nothing twice', async () => {

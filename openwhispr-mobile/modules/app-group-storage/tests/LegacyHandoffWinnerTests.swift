@@ -30,39 +30,7 @@ struct LegacyHandoffWinnerTests {
     precondition((payload["run"] as? [String: Any])?["transcribeMs"] as? Int == 450, "Migration lost recorded timing")
     let unattributed = try authority.isLegacyUnattributed(takeID: id)
     precondition(unattributed, "Migration invented an account owner")
-    let suite = "legacy-handoff-test-\(UUID().uuidString)"
-    let defaults = UserDefaults(suiteName: suite)!
-    defer { defaults.removePersistentDomain(forName: suite) }
-    defaults.set(row, forKey: "keyboard_unsaved_fallback")
-    do {
-      try authority.withAcknowledgedLegacyHandoff(takeID: id, version: winner.version) { payload in
-        try LegacyHandoffWinner.retire(id: id, expected: payload, unsavedFile: source, defaults: defaults)
-      }
-      preconditionFailure("Unacknowledged History retired its source")
-    } catch TakeAuthority.AuthorityError.blocked {}
-    try authority.acknowledgeHistory(takeID: id, version: winner.version)
-    try authority.withAcknowledgedLegacyHandoff(takeID: id, version: winner.version) { payload in
-      try LegacyHandoffWinner.retire(id: id, expected: payload, unsavedFile: source, defaults: defaults)
-    }
-    let retired = try LegacyHandoffWinner.read(id: id, unsavedFile: source, fallback: defaults.string(forKey: "keyboard_unsaved_fallback"))
-    precondition(retired == nil, "An acknowledged handoff source was not retired")
-    try authority.withAcknowledgedLegacyHandoff(takeID: id, version: winner.version) { payload in
-      try LegacyHandoffWinner.retire(id: id, expected: payload, unsavedFile: source, defaults: defaults)
-    }
-    try Data(missingProvider.utf8).write(to: source)
-    do {
-      try authority.withAcknowledgedLegacyHandoff(takeID: id, version: winner.version) { payload in
-        try LegacyHandoffWinner.retire(id: id, expected: payload, unsavedFile: source, defaults: defaults)
-      }
-      preconditionFailure("Retirement erased an unclassifiable replacement")
-    } catch LegacyHandoffWinner.ImportError.conflicting {}
     try Data(#"[{"jobId":"1700000010000-report","row":{"id":"1700000010000-report","text":"Changed.","provider":"cloud","createdAt":1700000010000}}]"#.utf8).write(to: source)
-    do {
-      try authority.withAcknowledgedLegacyHandoff(takeID: id, version: winner.version) { payload in
-        try LegacyHandoffWinner.retire(id: id, expected: payload, unsavedFile: source, defaults: defaults)
-      }
-      preconditionFailure("Retirement erased a changed source")
-    } catch LegacyHandoffWinner.ImportError.conflicting {}
     do {
       _ = try authority.migrateLegacyHandoffWinner(id: id) { try LegacyHandoffWinner.read(id: id, unsavedFile: source, fallback: nil) }
       preconditionFailure("Changed source replaced an immutable handoff winner")

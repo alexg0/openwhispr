@@ -2,6 +2,11 @@ jest.mock('../../../modules/background-uploader/src', () => ({ BackgroundUploade
 jest.mock('../../../modules/app-group-storage/src', () => ({ AppGroupStorage: {} }));
 jest.mock('../inferenceRouting', () => ({ snapshotTranscriptionJob: jest.fn() }));
 
+const mockReleaseWinnerAudio = jest.fn(async (..._args: unknown[]) => true);
+jest.mock('../releaseWinnerAudio', () => ({
+  releaseWinnerAudio: (...args: unknown[]) => mockReleaseWinnerAudio(...args),
+}));
+
 import {
   decodeNativeKeyboardContext,
   encodeNativeKeyboardContext,
@@ -63,7 +68,8 @@ function setup() {
       (_id: string, _ordinal: number, _ids: string[], _payload: string) => null as number | null,
     ),
     readWinner: jest.fn(() => null as TakeWinner | null),
-    releaseAudio: jest.fn(async () => true),
+    beginVerifiedAudioErasure: jest.fn(async () => ({})),
+    finishVerifiedAudioErasure: jest.fn(async () => true),
   };
   const process = jest.fn(async () => result);
   const saveWinner = jest.fn(async () => true);
@@ -239,7 +245,7 @@ it('keeps a later success provisional and does not save, copy or release it whil
     status: 'completed',
   });
   expect(input.saveWinner).not.toHaveBeenCalled();
-  expect(input.authority.releaseAudio).not.toHaveBeenCalled();
+  expect(mockReleaseWinnerAudio).not.toHaveBeenCalled();
 });
 
 it('saves the native winner rather than assuming the Retry won', async () => {
@@ -253,7 +259,7 @@ it('saves the native winner rather than assuming the Retry won', async () => {
   });
   await expect(retryNativeKeyboardTake(input)).resolves.toBe('saved');
   expect(input.saveWinner).toHaveBeenCalledWith('take-42');
-  expect(input.authority.releaseAudio).not.toHaveBeenCalled();
+  expect(mockReleaseWinnerAudio).not.toHaveBeenCalled();
 });
 
 it('does not report a winner saved when History refuses it', async () => {
@@ -266,7 +272,7 @@ it('does not report a winner saved when History refuses it', async () => {
   });
   input.saveWinner.mockResolvedValueOnce(false);
   await expect(retryNativeKeyboardTake(input)).rejects.toThrow('not saved in History');
-  expect(input.authority.releaseAudio).not.toHaveBeenCalled();
+  expect(mockReleaseWinnerAudio).not.toHaveBeenCalled();
 });
 
 it('refuses an account change and an On-Device-only mode before registering or uploading', async () => {

@@ -3,7 +3,11 @@ import { AppState, Platform } from 'react-native';
 import { requiresRealAccount } from '@/lib/accountAccess';
 import { captureDictationContext, recordDictationCompleted } from '@/lib/productEvents';
 import { translationFailureReason } from '@/lib/keyboardTranslation';
-import { eraseVerifiedDirectOutbox } from '@/lib/eraseVerifiedDirectOutbox';
+import {
+  eraseVerifiedDirectOutbox,
+  eraseVerifiedDirectOutboxJob,
+} from '@/lib/eraseVerifiedDirectOutbox';
+import { releaseWinnerAudio } from '@/lib/releaseWinnerAudio';
 import { countSpokenWords } from '@/lib/wordCount';
 import { normalizeSpokenDurationMs } from '@/lib/dictationStats';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -97,6 +101,12 @@ export interface OutboxDeps {
   }) => void;
   /** Wraps a raw 16 kHz take in a WAV file beside it; false when it couldn't. */
   wrapPcmAsWav: (pcmName: string, wavName: string) => Promise<boolean>;
+  /**
+   * Removes a drained job's files only when native code proves no other record owns them, and
+   * rejects, leaving everything in place, when it refuses. iOS sets it; elsewhere files are
+   * removed directly.
+   */
+  removeVerified?: (jobId: string) => Promise<void>;
 }
 
 export interface OutboxResult {
@@ -161,7 +171,15 @@ export async function drainKeyboardDirectOutbox(
 
   const mayWrite = (): boolean => isActive() && deps.userId() === userId;
   const names = await files.list();
-  const removeJob = (jobId: string): Promise<void> => removeOutboxJob(files, jobId);
+  const removeVerified = deps.removeVerified;
+  // A job a legacy row or another take still owns stays whole and is judged again at the next drain.
+  const removeJob = removeVerified
+    ? (jobId: string): Promise<void> =>
+        removeVerified(jobId).catch((error) => {
+          if (__DEV__)
+            console.warn('[keyboard-outbox] kept a recording another record owns:', error);
+        })
+    : (jobId: string): Promise<void> => removeOutboxJob(files, jobId);
 
   for (const name of names.filter((entry) => entry.endsWith('.json'))) {
     const record = parseRecord(await files.read(name));
@@ -343,6 +361,7 @@ function appGroupFiles(): OutboxFiles | null {
 function defaultOutboxDeps(): OutboxDeps {
   return {
     files: appGroupFiles(),
+    ...(Platform.OS === 'ios' ? { removeVerified: eraseVerifiedDirectOutboxJob } : {}),
     now: () => Date.now(),
     userId: () => {
       const { user } = useAuthStore.getState();
@@ -357,7 +376,7 @@ function defaultOutboxDeps(): OutboxDeps {
       const winner = AppGroupStorage.takeAuthority.readWinner(jobId);
       if (!winner) return false;
       if (winner.historyAcknowledged) {
-        await AppGroupStorage.takeAuthority.releaseAudio(jobId, winner.version);
+        await releaseWinnerAudio(AppGroupStorage.takeAuthority, jobId, winner.version);
         return useTranscriptStore.getState().transcripts.some((row) => row.id === jobId);
       }
       return useTranscriptStore.getState().saveTakeWinner(jobId);

@@ -19,7 +19,7 @@ jest.mock('expo', () => {
     listLiveTakes: jest.fn(),
     listBlockedTakes: jest.fn(() => ['cleared-take-42']),
     retainTakeAudio: jest.fn(),
-    releaseTakeAudio: jest.fn(),
+    eraseDirectOutboxJob: jest.fn(),
     beginVerifiedAudioErasure: jest.fn(),
     finishVerifiedAudioErasure: jest.fn(),
     erasePendingTakeAudio: jest.fn(),
@@ -288,11 +288,18 @@ it('retains and reads audio through the exact take authority', async () => {
     true,
   );
   expect(AppGroupStorage.takeAuthority.readAudio('take-42')).toBe('file:///cache/take-42.m4a');
-  native.releaseTakeAudio.mockResolvedValueOnce(true);
-  await expect(AppGroupStorage.takeAuthority.releaseAudio('take-42', 'winner-42')).resolves.toBe(
-    true,
-  );
-  expect(native.releaseTakeAudio).toHaveBeenCalledWith('take-42', 'winner-42');
+});
+
+it('erases one direct outbox job only through the native proof', async () => {
+  native.eraseDirectOutboxJob.mockResolvedValueOnce(true);
+  await expect(
+    AppGroupStorage.takeAuthority.eraseDirectOutboxJob('100-job', '[]', 'digest'),
+  ).resolves.toBeUndefined();
+  expect(native.eraseDirectOutboxJob).toHaveBeenCalledWith('100-job', '[]', 'digest');
+  native.eraseDirectOutboxJob.mockRejectedValueOnce(new Error('audio still owned'));
+  await expect(
+    AppGroupStorage.takeAuthority.eraseDirectOutboxJob('100-job', '[]', 'digest'),
+  ).rejects.toThrow('audio still owned');
 });
 
 it('returns refused covered-audio identities from native erasure', async () => {

@@ -127,7 +127,7 @@ struct TakeAuthorityTests {
     let sourcedWinner = try sourceAuthority.winner(takeID: sourcedID)!
     try sourceAuthority.acknowledgeHistory(takeID: sourcedID, version: sourcedWinner.version)
     do {
-      try sourceAuthority.beginAudioErasure(takeID: sourcedID, winnerVersion: sourcedWinner.version, historyRevision: "history-before", proof: { _, source, _ in
+      try sourceAuthority.beginAudioErasure(takeID: sourcedID, winnerVersion: sourcedWinner.version, historyRevision: "history-before", proof: { _, source, _, _ in
         guard source == nil else { throw TakeAuthority.AuthorityError.blocked }
         return [sourcedID]
       }, erase: { _, _ in
@@ -145,8 +145,22 @@ struct TakeAuthorityTests {
     let silentWinnerRecord = try silentAuthority.winner(takeID: "1700000000002-silent")!
     var silentErased = false
     try silentAuthority.beginAudioErasure(takeID: "1700000000002-silent", winnerVersion: silentWinnerRecord.version, historyRevision: "history-before",
-                                          proof: { _, _, _ in ["1700000000002-silent"] }, erase: { _, _ in silentErased = true })
+                                          proof: { _, _, _, _ in ["1700000000002-silent"] }, erase: { _, _ in silentErased = true })
     precondition(silentErased, "A silent winner could not release its retained audio")
+    // The proof sees the takes still in use, never the take whose own audio is being released.
+    let liveDirectory = proofDirectory.appendingPathComponent("live-proof")
+    try FileManager.default.createDirectory(at: liveDirectory, withIntermediateDirectories: true)
+    let liveAuthority = TakeAuthority(journal: TakeJournal(directory: liveDirectory))
+    _ = try liveAuthority.createTake(id: "1700000000006-winner")
+    _ = try liveAuthority.createTake(id: "1700000000007-sibling")
+    try liveAuthority.retainAudio(takeID: "1700000000006-winner", uri: "file:///cache/transcript-audio/winner.m4a") {}
+    _ = try liveAuthority.recordVerdict(takeID: "1700000000006-winner", ordinal: 0, verdict: .success(Data("done".utf8)))
+    let liveWinner = try liveAuthority.winner(takeID: "1700000000006-winner")!
+    try liveAuthority.acknowledgeHistory(takeID: "1700000000006-winner", version: liveWinner.version)
+    var seenLive: Set<String> = []
+    try liveAuthority.beginAudioErasure(takeID: "1700000000006-winner", winnerVersion: liveWinner.version, historyRevision: "history-before",
+                                        proof: { _, _, _, live in seenLive = live; return ["1700000000006-winner"] }, erase: { _, _ in })
+    precondition(seenLive == ["1700000000007-sibling"], "The proof saw the released take as in use, or missed a live sibling")
     // A corrupted journal whose winner ordinal is out of range is invalid state, never a crash.
     let rangeDirectory = proofDirectory.appendingPathComponent("corrupt-proof")
     try FileManager.default.createDirectory(at: rangeDirectory, withIntermediateDirectories: true)
@@ -178,14 +192,14 @@ struct TakeAuthorityTests {
     precondition(stagedNative == nil, "A legacy record staged audio onto a native take")
     _ = try stageAuthority.createTake(id: "1700000000005-live")
     do {
-      try stageAuthority.eraseCoveredSource(takeID: "1700000000005-live", proof: { _, _ in }, erase: { _ in
+      try stageAuthority.eraseCoveredSource(takeID: "1700000000005-live", proof: { _, _, _ in }, erase: { _ in
         preconditionFailure("A live take's source reached deletion")
       })
       preconditionFailure("A live take's source was admitted to erasure")
     } catch TakeAuthority.AuthorityError.blocked {}
     enum InterruptedErasure: Error { case interrupted }
     do {
-      try proofAuthority.beginAudioErasure(takeID: proofID, winnerVersion: proofWinner.version, historyRevision: "history-before", proof: { _, _, refs in
+      try proofAuthority.beginAudioErasure(takeID: proofID, winnerVersion: proofWinner.version, historyRevision: "history-before", proof: { _, _, refs, _ in
         refs.map(\.id)
       }, erase: { uri, _ in
         try FileManager.default.removeItem(at: URL(string: uri)!)
@@ -202,19 +216,19 @@ struct TakeAuthorityTests {
       preconditionFailure("Clear retired an unfinished recording erasure intent")
     } catch TakeAuthority.AuthorityError.blocked {}
     do {
-      try proofAfterRestart.finishAudioErasure(takeID: proofID, historyRevision: "history-after", proof: { _, _, refs in
+      try proofAfterRestart.finishAudioErasure(takeID: proofID, historyRevision: "history-after", proof: { _, _, refs, _ in
         refs.map(\.id) + ["another-owner"]
       }, retire: { _, _ in preconditionFailure("A new owner was retired") }, verifyAbsent: { _, _ in true })
       preconditionFailure("A new recording reference was accepted after deletion")
     } catch TakeAuthority.AuthorityError.blocked {}
     do {
-      try proofAfterRestart.finishAudioErasure(takeID: proofID, historyRevision: "history-after", proof: { _, _, refs in refs.map(\.id) },
+      try proofAfterRestart.finishAudioErasure(takeID: proofID, historyRevision: "history-after", proof: { _, _, refs, _ in refs.map(\.id) },
                                              retire: { _, _ in preconditionFailure("An unverified deletion was retired") },
                                              verifyAbsent: { _, _ in false })
       preconditionFailure("An unverified deletion was accepted")
     } catch TakeAuthority.AuthorityError.blocked {}
     var retiredIDs: [String] = []
-    try proofAfterRestart.finishAudioErasure(takeID: proofID, historyRevision: "history-after", proof: { _, _, refs in
+    try proofAfterRestart.finishAudioErasure(takeID: proofID, historyRevision: "history-after", proof: { _, _, refs, _ in
       refs.map(\.id)
     }, retire: { ids, revision in
       precondition(revision == "history-after")

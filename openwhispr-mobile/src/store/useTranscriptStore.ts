@@ -2,10 +2,9 @@ import { isProviderJobActive, withActiveProviderJob } from '@/lib/providerJobAct
 import { APP_GROUP_KEYS, AppGroupStorage } from '../../modules/app-group-storage/src';
 import { create } from 'zustand';
 import { Platform } from 'react-native';
-import * as Crypto from 'expo-crypto';
 import { erasePendingVerifiedAudio } from '@/lib/erasePendingVerifiedAudio';
 import { eraseVerifiedDirectOutbox } from '@/lib/eraseVerifiedDirectOutbox';
-import { releaseVerifiedTakeAudio } from '@/lib/releaseVerifiedTakeAudio';
+import { releaseWinnerAudio as releaseVerifiedWinnerAudio } from '@/lib/releaseWinnerAudio';
 import {
   listPendingProviderRecoveryJobs,
   clearKeyboardProviderRecovery,
@@ -335,13 +334,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
     try {
       const winner = AppGroupStorage.takeAuthority.readWinner(id);
       if (!winner || (!winner.historyAcknowledged && !winner.silent)) return;
-      await releaseVerifiedTakeAudio(
-        AppGroupStorage.takeAuthority,
-        id,
-        winner.version,
-        () => StorageService.getTranscripts(),
-        (history) => Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, history),
-      );
+      await releaseVerifiedWinnerAudio(AppGroupStorage.takeAuthority, id, winner.version);
     } catch (error) {
       if (__DEV__) console.warn('[transcripts] could not release retained take audio:', error);
     }

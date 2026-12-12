@@ -56,7 +56,6 @@ const mockAuthority = {
     },
   ),
   readWinner: jest.fn(() => mockWinner),
-  releaseAudio: jest.fn(async () => true),
   copyAppInitial: jest.fn(async () => true),
   claimAppDelivery: jest.fn(() => 'Hello world.'),
 };

@@ -48,39 +48,6 @@ enum LegacyHandoffWinner {
     return first
   }
 
-  static func retire(id: String, expected: Data, unsavedFile: URL, defaults: UserDefaults) throws {
-    guard defaults.synchronize() else { throw ImportError.unreadable }
-    let value = defaults.object(forKey: "keyboard_unsaved_fallback")
-    guard value == nil || value is String else { throw ImportError.unreadable }
-    let fallback = value as? String
-    let current = try read(id: id, unsavedFile: unsavedFile, fallback: fallback)
-    if let current, current.payload != expected { throw ImportError.conflicting }
-    if let data = try LegacyCloudRecovery.contents(file: unsavedFile), !data.isEmpty {
-      guard let rows = try JSONSerialization.jsonObject(with: data) as? [[String: Any]],
-            rows.allSatisfy({ $0["jobId"] is String }) else { throw ImportError.unreadable }
-      let kept = rows.filter { $0["jobId"] as? String != id }
-      if kept.count != rows.count {
-        guard current != nil else { throw ImportError.conflicting }
-        let replacement = try JSONSerialization.data(withJSONObject: kept, options: [.sortedKeys])
-        try replacement.write(to: unsavedFile, options: .atomic)
-        guard try LegacyCloudRecovery.contents(file: unsavedFile) == replacement else { throw ImportError.unreadable }
-      }
-    }
-    if let fallback, !fallback.isEmpty {
-      guard let bytes = fallback.data(using: .utf8),
-            let rows = try JSONSerialization.jsonObject(with: bytes) as? [[String: Any]],
-            rows.allSatisfy({ $0["jobId"] is String }) else { throw ImportError.unreadable }
-      let kept = rows.filter { $0["jobId"] as? String != id }
-      if kept.count != rows.count {
-        guard current != nil else { throw ImportError.conflicting }
-        let data = try JSONSerialization.data(withJSONObject: kept, options: [.sortedKeys])
-        guard let replacement = String(data: data, encoding: .utf8) else { throw ImportError.unreadable }
-        defaults.set(replacement, forKey: "keyboard_unsaved_fallback")
-        guard defaults.synchronize(), defaults.string(forKey: "keyboard_unsaved_fallback") == replacement else { throw ImportError.unreadable }
-      }
-    }
-  }
-
   private static func number(_ value: Any?) -> Int64? {
     guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
           number.doubleValue.isFinite, number.doubleValue > 0 else { return nil }

@@ -38,14 +38,12 @@ jest.mock('@/lib/appsflyer', () => ({ logTranscriptionCompleted: jest.fn() }));
 jest.mock('../../../modules/audio-tools/src', () => ({ AudioTools: {} }));
 const mockReadWinner = jest.fn();
 const mockAcknowledgeHistory = jest.fn();
-const mockReleaseAudio = jest.fn(async (_id: string, _version: string) => true);
 const mockBeginVerifiedAudioErasure = jest.fn(async (..._args: unknown[]) => undefined);
 const mockFinishVerifiedAudioErasure = jest.fn(async (..._args: unknown[]) => true);
 const mockListLive = jest.fn((): string[] => []);
 const mockLegacyIDs = jest.fn((): string[] => []);
 const mockMigrateLegacy = jest.fn();
 const mockLegacyUnattributed = jest.fn(() => false);
-const mockRetireLegacy = jest.fn();
 const mockListBlocked = jest.fn((_historyIds: string[] = []): string[] => []);
 const mockListRecoveryAttempts = jest.fn();
 const mockReadContext = jest.fn();
@@ -66,7 +64,6 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
       listLegacyRecoveryIDs: () => mockLegacyIDs(),
       migrateLegacyHandoffWinner: (id: string) => mockMigrateLegacy(id),
       isLegacyUnattributed: () => mockLegacyUnattributed(),
-      retireLegacyHandoffWinner: (id: string, version: string) => mockRetireLegacy(id, version),
       listBlocked: (historyIds: string[] = []) => mockListBlocked(historyIds),
       listRecoveryAttempts: (...args: unknown[]) => mockListRecoveryAttempts(...args),
       readContext: (...args: unknown[]) => mockReadContext(...args),
@@ -80,7 +77,6 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
       erasePendingAudio: () => mockErasePendingAudio(),
       readWinner: (...args: unknown[]) => mockReadWinner(...args),
       acknowledgeHistory: (...args: unknown[]) => mockAcknowledgeHistory(...args),
-      releaseAudio: (id: string, version: string) => mockReleaseAudio(id, version),
       beginVerifiedAudioErasure: (...args: unknown[]) => mockBeginVerifiedAudioErasure(...args),
       finishVerifiedAudioErasure: (...args: unknown[]) => mockFinishVerifiedAudioErasure(...args),
     },
@@ -180,7 +176,6 @@ it('imports an unattributed legacy handoff without replacing an existing History
   expect(useTranscriptStore.getState().transcripts).toEqual([
     expect.objectContaining({ id, text: 'We met Monday.', originalText: 'we met monday' }),
   ]);
-  expect(mockRetireLegacy).not.toHaveBeenCalled();
 
   mockMigrateLegacy.mockClear();
   useTranscriptStore.setState({ isLoaded: false });
@@ -270,7 +265,7 @@ it('keeps another account’s native winner and pending recording out of History
   expect(useTranscriptStore.getState().transcripts).toEqual([]);
   expect(mockReadWinner).not.toHaveBeenCalled();
   expect(mockAcknowledgeHistory).not.toHaveBeenCalled();
-  expect(mockReleaseAudio).not.toHaveBeenCalled();
+  expect(mockBeginVerifiedAudioErasure).not.toHaveBeenCalled();
   expect(await useTranscriptStore.getState().saveTakeWinner('take-42')).toBe(false);
 });
 

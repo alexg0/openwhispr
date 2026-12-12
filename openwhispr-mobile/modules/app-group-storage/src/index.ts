@@ -19,7 +19,6 @@ interface AppGroupStorageModule {
   ): 'absent' | 'imported' | 'existing' | 'blocked';
   migrateLegacyHandoffWinner?(id: string): 'absent' | 'imported' | 'existing' | 'blocked';
   isLegacyUnattributedTake?(id: string): boolean;
-  retireLegacyHandoffWinner?(id: string, version: string): void;
   listLegacyRecoveryIDs?(): string[];
   listLiveTakes?(): string[];
   listBlockedTakes?(historyIds: string[]): string[];
@@ -29,7 +28,6 @@ interface AppGroupStorageModule {
     extension: string,
     preserveSource: boolean,
   ): Promise<string>;
-  releaseTakeAudio?(id: string, version: string): Promise<boolean>;
   beginVerifiedAudioErasure?(
     id: string,
     version: string | null,
@@ -55,6 +53,7 @@ interface AppGroupStorageModule {
   classifyTakeProvider?(id: string, ordinal: number): TakeTransferDisposition;
   clearTakeRecords?(history: string): void;
   eraseCoveredDirectOutbox?(history: string, revision: string): Promise<boolean>;
+  eraseDirectOutboxJob?(id: string, history: string, revision: string): Promise<boolean>;
   stageKeyboardTake?(id: string, version: string): void;
   copyInitialTake?(id: string, version: string): Promise<void>;
   copyDeferredTake?(id: string, version: string): Promise<boolean>;
@@ -260,11 +259,6 @@ export const AppGroupStorage = {
         throw new Error('Take authority is unavailable.');
       return NativeModule.isLegacyUnattributedTake(id);
     },
-    retireLegacyHandoffWinner(id: string, version: string): void {
-      if (!NativeModule?.retireLegacyHandoffWinner)
-        throw new Error('Take authority is unavailable.');
-      NativeModule.retireLegacyHandoffWinner(id, version);
-    },
     migrateLegacyDirectWinner(
       id: string,
       userId: string,
@@ -285,10 +279,6 @@ export const AppGroupStorage = {
     ): Promise<string> {
       if (!NativeModule?.retainTakeAudio) throw new Error('Take authority is unavailable.');
       return NativeModule.retainTakeAudio(id, source, extension, preserveSource);
-    },
-    releaseAudio(id: string, version: string): Promise<boolean> {
-      if (!NativeModule?.releaseTakeAudio) throw new Error('Take authority is unavailable.');
-      return NativeModule.releaseTakeAudio(id, version);
     },
     beginVerifiedAudioErasure(
       id: string,
@@ -364,6 +354,11 @@ export const AppGroupStorage = {
       if (!NativeModule?.eraseCoveredDirectOutbox)
         throw new Error('Direct outbox erasure is unavailable.');
       await NativeModule.eraseCoveredDirectOutbox(history, revision);
+    },
+    async eraseDirectOutboxJob(id: string, history: string, revision: string): Promise<void> {
+      if (!NativeModule?.eraseDirectOutboxJob)
+        throw new Error('Direct outbox erasure is unavailable.');
+      await NativeModule.eraseDirectOutboxJob(id, history, revision);
     },
     stageKeyboardDelivery(id: string, version: string): void {
       if (!NativeModule?.stageKeyboardTake) throw new Error('Take authority is unavailable.');

@@ -1,6 +1,8 @@
 import type { NativeTakeContext } from './nativeKeyboardContext';
 import type { DictationProcessingResult } from './transcribeAndCleanup';
 import { settleAppTake } from './settleAppTake';
+import { releaseWinnerAudio } from './releaseWinnerAudio';
+import type { VerifiedAudioErasure } from './releaseVerifiedTakeAudio';
 import type { NativeSuccessAuthority } from './recordNativeSuccess';
 import type { TakeAttemptProvider, TakeWinner } from '../../modules/app-group-storage/src';
 import type { Transcript, TranscriptionRequest } from '@/types';
@@ -16,7 +18,8 @@ interface Authority extends NativeSuccessAuthority {
   classifyCloud(id: string, ordinal: number): string;
   classifyProvider(id: string, ordinal: number): string;
   readWinner(id: string): TakeWinner | null;
-  releaseAudio(id: string, version: string): Promise<boolean>;
+  beginVerifiedAudioErasure: VerifiedAudioErasure['beginVerifiedAudioErasure'];
+  finishVerifiedAudioErasure: VerifiedAudioErasure['finishVerifiedAudioErasure'];
   copyAppInitial(id: string, version: string): Promise<boolean>;
   claimAppDelivery(id: string, version: string): string | null;
 }
@@ -51,7 +54,7 @@ export async function processNativeAppTake(input: {
   if (speech?.noSpeechLikely && provider === 'local') {
     authority.recordVerdict(id, 0, { kind: 'silence' });
     const winner = authority.readWinner(id);
-    if (winner?.silent) await authority.releaseAudio(id, winner.version);
+    if (winner?.silent) await releaseWinnerAudio(authority, id, winner.version);
     return winner?.silent ? 'silent' : 'waiting';
   }
   const requestContext = context.source === 'upload' ? 'file' : 'recording';
@@ -86,7 +89,7 @@ export async function processNativeAppTake(input: {
       authority.recordVerdict(id, 0, { kind: disposition });
       const winner = authority.readWinner(id);
       if (winner?.silent) {
-        await authority.releaseAudio(id, winner.version);
+        await releaseWinnerAudio(authority, id, winner.version);
         return 'silent';
       }
     }

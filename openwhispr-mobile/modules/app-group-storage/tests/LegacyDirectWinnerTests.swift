@@ -62,11 +62,11 @@ struct LegacyDirectWinnerTests {
     try authority.acknowledgeHistory(takeID: id, version: winner.version)
     let refused = NativeRetainedAudio(authority: authority, cacheDirectory: root, directDirectory: outbox,
                                      remove: { _ in throw CocoaError(.fileWriteNoPermission) })
-    let refusedRelease = try refused.release(takeID: id, version: winner.version)
+    let refusedRelease = try VerifiedRelease.release(refused, authority, id, winner.version)
     precondition(!refusedRelease, "A refused legacy audio deletion was reported as complete")
     precondition(FileManager.default.fileExists(atPath: source.path) && FileManager.default.fileExists(atPath: audio.path))
     let eraser = NativeRetainedAudio(authority: authority, cacheDirectory: root, directDirectory: outbox)
-    let erased = try eraser.release(takeID: id, version: winner.version)
+    let erased = try VerifiedRelease.release(eraser, authority, id, winner.version)
     precondition(erased, "The legacy outbox did not erase after acknowledgement")
     precondition(!FileManager.default.fileExists(atPath: source.path) && !FileManager.default.fileExists(atPath: audio.path))
     try authority.clear(verifiedActiveTakeID: nil)

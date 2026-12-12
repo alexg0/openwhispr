@@ -312,6 +312,66 @@ struct NativeLegacyAudioErasureTests {
     precondition(!FileManager.default.fileExists(atPath: legacyFile.path), "Staged handoff audio survived its verified erasure")
     precondition(retiredOwners == [], "Records stayed after their audio was verified absent: \(String(describing: retiredOwners))")
 
+    // A live acknowledged direct winner releases its own direct group; its own id is not another holder.
+    let ownRoot = root.appendingPathComponent("own-journal")
+    try FileManager.default.createDirectory(at: ownRoot, withIntermediateDirectories: true)
+    let ownAuthority = TakeAuthority(journal: TakeJournal(directory: ownRoot))
+    let ownGuarder = NativeLegacyAudioErasure(authority: ownAuthority, defaults: defaults, directory: ownRoot,
+                                              appGroupID: suite, cacheDirectory: cache, directDirectory: direct)
+    let ownID = "1700000000070-own"
+    let ownFile = direct.appendingPathComponent("\(ownID).m4a")
+    try Data("own".utf8).write(to: ownFile)
+    _ = try ownAuthority.createTake(id: ownID, directOutbox: true)
+    try ownAuthority.retainAudio(takeID: ownID, uri: ownFile.absoluteString) {}
+    _ = try ownAuthority.recordVerdict(takeID: ownID, ordinal: 0, verdict: .success(Data("text".utf8)))
+    let ownWinner = try ownAuthority.winner(takeID: ownID)!
+    try ownAuthority.acknowledgeHistory(takeID: ownID, version: ownWinner.version)
+    var ownErased = false
+    try ownGuarder.begin(id: ownID, version: ownWinner.version, history: emptyHistory, revision: emptyRevision) { _, _ in ownErased = true }
+    precondition(ownErased, "A live acknowledged direct winner could not release its own audio")
+
+    // A drained job's files go only when no other record names any file of its group.
+    let jobRoot = root.appendingPathComponent("job-journal")
+    try FileManager.default.createDirectory(at: jobRoot, withIntermediateDirectories: true)
+    let jobAuthority = TakeAuthority(journal: TakeJournal(directory: jobRoot))
+    let jobGuarder = NativeLegacyAudioErasure(authority: jobAuthority, defaults: defaults, directory: jobRoot,
+                                              appGroupID: suite, cacheDirectory: cache, directDirectory: direct)
+    let jobID = "1700000000071-job"
+    let jobNames = ["json", "m4a", "pcm"].map { "\(jobID).\($0)" }
+    for name in jobNames { try (name.hasSuffix(".json") ? json(["jobId": jobID, "status": "failed"]) : Data("job".utf8)).write(to: direct.appendingPathComponent(name)) }
+    let jobOutbox = DirectOutboxErasure(directory: direct, authority: jobAuthority)
+    let legacyRow = try json([["id": jobID, "status": "failed", "audioUrl": direct.appendingPathComponent("\(jobID).m4a").absoluteString]])
+    do {
+      try jobGuarder.eraseDirectJob(id: jobID, history: legacyRow, revision: NativeLegacyAudioErasure.revision(legacyRow), outbox: jobOutbox)
+      preconditionFailure("A failed legacy History row's recording was erased unproved")
+    } catch LegacyAudioOwnership.ProofError.inUse {}
+    for name in jobNames { precondition(FileManager.default.fileExists(atPath: direct.appendingPathComponent(name).path), "A refused proof deleted \(name)") }
+    do {
+      try jobGuarder.eraseDirectJob(id: jobID, history: emptyHistory, revision: "stale", outbox: jobOutbox)
+      preconditionFailure("A stale History revision reached a drained job")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    try jobGuarder.eraseDirectJob(id: jobID, history: emptyHistory, revision: emptyRevision, outbox: jobOutbox)
+    for name in jobNames { precondition(!FileManager.default.fileExists(atPath: direct.appendingPathComponent(name).path), "\(name) survived a proven drain") }
+
+    // An old-container handoff record whose audio still sits in the rebased cache folder keeps its owner.
+    let rebaseRoot = root.appendingPathComponent("rebase-journal")
+    try FileManager.default.createDirectory(at: rebaseRoot, withIntermediateDirectories: true)
+    let rebaseAuthority = TakeAuthority(journal: TakeJournal(directory: rebaseRoot))
+    let rebaseGuarder = NativeLegacyAudioErasure(authority: rebaseAuthority, defaults: defaults, directory: rebaseRoot,
+                                                 appGroupID: suite, cacheDirectory: cache, directDirectory: direct)
+    let rebaseAudio = NativeRetainedAudio(authority: rebaseAuthority, cacheDirectory: cache, directDirectory: direct)
+    let rebaseID = "1700000000072-rebase"
+    _ = try rebaseAuthority.createTake(id: rebaseID)
+    try rebaseAuthority.clear(verifiedActiveTakeID: nil)
+    let rebased = managed.appendingPathComponent("\(rebaseID).m4a")
+    try Data("survivor".utf8).write(to: rebased)
+    try json([["jobId": rebaseID, "audioUrl": "file:///var/old/Library/Caches/transcript-audio/\(rebaseID).m4a"]])
+      .write(to: rebaseRoot.appendingPathComponent("\(suite).keyboard_unsaved_takes"))
+    var rebaseKeep: Set<String>?
+    _ = try rebaseGuarder.erasePending(history: emptyHistory, revision: emptyRevision, audio: rebaseAudio) { rebaseKeep = $0 }
+    let rebaseOwner = try LegacyAudioOwnership.owner(rebaseID)
+    precondition(rebaseKeep == [rebaseOwner], "Retirement dropped a record whose rebased audio is still on disk: \(String(describing: rebaseKeep))")
+
     print("Fence-bound inventory blocks a pending Retry and recovers interrupted erasure")
   }
 }

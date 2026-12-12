@@ -312,15 +312,6 @@ public class AppGroupStorageModule: Module {
       try self.takeAuthority().isLegacyUnattributed(takeID: id)
     }
 
-    Function("retireLegacyHandoffWinner") { (id: String, version: String) throws in
-      guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: self.appGroupId),
-            let defaults = UserDefaults(suiteName: self.appGroupId) else { throw TakeAuthority.AuthorityError.invalidState }
-      let file = container.appendingPathComponent("\(self.appGroupId).keyboard_unsaved_takes")
-      try self.takeAuthority().withAcknowledgedLegacyHandoff(takeID: id, version: version) { payload in
-        try LegacyHandoffWinner.retire(id: id, expected: payload, unsavedFile: file, defaults: defaults)
-      }
-    }
-
     Function("listLegacyRecoveryIDs") { () throws -> [String] in
       try self.legacyRecoveryIDs()
     }
@@ -378,10 +369,6 @@ public class AppGroupStorageModule: Module {
           promise.reject("TAKE_AUDIO_UNAVAILABLE", "Unable to finish recording erasure.")
         }
       }
-    }
-
-    AsyncFunction("releaseTakeAudio") { (_: String, _: String, promise: Promise) in
-      promise.resolve(false)
     }
 
     AsyncFunction("erasePendingTakeAudio") { (history: String, revision: String, promise: Promise) in
@@ -552,6 +539,24 @@ public class AppGroupStorageModule: Module {
           promise.resolve(true)
         } catch {
           promise.reject("TAKE_AUDIO_UNAVAILABLE", "Unable to verify and erase the direct recordings.")
+        }
+      }
+    }
+
+    AsyncFunction("eraseDirectOutboxJob") { (id: String, history: String, revision: String, promise: Promise) in
+      DispatchQueue.global(qos: .userInitiated).async {
+        do {
+          guard let bytes = history.data(using: .utf8) else { throw TakeAuthority.AuthorityError.invalidState }
+          guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: self.appGroupId) else {
+            throw TakeAuthority.AuthorityError.blocked
+          }
+          let (guarder, _) = try self.verifiedAudioErasure()
+          let outbox = DirectOutboxErasure(directory: container.appendingPathComponent("direct-dictations", isDirectory: true),
+                                           authority: try self.takeAuthority())
+          try guarder.eraseDirectJob(id: id, history: bytes, revision: revision, outbox: outbox)
+          promise.resolve(true)
+        } catch {
+          promise.reject("TAKE_AUDIO_UNAVAILABLE", "Unable to verify and erase the direct recording.")
         }
       }
     }

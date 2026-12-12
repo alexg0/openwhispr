@@ -20,3 +20,17 @@ export async function eraseVerifiedDirectOutbox(): Promise<void> {
     throw new Error('History changed while the direct outbox was erased.');
   }
 }
+
+/**
+ * Deletes one drained keyboard recording only after native code proves, against this exact
+ * History snapshot, that no other record, such as a legacy row that still names the file, owns
+ * any file of its group. Throws, with the files left in place, when the proof refuses.
+ */
+export async function eraseVerifiedDirectOutboxJob(jobId: string): Promise<void> {
+  const history = JSON.stringify(await StorageService.getTranscripts());
+  const revision = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, history);
+  if (JSON.stringify(await StorageService.getTranscripts()) !== history) {
+    throw new Error('History changed before the direct recording was erased.');
+  }
+  await AppGroupStorage.takeAuthority.eraseDirectOutboxJob(jobId, history, revision);
+}

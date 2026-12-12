@@ -28,7 +28,7 @@ struct LegacyCloudRecoveryTests {
     let retained = try restored.erasureAudio(takeID: "1700000010000-recording")
     precondition(retained == recording.absoluteString, "Clear did not retain the legacy recording for erasure")
     let denied = NativeRetainedAudio(authority: restored, cacheDirectory: cache, remove: { _ in throw CocoaError(.fileWriteNoPermission) })
-    let deniedIDs = try denied.erasePending()
+    let deniedIDs = try VerifiedRelease.erasePending(denied, restored)
     precondition(deniedIDs == ["1700000010000-recording"] && FileManager.default.fileExists(atPath: recording.path), "A refused legacy recording deletion did not remain pending")
     do {
       try LegacyCloudRecovery.retireCovered(authority: restored, file: file, cacheDirectory: cache)
@@ -37,7 +37,7 @@ struct LegacyCloudRecoveryTests {
     let afterRefusal = try LegacyCloudRecovery.read(file: file, cacheDirectory: cache)
     precondition(afterRefusal.count == 1, "A refused erasure lost its legacy recovery record")
     let retried = NativeRetainedAudio(authority: restored, cacheDirectory: cache)
-    let retryIDs = try retried.erasePending()
+    let retryIDs = try VerifiedRelease.erasePending(retried, restored)
     precondition(retryIDs.isEmpty && !FileManager.default.fileExists(atPath: recording.path), "Legacy recording erasure did not retry")
     _ = try restored.createTake(id: "1700000010001-new")
     try put(#"[{"version":1,"jobId":"1700000010000-recording","usageId":"recording-4A32","audioUri":"file:///old/Caches/transcript-audio/1700000010000.m4a"},{"version":1,"jobId":"1700000010001-new","usageId":"recording-4A33","audioUri":"file:///old/Caches/transcript-audio/new.m4a"}]"#)

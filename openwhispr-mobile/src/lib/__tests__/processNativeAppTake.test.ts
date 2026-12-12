@@ -1,3 +1,8 @@
+const mockReleaseWinnerAudio = jest.fn(async (..._args: unknown[]) => true);
+jest.mock('../releaseWinnerAudio', () => ({
+  releaseWinnerAudio: (...args: unknown[]) => mockReleaseWinnerAudio(...args),
+}));
+
 import { processNativeAppTake } from '../processNativeAppTake';
 import type { TakeVerdict, TakeWinner } from '../../../modules/app-group-storage/src';
 import type { NativeTakeContext } from '../nativeKeyboardContext';
@@ -46,7 +51,8 @@ function setup() {
       },
     ),
     readWinner: jest.fn(() => winner),
-    releaseAudio: jest.fn(async () => true),
+    beginVerifiedAudioErasure: jest.fn(async () => ({})),
+    finishVerifiedAudioErasure: jest.fn(async () => true),
     copyAppInitial: jest.fn(async () => true),
     claimAppDelivery: jest.fn(() => 'We met Monday.'),
   };
@@ -141,7 +147,7 @@ it('settles local VAD silence without an upload', async () => {
   ).resolves.toBe('silent');
   expect(input.process).not.toHaveBeenCalled();
   expect(input.authority.recordVerdict).toHaveBeenCalledWith(input.id, 0, { kind: 'silence' });
-  expect(input.authority.releaseAudio).toHaveBeenCalledWith(input.id, 'silent-42');
+  expect(mockReleaseWinnerAudio).toHaveBeenCalledWith(input.authority, input.id, 'silent-42');
 });
 it('keeps incomplete remote failure pending and does not write after Clear', async () => {
   const input = setup();

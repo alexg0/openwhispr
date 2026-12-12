@@ -3,6 +3,8 @@ import type { NativeTakeContext } from '@/lib/nativeKeyboardContext';
 import type { DictationProcessingResult } from '@/lib/transcribeAndCleanup';
 import type { TranscriptionRequest, Transcript } from '@/types';
 import { recordNativeSuccess, type NativeSuccessAuthority } from './recordNativeSuccess';
+import { releaseWinnerAudio } from './releaseWinnerAudio';
+import type { VerifiedAudioErasure } from './releaseVerifiedTakeAudio';
 
 interface Authority extends NativeSuccessAuthority {
   readContext(id: string): string | null;
@@ -13,7 +15,8 @@ interface Authority extends NativeSuccessAuthority {
   classifyCloud(id: string, ordinal: number): string;
   classifyProvider(id: string, ordinal: number): string;
   readWinner(id: string): TakeWinner | null;
-  releaseAudio(id: string, version: string): Promise<boolean>;
+  beginVerifiedAudioErasure: VerifiedAudioErasure['beginVerifiedAudioErasure'];
+  finishVerifiedAudioErasure: VerifiedAudioErasure['finishVerifiedAudioErasure'];
 }
 
 type Identity = { userId: string; isAnonymous: boolean } | null;
@@ -103,7 +106,7 @@ export async function retryNativeKeyboardTake(input: {
       return 'waiting';
     }
     if (winner.silent) {
-      await authority.releaseAudio(row.id, winner.version).catch(() => false);
+      await releaseWinnerAudio(authority, row.id, winner.version).catch(() => false);
       return 'silent';
     }
     if (!(await input.saveWinner(row.id)))
@@ -135,7 +138,7 @@ export async function retryNativeKeyboardTake(input: {
   const winner = authority.readWinner(row.id);
   if (!winner) return 'waiting';
   if (winner.silent) {
-    await authority.releaseAudio(row.id, winner.version).catch(() => false);
+    await releaseWinnerAudio(authority, row.id, winner.version).catch(() => false);
     return 'silent';
   }
   if (!(await input.saveWinner(row.id)))
