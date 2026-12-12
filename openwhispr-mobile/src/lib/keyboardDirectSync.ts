@@ -62,22 +62,15 @@ export interface KeyboardDirectConfig {
   assistant: { prompt: ComposerPromptParts } | null;
   /**
    * The voice assistant records in the keyboard while other audio plays, pausing it for the
-   * turn, instead of handing off to the app.
+   * take, instead of handing off to the app. Dictation reads its own stored switch instead.
    */
   pauseOtherAudio: boolean;
-  /**
-   * The same choice for dictation takes, which the user sets with "Pause audio when dictating".
-   * Off by default; `pauseOtherAudio` above keeps governing the assistant.
-   */
-  pauseOtherAudioDictation: boolean;
 }
 
 export interface KeyboardDirectInputs {
   settingEnabled: boolean;
-  /** The voice assistant's pause choice (`keyboardDirectPauseAudio`, on by default). */
+  /** The assistant's pause choice (`keyboardDirectPauseAudio`). */
   pauseOtherAudio: boolean;
-  /** The user's "Pause audio when dictating" choice, off by default. */
-  pauseOtherAudioDictation: boolean;
   /** The signed-in real account's id; null for a guest, an anonymous session or nobody. */
   userId: string | null;
   hasSessionCookie: boolean;
@@ -214,7 +207,6 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
         }
       : null,
     pauseOtherAudio: enabled && inputs.pauseOtherAudio,
-    pauseOtherAudioDictation: enabled && inputs.pauseOtherAudioDictation,
   };
 }
 

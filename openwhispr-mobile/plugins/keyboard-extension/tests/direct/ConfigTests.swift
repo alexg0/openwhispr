@@ -55,15 +55,6 @@ extension DirectDictationTests {
     expect(DirectDictationConfig.decode(pausingNull)?.pausesOtherAudio, false, "pauseOtherAudio null decodes false")
     let pausingTrue = validConfig.replacingOccurrences(of: #","futureField":1"#, with: #","pauseOtherAudio":true"#)
     expect(DirectDictationConfig.decode(pausingTrue)?.pausesOtherAudio, true, "pauseOtherAudio true decodes")
-    // One dictation switch: its own field governs dictation, falling back to the older shared
-    // field in snapshots written before it, and never touches the assistant's.
-    let dictationOnly = validConfig.replacingOccurrences(of: #","futureField":1"#, with: #","pauseOtherAudioDictation":true"#)
-    expect(DirectDictationConfig.decode(dictationOnly)?.pausesOtherAudioForDictation, true, "dictation pause decodes")
-    expect(DirectDictationConfig.decode(dictationOnly)?.pausesOtherAudio, false, "dictation pause leaves the assistant's off")
-    expect(DirectDictationConfig.decode(pausingTrue)?.pausesOtherAudioForDictation, true, "older snapshot's shared field still governs dictation")
-    let splitPause = validConfig.replacingOccurrences(of: #","futureField":1"#, with: #","pauseOtherAudio":true,"pauseOtherAudioDictation":false"#)
-    expect(DirectDictationConfig.decode(splitPause)?.pausesOtherAudioForDictation, false, "dictation field wins over the shared one")
-    expect(DirectDictationConfig.decode(splitPause)?.pausesOtherAudio, true, "assistant field decodes beside it")
     let localPausing = localConfig.replacingOccurrences(
       of: #""snippets":[{"trigger":"my email","replacement":"a@b.co"}]}"#,
       with: #""snippets":[{"trigger":"my email","replacement":"a@b.co"}],"pauseOtherAudio":true}"#

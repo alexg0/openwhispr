@@ -24,7 +24,6 @@ function inputs(overrides: Partial<KeyboardDirectInputs> = {}): KeyboardDirectIn
   return {
     settingEnabled: true,
     pauseOtherAudio: false,
-    pauseOtherAudioDictation: false,
     userId: 'u1',
     hasSessionCookie: true,
     route: { provider: 'cloud', cleanupMode: 'openwhispr', cleanupUnavailable: false },
@@ -103,7 +102,6 @@ describe('buildKeyboardDirectConfig', () => {
       translation: { enabled: false, prompt: '' },
       assistant: null,
       pauseOtherAudio: false,
-      pauseOtherAudioDictation: false,
     });
   });
 
@@ -549,31 +547,6 @@ describe('startKeyboardDirectSync', () => {
     expect(JSON.parse(sync.written[1])).toMatchObject({
       enabled: false,
       disabledReason: 'setting_off',
-    });
-    sync.stop();
-  });
-
-  // Intent (captain, one dictation switch): the dictation choice reaches the snapshot beside the
-  // assistant's, and each flips alone.
-  it('carries the dictation pause choice apart from the assistant one, only while the path is on', () => {
-    const built = buildKeyboardDirectConfig(
-      inputs({ pauseOtherAudio: false, pauseOtherAudioDictation: true }),
-    );
-    expect(built.pauseOtherAudioDictation).toBe(true);
-    expect(built.pauseOtherAudio).toBe(false);
-    expect(
-      buildKeyboardDirectConfig(inputs({ pauseOtherAudioDictation: true, settingEnabled: false }))
-        .pauseOtherAudioDictation,
-    ).toBe(false);
-  });
-
-  it('rewrites when only pauseOtherAudioDictation flips', () => {
-    const sync = harness(inputs());
-    sync.change({ pauseOtherAudioDictation: true });
-    expect(sync.written).toHaveLength(2);
-    expect(JSON.parse(sync.written[1])).toMatchObject({
-      pauseOtherAudio: false,
-      pauseOtherAudioDictation: true,
     });
     sync.stop();
   });

@@ -131,6 +131,7 @@ final class DirectDictationRuntime {
         // can see our own warming session, dropping touchUpInside or falsely marking audio paused.
         MainActor.assumeIsolated { !capture.isPrewarming } && AVAudioSession.sharedInstance().isOtherAudioPlaying
       },
+      readPausesOtherAudioForDictation: { defaults?.string(forKey: "pause_other_audio") == "1" },
       isCallActive: { callObserver.calls.contains { !$0.hasEnded } },
       holdOtherAudio: { audioResumer.hold() },
       resumeOtherAudio: { audioResumer.resume() },

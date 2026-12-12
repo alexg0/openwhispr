@@ -194,6 +194,8 @@ final class Harness {
   /// The audio route's port types, as `readRoutePortTypes` reports them.
   var routePortTypes = ["Speaker"]
   var otherAudioPlaying = false
+  /// The stored Pause audio when dictating preference, as `readPausesOtherAudioForDictation` reports it.
+  var pausesForDictation = false
   var callActive = false
   var audioResumes = 0
   var audioResumeCancels = 0
@@ -248,6 +250,7 @@ final class Harness {
         MeetingCaptureLease.isMeetingRecording(defaults: self.meetingDefaults, nowMs: self.clock.ms)
       },
       isOtherAudioPlaying: { [unowned self] in self.otherAudioPlaying },
+      readPausesOtherAudioForDictation: { [unowned self] in self.pausesForDictation },
       isCallActive: { [unowned self] in self.callActive },
       holdOtherAudio: { [unowned self] in self.audioHolds += 1 },
       resumeOtherAudio: { [unowned self] in self.audioResumes += 1 },
@@ -1365,7 +1368,8 @@ extension DirectDictationTests {
   /// active calls, and otherwise asks iOS to resume once capture finishes releasing audio.
   static func machineResumesPausedAudio() {
     let delay = DirectAudioRoute.resumeOtherAudioDelay
-    let pausingConfig = validConfig.replacingOccurrences(of: #","futureField":1"#, with: #","pauseOtherAudio":true"#)
+    // The snapshot never carries the dictation choice: each take reads the stored preference.
+    let pausingConfig = validConfig
 
     // Default (pauseOtherAudio false) blocks eligibility and start while other audio plays.
     do {
@@ -1380,22 +1384,29 @@ extension DirectDictationTests {
       expect(blocked.audioResumes, 0, "pause audio off: no resume fired")
     }
 
-    // The dictation field alone lets dictation record over other audio.
+    // An older snapshot still carries the shared field the assistant uses, on by default: with
+    // the stored dictation preference off, dictation must not record over the music.
     do {
-      let split = Harness()
-      defer { split.cleanup() }
-      split.configJSON = validConfig.replacingOccurrences(
-        of: #","futureField":1"#, with: #","pauseOtherAudio":false,"pauseOtherAudioDictation":true"#)
-      split.otherAudioPlaying = true
-      expect(split.dictation.isEligible, true, "dictation pause on: eligible while other audio plays")
-    }
-    do {
-      let split = Harness()
-      defer { split.cleanup() }
-      split.configJSON = validConfig.replacingOccurrences(
-        of: #","futureField":1"#, with: #","pauseOtherAudio":true,"pauseOtherAudioDictation":false"#)
-      split.otherAudioPlaying = true
-      expect(split.dictation.isEligible, false, "dictation pause off: the assistant's field doesn't let dictation record")
+      let legacyOn = validConfig.replacingOccurrences(of: #","futureField":1"#, with: #","pauseOtherAudio":true"#)
+      let off = Harness()
+      defer { off.cleanup() }
+      off.configJSON = legacyOn
+      off.otherAudioPlaying = true
+      expect(off.dictation.isEligible, false, "stored pause off, snapshot field on: ineligible")
+      off.dictation.start()
+      expect(off.capture.startCount, 0, "stored pause off, snapshot field on: no capture start")
+      expect(off.audioHolds, 0, "stored pause off, snapshot field on: audio not taken")
+
+      // The reverse: stored preference on, snapshot field off (the assistant opted out).
+      let on = Harness()
+      defer { on.cleanup() }
+      on.configJSON = validConfig.replacingOccurrences(of: #","futureField":1"#, with: #","pauseOtherAudio":false"#)
+      on.pausesForDictation = true
+      on.otherAudioPlaying = true
+      expect(on.dictation.isEligible, true, "stored pause on, snapshot field off: eligible")
+      on.dictation.start()
+      expect(on.capture.startCount, 1, "stored pause on, snapshot field off: capture starts")
+      expect(on.audioHolds, 1, "stored pause on, snapshot field off: audio paused for the take")
     }
 
     // Active phone/VoIP call blocks eligibility and start even when pauseOtherAudio is true.
@@ -1403,6 +1414,7 @@ extension DirectDictationTests {
       let call = Harness()
       defer { call.cleanup() }
       call.configJSON = pausingConfig
+      call.pausesForDictation = true
       call.callActive = true
       call.otherAudioPlaying = true
       expect(call.dictation.isEligible, false, "active call: ineligible even with pauseOtherAudio")
@@ -1416,6 +1428,7 @@ extension DirectDictationTests {
       let quiet = Harness()
       defer { quiet.cleanup() }
       quiet.configJSON = pausingConfig
+      quiet.pausesForDictation = true
       quiet.record(seconds: 1)
       quiet.dictation.cancel()
       quiet.scheduler.advance(seconds: delay + 0.01)
@@ -1428,6 +1441,7 @@ extension DirectDictationTests {
       let h = Harness()
       defer { h.cleanup() }
       h.configJSON = pausingConfig
+      h.pausesForDictation = true
       h.otherAudioPlaying = true
       expect(h.dictation.isEligible, true, "pause audio on: eligible while other audio plays")
       var holdsAtCaptureStart = -1
@@ -1452,6 +1466,7 @@ extension DirectDictationTests {
       let again = Harness()
       defer { again.cleanup() }
       again.configJSON = pausingConfig
+      again.pausesForDictation = true
       again.otherAudioPlaying = true
       again.record(seconds: 1)
       expect(again.audioResumeCancels, 1, "resume audio: first take invalidates any queued resume")
@@ -1471,6 +1486,7 @@ extension DirectDictationTests {
       let failed = Harness()
       defer { failed.cleanup() }
       failed.configJSON = pausingConfig
+      failed.pausesForDictation = true
       failed.otherAudioPlaying = true
       failed.dictation.start()
       failed.capture.ended("failed: NotAllowedError")
@@ -1483,6 +1499,7 @@ extension DirectDictationTests {
       let timedOut = Harness()
       defer { timedOut.cleanup() }
       timedOut.configJSON = pausingConfig
+      timedOut.pausesForDictation = true
       timedOut.otherAudioPlaying = true
       timedOut.dictation.start()
       timedOut.scheduler.advance(seconds: DirectAudioRoute.defaultStartTimeout + 0.01)
@@ -1497,6 +1514,7 @@ extension DirectDictationTests {
       let capped = Harness()
       defer { capped.cleanup() }
       capped.configJSON = pausingConfig
+      capped.pausesForDictation = true
       capped.otherAudioPlaying = true
       capped.record(seconds: 1)
       capped.otherAudioPlaying = false
@@ -1512,6 +1530,7 @@ extension DirectDictationTests {
       let cancelledStart = Harness()
       defer { cancelledStart.cleanup() }
       cancelledStart.configJSON = pausingConfig
+      cancelledStart.pausesForDictation = true
       cancelledStart.otherAudioPlaying = true
       cancelledStart.dictation.start()
       cancelledStart.dictation.cancel()
@@ -1524,6 +1543,7 @@ extension DirectDictationTests {
       let interrupted = Harness()
       defer { interrupted.cleanup() }
       interrupted.configJSON = pausingConfig
+      interrupted.pausesForDictation = true
       interrupted.otherAudioPlaying = true
       interrupted.record(seconds: 1)
       interrupted.otherAudioPlaying = false
@@ -1537,6 +1557,7 @@ extension DirectDictationTests {
       let disappearStart = Harness()
       defer { disappearStart.cleanup() }
       disappearStart.configJSON = pausingConfig
+      disappearStart.pausesForDictation = true
       disappearStart.otherAudioPlaying = true
       disappearStart.dictation.start()
       disappearStart.dictation.keyboardWillDisappear()
@@ -1546,6 +1567,7 @@ extension DirectDictationTests {
       let disappearRec = Harness()
       defer { disappearRec.cleanup() }
       disappearRec.configJSON = pausingConfig
+      disappearRec.pausesForDictation = true
       disappearRec.otherAudioPlaying = true
       disappearRec.record(seconds: 1)
       disappearRec.otherAudioPlaying = false
@@ -1559,6 +1581,7 @@ extension DirectDictationTests {
       let staleAppear = Harness()
       defer { staleAppear.cleanup() }
       staleAppear.configJSON = pausingConfig
+      staleAppear.pausesForDictation = true
       staleAppear.otherAudioPlaying = true
       staleAppear.record(seconds: 1)
       staleAppear.otherAudioPlaying = false
@@ -1575,6 +1598,7 @@ extension DirectDictationTests {
       let staleFire = Harness()
       defer { staleFire.cleanup() }
       staleFire.configJSON = pausingConfig
+      staleFire.pausesForDictation = true
       staleFire.otherAudioPlaying = true
       staleFire.record(seconds: 1)
       staleFire.otherAudioPlaying = false
@@ -1589,6 +1613,7 @@ extension DirectDictationTests {
       let callDuringDelay = Harness()
       defer { callDuringDelay.cleanup() }
       callDuringDelay.configJSON = pausingConfig
+      callDuringDelay.pausesForDictation = true
       callDuringDelay.otherAudioPlaying = true
       callDuringDelay.record(seconds: 1)
       callDuringDelay.otherAudioPlaying = false
@@ -1603,6 +1628,7 @@ extension DirectDictationTests {
       let asyncRelease = Harness()
       defer { asyncRelease.cleanup() }
       asyncRelease.configJSON = pausingConfig
+      asyncRelease.pausesForDictation = true
       asyncRelease.otherAudioPlaying = true
       asyncRelease.record(seconds: 1)
       asyncRelease.otherAudioPlaying = false
@@ -1621,6 +1647,7 @@ extension DirectDictationTests {
       let lateBt = Harness()
       defer { lateBt.cleanup() }
       lateBt.configJSON = pausingConfig
+      lateBt.pausesForDictation = true
       lateBt.otherAudioPlaying = true
       lateBt.dictation.start()
       lateBt.dictation.cancel()
@@ -1644,6 +1671,7 @@ extension DirectDictationTests {
       let staleLate = Harness()
       defer { staleLate.cleanup() }
       staleLate.configJSON = pausingConfig
+      staleLate.pausesForDictation = true
       staleLate.otherAudioPlaying = true
       staleLate.dictation.start()
       staleLate.dictation.cancel()
@@ -1661,6 +1689,7 @@ extension DirectDictationTests {
       let prewarm = Harness()
       defer { prewarm.cleanup() }
       prewarm.configJSON = pausingConfig
+      prewarm.pausesForDictation = true
       prewarm.otherAudioPlaying = true
       prewarm.dictation.prepareCapture()
       expect(prewarm.capture.prewarmCount, 0, "prewarm: skipped while other audio plays")

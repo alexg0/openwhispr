@@ -95,6 +95,10 @@ struct DirectDependencies {
   var isMeetingRecording: () -> Bool = { false }
   /// Another app's audio is playing (`AVAudioSession.isOtherAudioPlaying`).
   var isOtherAudioPlaying: () -> Bool = { false }
+  /// The user's Pause audio when dictating switch, read from the App Group as each take is
+  /// judged (never the snapshot, which the app rewrites separately and may be older). Ordinary
+  /// dictation follows it; the assistant follows the snapshot's `pausesOtherAudio` instead.
+  var readPausesOtherAudioForDictation: () -> Bool = { false }
   /// A phone or VoIP call is active (`CXCallObserver`).
   var isCallActive: () -> Bool = { false }
   /// Takes a non-mixable audio session of the keyboard's own just before capture starts while
@@ -1463,7 +1467,7 @@ final class DirectDictation {
   private func audioRouteBlocks(_ config: DirectDictationConfig, assistant: Bool = false) -> Bool {
     DirectAudioRoute.blocksDirectCapture(
       otherAudioPlaying: deps.isOtherAudioPlaying(),
-      pausesOtherAudio: assistant ? config.pausesOtherAudio : config.pausesOtherAudioForDictation,
+      pausesOtherAudio: assistant ? config.pausesOtherAudio : deps.readPausesOtherAudioForDictation(),
       callActive: deps.isCallActive()
     )
   }

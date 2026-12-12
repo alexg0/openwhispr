@@ -111,19 +111,32 @@ describe('KeyboardSettingsScreen — dictate without opening the app', () => {
     expect(alert.mock.calls[0][1]).toContain('records a meeting');
   });
 
-  it('hides the pause switch and omits it from the help alert on a build without warm-mic settings', () => {
+  // A same-runtime update can leave the keyboard on a build that only reads the shared snapshot
+  // field, so the one switch stays editable there and still covers the assistant.
+  it('keeps the older shared pause switch on a build without warm-mic settings', () => {
     AppGroupStorage.supportsWarmMicSettings = false;
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    render(<KeyboardSettingsScreen />);
+    expect(screen.queryByLabelText('Pause audio when dictating')).toBeNull();
+    const toggle = screen.getByLabelText('Pause audio to dictate');
+    expect(toggle.props.value).toBe(true);
+    fireEvent(toggle, 'valueChange', false);
+    expect(mockToggles.keyboardDirectPauseAudio).toHaveBeenCalledWith(false);
+    fireEvent.press(screen.getByLabelText('When OpenWhispr still opens'));
+    expect(alert.mock.calls[0][1]).toContain('unless Pause audio to dictate is on');
+  });
+
+  it('shows no pause switch and omits it from the help alert on a build that reads neither', () => {
+    AppGroupStorage.supportsWarmMicSettings = false;
+    AppGroupStorage.supportsKeyboardDirectPauseAudio = false;
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     render(<KeyboardSettingsScreen />);
     expect(screen.getByText('Dictate in place')).toBeTruthy();
     expect(screen.queryByLabelText('Pause audio when dictating')).toBeNull();
+    expect(screen.queryByLabelText('Pause audio to dictate')).toBeNull();
     fireEvent.press(screen.getByLabelText('When OpenWhispr still opens'));
-    expect(alert.mock.calls[0][1]).not.toContain('Pause audio when dictating');
-    expect(alert.mock.calls[0][1]).toContain(
-      'dictation and the voice assistant both use OpenWhispr Cloud',
-    );
+    expect(alert.mock.calls[0][1]).not.toContain('Pause audio');
     expect(alert.mock.calls[0][1]).toContain('records a meeting');
-    AppGroupStorage.supportsWarmMicSettings = true;
   });
 
   it('keeps the switch hidden after an OTA update to an older native build on iOS 26', () => {
