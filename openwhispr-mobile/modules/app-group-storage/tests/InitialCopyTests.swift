@@ -51,6 +51,10 @@ struct InitialCopyTests {
     _ = try authority.recordVerdict(takeID: "retry-take", ordinal: retry, verdict: .success(payload))
     _ = try authority.recordVerdict(takeID: "retry-take", ordinal: 0, verdict: .failure)
     let retryVersion = try authority.winner(takeID: "retry-take")!.version
+    // Automatic fallback: the attempt that won is copied, once.
+    var retryWritten: Data?
+    try authority.claimInitialCopy(takeID: "retry-take", version: retryVersion, ownerIsCurrent: { true }) { retryWritten = $0 }
+    precondition(retryWritten == payload, "A fallback winner must be copied through the claim")
     try blocked { try authority.claimInitialCopy(takeID: "retry-take", version: retryVersion, ownerIsCurrent: { true }) { _ in } }
     try blocked { try authority.prepareDeferredCopy(takeID: "retry-take", version: retryVersion, baseline: baseline) }
     let cancelled = try winner("cancelled-take")

@@ -1,6 +1,11 @@
 import { BackgroundUploader } from '../../modules/background-uploader/src';
 import { AppGroupStorage } from '../../modules/app-group-storage/src';
-import { snapshotTranscriptionJob, type TranscriptionJobRoute } from './inferenceRouting';
+import {
+  snapshotProfileJob,
+  snapshotTextInference,
+  snapshotTranscriptionJob,
+  type TranscriptionJobRoute,
+} from './inferenceRouting';
 import type { InferenceSelection } from '@/lib/mobileProviders';
 import { resolveMobileInferenceRoute } from '@/lib/mobileProviders';
 import { isLocalCleanupOptionKey } from './localCleanupCatalog';
@@ -8,7 +13,15 @@ import { isLocalCleanupOptionKey } from './localCleanupCatalog';
 const STORAGE_KEY = 'keyboard_inference_route';
 
 export function snapshotKeyboardInferenceRoute(jobId: string): TranscriptionJobRoute {
-  const route = snapshotTranscriptionJob('dictation', ['cleanup', 'agent']);
+  // The active profile owns the speech and cleanup stages; the voice assistant's route stays with
+  // AI Models since a profile has no assistant stage.
+  const profileRoute = snapshotProfileJob(true);
+  const route: TranscriptionJobRoute = profileRoute
+    ? {
+        ...profileRoute,
+        ...snapshotTextInference(profileRoute.provider, ['agent']),
+      }
+    : snapshotTranscriptionJob('dictation', ['cleanup', 'agent']);
   AppGroupStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, jobId, route }));
   return route;
 }

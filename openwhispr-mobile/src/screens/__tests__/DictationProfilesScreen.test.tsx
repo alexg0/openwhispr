@@ -95,8 +95,9 @@ describe('DictationProfilesScreen — models', () => {
 });
 
 describe('DictationProfilesScreen — scope', () => {
-  it('tells the user the keyboard does not follow the profile', () => {
+  it('tells the user the profile applies to the app and the keyboard', () => {
     render(<DictationProfilesScreen />);
-    expect(screen.getByText(/the keyboard keeps using your AI Models settings/)).toBeTruthy();
+    expect(screen.getByText(/apply to dictation in the app and in the keyboard/)).toBeTruthy();
+    expect(screen.queryByText(/keyboard keeps using your AI Models settings/)).toBeNull();
   });
 });

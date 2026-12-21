@@ -90,7 +90,9 @@ export default function DictationProfilesScreen(): React.JSX.Element {
     ? SPEECH_CHOICES.filter((option) => option.choice.kind === 'local')
     : SPEECH_CHOICES;
   const textChoices = offlineOnly
-    ? TEXT_CHOICES.filter((option) => option.choice.kind === 'apple' || option.choice.kind === 'none')
+    ? TEXT_CHOICES.filter(
+        (option) => option.choice.kind === 'apple' || option.choice.kind === 'none',
+      )
     : TEXT_CHOICES;
   const jsonCheck = validateCustomJson(customJson.trim() === '' ? undefined : customJson);
   const speechJsonCheck = validateCustomJson(speechJson.trim() === '' ? undefined : speechJson);
@@ -184,7 +186,7 @@ export default function DictationProfilesScreen(): React.JSX.Element {
         <Text className="text-[13px] text-secondaryLabel">
           A profile pairs a speech model with a cleanup model and its prompt. Custom keeps today's
           AI Models settings. Automatic uses Online and redoes a stage with Offline when it fails.
-          Profiles apply to dictation in the app; the keyboard keeps using your AI Models settings.
+          Profiles apply to dictation in the app and in the keyboard.
         </Text>
       </View>
       <SettingsSection title="Profile">

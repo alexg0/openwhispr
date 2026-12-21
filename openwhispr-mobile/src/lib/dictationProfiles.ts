@@ -109,15 +109,18 @@ export const OFFLINE_PROFILE_ID = 'offline';
  */
 export function pinOfflineProfile(profile: DictationProfile): DictationProfile {
   if (profile.id !== OFFLINE_PROFILE_ID) return profile;
-  const fallback = DEFAULT_DICTATION_PROFILES.find((candidate) => candidate.id === OFFLINE_PROFILE_ID)!;
+  const fallback = DEFAULT_DICTATION_PROFILES.find(
+    (candidate) => candidate.id === OFFLINE_PROFILE_ID,
+  )!;
   const { customJson: _ignored, ...cleanup } = profile.cleanup ?? {};
   const pinned: DictationProfile = {
     id: OFFLINE_PROFILE_ID,
     name: profile.name,
     builtIn: true,
-    speech: profile.speech?.kind === 'local' && isLocalModelKey(profile.speech.modelId)
-      ? profile.speech
-      : fallback.speech,
+    speech:
+      profile.speech?.kind === 'local' && isLocalModelKey(profile.speech.modelId)
+        ? profile.speech
+        : fallback.speech,
     text: profile.text?.kind === 'none' ? profile.text : { kind: 'apple' },
     cleanup,
   };

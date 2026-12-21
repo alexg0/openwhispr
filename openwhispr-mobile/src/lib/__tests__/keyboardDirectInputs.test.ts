@@ -76,6 +76,7 @@ jest.mock('@/store/useUsageStore', () => {
 });
 
 jest.mock('@/lib/inferenceRouting', () => ({
+  snapshotProfileJob: jest.fn(() => undefined),
   snapshotTranscriptionJob: jest.fn(() => ({
     provider: 'cloud',
     cleanupRoute: { mode: 'openwhispr' },
@@ -286,6 +287,34 @@ describe('gatherKeyboardDirectInputs', () => {
       expect(gathered.customCleanupPromptText).toBeUndefined();
       expect(gathered.cleanupLanguage).toBeUndefined();
       expect(gathered.cleanupAgentName).toBeUndefined();
+    });
+  });
+
+  describe('active dictation profile', () => {
+    const { snapshotProfileJob } = jest.requireMock<{ snapshotProfileJob: jest.Mock }>(
+      '@/lib/inferenceRouting',
+    );
+    afterEach(() => snapshotProfileJob.mockReset().mockReturnValue(undefined));
+
+    // Offline must stay unable to reach a server: AI Models says Cloud here, the profile says this iPhone.
+    it('reports the profile route, so Offline is never a server route for the keyboard', () => {
+      snapshotProfileJob.mockReturnValue({
+        provider: 'local',
+        cleanupRoute: { mode: 'local', scope: 'cleanup' },
+      });
+      expect(gatherKeyboardDirectInputs().route).toEqual({
+        provider: 'local',
+        cleanupMode: 'local',
+        cleanupUnavailable: false,
+      });
+    });
+
+    it("keeps today's route when no profile applies", () => {
+      expect(gatherKeyboardDirectInputs().route).toEqual({
+        provider: 'cloud',
+        cleanupMode: 'openwhispr',
+        cleanupUnavailable: false,
+      });
     });
   });
 });

@@ -6,7 +6,7 @@ import { cloudAccessFor, workflowSelection, workflowSwitchedOff } from '@/lib/ai
 import { getClientVersionHeader } from '@/lib/apiClient';
 import { getDictationAgentName } from '@/lib/dictationAgent';
 import { buildDictationHintTiers, buildLlmDictionary } from '@/lib/dictationHints';
-import { snapshotTranscriptionJob } from '@/lib/inferenceRouting';
+import { snapshotProfileJob, snapshotTranscriptionJob } from '@/lib/inferenceRouting';
 import { isAppleLocalIntelligenceEnabled } from '@/lib/localReasoning';
 import {
   readKeyboardLocalEngine,
@@ -37,7 +37,9 @@ const INCLUDE_SNIPPET_TRIGGERS = true;
 
 export function dictationRoute(): KeyboardDirectInputs['route'] {
   try {
-    const job = snapshotTranscriptionJob('dictation', ['cleanup']);
+    // The profile decides which provider a keyboard take would use, so Offline never reads as a
+    // server route here; it only changes the route, never when the keyboard opens the app.
+    const job = snapshotProfileJob(true) ?? snapshotTranscriptionJob('dictation', ['cleanup']);
     return {
       provider: job.provider,
       cleanupMode: job.cleanupRoute?.mode ?? null,

@@ -6,7 +6,7 @@ import type { VerifiedAudioErasure } from './releaseVerifiedTakeAudio';
 import type { NativeSuccessAuthority } from './recordNativeSuccess';
 import type { TakeAttemptProvider, TakeWinner } from '../../modules/app-group-storage/src';
 import type { Transcript, TranscriptionRequest } from '@/types';
-import { canFallBack, classifyFailure, fallbackReason } from './profileFallback';
+import { runWithProfileFallback } from './runWithProfileFallback';
 
 interface Authority extends NativeSuccessAuthority {
   retainAudio(
@@ -81,36 +81,17 @@ export async function processNativeAppTake(input: {
   let result: DictationProcessingResult;
   let ordinal = 0;
   try {
-    try {
-      result = await input.process(request);
-    } catch (error) {
-      // Automatic: a failure Offline can answer ends the online attempt and starts a new local one
-      // under the authority, so the first attempt can't stay pending and block the winner.
-      const fallback = context.profile?.fallback;
-      const kind = classifyFailure(error);
-      if (!fallback?.localModel || provider === 'local' || !canFallBack(kind) || !input.mayWrite())
-        throw error;
-      const disposition =
-        provider === 'cloud' ? authority.classifyCloud(id, 0) : authority.classifyProvider(id, 0);
-      // 'pending' is an attempt that admitted nothing (a policy or network check failed first); the
-      // authority accepts its failure only while no transfer exists, so a started upload stays put.
-      if (disposition !== 'failure' && disposition !== 'pending') throw error;
-      try {
-        authority.recordVerdict(id, 0, { kind: 'failure' });
-      } catch {
-        throw error;
-      }
-      ordinal = authority.registerRetry(id);
-      authority.bindProvider(id, ordinal, 'local');
-      result = await input.process({
-        ...request,
-        provider: 'local',
-        inferenceRoute: undefined,
-        localModel: fallback.localModel,
-        guardedTake: { takeId: id, attempt: ordinal, usageIdentity: context.usageIdentity },
-        speechFallbackReason: fallbackReason(kind),
-      });
-    }
+    ({ result, ordinal } = await runWithProfileFallback({
+      id,
+      request: request as typeof request & { guardedTake: NonNullable<typeof request.guardedTake> },
+      profile: context.profile,
+      authority,
+      mayWrite: input.mayWrite,
+      process: input.process,
+      onFallbackAttempt: (next) => {
+        ordinal = next;
+      },
+    }));
   } catch (error) {
     const attemptProvider = ordinal === 0 ? provider : 'local';
     const disposition =

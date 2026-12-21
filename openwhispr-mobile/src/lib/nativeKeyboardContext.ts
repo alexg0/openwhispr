@@ -17,7 +17,7 @@ export interface NativeTakeContext {
   usageIdentity: { userId: string; isAnonymous: boolean } | null;
   usageId?: string;
   cloudFallbackConsent?: boolean;
-  // The dictation profile an app take runs with; keyboard and upload takes never carry one.
+  // The dictation profile an app or keyboard take runs with; upload takes never carry one.
   profile?: ResolvedProfile;
 }
 
@@ -48,7 +48,7 @@ export function decodeNativeTakeContext(raw: string): NativeTakeContext {
         (typeof value.localModel !== 'string' || !isLocalModelKey(value.localModel))) ||
       typeof value.cleanupEnabled !== 'boolean' ||
       (value.profile !== undefined &&
-        (value.source !== 'app' || sanitizeResolvedProfile(value.profile) === undefined)) ||
+        (value.source === 'upload' || sanitizeResolvedProfile(value.profile) === undefined)) ||
       (value.usageId !== undefined &&
         (typeof value.usageId !== 'string' || !value.usageId || value.usageId.length > 128)) ||
       (identity !== null &&
@@ -140,5 +140,6 @@ export function encodeNativeKeyboardContext(
       isAnonymous: input.usageIdentity.isAnonymous,
     },
     ...(input.usageId === undefined ? {} : { usageId: input.usageId }),
+    ...(input.profile ? { profile: input.profile } : {}),
   } satisfies NativeKeyboardContext);
 }
