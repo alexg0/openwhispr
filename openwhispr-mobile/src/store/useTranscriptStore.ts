@@ -304,10 +304,24 @@ function retainActiveRetryAudio(uri: string): void {
   activeRetryAudioUris.set(uri, (activeRetryAudioUris.get(uri) ?? 0) + 1);
 }
 
-function releaseActiveRetryAudio(uri: string): void {
+// Audio a settled retry no longer needs but another read of the same file may. The file goes when
+// the last read lets go, since an earlier one finishing must not unlink what a second still reads.
+const audioToEraseAtLastRelease = new Set<string>();
+
+function eraseWhenUnused(uri: string | undefined): void {
+  if (uri) audioToEraseAtLastRelease.add(uri);
+}
+
+async function releaseActiveRetryAudio(uri: string): Promise<void> {
   const next = (activeRetryAudioUris.get(uri) ?? 0) - 1;
-  if (next > 0) activeRetryAudioUris.set(uri, next);
-  else activeRetryAudioUris.delete(uri);
+  if (next > 0) {
+    activeRetryAudioUris.set(uri, next);
+    return;
+  }
+  activeRetryAudioUris.delete(uri);
+  if (audioToEraseAtLastRelease.delete(uri)) {
+    await deleteAudioBestEffort(uri, 'failed to release retained audio');
+  }
 }
 
 // A raw transcript recovered after an interruption skips the steps that ran after it, translation
@@ -1127,9 +1141,9 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           persisted = true;
         });
         // Clear removed the source mid-run: nothing was saved, so nothing is reported or synced, and
-        // the audio Clear spared for the in-flight read is erased now.
+        // the audio Clear spared for the in-flight read is erased once no read still needs it.
         if (!persisted) {
-          await deleteAudioBestEffort(current.audioUrl, 'failed to release cleared retry audio');
+          eraseWhenUnused(current.audioUrl);
           return updated;
         }
         if (updated.text.trim() && !updated.localOnly) {
@@ -1141,8 +1155,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         }
         // Release the retained audio once the completed state is persisted, the
         // same way a first-pass success does.
-        if (!keepsOriginal)
-          await deleteAudioBestEffort(current.audioUrl, 'failed to release retained audio');
+        if (!keepsOriginal) eraseWhenUnused(current.audioUrl);
         return updated;
       } catch (error) {
         const updated: Transcript = {
@@ -1176,12 +1189,10 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         });
         // If history was cleared while this retry ran, clearTranscripts() spared our audio
         // so the in-flight read wouldn't break; now that the retry has settled, delete it.
-        if (!rowStillExists) {
-          await deleteAudioBestEffort(current.audioUrl, 'failed to release cleared retry audio');
-        }
+        if (!rowStillExists) eraseWhenUnused(current.audioUrl);
         throw error;
       } finally {
-        releaseActiveRetryAudio(current.audioUrl);
+        await releaseActiveRetryAudio(current.audioUrl);
         // The row keeps its own audio and result, so the retry's recovery entry is
         // never needed once the retry settles.
         clearKeyboardProviderRecovery(retryJobId);

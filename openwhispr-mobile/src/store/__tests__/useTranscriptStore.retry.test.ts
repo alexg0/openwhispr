@@ -1762,6 +1762,41 @@ describe('Try with another profile', () => {
     expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps the audio of a cleared source until the last of two reruns has let go of it', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(Platform, 'OS')!;
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+    const row = appRecording();
+    useTranscriptStore.setState({ transcripts: [row], isLoaded: true });
+    const releases: Array<() => void> = [];
+    const result = {
+      text: 'We met Monday.',
+      originalText: 'we met monday',
+      cleanupApplied: true,
+      fusedCleanup: false,
+      transcription: { text: 'We met Monday.', provider: 'cloud', duration: 2 },
+    };
+    mockTranscribeAndCleanup.mockImplementation(
+      () => new Promise((resolve) => releases.push(() => resolve(result))),
+    );
+    try {
+      const first = useTranscriptStore.getState().retryTranscript('t1', { profileId: 'online' });
+      const second = useTranscriptStore.getState().retryTranscript('t1', { profileId: 'online' });
+      await jest.requireActual<typeof import('timers/promises')>('timers/promises').setImmediate();
+      expect(releases).toHaveLength(2);
+      await useTranscriptStore.getState().clearTranscripts();
+      expect(mockDeleteManagedTranscriptAudio).not.toHaveBeenCalled();
+      releases[0]();
+      await first;
+      expect(mockDeleteManagedTranscriptAudio).not.toHaveBeenCalled();
+      releases[1]();
+      await second;
+      expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledTimes(1);
+      expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledWith(row.audioUrl);
+    } finally {
+      Object.defineProperty(Platform, 'OS', descriptor);
+    }
+  });
+
   it('adds the rerun as its own row and leaves the recording row and its audio for Retry', async () => {
     const original = { ...appRecording(), clientTranscriptionId: 'recording-t1', retryCount: 2 };
     useTranscriptStore.setState({ transcripts: [original] });
