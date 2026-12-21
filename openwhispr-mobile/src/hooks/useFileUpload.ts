@@ -249,7 +249,9 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
                 require('../services/transcription/LocalTranscriptionService') as typeof import('../services/transcription/LocalTranscriptionService');
               if (
                 !LocalTranscriptionService.isAvailable() ||
-                !(await LocalTranscriptionService.isReadyForLanguage(getPickedLocalModel('upload')))
+                !(await LocalTranscriptionService.isReadyForLanguage(
+                  request.localModel ?? undefined,
+                ))
               ) {
                 throw new Error(
                   'Local speech model is not available. Please download it first from Settings.',
@@ -282,7 +284,9 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
               },
             );
           } catch (error) {
-            if (isNonRetryableLocalAudioError(error)) unreadable = true;
+            if (request.provider === 'local' && isNonRetryableLocalAudioError(error)) {
+              unreadable = true;
+            }
             throw error;
           } finally {
             await AudioTools.cleanup(temporary);

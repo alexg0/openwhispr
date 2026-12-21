@@ -22,6 +22,7 @@ const mockAuthority = {
   registerRetryWithContext: jest.fn(() => 1),
   retainAudio: jest.fn(async () => 'file://docs/transcript-audio/upload-1.m4a'),
   bindProvider: jest.fn(),
+  classifyCloud: jest.fn(() => 'failure'),
   recordVerdict: jest.fn(
     (_id: string, ordinal: number, verdict: { kind: string; payload: string }) => {
       if (verdict.kind === 'success')
@@ -84,6 +85,7 @@ const mockIsLocalModelMissingError = jest.fn((err: unknown) =>
   err instanceof Error ? /not available|please download/i.test(err.message) : false,
 );
 const mockLocalServiceAvailable = jest.fn(() => true);
+const mockPickedLocalModel = jest.fn((..._args: unknown[]): unknown => undefined);
 const mockLocalServiceReady = jest.fn(async (..._args: unknown[]) => true);
 const mockDeleteManagedTranscriptAudio = jest.fn(async (..._args: unknown[]) => undefined);
 
@@ -130,7 +132,7 @@ jest.mock('../../store/useTranscriptStore', () => ({
 jest.mock('../../lib/inferenceRouting', () => ({
   snapshotTranscriptionJob: (scope: string): unknown => mockSnapshotTranscriptionJob(scope),
   snapshotTextInference: () => ({}),
-  getPickedLocalModel: () => undefined,
+  getPickedLocalModel: (...args: unknown[]): unknown => mockPickedLocalModel(...args),
 }));
 jest.mock('../../lib/transcribeAndCleanup', () => ({
   transcribeAndCleanup: (...args: unknown[]): unknown => mockTranscribeAndCleanup(...args),
@@ -189,6 +191,7 @@ beforeEach(() => {
   mockIsOggOpus.mockReturnValue(false);
   mockLocalServiceAvailable.mockReturnValue(true);
   mockLocalServiceReady.mockResolvedValue(true);
+  mockPickedLocalModel.mockReturnValue(undefined);
   mockTranscodeToWav.mockResolvedValue({ uri: 'file://tmp/transcoded.wav', durationMs: 2_500 });
   mockWinner = null;
   mockContext = '';
@@ -531,6 +534,35 @@ describe('local Ogg-Opus uploads across iOS and Android/non-iOS', () => {
     expect(error?.message).toMatch(/storage space/i);
     expect(mockAddFailedTranscript).toHaveBeenCalledTimes(1);
     expect(mockAuthority.cancel).not.toHaveBeenCalled();
+  });
+
+  it('keeps a retryable failed row when a Cloud upload fails with an audio-chunk error', async () => {
+    mockSnapshotTranscriptionJob.mockReturnValue({ provider: 'cloud' });
+    mockAuthority.retainAudio.mockResolvedValue('file://docs/transcript-audio/upload-1.ogg');
+    mockTranscribeAndCleanup.mockRejectedValue(
+      Object.assign(new Error('chunk failed'), { code: 'AUDIO_CHUNK_ERROR' }),
+    );
+    pick({ name: 'long.m4a', mimeType: 'audio/m4a', size: 1 * MB });
+
+    const { error } = await upload();
+    expect(error?.message).toMatch(/Couldn't read this audio file/i);
+    expect(mockAddFailedTranscript).toHaveBeenCalledTimes(1);
+    expect(mockAuthority.cancel).not.toHaveBeenCalled();
+    expect(mockErasePendingVerifiedAudio).not.toHaveBeenCalled();
+  });
+
+  it('checks local readiness against the model snapshotted with the request', async () => {
+    // Only the request-time read sees the pick; a later live read would find none.
+    mockPickedLocalModel.mockReturnValueOnce('whisper-base');
+    mockSnapshotTranscriptionJob.mockReturnValue({ provider: 'local' });
+    mockAudioToolsAvailable.mockReturnValue(true);
+    mockIsOggOpus.mockReturnValue(true);
+    mockLocalServiceReady.mockResolvedValue(false);
+    mockAuthority.retainAudio.mockResolvedValue('file://docs/transcript-audio/upload-1.ogg');
+    pick({ name: 'voice.opus', mimeType: 'audio/opus', size: 1 * MB });
+
+    await upload();
+    expect(mockLocalServiceReady).toHaveBeenCalledWith('whisper-base');
   });
 
   it('triggers onLocalModelMissing before transcoding and supports retryWithCloud', async () => {
