@@ -223,7 +223,7 @@ extension DirectDictationTests {
     cold.transcriber.succeed("send it to my email")
     expect(cold.texts, ["send it to a@b.co"], "cold local: types snippet-expanded text with zero handover")
     expect(cold.state, .idle, "cold local: returns to idle")
-    expect(cold.files(), ["job-1.json"], "cold local: cleans up audio files")
+    expect(cold.files(), ["job-1.json", "job-1.pcm"], "cold local: keeps its audio until History saves the result")
     expect(cold.networkCalls, 0, "cold local: no network")
 
     // 2. Cold start load failure -> fails cleanly with .tryAgain and preserves PCM for retry.
