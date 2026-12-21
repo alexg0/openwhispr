@@ -1591,3 +1591,31 @@ describe('ProviderExecution list fields', () => {
     });
   });
 });
+
+describe('ProviderExecution speech request options', () => {
+  test('sends a saved speech override and drops values the request writes itself', async () => {
+    const fileRequests: FileRequest[] = [];
+    const execution = createProviderExecution(
+      makeDependencies([jsonResponse({ text: 'a' })], [], fileRequests),
+    );
+    await execution.transcribeWithProvider({
+      route: route({ scope: 'dictation', modelId: 'gpt-transcribe' }),
+      audioUri: 'file:///audio.m4a',
+      language: 'ru',
+      languages: ['ru', 'en'],
+      extraParameters: {
+        temperature: 0.2,
+        'languages[]': 'de',
+        'keywords[]': 'wrong',
+        Language: 'de',
+        prompt: 'wrong',
+      },
+    });
+    expect(fileRequests[0]?.parameters).toEqual({
+      model: 'gpt-transcribe',
+      language: 'ru',
+      temperature: '0.2',
+    });
+    expect(fileRequests[0]?.listParameters).toEqual({ languages: ['ru', 'en'] });
+  });
+});

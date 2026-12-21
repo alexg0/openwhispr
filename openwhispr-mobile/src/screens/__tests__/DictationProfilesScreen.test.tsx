@@ -202,18 +202,32 @@ describe('DictationProfilesScreen — fields the request sets itself', () => {
     fireEvent.press(screen.getByLabelText('Edit Online'));
     fireEvent.press(screen.getByLabelText('Cleanup model Anthropic claude-haiku-5-5'));
     fireEvent.changeText(screen.getByLabelText('Custom JSON'), '{"max_tokens": 50}');
-    expect(screen.getByText(/Anthropic requests set "max_tokens" themselves/)).toBeTruthy();
+    expect(screen.getByText(/This request sets "max_tokens" itself/)).toBeTruthy();
     await act(async () => {
       fireEvent.press(screen.getByText('Save Profile'));
     });
     expect(mockUpdateConfig).not.toHaveBeenCalled();
   });
 
-  it.each(['language', 'prompt'])('refuses %s in the speech JSON', async (key) => {
+  it('refuses a thinking switch for a Claude model whose request sets its own', async () => {
+    render(<DictationProfilesScreen />);
+    fireEvent.press(screen.getByLabelText('Edit Online'));
+    fireEvent.press(screen.getByLabelText('Cleanup model Anthropic claude-haiku-5-5'));
+    fireEvent.changeText(screen.getByLabelText('Custom JSON'), '{"thinking": {"type": "enabled"}}');
+    expect(screen.getByText(/This request sets "thinking" itself/)).toBeTruthy();
+    await act(async () => {
+      fireEvent.press(screen.getByText('Save Profile'));
+    });
+    expect(mockUpdateConfig).not.toHaveBeenCalled();
+  });
+
+  it.each(['language', 'prompt', 'languages[]'])('refuses %s in the speech JSON', async (key) => {
     render(<DictationProfilesScreen />);
     fireEvent.press(screen.getByLabelText('Edit Online'));
     fireEvent.changeText(screen.getByLabelText('Speech custom JSON'), `{"${key}": "x"}`);
-    expect(screen.getByText(new RegExp(`"${key}" is set by the app`))).toBeTruthy();
+    expect(
+      screen.getByText(`"${key}" is set by the app for every request and can not be changed here.`),
+    ).toBeTruthy();
     await act(async () => {
       fireEvent.press(screen.getByText('Save Profile'));
     });

@@ -33,6 +33,7 @@ import {
 } from './NativeProviderTransport';
 import type { GuardedUploadIdentity } from '../../../modules/background-uploader/src';
 import { randomUUID } from '../../lib/uuid';
+import { isSpeechOwnedKey } from '../../lib/dictationProfiles';
 
 type ProviderRoute = Extract<InferenceRoute, { mode: 'providers' }>;
 
@@ -624,7 +625,8 @@ async function transcribe(
   const promptRouteKey = `${new URL(url).href}\0${route.modelId}`;
   const scalarExtras = Object.entries(customBodyFields(input.extraParameters)).flatMap(
     ([key, value]): Array<[string, string]> =>
-      typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+      !isSpeechOwnedKey(key) &&
+      (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
         ? [[key, String(value)]]
         : [],
   );

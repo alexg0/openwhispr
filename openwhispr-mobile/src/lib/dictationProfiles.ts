@@ -180,6 +180,11 @@ const SPEECH_OWNED_KEYS: readonly string[] = [
   'keywords',
 ] as const;
 
+/** `languages[]` is the array spelling the multipart request writes for the same app-owned field. */
+export function isSpeechOwnedKey(key: string): boolean {
+  return SPEECH_OWNED_KEYS.includes(key.toLowerCase().replace(/\[\]$/, ''));
+}
+
 export type CustomJsonResult =
   | { ok: true; value: Record<string, unknown> }
   | { ok: false; reason: 'not_json' | 'not_object' | 'reserved_key'; key?: string };
@@ -210,9 +215,7 @@ export function validateCustomJson(text: string | undefined): CustomJsonResult {
 export function speechJsonProblem(text: string | undefined): string | undefined {
   const parsed = validateCustomJson(text);
   if (!parsed.ok) return undefined;
-  const owned = Object.keys(parsed.value).find((key) =>
-    SPEECH_OWNED_KEYS.includes(key.toLowerCase()),
-  );
+  const owned = Object.keys(parsed.value).find(isSpeechOwnedKey);
   if (owned) return `"${owned}" is set by the app for every request and can not be changed here.`;
   const bad = Object.entries(parsed.value).find(
     ([, value]) => !['string', 'number', 'boolean'].includes(typeof value),

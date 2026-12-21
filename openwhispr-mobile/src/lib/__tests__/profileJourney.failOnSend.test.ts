@@ -1,8 +1,10 @@
 /**
- * OPEN-6 scenario "offline-no-network" / "airplane-mode-automatic": the real transcribeAndCleanup,
- * TranscriptionService and ReasoningService run with inert on-device models, and every boundary
- * that could carry audio or text off the phone (fetch, multipart upload, background upload, the
- * OpenWhispr API client) fails the test the moment it is called.
+ * Offline and Automatic through the real transcribeAndCleanup, TranscriptionService and
+ * ReasoningService with inert on-device models. The service layer is exercised, not Home, the
+ * keyboard, native transfer, usage, analytics or Backup. Every outgoing call (fetch, multipart
+ * upload, background upload, the OpenWhispr API client) is recorded by name and fails with a
+ * network error; the workspace policy read answers a fixed unmanaged account so Automatic reaches
+ * its providers.
  */
 import { snapshotProfileJob } from '@/lib/inferenceRouting';
 import { transcribeAndCleanup } from '@/lib/transcribeAndCleanup';
@@ -11,11 +13,17 @@ import { AppleLLM } from '@/lib/appleLLM';
 
 let mockConfig: Record<string, unknown> = {};
 const sends: string[] = [];
+const policyReads: string[] = [];
 const send = (name: string) => () => {
   sends.push(name);
   throw new TypeError('Network request failed');
 };
 
+jest.mock('expo-sqlite/localStorage/install', () => ({}));
+jest.mock('@/services/providers/ProviderCredentials', () => ({
+  ...jest.requireActual('@/services/providers/ProviderCredentials'),
+  getProviderCredential: jest.fn(async () => ({ apiKey: 'sk-disposable' })),
+}));
 jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
 jest.mock('expo-constants', () => ({
   __esModule: true,
@@ -32,6 +40,8 @@ jest.mock('../../../modules/background-uploader/src', () => ({
   BackgroundUploader: {
     isAvailable: () => true,
     upload: (...a: unknown[]) => mockFetch('backgroundUpload', a),
+    requestProvider: (...a: unknown[]) => mockFetch('requestProvider', a),
+    cancelProviderRequest: jest.fn(),
   },
 }));
 jest.mock('../../../modules/audio-tools/src', () => ({
@@ -51,7 +61,13 @@ jest.mock('@/lib/apiClient', () => ({
     delete: (...a: unknown[]) => mockFetch('api.delete', a),
   },
 }));
-const mockFetch = (name: string, _args: unknown[]): never => send(name)() as never;
+const mockFetch = (name: string, args: unknown[]): unknown => {
+  if (name === 'api.get' && args[0] === '/api/workspace-policy') {
+    policyReads.push(name);
+    return { data: { managed: false, policy: null, policyUpdatedAt: null } };
+  }
+  return send(name)();
+};
 const mockLocalTranscribe = jest.fn(async () => ({
   text: 'um so we meet on tuesday',
   duration: 1,
@@ -77,10 +93,10 @@ jest.mock('@/lib/localReasoning', () => ({
   countLocalReasoningTokens: jest.fn(async () => null),
 }));
 jest.mock('@/lib/permissions', () => ({ isNoSpeechError: jest.fn(() => false) }));
+// The policy cache compares the signed-in user by reference, so the fixture keeps one object.
+const mockSignedIn = { user: { id: 'u', isAnonymous: false }, sessionCookie: 'cookie' };
 jest.mock('@/store/useAuthStore', () => ({
-  useAuthStore: {
-    getState: () => ({ user: { id: 'u', isAnonymous: false }, sessionCookie: 'cookie' }),
-  },
+  useAuthStore: { getState: () => mockSignedIn },
 }));
 jest.mock('@/store/useConfigStore', () => ({
   useConfigStore: { getState: () => ({ config: mockConfig }) },
@@ -117,10 +133,21 @@ async function run(profileId: string) {
   return pending;
 }
 
+const stored = new Map<string, string>();
 beforeEach(() => {
+  stored.clear();
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => void stored.set(key, value),
+      removeItem: (key: string) => void stored.delete(key),
+    },
+  });
   jest.useFakeTimers();
   jest.clearAllMocks();
   sends.length = 0;
+  policyReads.length = 0;
   (getLocalReasoningReadiness as jest.Mock).mockResolvedValue({
     status: 'ready',
     tokenCounting: true,
@@ -139,9 +166,10 @@ describe('fail-on-send journey', () => {
     expect(mockLocalTranscribe).toHaveBeenCalledTimes(1);
     expect(mockApple).toHaveBeenCalledTimes(1);
     expect(sends).toEqual([]);
+    expect(policyReads).toEqual([]);
   });
 
-  it('Automatic with every send failing finishes on the phone, after exactly the sends it tried', async () => {
+  it('Automatic with every send failing finishes on the phone', async () => {
     const result = await run('automatic');
 
     expect(result.text).toBe('We meet on Tuesday.');
@@ -151,6 +179,8 @@ describe('fail-on-send journey', () => {
       'transcription',
       'cleanup',
     ]);
-    expect(sends.length).toBeGreaterThan(0);
+    // One speech request and one cleanup request: a network failure is never retried online.
+    expect(sends).toEqual(['requestProvider', 'requestProvider']);
+    expect(policyReads).toEqual(['api.get', 'api.get']);
   });
 });

@@ -68,21 +68,21 @@ function sameTextChoice(a: TextChoice, b: TextChoice): boolean {
   return sameChoice(a, b);
 }
 
-// The adapter drops a temperature from a model that takes none, and the Anthropic request sets its
-// own max_tokens, so either typed into the custom JSON would be lost without a word: refuse it here.
+// The adapter drops a temperature from a model that takes none, and the request writes its own
+// max_tokens, thinking switch and reasoning effort over the custom JSON, so any of them typed there
+// would be lost without a word: refuse them here.
 function customJsonProblem(
   text: string | undefined,
   takesTemperature: boolean,
-  anthropic: boolean,
+  appOwned: readonly string[],
 ): string | undefined {
   const parsed = validateCustomJson(text);
   if (!parsed.ok) return undefined;
   if (!takesTemperature && 'temperature' in parsed.value) {
     return 'This model takes no temperature, so "temperature" can not be set here.';
   }
-  return anthropic && 'max_tokens' in parsed.value
-    ? 'Anthropic requests set "max_tokens" themselves, so it can not be set here.'
-    : undefined;
+  const owned = Object.keys(parsed.value).find((key) => appOwned.includes(key.toLowerCase()));
+  return owned ? `This request sets "${owned}" itself, so it can not be set here.` : undefined;
 }
 
 function describeChoice(profile: DictationProfile): string {
@@ -157,7 +157,18 @@ export default function DictationProfilesScreen(): React.JSX.Element {
   const jsonFieldProblem = customJsonProblem(
     customJson.trim() === '' ? undefined : customJson,
     modelTakesTemperature,
-    anthropicCleanup,
+    textChoice.kind !== 'provider'
+      ? []
+      : anthropicCleanup
+        ? [
+            'max_tokens',
+            ...(catalogModelConfig(textChoice.providerId, textChoice.modelId).thinkingOff
+              ? ['thinking']
+              : []),
+          ]
+        : effort
+          ? ['reasoning_effort']
+          : [],
   );
   const editableCleanup =
     editing !== undefined && textChoice.kind !== 'none' && !settingsCleanupIsCloud;
