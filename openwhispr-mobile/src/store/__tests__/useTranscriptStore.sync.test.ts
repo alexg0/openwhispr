@@ -215,9 +215,19 @@ describe('useTranscriptStore sync actions', () => {
         AppGroupStorage: { removeItem: jest.Mock };
         APP_GROUP_KEYS: Record<string, string>;
       };
-    // On iOS the orphaned raw transcript belongs to native take authority, which Clear fences;
-    // elsewhere the store drops it itself.
     if (Platform.OS === 'ios') {
+      // The previous account's rows are fenced as History held them, then native code erases what
+      // the fence covered; the store never drops the orphaned raw transcript itself.
+      const { AppGroupStorage: group } = require('../../../modules/app-group-storage/src') as {
+        AppGroupStorage: {
+          takeAuthority: { clear: jest.Mock; erasePendingAudio: jest.Mock };
+        };
+      };
+      expect(group.takeAuthority.clear).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(group.takeAuthority.clear.mock.calls[0][0] as string)).toEqual([
+        expect.objectContaining({ text: 'Keep me' }),
+      ]);
+      expect(group.takeAuthority.erasePendingAudio).toHaveBeenCalledTimes(1);
       expect(AppGroupStorage.removeItem).not.toHaveBeenCalledWith(
         APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT,
       );

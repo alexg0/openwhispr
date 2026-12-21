@@ -1579,13 +1579,28 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       const snapshotBeforeClear = get().isLoaded ? get().transcripts : null;
       set({ transcripts: [], currentTranscript: null, isLoaded: false, error: null });
       await exclusive(async () => {
+        // On iOS the native fence is bound to what History holds on disk, as in Clear.
         const stored =
-          snapshotBeforeClear ?? (await StorageService.getTranscripts().catch(() => []));
+          Platform.OS === 'ios'
+            ? await StorageService.getTranscripts().catch(() => [])
+            : (snapshotBeforeClear ?? (await StorageService.getTranscripts().catch(() => [])));
+        if (Platform.OS === 'ios') {
+          AppGroupStorage.takeAuthority.clear(JSON.stringify(stored));
+        }
         await StorageService.clearTranscripts();
         set({ transcripts: [], currentTranscript: null, isLoaded: true, error: null });
+        if (Platform.OS === 'ios') {
+          // The proof reads History, so it runs once the previous account's rows are gone.
+          try {
+            await erasePendingVerifiedAudio();
+          } catch (error) {
+            if (__DEV__)
+              console.warn('[transcripts] could not erase audio on account switch:', error);
+          }
+        }
         const audioToDelete = new Set<string>();
         for (const row of stored) {
-          if (row.audioUrl && !activeRetryAudioUris.has(row.audioUrl)) {
+          if (Platform.OS !== 'ios' && row.audioUrl && !activeRetryAudioUris.has(row.audioUrl)) {
             audioToDelete.add(row.audioUrl);
           }
         }
