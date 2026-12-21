@@ -68,13 +68,20 @@ function sameTextChoice(a: TextChoice, b: TextChoice): boolean {
   return sameChoice(a, b);
 }
 
-// The request carries a temperature only where the model takes one, so a temperature typed into
-// the custom JSON of any other model would reach the provider by a side door.
-function customJsonTemperatureProblem(text: string | undefined, takesTemperature: boolean) {
-  if (takesTemperature) return undefined;
+// The adapter drops a temperature from a model that takes none, and the Anthropic request sets its
+// own max_tokens, so either typed into the custom JSON would be lost without a word: refuse it here.
+function customJsonProblem(
+  text: string | undefined,
+  takesTemperature: boolean,
+  anthropic: boolean,
+): string | undefined {
   const parsed = validateCustomJson(text);
-  return parsed.ok && 'temperature' in parsed.value
-    ? 'This model takes no temperature, so "temperature" can not be set here.'
+  if (!parsed.ok) return undefined;
+  if (!takesTemperature && 'temperature' in parsed.value) {
+    return 'This model takes no temperature, so "temperature" can not be set here.';
+  }
+  return anthropic && 'max_tokens' in parsed.value
+    ? 'Anthropic requests set "max_tokens" themselves, so it can not be set here.'
     : undefined;
 }
 
@@ -147,9 +154,10 @@ export default function DictationProfilesScreen(): React.JSX.Element {
     (!anthropicCleanup &&
       catalogModelConfig(textChoice.providerId, textChoice.modelId).supportsTemperature);
   const modelIdMissing = textChoice.kind === 'provider' && textChoice.modelId.trim() === '';
-  const jsonTemperatureProblem = customJsonTemperatureProblem(
+  const jsonFieldProblem = customJsonProblem(
     customJson.trim() === '' ? undefined : customJson,
     modelTakesTemperature,
+    anthropicCleanup,
   );
   const editableCleanup =
     editing !== undefined && textChoice.kind !== 'none' && !settingsCleanupIsCloud;
@@ -159,7 +167,7 @@ export default function DictationProfilesScreen(): React.JSX.Element {
     speechChoice.kind === 'provider' ||
     (speechChoice.kind === 'settings' && speechSetting?.mode === 'providers');
   const invalid =
-    (hostedCleanup && (!jsonCheck.ok || jsonTemperatureProblem !== undefined)) ||
+    (hostedCleanup && (!jsonCheck.ok || jsonFieldProblem !== undefined)) ||
     (hostedCleanup && modelIdMissing) ||
     (hostedSpeech && (!speechJsonCheck.ok || speechFieldProblem !== undefined)) ||
     (hostedCleanup && modelTakesTemperature && temperatureBad) ||
@@ -452,8 +460,8 @@ export default function DictationProfilesScreen(): React.JSX.Element {
                       <Text className="text-[13px] text-systemRed">
                         That JSON can't be used here.
                       </Text>
-                    ) : jsonTemperatureProblem ? (
-                      <Text className="text-[13px] text-systemRed">{jsonTemperatureProblem}</Text>
+                    ) : jsonFieldProblem ? (
+                      <Text className="text-[13px] text-systemRed">{jsonFieldProblem}</Text>
                     ) : null}
                   </>
                 ) : null}

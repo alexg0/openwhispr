@@ -196,6 +196,31 @@ describe('DictationProfilesScreen — providers and what they carry', () => {
   });
 });
 
+describe('DictationProfilesScreen — fields the request sets itself', () => {
+  it('refuses max_tokens in the cleanup JSON of an Anthropic model', async () => {
+    render(<DictationProfilesScreen />);
+    fireEvent.press(screen.getByLabelText('Edit Online'));
+    fireEvent.press(screen.getByLabelText('Cleanup model Anthropic claude-haiku-5-5'));
+    fireEvent.changeText(screen.getByLabelText('Custom JSON'), '{"max_tokens": 50}');
+    expect(screen.getByText(/Anthropic requests set "max_tokens" themselves/)).toBeTruthy();
+    await act(async () => {
+      fireEvent.press(screen.getByText('Save Profile'));
+    });
+    expect(mockUpdateConfig).not.toHaveBeenCalled();
+  });
+
+  it.each(['language', 'prompt'])('refuses %s in the speech JSON', async (key) => {
+    render(<DictationProfilesScreen />);
+    fireEvent.press(screen.getByLabelText('Edit Online'));
+    fireEvent.changeText(screen.getByLabelText('Speech custom JSON'), `{"${key}": "x"}`);
+    expect(screen.getByText(new RegExp(`"${key}" is set by the app`))).toBeTruthy();
+    await act(async () => {
+      fireEvent.press(screen.getByText('Save Profile'));
+    });
+    expect(mockUpdateConfig).not.toHaveBeenCalled();
+  });
+});
+
 describe('DictationProfilesScreen — scope', () => {
   it('tells the user the profile applies to the app and the keyboard', () => {
     render(<DictationProfilesScreen />);

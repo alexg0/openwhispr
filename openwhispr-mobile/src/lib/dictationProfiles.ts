@@ -171,6 +171,15 @@ const RESERVED_CUSTOM_KEYS: readonly string[] = [
   'system',
 ] as const;
 
+// The speech request writes these itself (the language setting and the dictionary hint), so a
+// profile value would be overwritten or would overwrite them without a word.
+const SPEECH_OWNED_KEYS: readonly string[] = [
+  'language',
+  'languages',
+  'prompt',
+  'keywords',
+] as const;
+
 export type CustomJsonResult =
   | { ok: true; value: Record<string, unknown> }
   | { ok: false; reason: 'not_json' | 'not_object' | 'reserved_key'; key?: string };
@@ -201,6 +210,10 @@ export function validateCustomJson(text: string | undefined): CustomJsonResult {
 export function speechJsonProblem(text: string | undefined): string | undefined {
   const parsed = validateCustomJson(text);
   if (!parsed.ok) return undefined;
+  const owned = Object.keys(parsed.value).find((key) =>
+    SPEECH_OWNED_KEYS.includes(key.toLowerCase()),
+  );
+  if (owned) return `"${owned}" is set by the app for every request and can not be changed here.`;
   const bad = Object.entries(parsed.value).find(
     ([, value]) => !['string', 'number', 'boolean'].includes(typeof value),
   );

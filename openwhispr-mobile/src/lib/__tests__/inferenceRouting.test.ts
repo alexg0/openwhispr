@@ -6,6 +6,7 @@ import {
   getInferenceSelection,
   getTranscriptionProvider,
   snapshotTranscriptionJob,
+  snapshotProfileJob,
   resolveMobileProviderRoute,
 } from '../inferenceRouting';
 const mockState = { config: { defaultMode: 'cloud', inference: {} } as Record<string, unknown> };
@@ -28,6 +29,29 @@ describe('mobile inference routing', () => {
     mockProcessing.activeMode = 'cloud';
     mockUser = null;
   });
+  it('keeps a profile that only sets speech request JSON while both stages follow settings', () => {
+    mockState.config = {
+      defaultMode: 'cloud',
+      inference: {},
+      dictationProfiles: {
+        activeId: 'mine',
+        profiles: [
+          {
+            id: 'mine',
+            name: 'Mine',
+            speech: { kind: 'settings' },
+            text: { kind: 'settings' },
+            cleanup: {},
+            speechOptions: { customJson: '{"temperature": 0}' },
+          },
+        ],
+      },
+    };
+    expect(snapshotProfileJob(true)?.profile?.speechOptions).toEqual({
+      customJson: '{"temperature": 0}',
+    });
+  });
+
   it('does not opt existing configuration into providers', () => {
     expect(getInferenceSelection('dictation')).toBeUndefined();
     expect(getTranscriptionProvider('dictation')).toBe('cloud');

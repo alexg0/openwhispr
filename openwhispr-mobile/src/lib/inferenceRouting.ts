@@ -226,6 +226,7 @@ export function snapshotNamedProfileJob(
     !resolved.dictation &&
     !resolved.cleanup &&
     !resolved.cleanupOptions.prompt &&
+    !resolved.speechOptions?.customJson &&
     resolved.cleanupEnabled !== false
   ) {
     return undefined;
