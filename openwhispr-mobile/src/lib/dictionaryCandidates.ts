@@ -1,7 +1,4 @@
-import { AppGroupStorage } from '../../modules/app-group-storage/src';
-import { useAuthStore } from '@/store/useAuthStore';
-import { useConfigStore } from '@/store/useConfigStore';
-import { useDictionaryStore, type AutoAddCandidate } from '@/store/useDictionaryStore';
+import type { AutoAddCandidate } from '@/store/useDictionaryStore';
 
 interface KeyboardCandidate {
   word?: unknown;
@@ -25,6 +22,26 @@ function parse(json: string): KeyboardCandidate[] {
  * words were added.
  */
 export function importDictionaryCandidates(): number {
+  try {
+    return importCandidates();
+  } catch {
+    // Dictation and foregrounding never fail over a convenience; the words stay with the keyboard.
+    return 0;
+  }
+}
+
+function importCandidates(): number {
+  // Loaded on first use: these open the native module and the database, which launch paths that
+  // only resume the app must not wait on.
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const { AppGroupStorage } =
+    require('../../modules/app-group-storage/src') as typeof import('../../modules/app-group-storage/src');
+  const { useAuthStore } = require('@/store/useAuthStore') as typeof import('@/store/useAuthStore');
+  const { useConfigStore } =
+    require('@/store/useConfigStore') as typeof import('@/store/useConfigStore');
+  const { useDictionaryStore } =
+    require('@/store/useDictionaryStore') as typeof import('@/store/useDictionaryStore');
+  /* eslint-enable @typescript-eslint/no-require-imports */
   const drained = parse(AppGroupStorage.drainDictionaryCandidates());
   if (drained.length === 0) return 0;
   if (!(useConfigStore.getState().config?.autoLearnCorrections ?? true)) return 0;
@@ -37,5 +54,6 @@ export function importDictionaryCandidates(): number {
     accepted.push({ word: item.word, reason: item.reason });
   }
   if (accepted.length === 0) return 0;
+  require('@/store/useDictionaryStore') as typeof import('@/store/useDictionaryStore');
   return useDictionaryStore.getState().addAutoAddedWords(accepted);
 }
