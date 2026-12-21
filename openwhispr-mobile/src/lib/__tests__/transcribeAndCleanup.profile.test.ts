@@ -9,7 +9,10 @@ import { ReasoningService } from '@/services/reasoning/ReasoningService';
 import { snapshotProfileJob } from '@/lib/inferenceRouting';
 import { ProviderExecutionError } from '@/services/providers/ProviderExecution';
 import { getLocalReasoningReadiness } from '@/lib/localReasoning';
+import type { ReasoningRequest } from '@/types';
 import { AppleLLM } from '@/lib/appleLLM';
+import { buildProviderPrompt } from '@/services/reasoning/buildProviderPrompt';
+import { TONE_INSTRUCTIONS } from '@/services/agent/composerPrompt';
 
 let mockConfig: Record<string, unknown> = {};
 
@@ -48,8 +51,9 @@ jest.mock('@/store/useSnippetsStore', () => ({
 jest.mock('@/store/useDictionaryStore', () => ({
   useDictionaryStore: { getState: () => ({ isLoaded: true, entries: [] }) },
 }));
+let mockCustomPrompt: string | undefined;
 jest.mock('@/store/useCustomPromptsStore', () => ({
-  getActiveCustomCleanupPrompt: () => undefined,
+  getActiveCustomCleanupPrompt: () => mockCustomPrompt,
 }));
 
 const mockTranscribe = TranscriptionService.transcribe as jest.Mock;
@@ -91,6 +95,7 @@ async function dictate(
 beforeEach(() => {
   jest.useFakeTimers();
   jest.clearAllMocks();
+  mockCustomPrompt = undefined;
   mockReadiness.mockResolvedValue({ status: 'ready', tokenCounting: true });
   jest.spyOn(AppleLLM, 'detectLanguageCodes').mockResolvedValue(['en']);
   jest.spyOn(AppleLLM, 'supportsLocale').mockResolvedValue(true);
@@ -167,7 +172,8 @@ describe('Keyboard tone beside a profile', () => {
   const PROFILE_OUTPUT = 'We should meet Tuesday at noon.';
   const TONED = 'We shall meet on Tuesday at noon.';
 
-  it('runs a non-default tone as its own pass and keeps it out of the profile message', async () => {
+  it('runs a non-default tone as a tone-only pass that a global custom prompt cannot suppress', async () => {
+    mockCustomPrompt = 'Always write in pirate speak.';
     mockReason
       .mockResolvedValueOnce({ text: PROFILE_OUTPUT, model: 'gpt-6-luna' })
       .mockResolvedValueOnce({ text: TONED, model: 'gpt-6-luna' });
@@ -175,18 +181,40 @@ describe('Keyboard tone beside a profile', () => {
     const result = await dictate('online', false, 'formal');
 
     expect(mockReason).toHaveBeenCalledTimes(2);
-    const first = mockReason.mock.calls[0][0] as { profile?: unknown; tone?: string };
-    expect(first.profile).toBeDefined();
+    const first = mockReason.mock.calls[0][0] as ReasoningRequest;
     expect(first.tone).toBeUndefined();
-    const second = mockReason.mock.calls[1][0] as {
-      profile?: unknown;
-      tone?: string;
-      text: string;
-    };
-    expect(second.profile).toBeUndefined();
-    expect(second.tone).toBe('formal');
+    const second = mockReason.mock.calls[1][0] as ReasoningRequest;
+    expect(second.customPrompt).toBeUndefined();
     expect(second.text).toBe(PROFILE_OUTPUT);
+    const sent = buildProviderPrompt(second);
+    expect(sent.systemPrompt).toBe('');
+    expect(sent.text).toContain(TONE_INSTRUCTIONS.formal);
+    expect(sent.text).toContain(`<transcript>\n${PROFILE_OUTPUT}\n</transcript>`);
+    expect(sent.text).not.toContain('pirate');
+    expect(buildProviderPrompt(first).text).not.toContain(TONE_INSTRUCTIONS.formal as string);
     expect(result.text).toBe(TONED);
+  });
+
+  it('keeps the profile text, with no second hosted request, after Automatic fell back', async () => {
+    mockReason
+      .mockRejectedValueOnce(providerFailure('PROVIDER_NETWORK_ERROR'))
+      .mockResolvedValueOnce({ text: PROFILE_OUTPUT, model: 'apple' });
+
+    const result = await dictate('automatic', false, 'formal');
+
+    expect(mockReason).toHaveBeenCalledTimes(2);
+    expect(mockReason.mock.calls[1][0]).toMatchObject({ inferenceRoute: { mode: 'local' } });
+    expect(result.text).toBe(PROFILE_OUTPUT);
+  });
+
+  it('keeps the profile text when the tone pass fails', async () => {
+    mockReason
+      .mockResolvedValueOnce({ text: PROFILE_OUTPUT, model: 'gpt-6-luna' })
+      .mockRejectedValue(providerFailure('PROVIDER_REQUEST_REFUSED', 400));
+
+    const result = await dictate('online', false, 'formal');
+
+    expect(result.text).toBe(PROFILE_OUTPUT);
   });
 
   it('keeps the profile text when the default tone is picked', async () => {

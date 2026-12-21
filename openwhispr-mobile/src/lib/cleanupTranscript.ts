@@ -302,7 +302,7 @@ export async function cleanupTranscript(
             customJson: options.profile.customJson,
           },
           temperature: options.profile.temperature,
-          tone: undefined,
+          tone: inferenceRoute.mode === 'openwhispr' ? options.tone : undefined,
         }
       : {}),
   };
