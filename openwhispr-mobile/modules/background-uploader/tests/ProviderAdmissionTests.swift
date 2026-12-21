@@ -171,7 +171,7 @@ struct ProviderAdmissionTests {
     try authority.bindAttemptProvider(takeID: "provider-auth", ordinal: 0, provider: .byok)
     try authority.declareUnits(takeID: "provider-auth", ordinal: 0, units: ["whole"])
     try authority.admit(takeID: "provider-auth", ordinal: 0, transferID: "provider-auth-first", unit: "whole") {}
-    let unauthorized = ProviderTransportResponse(status: 401, body: "", url: "https://provider.example", headers: [:])
+    let unauthorized = ProviderTransportResponse(status: 401, body: "", url: "https://provider.example", headers: [:], promptUnsupported: false)
     try GuardedProviderCompletion.retain(.success(unauthorized), authority: authority, takeID: "provider-auth", ordinal: 0, transferID: "provider-auth-first")
     do {
       try authority.admit(takeID: "provider-auth", ordinal: 0, transferID: "provider-after-auth", unit: "whole") {}
@@ -181,14 +181,14 @@ struct ProviderAdmissionTests {
     try authority.bindAttemptProvider(takeID: "provider-server-error", ordinal: 0, provider: .byok)
     try authority.declareUnits(takeID: "provider-server-error", ordinal: 0, units: ["whole"])
     try authority.admit(takeID: "provider-server-error", ordinal: 0, transferID: "provider-server-1", unit: "whole") {}
-    let unavailable = ProviderTransportResponse(status: 503, body: "", url: "https://provider.example", headers: [:])
+    let unavailable = ProviderTransportResponse(status: 503, body: "", url: "https://provider.example", headers: [:], promptUnsupported: false)
     try GuardedProviderCompletion.retain(.success(unavailable), authority: authority, takeID: "provider-server-error", ordinal: 0, transferID: "provider-server-1")
     do {
       try authority.admit(takeID: "provider-server-error", ordinal: 0, transferID: "provider-server-2", unit: "whole") {}
     } catch {
       preconditionFailure("A provider server error could not retry")
     }
-    let unsupported = ProviderTransportResponse(status: 501, body: "", url: "https://provider.example", headers: [:])
+    let unsupported = ProviderTransportResponse(status: 501, body: "", url: "https://provider.example", headers: [:], promptUnsupported: false)
     try GuardedProviderCompletion.retain(.success(unsupported), authority: authority, takeID: "provider-server-error", ordinal: 0, transferID: "provider-server-2")
     do {
       try authority.admit(takeID: "provider-server-error", ordinal: 0, transferID: "provider-after-501", unit: "whole") {}
