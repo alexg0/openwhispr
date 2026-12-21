@@ -228,13 +228,50 @@ describe('Automatic speech fallback under the take authority', () => {
         guardedTake: { takeId: input.id, attempt: 1, usageIdentity: context.usageIdentity },
       }),
     );
+    expect(input.authority.claimAppDelivery).toHaveBeenCalledWith(input.id, 'winner-42');
     expect(input.insert).toHaveBeenCalledWith('We met Monday.');
-    expect(input.authority.claimAppDelivery).not.toHaveBeenCalled();
+  });
+
+  it('falls back before admission, when the authority holds no transfer to classify', async () => {
+    const input = setup();
+    input.authority.classifyProvider.mockReturnValue('pending');
+    input.process
+      .mockRejectedValueOnce(Object.assign(new Error('policy'), { code: 'POLICY_UNRESOLVED' }))
+      .mockResolvedValueOnce({
+        text: 'We met Monday.',
+        originalText: 'we met monday',
+        cleanupApplied: true,
+        fusedCleanup: false,
+        transcription: { text: 'We met Monday.', provider: 'local' as never, duration: 2, run: {} },
+      } as never);
+    await expect(
+      processNativeAppTake({ ...input, context: byokContext, analyze: jest.fn(async () => null) }),
+    ).resolves.toBe('delivered');
+    expect(input.authority.recordVerdict).toHaveBeenNthCalledWith(1, input.id, 0, {
+      kind: 'failure',
+    });
+    expect(input.authority.registerRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it('never falls back on an ambiguous failure the authority leaves unclassified', async () => {
+    const input = setup();
+    input.authority.classifyProvider.mockReturnValue('unclassified');
+    input.process.mockRejectedValue(
+      Object.assign(new Error('lost connection'), { code: 'PROVIDER_NETWORK_ERROR' }),
+    );
+    await expect(
+      processNativeAppTake({ ...input, context: byokContext, analyze: jest.fn(async () => null) }),
+    ).rejects.toThrow('lost connection');
+    expect(input.authority.registerRetry).not.toHaveBeenCalled();
+    expect(input.process).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the original failure when the authority cannot end the online attempt', async () => {
     const input = setup();
     input.authority.classifyProvider.mockReturnValue('pending');
+    input.authority.recordVerdict.mockImplementation(() => {
+      throw new Error('blocked');
+    });
     input.process.mockRejectedValue(
       Object.assign(new Error('offline'), { code: 'PROVIDER_NETWORK_ERROR' }),
     );

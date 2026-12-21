@@ -92,8 +92,14 @@ export async function processNativeAppTake(input: {
         throw error;
       const disposition =
         provider === 'cloud' ? authority.classifyCloud(id, 0) : authority.classifyProvider(id, 0);
-      if (disposition !== 'failure') throw error;
-      authority.recordVerdict(id, 0, { kind: 'failure' });
+      // 'pending' is an attempt that admitted nothing (a policy or network check failed first); the
+      // authority accepts its failure only while no transfer exists, so a started upload stays put.
+      if (disposition !== 'failure' && disposition !== 'pending') throw error;
+      try {
+        authority.recordVerdict(id, 0, { kind: 'failure' });
+      } catch {
+        throw error;
+      }
       ordinal = authority.registerRetry(id);
       authority.bindProvider(id, ordinal, 'local');
       result = await input.process({

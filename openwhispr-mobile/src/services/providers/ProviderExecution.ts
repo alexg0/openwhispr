@@ -328,6 +328,13 @@ function normalizeTransportFailure(error: unknown, providerId: string): Error {
   if (typeof nativeCode === 'string' && FINAL_NATIVE_FAILURES[nativeCode]) {
     return new ProviderExecutionError(nativeCode, FINAL_NATIVE_FAILURES[nativeCode]);
   }
+  if (nativeCode === 'PROVIDER_UNDELIVERED') {
+    return new ProviderExecutionError(
+      'PROVIDER_NETWORK_ERROR',
+      `Unable to reach ${providerDisplayName(providerId)}.`,
+      { retryable: true },
+    );
+  }
   if (nativeCode === 'PROVIDER_LOCAL_NETWORK_ERROR') {
     return new ProviderExecutionError(
       'PROVIDER_LOCAL_NETWORK_ERROR',

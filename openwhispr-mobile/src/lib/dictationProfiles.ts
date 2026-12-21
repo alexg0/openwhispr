@@ -101,6 +101,29 @@ export const DEFAULT_DICTATION_PROFILES: readonly DictationProfile[] = [
   },
 ];
 
+export const OFFLINE_PROFILE_ID = 'offline';
+
+/**
+ * Offline's promise is that nothing reaches a server, so an edit cannot leave this device's models:
+ * speech stays local, text stays Apple or off, and no fallback, custom body or JSON can be added.
+ */
+export function pinOfflineProfile(profile: DictationProfile): DictationProfile {
+  if (profile.id !== OFFLINE_PROFILE_ID) return profile;
+  const fallback = DEFAULT_DICTATION_PROFILES.find((candidate) => candidate.id === OFFLINE_PROFILE_ID)!;
+  const { customJson: _ignored, ...cleanup } = profile.cleanup ?? {};
+  const pinned: DictationProfile = {
+    id: OFFLINE_PROFILE_ID,
+    name: profile.name,
+    builtIn: true,
+    speech: profile.speech?.kind === 'local' && isLocalModelKey(profile.speech.modelId)
+      ? profile.speech
+      : fallback.speech,
+    text: profile.text?.kind === 'none' ? profile.text : { kind: 'apple' },
+    cleanup,
+  };
+  return pinned;
+}
+
 export interface StoredDictationProfiles {
   activeId: string;
   /** Edited or added profiles, by id; a built-in id here replaces its default. */
@@ -110,7 +133,9 @@ export interface StoredDictationProfiles {
 export function listDictationProfiles(
   stored: StoredDictationProfiles | undefined,
 ): DictationProfile[] {
-  const edited = new Map((stored?.profiles ?? []).map((profile) => [profile.id, profile]));
+  const edited = new Map(
+    (stored?.profiles ?? []).map((profile) => [profile.id, pinOfflineProfile(profile)]),
+  );
   const defaults = DEFAULT_DICTATION_PROFILES.map((profile) => edited.get(profile.id) ?? profile);
   const added = (stored?.profiles ?? []).filter(
     (profile) => !DEFAULT_DICTATION_PROFILES.some((candidate) => candidate.id === profile.id),
@@ -219,6 +244,7 @@ export function resolveDictationProfile(
   lookup: (id: string) => DictationProfile | undefined = (id) =>
     DEFAULT_DICTATION_PROFILES.find((candidate) => candidate.id === id),
 ): ResolvedProfile {
+  profile = pinOfflineProfile(profile);
   const offline = profile.fallbackTo ? lookup(profile.fallbackTo) : undefined;
   return {
     profileId: profile.id,

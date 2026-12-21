@@ -21,6 +21,7 @@ import {
   type TextChoice,
   type ReasoningEffort,
   type StoredDictationProfiles,
+  OFFLINE_PROFILE_ID,
 } from '@/lib/dictationProfiles';
 
 const SPEECH_CHOICES: { label: string; choice: SpeechChoice }[] = [
@@ -83,6 +84,14 @@ export default function DictationProfilesScreen(): React.JSX.Element {
   const [speechJson, setSpeechJson] = useState('');
   const [speechChoice, setSpeechChoice] = useState<SpeechChoice>({ kind: 'settings' });
   const [textChoice, setTextChoice] = useState<TextChoice>({ kind: 'settings' });
+  // Offline never reaches a server, so it offers only on-device models.
+  const offlineOnly = editingId === OFFLINE_PROFILE_ID;
+  const speechChoices = offlineOnly
+    ? SPEECH_CHOICES.filter((option) => option.choice.kind === 'local')
+    : SPEECH_CHOICES;
+  const textChoices = offlineOnly
+    ? TEXT_CHOICES.filter((option) => option.choice.kind === 'apple' || option.choice.kind === 'none')
+    : TEXT_CHOICES;
   const jsonCheck = validateCustomJson(customJson.trim() === '' ? undefined : customJson);
   const speechJsonCheck = validateCustomJson(speechJson.trim() === '' ? undefined : speechJson);
   const temperatureValue = temperature.trim() === '' ? undefined : Number(temperature);
@@ -213,7 +222,7 @@ export default function DictationProfilesScreen(): React.JSX.Element {
           <View className="gap-3 px-4 py-3">
             <Text className="text-[13px] text-secondaryLabel">Speech model</Text>
             <View className="flex-row flex-wrap gap-2">
-              {SPEECH_CHOICES.map((option) => (
+              {speechChoices.map((option) => (
                 <Pressable
                   key={option.label}
                   accessibilityRole="button"
@@ -255,7 +264,7 @@ export default function DictationProfilesScreen(): React.JSX.Element {
             ) : null}
             <Text className="text-[13px] text-secondaryLabel">Cleanup model</Text>
             <View className="flex-row flex-wrap gap-2">
-              {TEXT_CHOICES.map((option) => (
+              {textChoices.map((option) => (
                 <Pressable
                   key={option.label}
                   accessibilityRole="button"

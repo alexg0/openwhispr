@@ -16,6 +16,7 @@ export function classifyFailure(error: unknown): FailureKind {
   // A cold start with no network can't read the workspace policy; Offline is never remote.
   if (
     code === 'PROVIDER_NETWORK_ERROR' ||
+    code === 'PROVIDER_UNDELIVERED' ||
     code === 'PROVIDER_LOCAL_NETWORK_ERROR' ||
     code === 'POLICY_UNRESOLVED'
   ) {

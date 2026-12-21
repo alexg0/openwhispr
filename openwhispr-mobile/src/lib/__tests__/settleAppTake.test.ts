@@ -92,7 +92,7 @@ it('never delivers a provisional retry, an old owner, or an unacknowledged winne
   // A winning Offline fallback attempt is the take's result and reaches the field once, from memory.
   await expect(settleAppTake({ ...retry, ordinal: 1 })).resolves.toBe('delivered');
   expect(retry.insert).toHaveBeenCalledWith('We met Monday.');
-  expect(retry.authority.claimAppDelivery).not.toHaveBeenCalled();
+  expect(retry.authority.claimAppDelivery).toHaveBeenCalledWith('take-42', 'winner-42');
   const old = setup();
   await expect(settleAppTake({ ...old, isCurrent: () => false })).resolves.toBe('saved');
   expect(old.insert).not.toHaveBeenCalled();
@@ -104,6 +104,18 @@ it('never delivers a provisional retry, an old owner, or an unacknowledged winne
   notAcknowledged.saveWinner.mockImplementationOnce(async () => true);
   await expect(settleAppTake(notAcknowledged)).rejects.toThrow('History has not acknowledged');
   expect(notAcknowledged.authority.claimAppDelivery).not.toHaveBeenCalled();
+});
+it('delivers a fallback winner through the same native copy claim as the first attempt', async () => {
+  const copied = setup();
+  await expect(settleAppTake({ ...copied, ordinal: 1, delivery: 'copy' })).resolves.toBe(
+    'delivered',
+  );
+  expect(copied.authority.copyAppInitial).toHaveBeenCalledWith('take-42', 'winner-42');
+  expect(copied.insert).not.toHaveBeenCalled();
+  const refused = setup();
+  refused.authority.claimAppDelivery.mockReturnValueOnce(null as never);
+  await expect(settleAppTake({ ...refused, ordinal: 1 })).resolves.toBe('saved');
+  expect(refused.insert).not.toHaveBeenCalled();
 });
 it('does not insert if native ownership or Clear refuses the claim', async () => {
   const input = setup();

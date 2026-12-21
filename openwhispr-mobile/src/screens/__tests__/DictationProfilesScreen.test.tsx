@@ -77,6 +77,16 @@ describe('DictationProfilesScreen — models', () => {
     expect(mockUpdateConfig).not.toHaveBeenCalled();
   });
 
+  it('offers Offline only on-device models', () => {
+    render(<DictationProfilesScreen />);
+    fireEvent.press(screen.getByLabelText('Edit Offline'));
+    expect(screen.queryByLabelText('Speech model OpenAI gpt-transcribe')).toBeNull();
+    expect(screen.queryByLabelText('Speech model Your setting')).toBeNull();
+    expect(screen.queryByLabelText('Cleanup model OpenAI gpt-6-luna')).toBeNull();
+    expect(screen.queryByLabelText('Cleanup model Your setting')).toBeNull();
+    expect(screen.getByLabelText('Cleanup model Apple Intelligence')).toBeTruthy();
+  });
+
   it('shows no request options for a local speech model', () => {
     render(<DictationProfilesScreen />);
     fireEvent.press(screen.getByLabelText('Edit Offline'));

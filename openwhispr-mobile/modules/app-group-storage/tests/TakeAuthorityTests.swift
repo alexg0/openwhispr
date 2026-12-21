@@ -411,6 +411,25 @@ struct TakeAuthorityTests {
     try authority.acknowledgeHistory(takeID: "keyboard-take-44", version: savedWinner.version)
     let acknowledged = try TakeAuthority(journal: TakeJournal(directory: directory)).winner(takeID: "keyboard-take-44")!
     precondition(acknowledged.version == savedWinner.version && acknowledged.payload == corrected && acknowledged.historyAcknowledged)
+    // An Offline fallback attempt that wins is still one take: its result is claimed once, by delivery or copy.
+    _ = try authority.createTake(id: "app-fallback-winner")
+    try authority.bindAttemptProvider(takeID: "app-fallback-winner", ordinal: 0, provider: .cloud)
+    _ = try authority.recordVerdict(takeID: "app-fallback-winner", ordinal: 0, verdict: .failure)
+    let fallbackWin = try authority.registerRetry(takeID: "app-fallback-winner")
+    _ = try authority.recordVerdict(takeID: "app-fallback-winner", ordinal: fallbackWin, verdict: .success(corrected))
+    let fallbackWinner = try authority.winner(takeID: "app-fallback-winner")!
+    precondition(fallbackWinner.ordinal == 1, "The fallback attempt must win")
+    var claimedPayload: Data?
+    try authority.claimInitialDelivery(takeID: "app-fallback-winner", version: fallbackWinner.version, ownerIsCurrent: { true }) { claimedPayload = $0 }
+    precondition(claimedPayload == corrected, "The fallback winner was not delivered through the claim")
+    do {
+      try authority.claimInitialCopy(takeID: "app-fallback-winner", version: fallbackWinner.version, ownerIsCurrent: { true }, write: { _ in })
+      preconditionFailure("A delivered fallback winner was copied too")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    do {
+      try authority.claimInitialDelivery(takeID: "app-fallback-winner", version: fallbackWinner.version, ownerIsCurrent: { true }, deliver: { _ in })
+      preconditionFailure("A fallback winner was delivered twice")
+    } catch TakeAuthority.AuthorityError.blocked {}
     _ = try authority.createTake(id: "active-capture")
     try authority.clear(verifiedActiveTakeID: "active-capture")
     let relaunched = TakeAuthority(journal: TakeJournal(directory: directory))
@@ -935,7 +954,7 @@ struct TakeAuthorityTests {
        try JSONSerialization.data(withJSONObject: ["status": 0, "body": "", "errorDomain": "NSURLErrorDomain", "errorCode": -1009]),
        { try relaunched.classifyCloud(takeID: "cloud-offline", ordinal: 0) }),
       ("provider-offline", TakeAuthority.AttemptProvider.byok,
-       try JSONSerialization.data(withJSONObject: ["version": 1, "errorCode": "PROVIDER_NETWORK_ERROR"]),
+       try JSONSerialization.data(withJSONObject: ["version": 1, "errorCode": "PROVIDER_UNDELIVERED"]),
        { try relaunched.classifyProvider(takeID: "provider-offline", ordinal: 0) })
     ] {
       _ = try relaunched.createTake(id: id)
@@ -948,6 +967,40 @@ struct TakeAuthorityTests {
       _ = try relaunched.recordVerdict(takeID: id, ordinal: 0, verdict: .failure)
       let fallback = try relaunched.registerRetry(takeID: id)
       precondition(fallback == 1, "\(id) did not open a fallback attempt")
+    }
+
+    // A request the provider transport lost mid-flight may have reached the server: it stays unclassified.
+    _ = try relaunched.createTake(id: "provider-ambiguous")
+    try relaunched.bindAttemptProvider(takeID: "provider-ambiguous", ordinal: 0, provider: .byok)
+    try relaunched.declareUnits(takeID: "provider-ambiguous", ordinal: 0, units: ["whole"])
+    try relaunched.admit(takeID: "provider-ambiguous", ordinal: 0, transferID: "provider-ambiguous-first", unit: "whole") {}
+    try relaunched.retainCompletion(takeID: "provider-ambiguous", ordinal: 0, transferID: "provider-ambiguous-first",
+                                    completion: JSONSerialization.data(withJSONObject: ["version": 1, "errorCode": "PROVIDER_NETWORK_ERROR"]))
+    let ambiguous = try relaunched.classifyProvider(takeID: "provider-ambiguous", ordinal: 0)
+    precondition(ambiguous == .unclassified,
+                 "An ambiguous provider network error was counted as undelivered")
+    do {
+      _ = try relaunched.recordVerdict(takeID: "provider-ambiguous", ordinal: 0, verdict: .failure)
+      preconditionFailure("An ambiguous provider failure was recorded as a failure")
+    } catch TakeAuthority.AuthorityError.blocked {}
+
+    // Before admission nothing was sent, so the attempt may fail and open a fallback; once a transfer is admitted it may not.
+    for provider in [TakeAuthority.AttemptProvider.cloud, .byok] {
+      let id = "pre-admission-\(provider)"
+      _ = try relaunched.createTake(id: id)
+      try relaunched.bindAttemptProvider(takeID: id, ordinal: 0, provider: provider)
+      _ = try relaunched.recordVerdict(takeID: id, ordinal: 0, verdict: .failure)
+      let opened = try relaunched.registerRetry(takeID: id)
+      precondition(opened == 1, "\(id) did not open a fallback attempt")
+      let started = id + "-started"
+      _ = try relaunched.createTake(id: started)
+      try relaunched.bindAttemptProvider(takeID: started, ordinal: 0, provider: provider)
+      try relaunched.declareUnits(takeID: started, ordinal: 0, units: ["whole"])
+      try relaunched.admit(takeID: started, ordinal: 0, transferID: started + "-first", unit: "whole") {}
+      do {
+        _ = try relaunched.recordVerdict(takeID: started, ordinal: 0, verdict: .failure)
+        preconditionFailure("A started transfer without a response was recorded as a failure")
+      } catch TakeAuthority.AuthorityError.blocked {}
     }
 
     _ = try relaunched.createTake(id: "temporary-cloud-error")

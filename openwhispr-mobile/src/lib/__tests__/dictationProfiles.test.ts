@@ -5,6 +5,8 @@
 import { createHash } from 'crypto';
 import {
   DEFAULT_DICTATION_PROFILES,
+  listDictationProfiles,
+  type DictationProfile,
   OFFLINE_CLEANUP_PROMPT,
   ONLINE_CLEANUP_PROMPT,
   renderCleanupPrompt,
@@ -131,5 +133,49 @@ describe('which profiles reach no server', () => {
     ['automatic', false],
   ])('%s is network-free: %s', (id, expected) => {
     expect(isOfflineProfile(resolved(id))).toBe(expected);
+  });
+});
+
+describe('Offline stays unable to reach a server after it is edited', () => {
+  // A saved edit that points Offline at OpenAI, adds a fallback and a request body.
+  const tampered: DictationProfile = {
+    id: 'offline',
+    name: 'Offline',
+    builtIn: true,
+    speech: { kind: 'provider', providerId: 'openai', modelId: 'gpt-transcribe' },
+    speechOptions: { customJson: '{"temperature": 0}' },
+    text: { kind: 'provider', providerId: 'openai', modelId: 'gpt-6-luna' },
+    cleanup: { prompt: 'Fix ${output}', customJson: '{"top_p": 0.5}', reasoningEffort: 'low' },
+    fallbackTo: 'offline',
+  };
+
+  it('lists and resolves it on-device whatever was saved', () => {
+    const listed = listDictationProfiles({ activeId: 'offline', profiles: [tampered] }).find(
+      (profile) => profile.id === 'offline',
+    )!;
+    const resolved = resolveDictationProfile(listed);
+    expect(isOfflineProfile(resolved)).toBe(true);
+    expect(resolved.dictation).toEqual({ mode: 'local', modelId: 'parakeet-v3' });
+    expect(resolved.cleanup).toEqual({ mode: 'local', modelId: 'apple-fm' });
+    expect(resolved.speechOptions).toBeUndefined();
+    expect(resolved.cleanupOptions.customJson).toBeUndefined();
+    expect(resolved.fallback).toBeUndefined();
+    expect(resolved.cleanupOptions.prompt).toBe('Fix ${output}');
+  });
+
+  it('resolves the edited profile object itself on-device, not only through the list', () => {
+    expect(isOfflineProfile(resolveDictationProfile(tampered))).toBe(true);
+  });
+
+  it('keeps an on-device model the user chose and lets cleanup be turned off', () => {
+    const edited: DictationProfile = {
+      ...tampered,
+      speech: { kind: 'local', modelId: 'whisper-base' },
+      text: { kind: 'none' },
+    };
+    const resolved = resolveDictationProfile(edited);
+    expect(resolved.localModel).toBe('whisper-base');
+    expect(resolved.cleanupEnabled).toBe(false);
+    expect(isOfflineProfile(resolved)).toBe(true);
   });
 });

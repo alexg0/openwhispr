@@ -139,17 +139,17 @@ public final class TakeAuthority {
               (take.winnerOrdinal != nil) == (take.winnerVersion?.isEmpty == false),
               !take.historyAcknowledged || take.winnerOrdinal != nil else { throw AuthorityError.invalidState }
         if take.initialDeliveryClaimed == true {
-          guard take.legacyMigrated != true, take.winnerOrdinal == 0,
-                take.attempts[0].state == .success else { throw AuthorityError.invalidState }
+          guard take.legacyMigrated != true, take.winnerOrdinal.map({ take.attempts[$0].state == .success }) == true
+          else { throw AuthorityError.invalidState }
         }
         if take.initialCopyClaimed == true {
-          guard take.legacyMigrated != true, take.winnerOrdinal == 0, take.deferredCopy == nil,
-                take.attempts[0].state == .success else { throw AuthorityError.invalidState }
+          guard take.legacyMigrated != true, take.deferredCopy == nil,
+                take.winnerOrdinal.map({ take.attempts[$0].state == .success }) == true else { throw AuthorityError.invalidState }
         }
         if let copy = take.deferredCopy {
           guard take.legacyMigrated != true, copy.winnerVersion == take.winnerVersion, copy.changeCount >= 0,
-                !copy.continuity.isEmpty, take.winnerOrdinal == 0,
-                take.attempts[0].state == .success else { throw AuthorityError.invalidState }
+                !copy.continuity.isEmpty,
+                take.winnerOrdinal.map({ take.attempts[$0].state == .success }) == true else { throw AuthorityError.invalidState }
         }
         for (index, attempt) in take.attempts.enumerated() {
           guard attempt.ordinal == index, attempt.context?.isEmpty != true,
@@ -1070,7 +1070,7 @@ public final class TakeAuthority {
     }
     if let completion = try? JSONDecoder().decode(ProviderCompletion.self, from: data),
        completion.version == 1, completion.status == nil, completion.body == nil,
-       completion.errorCode == "PROVIDER_NETWORK_ERROR" { return .failure }
+       completion.errorCode == "PROVIDER_UNDELIVERED" { return .failure }
     // Response rejects a body with status 204 or 205, even if a server sent one.
     if let completion = try? JSONDecoder().decode(ProviderCompletion.self, from: data),
        completion.version == 1, completion.errorCode == nil,
@@ -1262,8 +1262,9 @@ public final class TakeAuthority {
       }
       if kind == .failed {
         switch current.provider {
-        case .byok: guard Self.classifyProvider(current) == .failure else { throw AuthorityError.blocked }
-        case .cloud: guard Self.classifyCloud(current) == .failure else { throw AuthorityError.blocked }
+        // An attempt that admitted no transfer sent nothing, so it can fail before any response exists.
+        case .byok: guard current.transfers.isEmpty || Self.classifyProvider(current) == .failure else { throw AuthorityError.blocked }
+        case .cloud: guard current.transfers.isEmpty || Self.classifyCloud(current) == .failure else { throw AuthorityError.blocked }
         case .local, nil: break
         }
       }
@@ -1342,9 +1343,10 @@ public final class TakeAuthority {
     guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
     let take = state.takes[index]
     guard !take.cancelled, !state.covers(take), state.ownsLatestCopy(take),
-          take.winnerVersion == version, take.winnerOrdinal == 0,
-          take.attempts[0].state == .success, let payload = take.attempts[0].verdictPayload,
-          take.initialDeliveryClaimed != true, try ownerIsCurrent() else { throw AuthorityError.blocked }
+          take.winnerVersion == version, let winner = take.winnerOrdinal,
+          take.attempts[winner].state == .success, let payload = take.attempts[winner].verdictPayload,
+          take.initialDeliveryClaimed != true, take.initialCopyClaimed != true, take.deferredCopy == nil,
+          try ownerIsCurrent() else { throw AuthorityError.blocked }
     return (index, payload)
   }
 
@@ -1374,9 +1376,9 @@ public final class TakeAuthority {
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
       let take = state.takes[index]
       guard !take.cancelled, !state.covers(take), state.ownsLatestCopy(take),
-            take.winnerVersion == version, take.winnerOrdinal == 0,
-            take.attempts[0].state == .success, let payload = take.attempts[0].verdictPayload,
-            take.initialCopyClaimed != true, take.deferredCopy == nil,
+            take.winnerVersion == version, let winner = take.winnerOrdinal,
+            take.attempts[winner].state == .success, let payload = take.attempts[winner].verdictPayload,
+            take.initialCopyClaimed != true, take.initialDeliveryClaimed != true, take.deferredCopy == nil,
             try ownerIsCurrent() else { throw AuthorityError.blocked }
       state.takes[index].initialCopyClaimed = true
       return payload
@@ -1390,8 +1392,8 @@ public final class TakeAuthority {
             let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.invalidState }
       let take = state.takes[index]
       guard !take.cancelled, !state.covers(take), state.ownsLatestCopy(take),
-            take.winnerVersion == version, take.winnerOrdinal == 0,
-            take.attempts[0].state == .success, take.initialCopyClaimed != true,
+            take.winnerVersion == version, let winner = take.winnerOrdinal,
+            take.attempts[winner].state == .success, take.initialCopyClaimed != true,
             take.deferredCopy == nil, try ownerIsCurrent() else { throw AuthorityError.blocked }
       state.takes[index].deferredCopy = DeferredCopy(winnerVersion: version, changeCount: baseline.changeCount,
                                                     continuity: baseline.continuity, claimed: false)
@@ -1411,7 +1413,7 @@ public final class TakeAuthority {
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
       let take = state.takes[index]
       guard !take.cancelled, !state.covers(take), state.ownsLatestCopy(take),
-            take.winnerVersion == version, take.winnerOrdinal == 0, var copy = take.deferredCopy,
+            take.winnerVersion == version, take.winnerOrdinal != nil, var copy = take.deferredCopy,
             copy.winnerVersion == version, !copy.claimed else { throw AuthorityError.blocked }
       copy.claimed = true
       state.takes[index].deferredCopy = copy

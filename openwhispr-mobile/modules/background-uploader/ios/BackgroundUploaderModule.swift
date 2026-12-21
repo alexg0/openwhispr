@@ -203,7 +203,7 @@ private final class UploadDelegate: NSObject, URLSessionDataDelegate, URLSession
       // The same code the provider transport uses, so Automatic can tell "no network" from a failed upload.
       let nsError = error as NSError
       let undelivered = TakeAuthority.isUndeliveredTransportError(domain: nsError.domain, code: nsError.code)
-      upload.promise.reject(undelivered ? "PROVIDER_NETWORK_ERROR" : "BG_UPLOAD_ERROR", error.localizedDescription)
+      upload.promise.reject(undelivered ? "PROVIDER_UNDELIVERED" : "BG_UPLOAD_ERROR", error.localizedDescription)
       return
     }
     let httpResponse = task.response as? HTTPURLResponse
