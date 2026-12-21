@@ -23,6 +23,11 @@ enum SpokenLanguage {
   // Empty when unsure of any part. A list can be partial: it misses switches within one script and,
   // as above, other scripts.
   static func names(in text: String) -> [String] {
+    codes(in: text).map { Locale(identifier: "en").localizedString(forIdentifier: $0) ?? $0 }
+  }
+
+  // The same languages as BCP 47 codes, which the model's locale support check takes.
+  static func codes(in text: String) -> [String] {
     var wordsByScript: [Int: [Substring]] = [:]
     var order: [Int] = []
     for word in text.split(whereSeparator: { !$0.isLetter && $0 != "'" && $0 != "’" }) {
@@ -37,20 +42,20 @@ enum SpokenLanguage {
     let parts =
       spoken.count > 1 ? spoken.map { wordsByScript[$0, default: []].joined(separator: " ") } : [text]
 
-    var names: [String] = []
+    var codes: [String] = []
     for part in parts {
-      guard let name = name(of: part) else { return [] }
-      if !names.contains(name) { names.append(name) }
+      guard let code = code(of: part) else { return [] }
+      if !codes.contains(code) { codes.append(code) }
     }
-    return names
+    return codes
   }
 
-  private static func name(of text: String) -> String? {
+  private static func code(of text: String) -> String? {
     let recognizer = NLLanguageRecognizer()
     recognizer.processString(text)
     guard let best = recognizer.languageHypotheses(withMaximum: 1).first,
       best.value >= minimumConfidence
     else { return nil }
-    return Locale(identifier: "en").localizedString(forIdentifier: best.key.rawValue)
+    return best.key.rawValue
   }
 }

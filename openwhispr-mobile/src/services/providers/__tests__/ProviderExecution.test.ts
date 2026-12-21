@@ -262,6 +262,85 @@ describe('ProviderExecution text adapters', () => {
   });
 });
 
+describe('ProviderExecution dictation profile requests', () => {
+  const sent = async (
+    overrides: Partial<
+      Parameters<ReturnType<typeof createProviderExecution>['processProviderText']>[0]
+    >,
+    modelId = 'gpt-6-luna',
+  ): Promise<Record<string, unknown>> => {
+    const requests: Array<{ url: string; init: RequestInit }> = [];
+    const execution = createProviderExecution(
+      makeDependencies([jsonResponse({ choices: [{ message: { content: 'ok' } }] })], requests),
+    );
+    await execution.processProviderText({
+      route: route({ modelId }),
+      text: 'Clean this: um hello',
+      systemPrompt: '',
+      userOnly: true,
+      ...overrides,
+    });
+    return JSON.parse(String(requests[0]?.init.body)) as Record<string, unknown>;
+  };
+
+  test('sends the prompt as the one user message, with no system message', async () => {
+    const body = await sent({});
+    expect(body.messages).toEqual([{ role: 'user', content: 'Clean this: um hello' }]);
+  });
+
+  test('sends the reasoning effort the profile sets', async () => {
+    expect((await sent({ reasoningEffort: 'none' })).reasoning_effort).toBe('none');
+  });
+
+  test('merges custom JSON fields but never lets them replace the model or messages', async () => {
+    const body = await sent({
+      extraBody: { top_p: 0.4, model: 'other', messages: [], stream: true, input: 'x', file: 'y' },
+    });
+    expect(body.top_p).toBe(0.4);
+    expect(body.model).toBe('gpt-6-luna');
+    expect(body.messages).toEqual([{ role: 'user', content: 'Clean this: um hello' }]);
+    expect(body).not.toHaveProperty('stream');
+    expect(body).not.toHaveProperty('input');
+    expect(body).not.toHaveProperty('file');
+  });
+
+  test('Anthropic takes the prompt as the one user message and no system field', async () => {
+    const requests: Array<{ url: string; init: RequestInit }> = [];
+    const execution = createProviderExecution(
+      makeDependencies(
+        [
+          jsonResponse({
+            id: 'm',
+            type: 'message',
+            role: 'assistant',
+            model: 'claude-haiku-5-5',
+            content: [{ type: 'text', text: 'ok' }],
+            stop_reason: 'end_turn',
+            stop_sequence: null,
+            usage: { input_tokens: 1, output_tokens: 1 },
+          }),
+        ],
+        requests,
+      ),
+    );
+    await execution.processProviderText({
+      route: route({
+        providerId: 'anthropic',
+        modelId: 'claude-haiku-5-5',
+        endpoint: 'https://api.anthropic.com/v1',
+      }),
+      text: 'Clean this: um hello',
+      systemPrompt: '',
+      userOnly: true,
+      extraBody: { top_k: 5 },
+    });
+    const body = JSON.parse(String(requests[0]?.init.body));
+    expect(body.messages).toEqual([{ role: 'user', content: 'Clean this: um hello' }]);
+    expect(body).not.toHaveProperty('system');
+    expect(body.top_k).toBe(5);
+  });
+});
+
 describe('ProviderExecution batch transcription adapters', () => {
   test('passes the guarded take and exact transfer to the native file request', async () => {
     const fileRequests: FileRequest[] = [];

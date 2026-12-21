@@ -1,6 +1,7 @@
 import type { ReasoningRequest, ReasoningResponse, ReasoningRoutingOptions } from '../../types';
 import type { InferenceSelection } from '@/lib/mobileProviders';
 import { buildProviderPrompt, stripThinkingTags } from './buildProviderPrompt';
+import { validateCustomJson } from '@/lib/dictationProfiles';
 import { api } from '../../lib/apiClient';
 import { buildChatOverNotePayload, type ChatOverNoteRequest } from '../../lib/notes/chatOverNote';
 import {
@@ -206,10 +207,12 @@ export class ReasoningService {
       localRequired,
     } = resolveReasoningPlacement(request);
     const allowCloudFallback = routing?.allowCloudFallback === true;
-    const localRequest =
+    const localRequest: ReasoningRequest & { userOnly?: boolean } =
       (usesProviders || localSelected) && !systemPrompt
         ? { ...request, ...buildProviderPrompt(request) }
         : request;
+    // A profile prompt has no system turn, so an empty systemPrompt is complete there.
+    const hasPrompt = Boolean(localRequest.systemPrompt) || localRequest.userOnly === true;
 
     if (localRequired) {
       let precomputedAppleReadiness:
@@ -243,14 +246,14 @@ export class ReasoningService {
       }
 
       if (!skipAppleFm) {
-        if (!localRequest.systemPrompt && !allowCloudFallback) {
+        if (!hasPrompt && !allowCloudFallback) {
           throw new LocalReasoningError(
             'LOCAL_REASONING_UNAVAILABLE',
             'This content cannot be sent to cloud AI without explicit confirmation.',
           );
         }
 
-        if (localRequest.systemPrompt) {
+        if (hasPrompt) {
           const readiness = precomputedAppleReadiness ?? (await getLocalReasoningReadiness());
           if (readiness.status === 'ready') {
             const instructions = buildLocalReasoningInstructions(localRequest);
@@ -306,10 +309,15 @@ export class ReasoningService {
       const { processProviderText } =
         require('@/services/providers/ProviderExecution') as typeof import('@/services/providers/ProviderExecution');
       const prompt = { systemPrompt: localRequest.systemPrompt as string, text: localRequest.text };
+      const profile = request.profile;
+      const custom = validateCustomJson(profile?.customJson);
       const result = await processProviderText({
         route,
         ...prompt,
-        temperature: request.temperature ?? (request.systemPrompt ? undefined : 0),
+        ...(localRequest.userOnly ? { userOnly: true } : {}),
+        ...(profile?.reasoningEffort ? { reasoningEffort: profile.reasoningEffort } : {}),
+        ...(custom.ok && Object.keys(custom.value).length > 0 ? { extraBody: custom.value } : {}),
+        temperature: request.temperature ?? (request.systemPrompt || profile ? undefined : 0),
         maxTokens: request.maxTokens,
         signal,
       });

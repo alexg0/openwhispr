@@ -42,6 +42,13 @@ import {
 } from './localReasoning';
 import { keepsSpokenWords } from './keepsSpokenWords';
 import { withRetry, createApiRetryStrategy } from './retry';
+import {
+  gateAppleCleanup,
+  languageCheckMessage,
+  unsupportedLanguageMessage,
+  verifyAppleReply,
+} from './appleLanguageCheck';
+import { classifyFailure, retriesBeforeFallback } from './profileFallback';
 
 // Only 'keyboard' and 'recording' are dictation, where the prompt is told the assistant's name.
 type DictationCleanupContext = 'keyboard' | 'recording';
@@ -58,6 +65,21 @@ interface CleanupOptions
   includeSnippetTriggers?: boolean;
   context?: CleanupContext;
   shouldCancel?: () => boolean;
+  // A dictation profile's cleanup stage. It replaces the tone and custom prompt, and the failure is
+  // handed to onError so Automatic can decide on a fallback instead of keeping the raw text.
+  profile?: ProfileCleanupOptions;
+  onError?: (error: unknown) => void;
+}
+
+export interface ProfileCleanupOptions {
+  prompt: string;
+  reasoningEffort?: string;
+  temperature?: number;
+  customJson?: string;
+  // Offline cleanup answer "apple-anyway": skip the language check.
+  appleAnyway?: boolean;
+  // Automatic: retries follow the failure kind instead of the stock cleanup rules.
+  automatic?: boolean;
 }
 
 export const CLEANUP_TIMEOUT_MS = 12_000;
@@ -273,7 +295,18 @@ export async function cleanupTranscript(
     language: lang,
     tone: options.tone,
     agentName,
-    customPrompt: getActiveCustomCleanupPrompt(),
+    customPrompt: options.profile ? undefined : getActiveCustomCleanupPrompt(),
+    ...(options.profile
+      ? {
+          profile: {
+            prompt: options.profile.prompt,
+            reasoningEffort: options.profile.reasoningEffort,
+            customJson: options.profile.customJson,
+          },
+          temperature: options.profile.temperature,
+          tone: undefined,
+        }
+      : {}),
   };
   const withDictionary = ({ personal, shared }: LlmDictionary): ReasoningRequest => ({
     ...request,
@@ -282,6 +315,7 @@ export async function cleanupTranscript(
   });
   // Say why an on-device pass can't run, rather than retrying into a generic failure.
   let isAppleOnDevice = false;
+  let appleLanguages: string[] | undefined;
   if (inferenceRoute.mode === 'local') {
     const pickedCleanupModel = isLocalCleanupOptionKey(configuredRoute?.modelId)
       ? configuredRoute.modelId
@@ -304,6 +338,16 @@ export async function cleanupTranscript(
       }
       timeoutMs = localCleanupTimeoutMs(localRun.tokens);
       request.spokenLanguages = await AppleLLM.detectLanguages(rawText);
+      if (options.profile && !options.profile.appleAnyway) {
+        const gate = await gateAppleCleanup(rawText);
+        if (!gate.ok) {
+          options.onSkipped?.(
+            `${unsupportedLanguageMessage(gate.detail)} Your raw transcript is saved.`,
+          );
+          return rawText;
+        }
+        appleLanguages = gate.languages;
+      }
       // Built as ReasoningService builds the on-device cleanup prompt.
       dictionary = await fitDictionaryOnDevice(
         hintTiers,
@@ -341,6 +385,12 @@ export async function cleanupTranscript(
         initialDelay: CLEANUP_INITIAL_RETRY_DELAY_MS,
         shouldRetry: (error) => {
           if (options.shouldCancel?.()) return false;
+          if (options.profile?.automatic) {
+            return (
+              retriesBeforeFallback(classifyFailure(error)) > 0 &&
+              classifyFailure(error) !== 'other'
+            );
+          }
           if (error instanceof CleanupOutputInvalidError) return false;
           if (error instanceof Error && error.name === 'AbortError') return false;
           if (
@@ -381,8 +431,17 @@ export async function cleanupTranscript(
     }
     // Apple's model translates or rewords some speech despite the prompt; stock cleanup keeps the
     // transcript when the reply has words that were never spoken.
+    if (isAppleOnDevice && options.profile && appleLanguages) {
+      const verdict = await verifyAppleReply(rawText, result.text, appleLanguages);
+      if (!verdict.ok) {
+        options.onSkipped?.(`${languageCheckMessage(verdict)} Your raw transcript is saved.`);
+        return rawText;
+      }
+      return result.text;
+    }
     if (
       isAppleOnDevice &&
+      !options.profile &&
       !finalRequest.customPrompt &&
       !keepsSpokenWords(rawText, result.text, { chineseScript })
     ) {
@@ -392,6 +451,7 @@ export async function cleanupTranscript(
     return result.text;
   } catch (err) {
     options.onAttempt?.(undefined, Date.now() - startedAt);
+    options.onError?.(err);
     options.onSkipped?.(
       `${cleanupFailureReason(err, inferenceRoute.mode === 'local')} Your raw transcript is saved.`,
     );

@@ -3,6 +3,7 @@ import type { KeyboardTone } from '@/types';
 import { decodeKeyboardInferenceRoute } from '@/lib/keyboardInferenceRoute';
 import { KEYBOARD_TONES } from '@/lib/keyboardTone';
 import { isLocalModelKey, type LocalModelKey } from '@/lib/localModelCatalog';
+import { sanitizeResolvedProfile, type ResolvedProfile } from '@/lib/dictationProfiles';
 
 export interface NativeTakeContext {
   version: 1;
@@ -16,6 +17,8 @@ export interface NativeTakeContext {
   usageIdentity: { userId: string; isAnonymous: boolean } | null;
   usageId?: string;
   cloudFallbackConsent?: boolean;
+  // The dictation profile an app take runs with; keyboard and upload takes never carry one.
+  profile?: ResolvedProfile;
 }
 
 export type NativeKeyboardContext = NativeTakeContext & { source: 'keyboard' };
@@ -44,6 +47,8 @@ export function decodeNativeTakeContext(raw: string): NativeTakeContext {
       (value.localModel !== null &&
         (typeof value.localModel !== 'string' || !isLocalModelKey(value.localModel))) ||
       typeof value.cleanupEnabled !== 'boolean' ||
+      (value.profile !== undefined &&
+        (value.source !== 'app' || sanitizeResolvedProfile(value.profile) === undefined)) ||
       (value.usageId !== undefined &&
         (typeof value.usageId !== 'string' || !value.usageId || value.usageId.length > 128)) ||
       (identity !== null &&
@@ -67,6 +72,9 @@ export function decodeNativeTakeContext(raw: string): NativeTakeContext {
       usageIdentity: owner && { userId: owner.userId, isAnonymous: owner.isAnonymous },
       ...(typeof value.usageId === 'string' ? { usageId: value.usageId } : {}),
       ...(value.cloudFallbackConsent === true ? { cloudFallbackConsent: true } : {}),
+      ...(value.profile !== undefined
+        ? { profile: sanitizeResolvedProfile(value.profile) as ResolvedProfile }
+        : {}),
     };
   } catch {
     throw new Error('The original recording settings are unavailable.');

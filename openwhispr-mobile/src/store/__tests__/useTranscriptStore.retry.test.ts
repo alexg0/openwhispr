@@ -1683,3 +1683,42 @@ describe('clearing history', () => {
     expect(second.spokenDurationMs).toBe(2500);
   });
 });
+
+// OPEN-6: "Try with…" reruns a saved take through another dictation profile.
+describe('Try with another profile', () => {
+  const appRecording = (): Transcript =>
+    failedTranscript({ requestContext: 'recording', keyboardTone: undefined });
+
+  it('reruns an app recording through Offline: local speech, Apple cleanup, its prompt', async () => {
+    useTranscriptStore.setState({ transcripts: [appRecording()] });
+    await useTranscriptStore.getState().retryTranscript('t1', { profileId: 'offline' });
+    expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: 'local',
+        localModel: 'parakeet-v3',
+        cleanupRoute: { mode: 'local', scope: 'cleanup', modelId: 'apple-fm' },
+        profile: expect.objectContaining({
+          cleanupOptions: expect.objectContaining({ prompt: expect.stringContaining('${output}') }),
+        }),
+      }),
+    );
+  });
+
+  it('refuses a profile that does not exist and sends nothing', async () => {
+    useTranscriptStore.setState({ transcripts: [appRecording()] });
+    await expect(
+      useTranscriptStore.getState().retryTranscript('t1', { profileId: 'gone' }),
+    ).rejects.toThrow('no longer exists');
+    expect(mockTranscribeAndCleanup).not.toHaveBeenCalled();
+  });
+
+  it('keeps a keyboard take on its own route', async () => {
+    useTranscriptStore.setState({
+      transcripts: [failedTranscript({ takeTracked: true } as Partial<Transcript>)],
+    });
+    await expect(
+      useTranscriptStore.getState().retryTranscript('t1', { profileId: 'online' }),
+    ).rejects.toThrow('app dictations only');
+    expect(mockTranscribeAndCleanup).not.toHaveBeenCalled();
+  });
+});

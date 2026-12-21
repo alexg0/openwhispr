@@ -1,3 +1,4 @@
+import { validateCustomJson } from '@/lib/dictationProfiles';
 import * as FileSystem from 'expo-file-system/legacy';
 import { importDictionaryCandidates } from '@/lib/dictionaryCandidates';
 import {
@@ -497,6 +498,13 @@ const isWavAudio = (request: Pick<TranscriptionRequest, 'audioUri' | 'fileName' 
     getExtensionFromFileName(request.fileName) || getExtensionFromUri(request.audioUri);
   return extension === 'wav' || extension === 'wave';
 };
+
+function speechExtraParameters(request: TranscriptionRequest): {
+  extraParameters?: Record<string, unknown>;
+} {
+  const custom = validateCustomJson(request.profile?.speechOptions?.customJson);
+  return custom.ok && Object.keys(custom.value).length > 0 ? { extraParameters: custom.value } : {};
+}
 
 export class TranscriptionService {
   static isAudioFormatUnsupportedError(error: unknown): boolean {
@@ -1399,6 +1407,7 @@ export class TranscriptionService {
           fileName: request.fileName,
           mimeType: request.mimeType,
           ...hints,
+          ...speechExtraParameters(request),
           routeSnapshot,
           ...(guardedTransfer ? { guardedTake: guardedTransfer } : {}),
         }).catch((error: unknown) => {

@@ -16,7 +16,8 @@ export function buildLocalReasoningInstructions(request: ReasoningRequest): stri
 export class LocalReasoningService {
   static async processText(request: ReasoningRequest): Promise<ReasoningResponse> {
     const instructions = buildLocalReasoningInstructions(request);
-    if (!instructions) {
+    // A profile prompt is the whole message, so Apple's model gets it with no separate instructions.
+    if (!instructions && !request.profile) {
       throw new Error('Local reasoning requires explicit instructions.');
     }
 

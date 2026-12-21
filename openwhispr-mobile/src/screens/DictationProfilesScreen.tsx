@@ -1,0 +1,231 @@
+import React, { useCallback, useState } from 'react';
+import { Keyboard, Pressable, TextInput, View } from 'react-native';
+import { Text } from '@/components/ui/Text';
+import { SettingsScreen } from '@/components/ui/SettingsScreen';
+import { SettingsSection } from '@/components/ui/SettingsSection';
+import { SystemIcon } from '@/components/ui/SystemIcon';
+import { useConfigStore } from '@/store/useConfigStore';
+import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
+import { AppFont } from '@/lib/fonts';
+import { safeHaptics } from '@/lib/utils';
+import {
+  CUSTOM_PROFILE_ID,
+  REASONING_EFFORTS,
+  getActiveDictationProfile,
+  listDictationProfiles,
+  validateCustomJson,
+  type DictationProfile,
+  type ReasoningEffort,
+  type StoredDictationProfiles,
+} from '@/lib/dictationProfiles';
+
+function describeChoice(profile: DictationProfile): string {
+  const speech =
+    profile.speech.kind === 'settings'
+      ? 'your speech model'
+      : profile.speech.kind === 'local'
+        ? profile.speech.modelId
+        : profile.speech.modelId;
+  const text =
+    profile.text.kind === 'settings'
+      ? 'your cleanup model'
+      : profile.text.kind === 'apple'
+        ? 'Apple Intelligence'
+        : profile.text.kind === 'none'
+          ? 'no cleanup'
+          : profile.text.modelId;
+  return `${speech} + ${text}${profile.fallbackTo ? ' · falls back to Offline' : ''}`;
+}
+
+export default function DictationProfilesScreen(): React.JSX.Element {
+  const stored = useConfigStore((state) => state.config?.dictationProfiles);
+  const updateConfig = useConfigStore((state) => state.updateConfig);
+  const keyboardHeight = useKeyboardHeight();
+  const profiles = listDictationProfiles(stored);
+  const active = getActiveDictationProfile(stored) ?? profiles.find((p) => p.id === 'custom');
+  const [editingId, setEditingId] = useState<string>();
+  const editing = profiles.find((profile) => profile.id === editingId);
+
+  const [prompt, setPrompt] = useState('');
+  const [temperature, setTemperature] = useState('');
+  const [effort, setEffort] = useState<ReasoningEffort | undefined>();
+  const [customJson, setCustomJson] = useState('');
+  const jsonCheck = validateCustomJson(customJson.trim() === '' ? undefined : customJson);
+  const temperatureValue = temperature.trim() === '' ? undefined : Number(temperature);
+  const temperatureBad =
+    temperatureValue !== undefined &&
+    (!Number.isFinite(temperatureValue) || temperatureValue < 0 || temperatureValue > 2);
+
+  const persist = useCallback(
+    async (next: StoredDictationProfiles) => {
+      await updateConfig({ dictationProfiles: next });
+    },
+    [updateConfig],
+  );
+
+  const choose = useCallback(
+    async (id: string) => {
+      safeHaptics('light');
+      await persist({ activeId: id, profiles: stored?.profiles ?? [] });
+    },
+    [persist, stored],
+  );
+
+  const startEditing = (profile: DictationProfile): void => {
+    setEditingId(profile.id);
+    setPrompt(profile.cleanup.prompt ?? '');
+    setTemperature(
+      profile.cleanup.temperature === undefined ? '' : String(profile.cleanup.temperature),
+    );
+    setEffort(profile.cleanup.reasoningEffort);
+    setCustomJson(profile.cleanup.customJson ?? '');
+  };
+
+  const save = async (): Promise<void> => {
+    if (!editing || !jsonCheck.ok || temperatureBad) return;
+    Keyboard.dismiss();
+    const updated: DictationProfile = {
+      ...editing,
+      cleanup: {
+        ...(prompt.trim() ? { prompt } : {}),
+        ...(effort ? { reasoningEffort: effort } : {}),
+        ...(temperatureValue !== undefined ? { temperature: temperatureValue } : {}),
+        ...(customJson.trim() ? { customJson } : {}),
+      },
+    };
+    const others = (stored?.profiles ?? []).filter((profile) => profile.id !== updated.id);
+    await persist({
+      activeId: stored?.activeId ?? active?.id ?? CUSTOM_PROFILE_ID,
+      profiles: [...others, updated],
+    });
+    safeHaptics('success');
+    setEditingId(undefined);
+  };
+
+  const resetBuiltIn = async (): Promise<void> => {
+    if (!editing) return;
+    await persist({
+      activeId: stored?.activeId ?? CUSTOM_PROFILE_ID,
+      profiles: (stored?.profiles ?? []).filter((profile) => profile.id !== editing.id),
+    });
+    setEditingId(undefined);
+  };
+
+  return (
+    <SettingsScreen
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="interactive"
+      contentContainerStyle={{ paddingBottom: keyboardHeight + 40 }}
+    >
+      <View className="mx-4 mb-2 px-4">
+        <Text className="text-[13px] text-secondaryLabel">
+          A profile pairs a speech model with a cleanup model and its prompt. Custom keeps today's
+          AI Models settings. Automatic uses Online and redoes a stage with Offline when it fails.
+        </Text>
+      </View>
+      <SettingsSection title="Profile">
+        {profiles.map((profile) => (
+          <View key={profile.id} className="flex-row items-center px-4 py-3">
+            <Pressable
+              accessibilityRole="radio"
+              accessibilityState={{ selected: active?.id === profile.id }}
+              onPress={() => choose(profile.id)}
+              className="min-w-0 flex-1"
+            >
+              <Text className="text-[17px] text-label">{profile.name}</Text>
+              <Text className="text-[13px] text-secondaryLabel">{describeChoice(profile)}</Text>
+            </Pressable>
+            {active?.id === profile.id ? (
+              <SystemIcon name="checkmark" mdName="Check" size={18} color="systemBlue" />
+            ) : null}
+            {profile.id !== CUSTOM_PROFILE_ID ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Edit ${profile.name}`}
+                onPress={() => startEditing(profile)}
+                hitSlop={8}
+                className="ml-3"
+              >
+                <Text className="text-[15px] text-brand">Edit</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ))}
+      </SettingsSection>
+
+      {editing ? (
+        <SettingsSection title={`Cleanup · ${editing.name}`}>
+          <View className="gap-3 px-4 py-3">
+            <TextInput
+              accessibilityLabel="Cleanup prompt"
+              value={prompt}
+              onChangeText={setPrompt}
+              multiline
+              autoCapitalize="none"
+              autoCorrect={false}
+              className="min-h-[160px] text-[15px] leading-[22px] text-label"
+              style={{ fontFamily: AppFont.regular }}
+            />
+            <Text className="text-[13px] text-secondaryLabel">
+              {'${output}'} is replaced by the transcript; the whole prompt is sent as one message.
+            </Text>
+            <View className="flex-row flex-wrap gap-2">
+              {REASONING_EFFORTS.map((level) => (
+                <Pressable
+                  key={level}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: effort === level }}
+                  onPress={() => setEffort(effort === level ? undefined : level)}
+                  className={
+                    'rounded-full px-3 py-1 ' +
+                    (effort === level ? 'bg-brand' : 'bg-tertiarySystemFill')
+                  }
+                >
+                  <Text className={effort === level ? 'text-white' : 'text-label'}>{level}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <TextInput
+              accessibilityLabel="Temperature"
+              placeholder="Temperature (0–2, optional)"
+              value={temperature}
+              onChangeText={setTemperature}
+              keyboardType="numbers-and-punctuation"
+              className="text-[15px] text-label"
+            />
+            {temperatureBad ? (
+              <Text className="text-[13px] text-systemRed">Use a number from 0 to 2.</Text>
+            ) : null}
+            <TextInput
+              accessibilityLabel="Custom JSON"
+              placeholder='Custom JSON, e.g. {"top_p": 0.9}'
+              value={customJson}
+              onChangeText={setCustomJson}
+              multiline
+              autoCapitalize="none"
+              autoCorrect={false}
+              className="min-h-[60px] text-[15px] text-label"
+              style={{ fontFamily: AppFont.regular }}
+            />
+            {!jsonCheck.ok ? (
+              <Text className="text-[13px] text-systemRed">That JSON can't be used here.</Text>
+            ) : null}
+            <Pressable
+              onPress={save}
+              disabled={!jsonCheck.ok || temperatureBad}
+              className={
+                'items-center rounded-[10px] py-3 ' +
+                (jsonCheck.ok && !temperatureBad ? 'bg-brand' : 'bg-brand/30')
+              }
+            >
+              <Text className="text-[15px] font-semibold text-white">Save Profile</Text>
+            </Pressable>
+            <Pressable onPress={resetBuiltIn} className="items-center py-2">
+              <Text className="text-[15px] text-systemRed">Reset to Default</Text>
+            </Pressable>
+          </View>
+        </SettingsSection>
+      ) : null}
+    </SettingsScreen>
+  );
+}

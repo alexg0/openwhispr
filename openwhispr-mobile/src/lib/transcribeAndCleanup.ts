@@ -21,6 +21,15 @@ import { resolveLocalCleanupChoice } from '@/services/reasoning/LocalCleanupMode
 import { withRetry, type RetryOptions } from './retry';
 import { expandSnippets } from './snippets';
 import { translateTranscript } from './translateTranscript';
+import {
+  canFallBack,
+  classifyFailure,
+  fallbackReason,
+  retriesBeforeFallback,
+  type FailureKind,
+} from './profileFallback';
+import type { ResolvedProfile } from './dictationProfiles';
+import { resolveMobileInferenceRoute } from './mobileProviders';
 import { isUsageLimitError } from './usageLimitError';
 import type {
   KeyboardTone,
@@ -73,6 +82,8 @@ function rawTranscriptResult(transcription: TranscriptionResponse): DictationPro
 // cleanup, the local route is pinned only without an account, so it is read as one.
 function cleansLocalTranscript(request: TranscriptionRequest): boolean {
   if (!request.cleanupRoute) return false;
+  // A profile names its own cleanup stage, so Offline's Apple Intelligence runs wherever it is set.
+  if (request.profile?.cleanupOptions.prompt) return true;
   if (request.cleanupRoute.mode !== 'local') return true;
   return cleanupRunsOnDevice(
     useConfigStore.getState().config,
@@ -174,6 +185,7 @@ function transcriptionRetry(lifecycle: DictationProcessingLifecycle): RetryOptio
 async function shouldAttemptFusedCloudCleanup(request: TranscriptionRequest): Promise<boolean> {
   if (
     (request.requestContext === 'keyboard' && request.keyboardTone === 'raw') ||
+    request.profile?.cleanupOptions.prompt ||
     request.provider !== 'cloud' ||
     request.cleanupRoute?.mode !== 'openwhispr' ||
     request.cleanupUnavailable
@@ -235,6 +247,58 @@ function addFallback(run: RunRecord, stage: RunStage, reason: string): void {
   (run.fallbacks ??= []).push({ stage, reason });
 }
 
+// Automatic: the speech stage runs the profile's online model, and a failure that Offline can
+// answer moves this one stage to the Offline speech model. The first attempt is not retried when
+// the failure is no network, and once otherwise.
+async function transcribeWithProfileFallback(
+  request: TranscriptionRequest,
+  lifecycle: DictationProcessingLifecycle,
+  run: RunRecord,
+): Promise<{ transcription: TranscriptionResponse; request: TranscriptionRequest }> {
+  const fallback = request.profile?.fallback;
+  if (!fallback) {
+    return {
+      transcription: await withRetry(
+        () => TranscriptionService.transcribe(request),
+        transcriptionRetry(lifecycle),
+      ),
+      request,
+    };
+  }
+  let kind: FailureKind = 'other';
+  try {
+    const transcription = await withRetry(() => TranscriptionService.transcribe(request), {
+      maxRetries: 1,
+      initialDelay: 1000,
+      shouldRetry: (error) => {
+        if (lifecycle.shouldCancel?.()) return false;
+        kind = classifyFailure(error);
+        return canFallBack(kind) && retriesBeforeFallback(kind) > 0;
+      },
+    });
+    return { transcription, request };
+  } catch (error) {
+    kind = classifyFailure(error);
+    if (lifecycle.shouldCancel?.() || !canFallBack(kind) || !fallback.localModel) throw error;
+    addFallback(run, 'transcription', `Used Offline speech because ${fallbackReason(kind)}.`);
+    const offlineRequest: TranscriptionRequest = {
+      ...request,
+      provider: 'local',
+      localModel: fallback.localModel,
+      inferenceRoute: undefined,
+      // The take's authority was bound to the online provider, so the on-device pass is its own.
+      guardedTake: undefined,
+    };
+    return {
+      transcription: await withRetry(
+        () => TranscriptionService.transcribe(offlineRequest),
+        transcriptionRetry(lifecycle),
+      ),
+      request: offlineRequest,
+    };
+  }
+}
+
 async function runSerialTranscribeAndCleanup(
   request: TranscriptionRequest,
   lifecycle: DictationProcessingLifecycle,
@@ -242,14 +306,113 @@ async function runSerialTranscribeAndCleanup(
 ): Promise<DictationProcessingResult> {
   lifecycle.onStage?.('transcribing', { fusedCleanup: false });
   const startedAt = Date.now();
-  const transcription = await withRetry(
-    () => TranscriptionService.transcribe(request),
-    transcriptionRetry(lifecycle),
+  const { transcription, request: usedRequest } = await transcribeWithProfileFallback(
+    request,
+    lifecycle,
+    run,
   );
+  request = usedRequest;
   run.transcribeMs = validTime(transcription.processingMs) ?? Date.now() - startedAt;
   run.speechModel = speechModel(transcription);
   lifecycle.onTranscribeDone?.(transcription);
   return finishSerialTranscription(request, lifecycle, run, transcription);
+}
+
+function finishCleaned(
+  transcription: TranscriptionResponse,
+  originalText: string,
+  cleaned: { text: string; warning?: string },
+  lifecycle: DictationProcessingLifecycle,
+): DictationProcessingResult {
+  const cleanupApplied = cleaned.text !== originalText;
+  const cleanedTranscription: TranscriptionResponse = {
+    ...transcription,
+    cleanupWarning: cleaned.warning,
+    text: cleaned.text,
+    originalText,
+    cleanupApplied,
+    fusedCleanup: false,
+  };
+  lifecycle.onCleanupDone?.(cleanedTranscription);
+  return {
+    text: cleaned.text,
+    originalText,
+    transcription: cleanedTranscription,
+    cleanupApplied,
+    fusedCleanup: false,
+  };
+}
+
+// A profile's cleanup stage. Automatic runs the online model first; a failure Offline can answer
+// runs this stage again on Apple Intelligence with the Offline prompt. Every reason, including a
+// language check that kept the raw text, goes in the run record.
+async function cleanWithProfile(
+  originalText: string,
+  request: TranscriptionRequest,
+  profile: ResolvedProfile,
+  lifecycle: DictationProcessingLifecycle,
+  run: RunRecord,
+): Promise<{ text: string; warning?: string }> {
+  let warning: string | undefined;
+  let failure: unknown;
+  // An online attempt's own skip message is kept back until it is known that no fallback follows,
+  // so the run record never says the raw transcript was saved for a take Offline then cleaned.
+  const skipped: string[] = [];
+  const attempt = (
+    route: TranscriptionRequest['cleanupRoute'],
+    stage: ResolvedProfile,
+    automatic: boolean,
+  ): Promise<string> =>
+    cleanupTranscript(originalText, {
+      inferenceRoute: route,
+      cleanupUnavailable: route ? undefined : request.cleanupUnavailable,
+      requireProvider: route?.mode === 'providers',
+      cleanupEnabled: request.cleanupEnabled,
+      shouldCancel: lifecycle.shouldCancel,
+      profile: stage.cleanupOptions.prompt
+        ? { ...stage.cleanupOptions, prompt: stage.cleanupOptions.prompt, automatic }
+        : undefined,
+      onSkipped: (message) => {
+        warning = message;
+        skipped.push(message);
+      },
+      onError: (error) => {
+        failure = error;
+      },
+      onAttempt: (model, elapsedMs) => {
+        run.textModel = knownModel(model);
+        run.cleanupMs = elapsedMs;
+      },
+      includeSnippetTriggers: isDictationContext(request.requestContext),
+      context: cleanupContextForRequest(request.requestContext),
+    });
+  const record = (): void => {
+    for (const message of skipped.splice(0)) addFallback(run, 'cleanup', message);
+  };
+  const text = await attempt(request.cleanupRoute, profile, Boolean(profile.fallback));
+  const fallback = profile.fallback;
+  if (failure === undefined || !fallback?.cleanup || lifecycle.shouldCancel?.()) {
+    record();
+    return { text, warning };
+  }
+  const kind = classifyFailure(failure);
+  if (!canFallBack(kind)) {
+    record();
+    return { text, warning };
+  }
+  skipped.length = 0;
+  warning = undefined;
+  addFallback(run, 'cleanup', `Used Offline cleanup because ${fallbackReason(kind)}.`);
+  const offlineRoute = resolveMobileInferenceRoute({
+    scope: 'cleanup',
+    selection: fallback.cleanup,
+    privateContent: false,
+    policy: { status: 'unmanaged' },
+  });
+  if (!offlineRoute.ok) return { text, warning: 'Offline cleanup is unavailable.' };
+  const offlineText = await attempt(offlineRoute.route, fallback, false);
+  record();
+  return { text: offlineText, warning };
 }
 
 async function finishSerialTranscription(
@@ -278,10 +441,22 @@ async function finishSerialTranscription(
   ) {
     return rawTranscriptResult(transcription);
   }
-  if (await skipsLocalModeCleanup(request)) return rawTranscriptResult(transcription);
+  if (!request.profile?.cleanupOptions.prompt && (await skipsLocalModeCleanup(request))) {
+    return rawTranscriptResult(transcription);
+  }
 
   let cleanupWarning: string | undefined;
   lifecycle.onStage?.('cleaning', { fusedCleanup: false });
+  if (request.profile?.cleanupOptions.prompt) {
+    const finalText = await cleanWithProfile(
+      originalText,
+      request,
+      request.profile,
+      lifecycle,
+      run,
+    );
+    return finishCleaned(transcription, originalText, finalText, lifecycle);
+  }
   // Tone applies only to keyboard dictation; snippet triggers to dictation
   // contexts (recording/keyboard) — never to file uploads.
   const finalText = await cleanupTranscript(originalText, {

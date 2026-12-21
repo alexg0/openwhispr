@@ -31,7 +31,13 @@ import {
 } from '@/lib/transcriptAudio';
 import { useHandoffStore } from '@/store/useHandoffStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
-import { snapshotTextInference, snapshotTranscriptionJob } from '@/lib/inferenceRouting';
+import {
+  snapshotNamedProfileJob,
+  snapshotTextInference,
+  snapshotTranscriptionJob,
+} from '@/lib/inferenceRouting';
+import { findDictationProfile } from '@/lib/dictationProfiles';
+import { useConfigStore } from '@/store/useConfigStore';
 import { logTranscriptionCompleted } from '@/lib/appsflyer';
 import { normalizeSpokenDurationMs } from '@/lib/dictationStats';
 import { getErrorMessage } from '@/lib/utils';
@@ -91,7 +97,7 @@ interface TranscriptState {
     transcript: FailedTranscriptInput,
     options?: { mayWrite?: () => boolean; keepSourceAudio?: boolean },
   ) => Promise<void>;
-  retryTranscript: (id: string) => Promise<Transcript>;
+  retryTranscript: (id: string, options?: { profileId?: string }) => Promise<Transcript>;
   updateTranscript: (id: string, updates: Partial<Transcript>) => Promise<void>;
   deleteTranscript: (id: string) => Promise<void>;
   setCurrentTranscript: (transcript: Transcript | null) => void;
@@ -881,10 +887,24 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       });
     },
 
-    retryTranscript: async (id) => {
+    retryTranscript: async (id, options) => {
       await ensureLoaded();
       const current = get().transcripts.find((t) => t.id === id);
       if (!current) throw new Error('Transcript not found');
+      // "Try with…": the saved take reruns through the chosen profile only; a keyboard take or a
+      // Local one keeps its own route, since its audio may not leave this iPhone.
+      let profileJob: ReturnType<typeof snapshotNamedProfileJob>;
+      if (options?.profileId) {
+        if (current.takeTracked || current.localOnly || current.requestContext === 'file')
+          throw new Error('Try with another profile is available for app dictations only.');
+        const profile = findDictationProfile(
+          useConfigStore.getState().config?.dictationProfiles,
+          options.profileId,
+        );
+        if (!profile) throw new Error('That profile no longer exists.');
+        profileJob = snapshotNamedProfileJob(profile, true);
+        if (!profileJob) throw new Error('That profile uses your current settings; pick another.');
+      }
       if (current.takeTracked) {
         const { useAuthStore } =
           require('@/store/useAuthStore') as typeof import('@/store/useAuthStore');
@@ -948,11 +968,12 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       // must never leave this iPhone. Other Cloud and On-Device recordings follow the current mode,
       // including the provider it now selects; in Local Mode, uploads follow what is chosen for them.
       const rerouted =
-        current.provider !== 'byok' &&
+        profileJob ??
+        (current.provider !== 'byok' &&
         !current.localOnly &&
         (activeMode === 'providers' || (activeMode === 'private' && scope === 'upload'))
           ? snapshotTranscriptionJob(scope)
-          : undefined;
+          : undefined);
       const provider =
         rerouted?.provider ??
         (current.localOnly
@@ -1014,6 +1035,9 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           mimeType,
           jobId: retryJobId,
           clientTranscriptionId: retryClientTranscriptionId,
+          ...(profileJob?.profile ? { profile: profileJob.profile } : {}),
+          ...(profileJob?.localModel ? { localModel: profileJob.localModel } : {}),
+          ...(profileJob?.cleanupEnabled === false ? { cleanupEnabled: false } : {}),
           requestContext: current.requestContext ?? 'recording',
           // History holds dictations and uploads only; meetings are notes.
           purpose: scope,

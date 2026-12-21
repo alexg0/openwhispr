@@ -73,6 +73,7 @@ export async function processNativeAppTake(input: {
     clientTranscriptionId: `${context.source === 'upload' ? 'file' : 'recording'}-${id}`,
     localModel: context.localModel,
     cleanupEnabled: context.cleanupEnabled,
+    ...(context.profile ? { profile: context.profile } : {}),
     guardedTake: { takeId: id, attempt: 0, usageIdentity: context.usageIdentity },
   };
   let result: DictationProcessingResult;

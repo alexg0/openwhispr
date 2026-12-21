@@ -4,6 +4,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { createTranscriptId, useTranscriptStore } from '../store/useTranscriptStore';
 import {
   snapshotTextInference,
+  snapshotProfileJob,
   snapshotTranscriptionJob,
   type TranscriptionJobRoute,
 } from '../lib/inferenceRouting';
@@ -317,15 +318,28 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
       if (nativeAppCapture) {
         const { encodeNativeAppContext, decodeNativeTakeContext } =
           require('../lib/nativeKeyboardContext') as typeof import('../lib/nativeKeyboardContext');
-        const route = cleanup
-          ? snapshotTranscriptionJob('dictation')
-          : { ...snapshotTranscriptionJob('dictation', []), cleanupUnavailable: CLEANUP_OFF };
+        const profileJob = snapshotProfileJob(cleanup);
+        const {
+          profile,
+          localModel: profileModel,
+          cleanupEnabled: profileCleanup,
+          ...profileRoute
+        } = profileJob ?? {};
+        const route: TranscriptionJobRoute = profileJob
+          ? (profileRoute as TranscriptionJobRoute)
+          : cleanup
+            ? snapshotTranscriptionJob('dictation')
+            : { ...snapshotTranscriptionJob('dictation', []), cleanupUnavailable: CLEANUP_OFF };
         const productContext = captureDictationContext();
         const rawContext = encodeNativeAppContext({
           route,
           language: getPreferredTranscriptionLanguage() ?? null,
-          localModel: getPickedLocalModel('dictation') ?? null,
-          cleanupEnabled: cleanup && (useConfigStore.getState().config?.cleanupEnabled ?? true),
+          localModel: profileModel ?? getPickedLocalModel('dictation') ?? null,
+          cleanupEnabled:
+            cleanup &&
+            profileCleanup !== false &&
+            (useConfigStore.getState().config?.cleanupEnabled ?? true),
+          ...(profile ? { profile } : {}),
           usageIdentity: productContext.identity && {
             userId: productContext.identity.userId,
             isAnonymous: productContext.identity.isAnonymous,
@@ -398,9 +412,11 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
         } catch {}
       }
 
-      jobRouteRef.current = cleanup
-        ? snapshotTranscriptionJob('dictation')
-        : { ...snapshotTranscriptionJob('dictation', []), cleanupUnavailable: CLEANUP_OFF };
+      jobRouteRef.current =
+        (options.recordsDictation ? snapshotProfileJob(cleanup) : undefined) ??
+        (cleanup
+          ? snapshotTranscriptionJob('dictation')
+          : { ...snapshotTranscriptionJob('dictation', []), cleanupUnavailable: CLEANUP_OFF });
       await recorder.prepareToRecordAsync(recorderOptions);
       if (!mountedRef.current) {
         throw new Error('Recording was abandoned before it started');

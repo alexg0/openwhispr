@@ -41,6 +41,7 @@ jest.mock('@/store/useTranscriptStore', () => ({
 jest.mock('@/lib/inferenceRouting', () => ({
   snapshotTranscriptionJob: () => ({ provider: 'local' }),
   snapshotTextInference: () => ({}),
+  snapshotProfileJob: () => undefined,
 }));
 
 jest.mock('@/lib/transcribeAndCleanup', () => ({ transcribeAndCleanup: jest.fn() }));

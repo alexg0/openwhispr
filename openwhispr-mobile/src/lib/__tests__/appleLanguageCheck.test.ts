@@ -1,0 +1,103 @@
+/**
+ * Apple Intelligence cleans only a take in a language it runs in, and its reply must keep that
+ * language and every script of the take. The captain's OPEN-2 trials: German, Arabic and mixed
+ * takes came back translated into English; Russian, Ukrainian and Polish stayed.
+ */
+import {
+  gateAppleCleanup,
+  classifySampleResult,
+  replyKeepsLanguage,
+} from '@/lib/appleLanguageCheck';
+import { AppleLLM } from '@/lib/appleLLM';
+
+jest.mock('@/lib/appleLLM', () => ({
+  AppleLLM: { detectLanguageCodes: jest.fn(), supportsLocale: jest.fn() },
+}));
+
+const mockDetect = AppleLLM.detectLanguageCodes as jest.Mock;
+const mockSupports = AppleLLM.supportsLocale as jest.Mock;
+
+beforeEach(() => jest.clearAllMocks());
+
+describe('before cleaning', () => {
+  it('refuses a take whose language the model does not support', async () => {
+    mockDetect.mockResolvedValue(['ar']);
+    mockSupports.mockResolvedValue(false);
+
+    expect(await gateAppleCleanup('مرحبا كيف حالك اليوم')).toEqual({
+      ok: false,
+      reason: 'unsupported_language',
+      detail: 'ar',
+    });
+  });
+
+  it('lets a supported take through with the languages heard', async () => {
+    mockDetect.mockResolvedValue(['pl']);
+    mockSupports.mockResolvedValue(true);
+
+    expect(await gateAppleCleanup('dzień dobry spotkajmy się jutro')).toEqual({
+      ok: true,
+      languages: ['pl'],
+    });
+  });
+
+  it('judges by script alone when detection is unsure', async () => {
+    mockDetect.mockResolvedValue([]);
+
+    expect(await gateAppleCleanup('ok')).toEqual({ ok: true, languages: [] });
+    expect(mockSupports).not.toHaveBeenCalled();
+  });
+});
+
+describe('after cleaning', () => {
+  it('flags a German take answered in English', () => {
+    expect(
+      replyKeepsLanguage({
+        raw: 'ähm wir treffen uns morgen um zehn',
+        reply: 'We meet tomorrow at ten.',
+        rawLanguages: ['de'],
+        replyLanguages: ['en'],
+      }),
+    ).toEqual({ ok: false, reason: 'language_changed', detail: 'de' });
+  });
+
+  it('flags a mixed Russian and English take that lost its Cyrillic', () => {
+    expect(
+      replyKeepsLanguage({
+        raw: 'мы встретимся tomorrow at noon',
+        reply: 'We will meet tomorrow at noon.',
+        rawLanguages: [],
+        replyLanguages: [],
+      }),
+    ).toEqual({ ok: false, reason: 'script_missing', detail: 'Cyrillic' });
+  });
+
+  it('accepts a Ukrainian take cleaned in Ukrainian', () => {
+    expect(
+      replyKeepsLanguage({
+        raw: 'ну ми зустрінемося завтра',
+        reply: 'Ми зустрінемося завтра.',
+        rawLanguages: ['uk'],
+        replyLanguages: ['uk'],
+      }),
+    ).toEqual({ ok: true });
+  });
+});
+
+describe('the language screen test', () => {
+  const sample = 'dzień dobry';
+  it.each([
+    ['cleaned', { reply: 'Dzień dobry.', verdict: { ok: true as const } }],
+    ['unchanged', { reply: 'dzień dobry', verdict: { ok: true as const } }],
+    [
+      'other_language',
+      {
+        reply: 'Good day.',
+        verdict: { ok: false as const, reason: 'language_changed' as const, detail: 'pl' },
+      },
+    ],
+    ['refused', { reply: undefined, verdict: undefined }],
+  ])('reports %s', (outcome, input) => {
+    expect(classifySampleResult({ sample, ...input })).toBe(outcome);
+  });
+});

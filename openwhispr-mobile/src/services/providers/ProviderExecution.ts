@@ -45,6 +45,12 @@ export interface ProviderTextInput {
   messages?: Array<{ role: 'user' | 'assistant'; content: string }>;
   temperature?: number;
   maxTokens?: number;
+  /** Sends `text` as the only message: a profile prompt is one user message with no system turn. */
+  userOnly?: boolean;
+  /** OpenAI-compatible `reasoning_effort`; the Anthropic route turns thinking off instead. */
+  reasoningEffort?: string;
+  /** A profile's custom JSON, merged under the fields the app owns (see customBodyFields). */
+  extraBody?: Record<string, unknown>;
   signal?: AbortSignal;
 }
 
@@ -57,6 +63,8 @@ export interface ProviderTranscriptionInput {
   prompt?: string;
   languages?: string[];
   keywords?: string[];
+  /** A profile's speech custom JSON; only scalar values fit a multipart form, the rest are dropped. */
+  extraParameters?: Record<string, unknown>;
   routeSnapshot?: string;
   guardedTake?: GuardedUploadIdentity;
   verifyIdentity?: () => void;
@@ -359,6 +367,19 @@ function nonEmptyText(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
+// Custom JSON may add fields but never replace the model, the text or the audio; validateCustomJson
+// refuses these when it is saved, and this drops them again so a stored value can't get through.
+const OWNED_BODY_FIELDS = new Set(['model', 'messages', 'input', 'file', 'stream']);
+
+export function customBodyFields(
+  extra: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  if (!extra) return {};
+  return Object.fromEntries(
+    Object.entries(extra).filter(([key]) => !OWNED_BODY_FIELDS.has(key.toLowerCase())),
+  );
+}
+
 function requireText(text: string | null, providerId: string): string {
   if (text) return text;
   throw new ProviderExecutionError(
@@ -458,9 +479,10 @@ async function requestMessages(
       ...(apiKey ? { 'x-api-key': apiKey } : {}),
     },
     body: JSON.stringify({
+      ...customBodyFields(input.extraBody),
       model: route.modelId,
       max_tokens: input.maxTokens ?? ANTHROPIC_MAX_TOKENS,
-      system: input.systemPrompt,
+      ...(input.userOnly ? {} : { system: input.systemPrompt }),
       messages: [...(input.messages ?? []), { role: 'user', content: input.text }],
       ...(thinkingOff ? { thinking: thinkingOff } : {}),
     }),
@@ -554,8 +576,12 @@ async function requestChat(
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders(apiKey, endpoint) },
     body: JSON.stringify({
+      ...customBodyFields(input.extraBody),
       model: route.modelId,
-      messages: [{ role: 'system', content: input.systemPrompt }, ...conversation],
+      messages: input.userOnly
+        ? conversation
+        : [{ role: 'system', content: input.systemPrompt }, ...conversation],
+      ...(input.reasoningEffort ? { reasoning_effort: input.reasoningEffort } : {}),
       ...(input.temperature !== undefined && modelConfig.supportsTemperature
         ? { temperature: input.temperature }
         : {}),
@@ -580,7 +606,16 @@ async function transcribe(
     (isAzureOpenAIEndpoint(endpoint) && buildAzureTranscriptionUrl(endpoint, route.modelId)) ||
     buildApiUrl(endpoint, '/audio/transcriptions');
   const promptRouteKey = `${new URL(url).href}\0${route.modelId}`;
-  const baseParameters: Record<string, string> = { model: route.modelId };
+  const scalarExtras = Object.entries(customBodyFields(input.extraParameters)).flatMap(
+    ([key, value]): Array<[string, string]> =>
+      typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+        ? [[key, String(value)]]
+        : [],
+  );
+  const baseParameters: Record<string, string> = {
+    ...Object.fromEntries(scalarExtras),
+    model: route.modelId,
+  };
   if (input.language && input.language !== 'auto') baseParameters.language = input.language;
   const promptToSend =
     input.prompt &&

@@ -1,0 +1,120 @@
+/**
+ * The captain's cleanup-prompt writeup fixes the two default prompts byte for byte, and a take's
+ * saved context may only carry a profile that is exactly a resolved one.
+ */
+import { createHash } from 'crypto';
+import {
+  DEFAULT_DICTATION_PROFILES,
+  OFFLINE_CLEANUP_PROMPT,
+  ONLINE_CLEANUP_PROMPT,
+  renderCleanupPrompt,
+  resolveDictationProfile,
+  sanitizeResolvedProfile,
+  validateCustomJson,
+} from '@/lib/dictationProfiles';
+
+const sha256 = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
+
+describe('default cleanup prompts', () => {
+  it('match the writeup byte for byte', () => {
+    expect(sha256(ONLINE_CLEANUP_PROMPT)).toBe(
+      '2052a119402976fb7a14479061ff4c9adc9dedebbdb0fd5f3e340b993341acf3',
+    );
+    expect(sha256(OFFLINE_CLEANUP_PROMPT)).toBe(
+      'debccf55c186987a91b01f955dfe153c115cad8ed2d33acfc4b1b88fd4c056d2',
+    );
+  });
+
+  it('put the transcript where the online prompt names ${output}', () => {
+    const rendered = renderCleanupPrompt(ONLINE_CLEANUP_PROMPT, 'um so we meet at noon');
+    expect(rendered).toContain('um so we meet at noon');
+    expect(rendered).not.toContain('${output}');
+  });
+});
+
+describe('built-in profiles', () => {
+  const byId = (id: string) => DEFAULT_DICTATION_PROFILES.find((profile) => profile.id === id)!;
+
+  it('pair each speech model with a text model as specified', () => {
+    expect(byId('online').text).toEqual({
+      kind: 'provider',
+      providerId: 'openai',
+      modelId: 'gpt-6-luna',
+    });
+    expect(byId('online').cleanup.reasoningEffort).toBe('none');
+    expect(byId('offline').speech).toEqual({ kind: 'local', modelId: 'parakeet-v3' });
+    expect(byId('offline').text).toEqual({ kind: 'apple' });
+    expect(byId('hybrid').speech).toEqual({ kind: 'local', modelId: 'parakeet-v3' });
+    expect(byId('hybrid').text).toEqual(byId('online').text);
+    expect(byId('automatic').fallbackTo).toBe('offline');
+  });
+
+  it('resolves Automatic with the Offline stages as its fallback', () => {
+    const resolved = resolveDictationProfile(byId('automatic'));
+    expect(resolved.fallback?.profileId).toBe('offline');
+    expect(resolved.fallback?.cleanup).toEqual({ mode: 'local', modelId: 'apple-fm' });
+    expect(resolved.fallback?.localModel).toBe('parakeet-v3');
+  });
+
+  it('leaves Custom to the settings that exist today', () => {
+    const resolved = resolveDictationProfile(byId('custom'));
+    expect(resolved.dictation).toBeUndefined();
+    expect(resolved.cleanup).toBeUndefined();
+    expect(resolved.cleanupOptions.prompt).toBeUndefined();
+  });
+});
+
+describe('custom JSON', () => {
+  it.each(['model', 'messages', 'input', 'file', 'stream', 'Model'])(
+    'refuses a body that sets %s',
+    (key) => {
+      expect(validateCustomJson(JSON.stringify({ [key]: 'x' })).ok).toBe(false);
+    },
+  );
+
+  it('accepts other fields and never repeats the text it refuses', () => {
+    expect(validateCustomJson('{"top_p":0.5}')).toEqual({ ok: true, value: { top_p: 0.5 } });
+    const refused = validateCustomJson('{"secret-note": nope');
+    expect(refused.ok).toBe(false);
+    expect(JSON.stringify(refused)).not.toContain('secret-note');
+  });
+});
+
+describe('a profile read back from a take', () => {
+  const automatic = resolveDictationProfile(
+    DEFAULT_DICTATION_PROFILES.find((profile) => profile.id === 'automatic')!,
+    (id) => DEFAULT_DICTATION_PROFILES.find((profile) => profile.id === id),
+  );
+
+  it('survives a round trip through JSON', () => {
+    expect(sanitizeResolvedProfile(JSON.parse(JSON.stringify(automatic)))).toEqual(automatic);
+  });
+
+  it.each([
+    ['a local model that does not exist', { ...automatic, localModel: 'whisper-huge' }],
+    ['a selection of the Cloud mode', { ...automatic, dictation: { mode: 'openwhispr' } }],
+    [
+      'custom JSON that sets the model',
+      {
+        ...automatic,
+        cleanupOptions: { ...automatic.cleanupOptions, customJson: '{"model":"x"}' },
+      },
+    ],
+    [
+      'an unknown reasoning effort',
+      {
+        ...automatic,
+        cleanupOptions: { ...automatic.cleanupOptions, reasoningEffort: 'extreme' },
+      },
+    ],
+    [
+      'a fallback nested twice',
+      {
+        ...automatic,
+        fallback: { ...automatic.fallback, fallback: automatic.fallback },
+      },
+    ],
+  ])('is refused with %s', (_name, value) => {
+    expect(sanitizeResolvedProfile(JSON.parse(JSON.stringify(value)))).toBeUndefined();
+  });
+});

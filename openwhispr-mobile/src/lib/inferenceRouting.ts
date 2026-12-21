@@ -12,6 +12,12 @@ import { isLocalModelKey, type LocalModelKey } from '@/lib/localModelCatalog';
 import { isLocalCleanupOptionKey } from '@/lib/localCleanupCatalog';
 import { cloudAccessFor, unsetSelection, workflowSelection } from '@/lib/aiWorkflows';
 import type { CloudAccess } from '@/lib/inferenceModes';
+import {
+  findDictationProfile,
+  getActiveDictationProfile,
+  resolveDictationProfile,
+  type DictationProfile,
+} from '@/lib/dictationProfiles';
 
 export type ProviderRoute = Extract<InferenceRoute, { mode: 'providers' }>;
 
@@ -104,7 +110,10 @@ export async function resolveMobileProviderRoute(
   return result.route;
 }
 
-export type TranscriptionJobRoute = Pick<TranscriptionRequest, 'provider' | 'inferenceRoute'> &
+export type TranscriptionJobRoute = Pick<
+  TranscriptionRequest,
+  'provider' | 'inferenceRoute' | 'profile' | 'localModel' | 'cleanupEnabled'
+> &
   TextInferenceSnapshot;
 
 type TextScope = 'cleanup' | 'agent';
@@ -193,4 +202,76 @@ export function snapshotTranscriptionJob(
     job.inferenceRoute = { ...result.route };
   }
   return job;
+}
+
+// The route an app dictation takes under the active profile, or undefined when there is none and
+// today's settings apply. Local Mode keeps its guarantee that dictation stays on this iPhone, so
+// no profile can send a take off it. A stage the profile leaves to settings (Custom) keeps
+// following AI Models.
+export function snapshotProfileJob(cleanup: boolean): TranscriptionJobRoute | undefined {
+  const profile = getActiveDictationProfile(useConfigStore.getState().config?.dictationProfiles);
+  if (!profile || useProcessingModeStore.getState().activeMode === 'private') return undefined;
+  return snapshotNamedProfileJob(profile, cleanup);
+}
+
+/** Route for one chosen profile, used by "Try with…" on a saved take. */
+export function snapshotNamedProfileJob(
+  profile: DictationProfile,
+  cleanup: boolean,
+): TranscriptionJobRoute | undefined {
+  const resolved = resolveDictationProfile(profile, (id) =>
+    findDictationProfile(useConfigStore.getState().config?.dictationProfiles, id),
+  );
+  if (!resolved.dictation && !resolved.cleanup && !resolved.cleanupOptions.prompt) return undefined;
+  const base = snapshotTranscriptionJob('dictation', []);
+  const speech = resolved.dictation;
+  const provider: TranscriptionProvider =
+    speech?.mode === 'providers' ? 'byok' : speech?.mode === 'local' ? 'local' : base.provider;
+  let inferenceRoute = base.inferenceRoute;
+  if (speech?.mode === 'providers') {
+    const route = resolveMobileInferenceRoute({
+      scope: 'dictation',
+      selection: speech,
+      privateContent: false,
+      policy: { status: 'unmanaged' },
+    });
+    if (!route.ok) throw new Error('Complete provider setup in AI Models.');
+    inferenceRoute = route.route.mode === 'providers' ? { ...route.route } : undefined;
+  } else if (speech) {
+    inferenceRoute = undefined;
+  }
+  const text: TextInferenceSnapshot = {};
+  const cleanupSelection = resolved.cleanup;
+  if (cleanupSelection?.mode === 'providers') {
+    const route = resolveMobileInferenceRoute({
+      scope: 'cleanup',
+      selection: cleanupSelection,
+      privateContent: false,
+      policy: { status: 'unmanaged' },
+    });
+    if (route.ok) text.cleanupRoute = { ...route.route };
+    else
+      text.cleanupUnavailable =
+        'Complete cleanup provider setup in AI Models. Your raw transcript is saved.';
+  } else if (cleanupSelection?.mode === 'local') {
+    text.cleanupRoute = {
+      mode: 'local',
+      scope: 'cleanup',
+      ...(isLocalCleanupOptionKey(cleanupSelection.modelId)
+        ? { modelId: cleanupSelection.modelId }
+        : {}),
+    };
+  } else {
+    Object.assign(text, snapshotTextInference(provider));
+  }
+  const off = !cleanup || resolved.cleanupEnabled === false;
+  return {
+    provider,
+    ...(inferenceRoute ? { inferenceRoute } : {}),
+    ...text,
+    ...(off ? { cleanupUnavailable: 'Cleanup is off for this recording.' } : {}),
+    ...(resolved.localModel ? { localModel: resolved.localModel } : {}),
+    ...(off ? { cleanupEnabled: false } : {}),
+    profile: resolved,
+  };
 }

@@ -134,6 +134,7 @@ jest.mock('@/store/useTranscriptStore', () => ({
 jest.mock('@/lib/inferenceRouting', () => ({
   snapshotTranscriptionJob: () => ({ provider: mockProvider }),
   snapshotTextInference: () => ({}),
+  snapshotProfileJob: () => undefined,
   getPickedLocalModel: () => null,
 }));
 jest.mock('@/store/useConfigStore', () => ({
