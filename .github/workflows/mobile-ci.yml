@@ -104,11 +104,12 @@ jobs:
     if: needs.changes.outputs.mobile == 'true'
     # Compiles native Swift sources and their tests, which need Xcode's toolchain (the keyboard's UIKit tests build for Mac Catalyst).
     # Intel, not macos-latest: hosted arm64 macOS runners are capacity-limited, and a job no runner
-    # picks up within about 15 minutes is cancelled ("not acquired by Runner of type hosted").
+    # picks up within about 15 minutes is cancelled ("not acquired by Runner of type hosted"),
+    # whatever timeout-minutes says.
     # macos-26-intel is the macos-latest image (macOS 26, same default Xcode) on x86_64; the test
     # scripts build for the host's architecture.
     runs-on: macos-26-intel
-    # Intel compiles more slowly; the keyboard touch tests alone took about 10 minutes on arm64.
+    # The job takes about 25 minutes on Intel (20 of them in the keyboard touch tests), against 13 on arm64.
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
