@@ -32,6 +32,7 @@ interface AppGroupStorageModule {
   getAppGroupContainerPath?(): string | null;
   wrapPcmAsWav?(pcmPath: string, wavPath: string): boolean;
   supportsKeyboardDirectPauseAudio?: boolean;
+  supportsKeyboardAppleCleanup?: boolean;
 }
 
 export interface SpeechActivityAnalysis {
@@ -90,6 +91,7 @@ const NativeModuleEvents = NativeModule
 export const AppGroupStorage = {
   supportsKeyboardDirectDictation: typeof NativeModule?.setKeyboardSessionCredential === 'function',
   supportsKeyboardDirectPauseAudio: Boolean(NativeModule?.supportsKeyboardDirectPauseAudio),
+  supportsKeyboardAppleCleanup: Boolean(NativeModule?.supportsKeyboardAppleCleanup),
   /** False on a build whose recorder and keyboard don't read the mic time and audio settings. */
   supportsWarmMicSettings: typeof NativeModule?.refreshWarmMicTimer === 'function',
 

@@ -7,6 +7,11 @@
       "uiDescription": "Choose the language used throughout OpenWhispr's interface",
       "transcriptionLabel": "Transcription language",
       "transcriptionDescription": "Choose the language you speak for more accurate transcription",
+      "englishVariantLabel": "English spelling (dictation)",
+      "englishVariantDescription": "When English is detected, use British or American English spelling conventions for dictated transcripts.",
+      "englishVariantAsTranscribed": "Keep as transcribed",
+      "englishVariantBritish": "British English (UK)",
+      "englishVariantAmerican": "American English (US)",
       "chineseScriptLabel": "Chinese script (dictation)",
       "chineseScriptDescription": "When Chinese is detected, convert dictated transcripts to Simplified or Traditional characters. Spoken Chinese is the same either way; Whisper only returns one script.",
       "chineseScriptAsTranscribed": "Keep as transcribed",
@@ -82,11 +87,15 @@
     "learnMore": "Learn More",
     "sendFeedback": "Send Feedback...",
     "file": "File",
-    "closeWindow": "Close Window"
+    "closeWindow": "Close Window",
+    "edit": "Edit",
+    "view": "View",
+    "window": "Window"
   },
   "window": {
     "voiceRecorderTitle": "Voice Recorder",
-    "controlPanelTitle": "Control Panel"
+    "controlPanelTitle": "Control Panel",
+    "unavailable": "Window not available"
   },
   "dialog": {
     "openLink": {
@@ -110,22 +119,26 @@
       "message": "Failed to start the application:\n\n{{error}}\n\nPlease report this issue."
     },
     "globeHotkey": {
-      "title": "Globe Hotkey Unavailable",
-      "message": "OpenWhispr could not activate the Globe key hotkey.",
+      "title": "Globe Shortcut Unavailable",
+      "message": "OpenWhispr could not activate the Globe key shortcut.",
       "details": {
         "unknown": "Unknown error occurred while starting the Globe listener.",
         "fallback": "The Globe key shortcut will remain disabled; existing keyboard shortcuts continue to work.",
         "devHint": "Run `npm run compile:globe` and rebuild the app to regenerate the listener binary.",
         "reinstallHint": "Try reinstalling OpenWhispr or contact support if the issue persists."
       }
+    },
+    "localDataWipe": {
+      "title": "OpenWhispr couldn't remove all of its data",
+      "message": "Your organization asked OpenWhispr to remove its data from this device, and some of it couldn't be deleted, so OpenWhispr won't open. Restart your computer and open OpenWhispr again to try once more. If this keeps happening, contact your IT team."
     }
   },
   "hotkey": {
     "errors": {
-      "callbackRequired": "Callback function is required for hotkey setup",
+      "callbackRequired": "Callback function is required for shortcut setup",
       "globeOnlyMac": "The Globe key is only available on macOS.",
       "fnCombinationUnsupported": "The Globe/Fn key can only be used by itself.",
-      "mouseButtonOnlyMac": "Mouse button hotkeys are currently supported on macOS only.",
+      "mouseButtonOnlyMac": "Mouse button shortcuts are currently supported on macOS only.",
       "alreadyRegistered": "\"{{hotkey}}\" is already registered by another application.",
       "osReserved": "\"{{hotkey}}\" may be reserved by your desktop environment.",
       "keyNotInKeymap": "GNOME can't use \"{{hotkey}}\" with your keyboard layout. Choose another key.",
@@ -137,10 +150,14 @@
       "holdKeyNotRecognized": "To use Hold, choose another shortcut: OpenWhispr's key listener doesn't recognize a key in \"{{hotkey}}\". Tap works with it.",
       "registrationFailed": "Could not register \"{{hotkey}}\". It may be in use by another application.",
       "windowsKeyListenerMissing": "\"{{hotkey}}\" needs the Windows key listener, which this install is missing. Choose a shortcut with a regular key.",
-      "updateFailedCheckFormat": "Failed to update hotkey to \"{{hotkey}}\". Check the format is valid.",
+      "updateFailedCheckFormat": "Failed to update shortcut to \"{{hotkey}}\". Check the format is valid.",
       "trySuggestions": "Try: {{suggestions}}",
-      "slotConflict": "This hotkey is already used for {{slot}}."
-    }
+      "slotConflict": "This shortcut is already used for {{slot}}.",
+      "cosmicConfigReadOnly": "OpenWhispr couldn't save your shortcut to COSMIC's shortcut config. Check that ~/.config/cosmic is writable.",
+      "updateFailed": "Failed to update shortcut: {{error}}"
+    },
+    "updated": "Shortcut updated to: {{hotkey}}",
+    "updatedVia": "Shortcut updated to: {{hotkey}} (via {{backend}})"
   },
   "systemSettings": {
     "microphone": "Please open your system settings to configure microphone permissions.",
@@ -278,7 +295,26 @@
         "title": "Set up OpenWhispr Assistant",
         "titleLineOne": "Set up",
         "titleLineTwo": "OpenWhispr Assistant",
-        "description": "Speak a request. OpenWhispr Assistant writes the result for you."
+        "description": "Your shortcut for screen-aware AI that thinks deeper, edits text, and takes action.",
+        "highlights": {
+          "models": {
+            "title": "More powerful AI models for deeper thinking",
+            "description": "Know what to say, just not how? Speak rough to draft or reply."
+          },
+          "screen": {
+            "title": "Screen-aware & select-to-edit",
+            "description": "Reads your screen, or rewrites any text you select or dictate."
+          },
+          "context": {
+            "title": "Checks your calendar & meeting notes",
+            "description": "Find open times next week or pull follow-ups from a recent call."
+          },
+          "tools": {
+            "title": "Takes action in the tools you use",
+            "description": "Create Linear or GitHub issues and update Salesforce by voice."
+          }
+        },
+        "comingSoon": "More integrations coming soon"
       },
       "hotkey": {
         "capture": "Press the key you want to use",
@@ -303,25 +339,36 @@
           "subject": "Coffee next week?",
           "senderName": "Maria Alvarez",
           "recipient": "to me",
-          "body": "Hi! It was great meeting you at the meetup yesterday. Would you be up for a quick coffee sometime next week? Let me know what works for you.\n\nMaria",
+          "body": "Hi! Great meeting you yesterday. Would you be up for a quick 30-minute coffee or call next week to talk through the launch? Let me know a few times that work for you.\n\nMaria",
           "reply": "Reply"
+        },
+        "followupEmail": {
+          "subject": "Quick check on the project update",
+          "senderName": "Alex Rivera",
+          "body": "Hi! Putting the final touches on the project update before I send it out. Quick check: should we share the full draft or just the highlights, and should I loop Sarah in for feedback?\n\nAlex"
+        },
+        "screenContext": {
+          "title": "Turn on Screen Context",
+          "description": "Say “reply to this” in Gmail, Slack, or any app without explaining who wrote to you or what they asked. Checked only when you press your shortcut, never saved.",
+          "relaunchTitle": "Restart to finish turning on Screen Context",
+          "relaunchDescription": "macOS needs a quick restart before the assistant can read your screen. You’ll come right back to this step."
         },
         "scenarios": {
           "calendarScreen": {
-            "description": "Press {{hotkey}} and ask for a reply. The assistant reads the email on your screen and checks your calendar for free times.",
-            "prompt": "Try saying: “Reply and suggest a few times next week when I’m free.”"
+            "description": "Press {{hotkey}} and say what you want to reply. OpenWhispr reads your screen, checks your calendar, and turns a rough thought into a reply with times you’re free.",
+            "prompt": "Try saying: “Reply that I’d love to, and share a few times next week when I’m free.”"
           },
           "screen": {
-            "description": "Press {{hotkey}} and ask for a reply. The assistant reads the email right off your screen.",
-            "prompt": "Try saying: “Reply that I’d love to, and suggest Wednesday afternoon.”"
+            "description": "Press {{hotkey}} and say what you want to reply, even if you’re not sure how to word it. OpenWhispr reads the email on your screen and writes it for you.",
+            "prompt": "Try saying: “Reply let’s share just the highlights for now, and yes, loop Sarah in.”"
           },
           "calendar": {
-            "description": "Press {{hotkey}} and ask for a reply. The assistant checks your calendar for free times and writes the answer.",
-            "prompt": "Try saying: “Reply to Maria and suggest a few times next week when I’m free.”"
+            "description": "Press {{hotkey}} and say what you want to reply. OpenWhispr checks your calendar for open times and turns a rough thought into a ready-to-send email.",
+            "prompt": "Try saying: “Reply to Maria that I’d love to catch up on the launch, and share a few times next week when I’m free.”"
           },
           "general": {
-            "description": "Press {{hotkey}} and ask for a reply. The assistant writes it for you.",
-            "prompt": "Try saying: “Reply to Maria that I’d love to, and suggest Wednesday afternoon.”"
+            "description": "Press {{hotkey}} and say what you want to reply, even if you’re not sure how to word it. OpenWhispr turns a quick rough thought into a ready-to-send email.",
+            "prompt": "Try saying: “Reply to Alex that we should share just the highlights for now, and yes, loop Sarah in.”"
           }
         }
       },
@@ -364,15 +411,28 @@
         },
         "cloud": {
           "title": "OpenWhispr Cloud",
-          "description": "Get 2,000 free words each week. Your settings stay synced across devices.",
+          "description": "Our fastest and most accurate transcription.",
           "continue": "Continue for free",
-          "signIn": "Sign in to use Cloud",
+          "signIn": "Sign in for free",
           "features": {
-            "fast": "Fastest, no setup required",
-            "privacy": "Clear privacy and zero data-retention",
-            "sync": "Settings sync across devices",
-            "features": "AI features for notes and actions"
-          }
+            "fast": "Instant setup, no disk space required",
+            "privacy": "Private · SOC 2, HIPAA & ISO 27001",
+            "sync": "Sync your notes and transcripts across devices",
+            "assistant": "Advanced voice assistant & screen-aware dictation",
+            "screenAware": "Screen-aware dictation for names and context"
+          },
+          "pros": {
+            "accuracyLanguage": "Up to 50% more accurate in {{language}}",
+            "accuracyMultilingual": "Up to 50% more accurate across your languages",
+            "accuracyEnglish": "Up to 2x fewer mistakes on names and accents",
+            "accuracyUnset": "Up to 50% more accurate across 100+ languages"
+          },
+          "freePlan": {
+            "heading": "Free plan includes",
+            "dictation": "2,000 words a week for Cloud dictation",
+            "meetings": "5 meeting hours per month"
+          },
+          "noCardRequired": "No credit card required"
         },
         "byok": {
           "title": "Bring your own key",
@@ -380,14 +440,24 @@
         },
         "local": {
           "title": "On your device",
-          "description": "Private offline transcription. Needs at least {{minimumSpace}} GB free space.",
-          "badge": "Free",
+          "description": "Private, free offline transcription.",
+          "badge": "Offline",
           "download": "Download models",
           "features": {
-            "device": "Runs on your device",
-            "offline": "Works offline after setup",
-            "setup": "Set up for this computer",
-            "free": "Forever free to use"
+            "device": "Audio stays 100% private on your computer",
+            "offline": "Works offline anywhere after setup",
+            "free": "Industry-leading on-device models, 100% free",
+            "flagshipModels": "OpenWhispr Ribbon 1, Cohere Transcribe 2 & more"
+          },
+          "tradeoffs": {
+            "space": "Needs at least {{minimumSpace}} GB of disk space",
+            "accuracyLanguage": "Up to 50% less accurate in {{language}}",
+            "accuracyMultilingual": "Up to 50% less accurate across languages",
+            "accuracyEnglish": "More mistakes on names, accents, and terms",
+            "accuracyUnset": "Up to 50% less accurate outside English",
+            "battery": "Small drain on battery life while dictating",
+            "assistant": "Basic voice assistant, no screen-aware dictation",
+            "screenAware": "No screen-aware dictation context"
           }
         },
         "showMore": "Show More Options",
@@ -458,8 +528,8 @@
       },
       "localSetup": {
         "title": "We recommend these settings",
-        "subtitle": "Picked for your {{computer}} and {{language}}. These models run on this device.",
-        "subtitleOrganizationText": "Picked for your {{computer}} and {{language}}. Dictation runs on this device; chat and AI notes use the service your organization chose.",
+        "subtitle": "Based on your device and language preferences, we picked these models for the best speed and accuracy.",
+        "subtitleOrganizationText": "Based on your device and language preferences. Dictation runs on this computer, while chat and notes use your organization's service.",
         "computer": {
           "chip": "Chip",
           "processor": "Processor",
@@ -507,7 +577,8 @@
           "download": "Download models",
           "downloading": "Downloading",
           "proceed": "Proceed",
-          "noSpace": "Not enough free space"
+          "noSpace": "Not enough free space",
+          "useCloud": "Use OpenWhispr Cloud instead"
         },
         "retry": "Retry",
         "retryRow": "Retry {{row}}",
@@ -535,7 +606,7 @@
       "finish": "Finish"
     },
     "hotkey": {
-      "couldNotRegisterTitle": "Couldn't register that hotkey",
+      "couldNotRegisterTitle": "Couldn't register that shortcut",
       "couldNotRegisterDescription": "That key combination might already be in use. Try a different one."
     },
     "setup": {
@@ -546,7 +617,7 @@
     "permissions": {
       "title": "Permissions",
       "microphoneTitle": "Microphone",
-      "microphoneDescription": "Turns your speech into text. Nothing is recorded until you press your hotkey.",
+      "microphoneDescription": "Turns your speech into text. Nothing is recorded until you press your shortcut.",
       "grant": "Grant",
       "grantAccess": "Grant Access",
       "accessibilityTitle": "Accessibility",
@@ -569,14 +640,14 @@
     "activation": {
       "title": "Dictation Setup",
       "description": "Configure how you trigger dictation",
-      "hotkey": "Hotkey",
+      "hotkey": "Shortcut",
       "mode": "Mode",
       "tapDescription": "Press to start/stop",
       "holdDescription": "Hold while speaking",
       "test": "Test",
       "hotkeyToStartStop": "{{hotkey}} to start/stop",
       "holdHotkey": "Hold {{hotkey}}",
-      "textareaPlaceholder": "Click here and use your hotkey to dictate..."
+      "textareaPlaceholder": "Click here and use your shortcut to dictate..."
     },
     "connectivity": {
       "title": "We can't reach OpenWhispr Cloud from this network",
@@ -624,7 +695,7 @@
       "title": "Meeting notes",
       "description": "Capture and summarize your meetings",
       "autoDetect": "OpenWhispr automatically detects when you're in a meeting and offers to start notes — nothing is recorded without you.",
-      "hotkeyLabel": "Meeting hotkey",
+      "hotkeyLabel": "Meeting shortcut",
       "hotkeyHint": "Optional — press it in any meeting to start a note instantly."
     },
     "finish": {
@@ -972,6 +1043,10 @@
     }
   },
   "transcription": {
+    "unloadWhenIdle": {
+      "label": "Unload model when idle",
+      "help": "Frees RAM and GPU memory after 15 idle minutes so a laptop GPU can sleep. The first transcription after launch or an idle pause will be slower while the model reloads. Applies to all features using local Whisper."
+    },
     "modelCard": "Model card",
     "deleteModel": {
       "title": "Delete Model",
@@ -1027,6 +1102,14 @@
     },
     "zoom": {
       "premiumNote": "English Pro requires Zoom Scribe premium model access."
+    },
+    "gemini": {
+      "mode": "Output mode",
+      "verbatim": "Verbatim",
+      "smart": "Smart",
+      "smartDescription": "Cleans up filler words, self-corrections, and formatting directly without a separate cleanup pass. May reword or omit parts of what you said.",
+      "cleanupTitle": "Standard dictation cleanup",
+      "cleanupDescription": "Handled by Gemini Smart. A separate cleanup model runs only for custom prompts, Tone & Style or rewrites."
     }
   },
   "hooks": {
@@ -1123,8 +1206,8 @@
       },
       "pushForceStopped": {
         "title": "Transcription not pasted",
-        "description": "Dictation stopped while the hotkey was still held, so the text was not pasted. Your transcription is on the clipboard.",
-        "descriptionClipboardFailed": "Dictation stopped while the hotkey was still held, so the text was not pasted, and it could not be copied to the clipboard either."
+        "description": "Dictation stopped while the shortcut was still held, so the text was not pasted. Your transcription is on the clipboard.",
+        "descriptionClipboardFailed": "Dictation stopped while the shortcut was still held, so the text was not pasted, and it could not be copied to the clipboard either."
       },
       "modifiersHeld": {
         "title": "Transcription not pasted",
@@ -1177,16 +1260,16 @@
     },
     "hotkeyRegistration": {
       "titles": {
-        "invalidHotkey": "Invalid Hotkey",
-        "notRegistered": "Hotkey Not Registered",
-        "saved": "Hotkey Saved",
-        "error": "Hotkey Error"
+        "invalidHotkey": "Invalid Shortcut",
+        "notRegistered": "Shortcut Not Registered",
+        "saved": "Shortcut Saved",
+        "error": "Shortcut Error"
       },
       "errors": {
-        "enterValidHotkey": "Please enter a valid hotkey",
+        "enterValidHotkey": "Please enter a valid shortcut",
         "unsupportedShortcut": "That shortcut is not supported.",
         "couldNotRegister": "This key could not be registered. Please choose a different key.",
-        "failedToRegister": "Failed to register hotkey. Please try again."
+        "failedToRegister": "Failed to register shortcut. Please try again."
       },
       "messages": {
         "nowUsing": "Now using {{hotkey}} for dictation"
@@ -1620,14 +1703,14 @@
     }
   },
   "hotkeyInput": {
-    "ariaLabel": "Press a key combination to set hotkey",
+    "ariaLabel": "Press a key combination to set shortcut",
     "clickToChange": "Click to change",
     "clickToChangeLower": "click to change",
-    "clickToSet": "Click to set hotkey",
+    "clickToSet": "Click to set shortcut",
     "fnCaptureHint": "Press a key to combine, or release for Globe",
     "fnHeldHint": "+ key or release for Globe",
     "globe": "Globe",
-    "hotkeyLabel": "Hotkey",
+    "hotkeyLabel": "Shortcut",
     "keyHint": "+ key",
     "listening": "Listening...",
     "pressAnyKey": "Press any key or Ctrl+Shift+K",
@@ -1635,8 +1718,8 @@
     "recording": "Recording",
     "tryShortcut": "Try Ctrl+Shift+K",
     "tryShortcutMac": "Try ⌘⇧K",
-    "remove": "Remove hotkey",
-    "addAnother": "Add another hotkey",
+    "remove": "Remove shortcut",
+    "addAnother": "Add another shortcut",
     "duplicate": "Already added",
     "singleModifierNeedsRightSide": "{{key}} on its own can't be a shortcut. Press {{alternative}} instead, or add a second key."
   },
@@ -1695,7 +1778,6 @@
     "waylandClipboardTitle": "Clipboard Mode on Wayland",
     "windowsReady": "Windows supports automatic pasting out of the box. No setup required!",
     "withoutToolPrefix": "Without this tool, OpenWhispr will copy text to your clipboard. You can then paste manually with Ctrl+V.",
-    "wtypeCosmicTerminalsDescription": "On COSMIC, terminals such as Warp only receive pasted text through wtype. Other apps already paste without it.",
     "wtypeFallbackDescription": "wtype is the preferred auto-paste method for this wlroots compositor. A fallback is available, but may be less reliable.",
     "xwaylandAppsOnly": "automatic pasting works for XWayland apps only",
     "wlClipboardTitle": "Install wl-clipboard to paste into Wayland apps",
@@ -1802,8 +1884,8 @@
         "label": "Preferences"
       },
       "hotkeys": {
-        "description": "Dictation hotkey & activation",
-        "label": "Hotkeys"
+        "description": "Dictation shortcut & activation",
+        "label": "Shortcuts"
       },
       "toneStyle": {
         "label": "Tone & Style",
@@ -2566,7 +2648,8 @@
           "annualEquivalent": "$20",
           "cta": "Contact Sales",
           "upgradeCta": "Upgrade to Enterprise",
-          "askOwner": "Ask {{name}} to upgrade your workspace."
+          "askOwner": "Ask {{name}} to upgrade your workspace.",
+          "startingPrice": "From $24"
         },
         "yourWorkspacePlan": "Your workspace's plan",
         "manage": "Manage",
@@ -2587,6 +2670,10 @@
           "yr": "yr",
           "cancel": "Cancel",
           "confirm": "Confirm"
+        },
+        "planAnnualToggle": "{{plan}} annual billing",
+        "free": {
+          "price": "$0"
         }
       },
       "signOut": {
@@ -2673,11 +2760,11 @@
         "standard": "Standard dictation cleanup",
         "included": "Included with your dictation model. No separate cleanup model is needed.",
         "advanced": "Advanced cleanup",
-        "summary": "Saved provider for custom prompts and Tone & Style",
-        "advancedHelp": "AssemblyAI handles standard dictation cleanup. Choose which provider OpenWhispr uses when a custom prompt or Tone & Style needs a separate cleanup pass.",
+        "summary": "Saved provider for custom prompts, Tone & Style, and rewrites",
+        "advancedHelp": "AssemblyAI handles standard dictation cleanup. Choose which provider OpenWhispr uses when a custom prompt, Tone & Style, or a rewrite needs a separate cleanup model.",
         "saved": "Saved",
         "modelNeeded": "Local cleanup model needed",
-        "modelHelp": "Choose and download a local cleanup model to apply your tone or custom prompt. AssemblyAI provides standard cleanup."
+        "modelHelp": "Choose and download a local cleanup model to apply your tone, custom prompt, or rewrites. AssemblyAI provides standard cleanup."
       },
       "enableTextCleanup": "Enable text cleanup",
       "enableTextCleanupDescription": "Use AI to remove filler words, fix grammar, and polish punctuation",
@@ -2818,7 +2905,7 @@
         "gnomeHoldSetupDescription": "With access to keyboard input devices, recording stops whichever key you release first.",
         "description": "The key combination that starts and stops voice dictation",
         "resetToDefault": "Reset to {{hotkey}}",
-        "title": "Dictation Hotkey",
+        "title": "Dictation Shortcut",
         "linuxPttPermissionTitle": "Hold to Speak needs extra setup",
         "linuxPttPermissionDescription": "Run this command, then log out of your Linux user account and log back in: sudo usermod -aG input $USER",
         "linuxPttSetupTitle": "Hold to Speak needs setup",
@@ -2826,17 +2913,20 @@
         "linuxPttSetupNote": "After running the command, log out of your Linux user account, then log back in.",
         "hyprlandConfigWriteWarningTitle": "Hyprland keybinds will not persist",
         "hyprlandConfigWriteWarningDescription": "OpenWhispr cannot write to {{path}}, so keybinds will not survive a Hyprland config reload. Make sure the file exists and is writable.",
-        "hyprlandUnbindDescription": "On Hyprland, OpenWhispr claims the selected shortcut. Any existing Hyprland bind that uses the same key combination will be unbound when OpenWhispr registers its shortcut."
+        "hyprlandUnbindDescription": "On Hyprland, OpenWhispr claims the selected shortcut. Any existing Hyprland bind that uses the same key combination will be unbound when OpenWhispr registers its shortcut.",
+        "waylandXWaylandOnlyTitle": "Wayland apps need a compositor shortcut or input access",
+        "waylandXWaylandOnlyDescription": "On this Wayland desktop, OpenWhispr only hears shortcuts while an XWayland window has focus. Bind this command in your compositor config to dictate anywhere:",
+        "waylandInputGroupOption": "Or grant keyboard input access so OpenWhispr's own Tap and Hold shortcuts work directly (log out and back in after):"
       },
       "meetingHotkey": {
-        "title": "Meeting Mode Hotkey",
+        "title": "Meeting Mode Shortcut",
         "description": "Start meeting mode and snap the panel to the side of the screen",
-        "layoutLabel": "When triggered by hotkey, open in:",
+        "layoutLabel": "When triggered by shortcut, open in:",
         "layoutFullWidth": "Full width",
         "layoutSidePanel": "Side panel"
       },
       "voiceAgentHotkey": {
-        "title": "Voice Assistant Hotkey",
+        "title": "Voice Assistant Shortcut",
         "description": "Speak a request and the assistant answers in its own window, using your notes, calendar, and web tools. Text you highlight first goes with it as context."
       },
       "microphone": {
@@ -3023,8 +3113,13 @@
         "stagedBeforePolicy": "An update was staged before this policy applied and may install when the app quits. Contact IT before quitting or restarting."
       },
       "translationHotkey": {
-        "title": "Translation Hotkey",
+        "title": "Translation Shortcut",
         "description": "Dictate in any language — the pasted text comes out translated"
+      },
+      "transformHotkeys": {
+        "title": "Rewrite Shortcuts",
+        "description": "Active shortcuts assigned to rewrites in Writing.",
+        "manage": "Manage in Writing"
       }
     },
     "permissions": {
@@ -3345,7 +3440,8 @@
             "connectors": "Connectors for Gmail, Slack, Linear and GitHub",
             "apiMcp": "Personal API, MCP and the remote CLI",
             "emailSupport": "Email support"
-          }
+          },
+          "callout": "∞ Unlimited cloud dictation"
         },
         "business": {
           "includes": "Everything in Pro, plus",
@@ -3355,27 +3451,48 @@
             "workspaceApi": "Workspace API access",
             "sharedDictionary": "Shared dictionary and snippets",
             "groupsPolicies": "Groups and workspace policies",
-            "hipaaBaa": "HIPAA with a signed BAA for your workspace",
+            "hipaaBaa": "HIPAA compliant with signed BAA",
             "prioritySupport": "Priority support"
-          }
+          },
+          "callout": "∞ Unlimited cloud meetings"
         },
         "enterprise": {
           "includes": "Everything in Business, plus",
           "features": {
             "ssoScim": "SSO and SCIM provisioning",
             "auditMdm": "Audit logs and managed deployment (MDM)",
-            "orgHipaa": "Org-wide HIPAA with a signed BAA",
+            "orgHipaa": "SOC 2 Type II, HIPAA & ISO 27001",
             "adminControls": "Admin controls for sharing and API access",
             "modelControls": "Model controls, including local-only",
             "hostedModels": "Hosted models on Azure, Bedrock or Vertex",
             "retention": "Org-wide retention and auto-deletion",
             "analyticsSupport": "Usage analytics and dedicated support",
             "freeAdminSeats": "Free IT admin seats"
-          }
+          },
+          "subline": "Billed annually · Volume pricing",
+          "callout": "Security & org controls"
         },
         "pricePerMember": "{{price}} / member / month",
         "pricePerMemberYearly": "{{price}} / member / month, billed yearly",
-        "forWorkspace": "For {{workspace}}: {{amount}} a month"
+        "forWorkspace": "For {{workspace}}: {{amount}} a month",
+        "currentPlanBadge": "Current plan",
+        "perMonthUnit": "/ mo",
+        "perSeatUnit": "/ seat / mo",
+        "perMemberUnit": "/ member / mo",
+        "savingWithAnnual": "Saving 17% with annual",
+        "billedMonthly": "Billed monthly",
+        "free": {
+          "subline": "Free forever · No card",
+          "includes": "Included for free",
+          "features": {
+            "localDictation": "Unlimited local dictation on your computer",
+            "cloudWords": "2,000 cloud dictation words a week",
+            "meetingHours": "5 hours of cloud meeting transcription a month",
+            "syncAndAi": "Cross-device sync, AI chat, and voice assistant",
+            "byokDictionary": "Custom dictionary and your own API keys"
+          },
+          "callout": "Local dictation, free forever"
+        }
       },
       "personal": {
         "blocks": {
@@ -3617,12 +3734,6 @@
         }
       },
       "workspacePlan": {
-        "tags": {
-          "free": "Local dictation, free forever",
-          "pro": "Unlimited cloud dictation",
-          "business": "Unlimited meeting transcription",
-          "enterprise": "SSO and admin controls"
-        },
         "everyone": "Everyone in {{workspace}} has {{plan}}.",
         "everyoneJustYou": "Everyone in {{workspace}} has {{plan}}. Right now that's just you.",
         "yourPlan": {
@@ -3727,7 +3838,7 @@
         "gemini_3_5_transcribe": "Google's Gemini speech-to-text",
         "elevenlabs_scribe_v3": "Most accurate multilingual transcription",
         "elevenlabs_scribe_v2": "Accurate multilingual transcription",
-        "elevenlabs_scribe_v3_live": "Live transcription for note recording",
+        "elevenlabs_scribe_v3_live": "Realtime multilingual transcription",
         "cohere_transcribe_2_0": "High-accuracy multilingual transcription (14 languages, auto-detect)",
         "cohere_transcribe_2_0_nano": "Fast, lightweight multilingual transcription (14 languages, auto-detect)",
         "gemini_3_5_transcribe_live": "Realtime streaming speech-to-text",
@@ -3740,8 +3851,8 @@
         "assemblyai_dictation": "Transcription and cleanup in one call, 32 languages",
         "assemblyai_universal_3_5_pro": "Highest accuracy realtime, 18 languages",
         "assemblyai_universal_3_6_pro": "Highest accuracy realtime, 32 languages",
-        "mistral_voxtral_mini_transcribe_3_0": "Fast transcription in 50+ languages (preview)",
-        "mistral_voxtral_small_transcribe_3_0": "Most accurate Voxtral, 50+ languages (preview)",
+        "mistral_voxtral_mini_transcribe_3_0": "Fast transcription in 50+ languages",
+        "mistral_voxtral_small_transcribe_3_0": "Most accurate Voxtral, 50+ languages",
         "openrouter_mistralai_voxtral_mini_transcribe_3_0": "Mistral's fast, accurate multilingual transcription",
         "openrouter_nvidia_nemotron_3_5_transcribe": "NVIDIA's low-cost transcription in 40 languages",
         "openrouter_deepgram_nova_3": "Deepgram's fast multilingual transcription",
@@ -3752,7 +3863,17 @@
         "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "NVIDIA's lowest-cost multilingual transcription",
         "zoom_scribe_multilingual": "Realtime and file transcription in 10 languages, with auto-detect",
         "zoom_scribe_single_language": "Single-language realtime and file transcription",
-        "zoom_scribe_en_pro": "Highest accuracy for English. Requires Zoom Scribe premium model access."
+        "zoom_scribe_en_pro": "Highest accuracy for English. Requires Zoom Scribe premium model access.",
+        "deepgram_nova_3_medical": "Clinical and medical realtime transcription",
+        "assemblyai_stt_3_7_realtime": "Latest high-accuracy realtime transcription, 32 languages",
+        "assemblyai_stt_3_7_realtime_agent": "Low-latency turn detection for dictation and voice agents, 32 languages",
+        "openrouter_openai_gpt_transcribe": "OpenAI's accurate multilingual transcription",
+        "openrouter_google_gemini_3_5_transcribe": "Google's Gemini speech-to-text",
+        "openrouter_cohere_transcribe_2": "Cohere's high-accuracy multilingual transcription",
+        "openrouter_cohere_transcribe_2_nano": "Cohere's fast, lightweight multilingual transcription",
+        "openrouter_microsoft_mai_transcribe_2_5": "Microsoft's high-accuracy multilingual transcription",
+        "openrouter_x_ai_grok_stt_2_0": "xAI's fast, accurate speech recognition",
+        "openrouter_qwen_audio_3_1_asr_flash": "Qwen's fast multilingual speech recognition"
       },
       "cloud": {
         "openai_gpt_5_2": "Strong reasoning model",
@@ -3760,7 +3881,7 @@
         "openai_gpt_5_nano": "Ultra-fast, low latency",
         "openai_gpt_4_1": "Strong baseline, 1M context",
         "openai_gpt_4_1_mini": "Smaller GPT-4.1 model",
-        "anthropic_claude_fable_5_1": "Anthropic's most capable model, Mythos-class",
+        "anthropic_claude_fable_5_1": "Mythos-class flagship model, 1M context",
         "anthropic_claude_fable_5": "Previous Mythos-class flagship",
         "anthropic_claude_opus_5_5": "Latest Opus model for complex reasoning, 1M context",
         "anthropic_claude_sonnet_5_5": "Latest Sonnet: fast and capable for everyday work, 1M context",
@@ -3780,7 +3901,7 @@
         "groq_openai_gpt_oss_120b": "OpenAI's open-source flagship, 500 T/sec",
         "groq_qwen_qwen3_8_27b": "Fast Qwen model, 450 T/sec, 131K context",
         "groq_openai_gpt_oss_20b": "Fast open-source model, 1000 T/sec",
-        "openai_gpt_6_astra": "OpenAI's most capable model for coding and research",
+        "openai_gpt_6_astra": "Previous Astra flagship for coding, computer use, and research, 1M context",
         "openai_gpt_5_6_sol": "Flagship GPT-5.6 for complex coding and research",
         "openai_gpt_5_6_terra": "Balanced GPT-5.6 for everyday work",
         "openai_gpt_5_6_luna": "Fastest, lowest-cost GPT-5.6",
@@ -3804,11 +3925,18 @@
         "gemini_gemini_3_8_flash": "Most capable Flash model",
         "gemini_gemini_4_argon": "Google's frontier reasoning model",
         "tinfoil_kimi_k3": "Private Moonshot flagship with native reasoning and vision, 256K context",
-        "tinfoil_kimi_k3_1_pro": "Private Moonshot flagship for long-horizon coding and agentic work, 256K context",
-        "tinfoil_deepseek_v4_1_flash": "Private fast DeepSeek model with optional reasoning, 1M context"
+        "tinfoil_kimi_k3_1_pro": "Private Moonshot flagship for long-horizon coding and agentic work, 1M context",
+        "tinfoil_deepseek_v4_1_flash": "Private fast DeepSeek model with optional reasoning, 1M context",
+        "openai_gpt_6_2_astra": "OpenAI's most capable model for coding, computer use, and research, 1M context",
+        "openai_gpt_6_2_sol": "Near-Astra capability for chat and agentic work at lower cost, 1M context",
+        "openai_gpt_6_1_terra": "Balanced GPT-6.1 capability, speed, and cost, 1M context",
+        "anthropic_claude_fable_5_2": "Anthropic's most capable model, Mythos-class, 1M context",
+        "gemini_gemini_4_carbon": "Google's frontier reasoning model, 1M context",
+        "gemini_gemini_4_neon": "Frontier Gemini 4 for complex coding and reasoning, 1M context",
+        "gemini_gemini_4_hydrogen": "Fast, efficient Gemini 4 for everyday coding and agentic work, 1M context"
       },
       "enterprise": {
-        "bedrock_claude_fable_5": "Most capable Claude model. Best for the hardest Assistant tasks.",
+        "bedrock_claude_fable_5": "Previous Mythos-class Claude model for complex Assistant tasks.",
         "bedrock_claude_haiku_4_5": "Previous Haiku. Fast and cheap for text cleanup.",
         "bedrock_claude_sonnet_5": "Previous Sonnet. Fast and capable for Assistant tasks.",
         "bedrock_claude_opus_4_8": "Max intelligence. Best for complex Assistant tasks.",
@@ -3820,7 +3948,13 @@
         "bedrock_claude_opus_5_5": "Max intelligence. Best for complex Assistant tasks.",
         "vertex_gemini_3_8_flash": "Most capable Flash model via Vertex",
         "vertex_gemini_3_5_flash_lite": "Fastest, lowest-cost model via Vertex",
-        "vertex_gemini_4_argon": "Google's frontier reasoning model via Vertex"
+        "vertex_gemini_4_argon": "Google's frontier reasoning model via Vertex",
+        "bedrock_claude_fable_5_2": "Most capable Claude model, Mythos-class. Best for the hardest Assistant tasks.",
+        "bedrock_claude_fable_5_1": "Mythos-class flagship Claude model for complex Assistant tasks.",
+        "vertex_gemini_3_6_flash": "Fast, high-capability Flash model via Vertex",
+        "vertex_gemini_4_carbon": "Google's frontier reasoning model via Vertex",
+        "vertex_gemini_4_neon": "Frontier Gemini 4 for complex coding and reasoning via Vertex",
+        "vertex_gemini_4_hydrogen": "Fast, efficient Gemini 4 for coding and agentic work via Vertex"
       },
       "local": {
         "qwen_qwen3_5_9b_q4_k_m": "Powerful hybrid model",
@@ -3900,7 +4034,6 @@
     "insights": "Insights",
     "notes": "Notes",
     "upload": "Upload",
-    "dictionary": "Dictionary",
     "referral": "Get a free month",
     "settings": "Settings",
     "getHelp": "Get help",
@@ -3925,7 +4058,8 @@
     "accountMenu": "Account: {{name}}",
     "chat": "Chat",
     "collapse": "Collapse sidebar",
-    "expand": "Expand sidebar"
+    "expand": "Expand sidebar",
+    "writing": "Writing"
   },
   "insights": {
     "title": "Insights",
@@ -4282,7 +4416,9 @@
       "failedTitle_one": "Couldn't remove {{count}} member",
       "failedTitle_other": "Couldn't remove {{count}} members",
       "transferDone_one": "Reassigned content and teamspace Admin access to {{name}}. Removed {{count}} member.",
-      "transferDone_other": "Reassigned content and teamspace Admin access to {{name}}. Removed {{count}} members."
+      "transferDone_other": "Reassigned content and teamspace Admin access to {{name}}. Removed {{count}} members.",
+      "wipeDevices": "Wipe OpenWhispr data on their devices",
+      "wipeDevicesHint": "Next time OpenWhispr connects on a device this workspace manages for them, it deletes all notes, recordings and settings there, other accounts' included."
     },
     "cancelInvitation": {
       "title": "Cancel the invitation for {{email}}?",
@@ -4958,6 +5094,10 @@
         "title": "No meeting audio detected yet",
         "description": "Only your microphone has picked up sound so far. On a video call? Check that the meeting audio is playing on this computer and isn't muted. Recording in person? You can ignore this — your microphone captures the room."
       },
+      "localTranscriptionLagging": {
+        "title": "Local transcription is falling behind",
+        "description": "Audio is still being recorded and transcribed in chunks, but live lines may appear delayed. If this keeps happening, choose a faster local model in Settings for your next recording."
+      },
       "micInput2": {
         "title": "Your microphone may be on Input 2",
         "description": "Input 1 is silent while Input 2 picks up speech. Switch Note Recording to Input 2?",
@@ -5189,28 +5329,6 @@
       "emptyEditorDescription": "Choose a template from the list or create a new one",
       "outputHint": "Applying a template creates or replaces the AI summary using your notes and transcript."
     },
-    "onboarding": {
-      "llm": {
-        "title": "Configure an AI model",
-        "description": "Actions use AI to transform your notes. Set up a language model to get started.",
-        "configured": "AI model configured"
-      },
-      "templates": {
-        "title": "Templates and Actions",
-        "description": "Templates shape your AI summary, from detailed meeting notes to sections you define. Actions run on a note, like drafting a follow-up email in the chat.",
-        "builtInLabel": "Your templates",
-        "createTitle": "Create your own template",
-        "createDescription": "Describe the summary you want. You can add sections, more templates, and actions later.",
-        "created": "Created!"
-      },
-      "getStarted": "Get Started",
-      "systemAudio": {
-        "title": "System Audio",
-        "description": "Capture audio from meetings and other apps alongside your microphone.",
-        "grant": "Grant Permission",
-        "enabled": "Enabled"
-      }
-    },
     "realtimeBanner": {
       "message": "Real-time transcription available on Pro",
       "upgrade": "Upgrade"
@@ -5252,14 +5370,14 @@
       },
       "pill": {
         "identifying": "Identifying speakers",
-        "notLabeled": "Speakers not labeled",
         "finalizing": "Finalizing speakers…",
         "justYou": "Just you",
         "assumedHint": "assuming 2 — adjust if more",
         "assumedHintAuto": "assuming 2 — more are detected automatically",
         "speakersLabel": "Speakers",
-        "labelToggle": "Label speakers",
-        "toggleAria": "Toggle speaker identification for this recording",
+        "sharedMic": "Shared mic",
+        "sharedMicAria": "Identify multiple speakers sharing your microphone for this recording",
+        "sharedMicTooltip": "For two or more people in the same room: separates their voices after you stop recording",
         "incAria": "Increase expected speaker count",
         "decAria": "Decrease expected speaker count"
       },
@@ -5272,9 +5390,8 @@
       "confirmSuggestion": "Confirm {{name}}",
       "dismissSuggestion": "Dismiss suggestion",
       "scopeAria": "Apply speaker label to",
-      "scopeAllTurns_one": "All {{count}} turn",
+      "scopeAllTurns_one": "{{count}} turn",
       "scopeAllTurns_other": "All {{count}} turns",
-      "scopeAllTurns": "All {{count}} turns",
       "scopeThisTurn": "This turn only",
       "mergeWith": "Merge with…",
       "splitTurnAction": "Split this turn…",
@@ -5325,6 +5442,16 @@
       "invite": "Invite",
       "author": {
         "you": "You"
+      },
+      "emptyShowcase": {
+        "heading": "What you can do with every note",
+        "customize": "Customize",
+        "templatesDescription": "Shape how AI summarizes your notes — pick a built-in format or define your own sections.",
+        "browseTemplates": "Browse templates",
+        "actionsDescription": "Run one-click prompts on any note to draft follow-ups, extract to-dos, or tighten a summary.",
+        "browseActions": "Browse actions",
+        "newTemplate": "New",
+        "newAction": "New"
       }
     },
     "assistantUndo": {
@@ -5391,7 +5518,6 @@
       "whenISay": "When I say",
       "insertTextLabel": "Insert text",
       "slashHint": "Type / to insert a variable",
-      "previewLabel": "Live preview",
       "variablesCount_one": "{{count}} variable",
       "variablesCount_other": "{{count}} variables",
       "variables": {
@@ -5433,7 +5559,11 @@
         "quickLinkPrefix": "Check this out:"
       },
       "search": "Search snippets",
-      "searchPlaceholder": "Search snippets…"
+      "searchPlaceholder": "Search snippets…",
+      "expandEditor": "Expand editor",
+      "collapseEditor": "Collapse editor",
+      "writeTab": "Write",
+      "previewTab": "Preview"
     },
     "emptyTitle": "Add words to your dictionary",
     "emptyDescription": "Add words for {{agentName}} to always get right: names, tools, acronyms.",
@@ -5731,21 +5861,21 @@
   "app": {
     "toasts": {
       "hotkeyChanged": {
-        "title": "Hotkey changed",
+        "title": "Shortcut changed",
         "description": "\"{{original}}\" was unavailable. Using \"{{fallback}}\" instead. You can change this in Settings."
       },
       "keyListenerBlocked": {
         "title": "Key listener blocked"
       },
       "hotkeyUnavailable": {
-        "title": "Hotkey unavailable",
-        "description": "The selected hotkey could not be registered. Please choose a different one in settings."
+        "title": "Shortcut unavailable",
+        "description": "The selected shortcut could not be registered. Please choose a different one in settings."
       },
       "addedToDict": "Added {{words}} to your dictionary",
       "undo": "Undo",
       "accessibilityMissing": {
         "title": "Accessibility permissions required",
-        "description": "OpenWhispr needs accessibility permissions to detect your hotkey and paste text. Please enable them in the Control Panel."
+        "description": "OpenWhispr needs accessibility permissions to detect your shortcut and paste text. Please enable them in the Control Panel."
       },
       "gpuFallback": {
         "title": "GPU acceleration unavailable",
@@ -5759,6 +5889,10 @@
       "cleanupFailed": {
         "title": "Cleanup failed",
         "description": "Original dictation pasted without AI cleanup."
+      },
+      "localDataWiped": {
+        "title": "Your organization removed this device's OpenWhispr data",
+        "description": "You were removed from your organization's workspace, so OpenWhispr deleted what it stored on this device and started fresh."
       }
     },
     "mic": {
@@ -6038,6 +6172,51 @@
       "folderCreated": "The folder “{{folder}}” was created.",
       "failed": "Couldn't save the note.",
       "notSaved": "Nothing was saved."
+    },
+    "confirmation": {
+      "deleteRequiresChat": "Deletion requires user confirmation in an active chat",
+      "actionRequiresChat": "Confirmation requires an active chat",
+      "deletionCancelled": "Deletion cancelled",
+      "actionCancelled": "Action cancelled",
+      "untitledNote": "Untitled note #{{id}}",
+      "titlesAndMore": "{{titles}} and {{more}} more",
+      "deleteNoteSinglePrompt": "Permanently delete \"{{title}}\"?",
+      "deleteNoteSingleSharedPrompt": "Permanently delete \"{{title}}\" (shared/teamspace — removes access for others too)?",
+      "deleteNoteSingleConfirm": "Delete note",
+      "deleteNotesBatchPrompt_one": "Permanently delete {{count}} note ({{titles}})?",
+      "deleteNotesBatchPrompt_other": "Permanently delete {{count}} notes ({{titles}})?",
+      "deleteNotesBatchAllSharedPrompt_one": "Permanently delete {{count}} note ({{titles}}) (shared/teamspace — removes access for others too)?",
+      "deleteNotesBatchAllSharedPrompt_other": "Permanently delete {{count}} notes ({{titles}}) (shared/teamspace — removes access for others too)?",
+      "deleteNotesBatchSomeSharedPrompt_one": "Permanently delete {{count}} note ({{titles}}) ({{sharedCount}} shared/teamspace)?",
+      "deleteNotesBatchSomeSharedPrompt_other": "Permanently delete {{count}} notes ({{titles}}) ({{sharedCount}} shared/teamspace)?",
+      "deleteNotesBatchConfirm_one": "Delete {{count}} note",
+      "deleteNotesBatchConfirm_other": "Delete {{count}} notes",
+      "deleteSkillPrompt": "Permanently delete the \"{{displayName}}\" skill ({{name}}) and all its files?",
+      "deleteSkillConfirm": "Delete \"{{displayName}}\"",
+      "createFolderTeamspacePrompt": "Create folder \"{{folder}}\" in teamspace \"{{space}}\" (visible to team members)?",
+      "createFolderConfirm": "Create folder",
+      "folderChangeRename": "rename to \"{{name}}\"",
+      "folderChangeNest": "nest under \"{{parent}}\"",
+      "folderChangeUnparent": "promote to top-level",
+      "folderChangeMoveSpace": "move to \"{{space}}\"",
+      "updateFolderTeamspacePrompt": "Update folder \"{{folder}}\" ({{changes}})? Teamspace members will see this change.",
+      "updateFolderConfirm": "Update folder",
+      "folderTargetSimple": "folder \"{{folder}}\"",
+      "folderTargetTeam": "folder \"{{folder}}\" in teamspace \"{{space}}\"",
+      "folderTargetSubfolders_one": "folder \"{{folder}}\" and {{count}} subfolder",
+      "folderTargetSubfolders_other": "folder \"{{folder}}\" and {{count}} subfolders",
+      "folderTargetSubfoldersTeam_one": "folder \"{{folder}}\" and {{count}} subfolder in teamspace \"{{space}}\"",
+      "folderTargetSubfoldersTeam_other": "folder \"{{folder}}\" and {{count}} subfolders in teamspace \"{{space}}\"",
+      "deleteFolderEmptyPrompt": "Delete {{target}} (empty)?",
+      "deleteFolderAndNotesPrompt_one": "Delete {{target}} and PERMANENTLY DELETE {{count}} note inside it?",
+      "deleteFolderAndNotesPrompt_other": "Delete {{target}} and PERMANENTLY DELETE {{count}} notes inside it?",
+      "deleteFolderMoveNotesPrompt_one": "Delete {{target}} (moving {{count}} note to \"{{destination}}\" first)?",
+      "deleteFolderMoveNotesPrompt_other": "Delete {{target}} (moving {{count}} notes to \"{{destination}}\" first)?",
+      "deleteFolderUnfileNotesPrompt_one": "Delete {{target}} (keeping {{count}} note unfiled at root)?",
+      "deleteFolderUnfileNotesPrompt_other": "Delete {{target}} (keeping {{count}} notes unfiled at root)?",
+      "deleteFolderConfirm": "Delete folder",
+      "deleteFolderWithNotesConfirm_one": "Delete folder & {{count}} note",
+      "deleteFolderWithNotesConfirm_other": "Delete folder & {{count}} notes"
     }
   },
   "agentWindow": {
@@ -7300,20 +7479,20 @@
   },
   "dictationTranslation": {
     "title": "Dictation Translation",
-    "description": "A dedicated hotkey that pastes your dictation translated into another language",
+    "description": "A dedicated shortcut that pastes your dictation translated into another language",
     "enabled": "Enable Dictation Translation",
-    "enabledDescription": "Dictations started with the translation hotkey are cleaned up and then translated before pasting",
+    "enabledDescription": "Dictations started with the translation shortcut are cleaned up and then translated before pasting",
     "sourceLanguage": "Spoken language",
     "sourceLanguageDescription": "The language you dictate in — Automatic also handles mixed-language dictation",
     "targetLanguage": "Translate to",
     "targetLanguageDescription": "The language of the pasted text",
-    "targetLanguageMissing": "Pick a target language to activate the translation hotkey",
+    "targetLanguageMissing": "Pick a target language to activate the translation shortcut",
     "selectLanguage": "Select language…",
     "prompt": {
       "title": "Translation Prompt",
       "description": "Customize how the model translates your dictation"
     },
-    "hotkeyHint": "Set the hotkey under Settings → Hotkeys → Translation Hotkey",
+    "hotkeyHint": "Set the shortcut under Settings → Shortcuts → Translation Shortcut",
     "targetsLabel": "Target languages",
     "addTarget": "Add language…",
     "activeTarget": "Active target language",
@@ -7500,7 +7679,102 @@
       "customPrompt": "You're using a custom cleanup prompt, so these tones aren't applied to your dictation. The assistant and chats still use them.",
       "turnOnCleanup": "Turn on AI cleanup",
       "enabled": "Tones & voices enabled",
-      "enabledDescription": "AI cleanup, the assistant and chats use your tone for each kind of app. When this is off, they use the standard tone."
+      "enabledDescription": "AI cleanup, the assistant and chats use your tone for each kind of app. When this is off, they use the standard tone.",
+      "customPromptWithRules": "You're using a custom cleanup prompt, so category tones aren't applied to your dictation. Specific app & website rules below still take precedence."
+    },
+    "rules": {
+      "title": "App & website rules",
+      "description": "Override writing style, language, translation, or paste behavior for specific apps and websites.",
+      "addRule": "Add rule",
+      "edit": "Edit",
+      "emptyTitle": "No app or website rules yet",
+      "emptyDescription": "Add a rule for apps like Cursor or Terminal, or websites like github.com, to customize style, skip cleanup, or change delivery.",
+      "saved": "Rule saved",
+      "deleted": "Rule deleted",
+      "toggleRule": "Toggle rule for {{name}}",
+      "kind": {
+        "app": "App",
+        "site": "Website"
+      },
+      "summary": {
+        "customStyle": "Custom style",
+        "raw": "Raw (no cleanup)",
+        "defaultStyle": "Category tone",
+        "translationOff": "Translation off",
+        "translateTo": "Translate to {{language}}",
+        "copyOnly": "Copy only",
+        "autoPaste": "Auto-paste",
+        "keepInClipboard": "Keep in clipboard",
+        "autoLanguage": "Auto-detect"
+      },
+      "styleModes": {
+        "inherit": "Default",
+        "inheritSub": "Category",
+        "preset": "Preset",
+        "presetSub": "Tone",
+        "custom": "Custom",
+        "customSub": "Style note",
+        "raw": "Raw",
+        "rawSub": "No cleanup"
+      },
+      "examples": {
+        "technical": "Technical",
+        "bullets": "Bullet points",
+        "concise": "Concise"
+      },
+      "overrides": {
+        "title": "More overrides",
+        "summary": "Language, translation, paste",
+        "language": "Language",
+        "translation": "Translation",
+        "delivery": "Delivery",
+        "deliveryDefault": "Default",
+        "deliveryPaste": "Paste",
+        "deliveryCopyOnly": "Copy only",
+        "keepInClipboard": "Keep text in clipboard after pasting",
+        "globalDefault": "Global default",
+        "forceOff": "Force off",
+        "translationRunsOn": "Translation runs on: {{provider}}",
+        "translationUnavailable": "Translation isn't set up, so dictation here stays in its original language. Set it up in Settings → AI Models → Translation."
+      },
+      "dialog": {
+        "addTitle": "Add rule",
+        "editTitle": "Edit rule",
+        "subtitle": "Customize writing style and behavior for a specific app or website.",
+        "targetLabel": "App or website",
+        "targetPlaceholder": "Search an app or enter a website (e.g. github.com)",
+        "clearTarget": "Clear selection",
+        "websites": "Websites",
+        "installed": "Installed",
+        "matchWebsite": "Match website {{host}}",
+        "matchCustomApp": "Match app \"{{name}}\"",
+        "websiteHint": "Matches browser tabs by domain on macOS and Windows and by site title on Linux.",
+        "writingStyle": "Writing style",
+        "customPlaceholder": "Describe how cleanup should style text here (applied on top of standard cleanup)...",
+        "examplesLabel": "Examples:",
+        "rawDescription": "Skips AI cleanup and delivers your transcription verbatim.",
+        "saveRule": "Save rule",
+        "duplicateTarget": "A rule for {{name}} already exists.",
+        "cleanupOffHint": "AI cleanup is currently off — preset and custom styles take effect once AI cleanup is enabled. Language, translation, and delivery overrides still apply.",
+        "customEmptyHint": "Add a style note or switch to Default to save overrides only.",
+        "inheritNeedsOverrideHint": "Pick a style or add an override below to save this rule.",
+        "targetNeededHint": "Pick an app or website to save this rule.",
+        "customNeededHint": "Describe a style to save this rule.",
+        "discardTitle": "You have unsaved changes",
+        "discardDescription": "Opening the existing rule discards what you entered here.",
+        "discard": "Discard",
+        "keepEditing": "Keep editing"
+      },
+      "undo": "Undo",
+      "limitReached": "Maximum of {{max}} rules reached. Delete an existing rule to add another.",
+      "examplePrompts": {
+        "technical": "Write concise technical prose. Preserve code identifiers, file paths, and CLI flags verbatim.",
+        "bullets": "Format as clean markdown bullet points. Keep each point short and actionable.",
+        "concise": "Short, direct, no filler words or pleasantries."
+      },
+      "cleanupOff": "AI cleanup is off, so your rules' writing styles aren't applied. Language, translation and delivery still are.",
+      "customPrompt": "Rules with a writing style use it instead of your custom cleanup prompt.",
+      "customStyleLimited": "Local cleanup models may ignore custom styles. Use a preset tone, or choose a cloud cleanup model."
     }
   },
   "productHelp": {
@@ -7609,5 +7883,214 @@
     "unavailable": "We couldn’t check your link. Try again, or clear the field to continue.",
     "privacy": "Creator links are unavailable with your current tracking settings. Clear the field to continue.",
     "review": "Your referral is saved for review."
+  },
+  "wrapped": {
+    "dialogTitle": "2026 OpenWhispr Wrapped",
+    "dialogDescription": "Your OpenWhispr year in review.",
+    "headerLabel": "OpenWhispr Wrapped",
+    "drumroll": "Drumroll please...",
+    "banner": {
+      "badge": "2026 Wrapped",
+      "title": "Your 2026 OpenWhispr Wrapped is ready",
+      "cta": "Unwrap 2026"
+    },
+    "actions": {
+      "start": "Unwrap",
+      "next": "Next",
+      "back": "Back",
+      "previous": "Previous slide",
+      "revealAnswer": "Reveal Answer",
+      "replay": "Replay",
+      "copyImage": "Copy Image",
+      "savePng": "Save PNG",
+      "goToSlide": "Go to slide {{number}}"
+    },
+    "shareStatus": {
+      "copied": "Copied to clipboard",
+      "saved": "Saved PNG",
+      "failed": "Could not share image"
+    },
+    "guesses": {
+      "sourdough": "\"sourdough\"",
+      "circleBack": "\"circle back\"",
+      "synergy": "\"synergy\"",
+      "literally": "\"literally\"",
+      "perMyLastEmail": "\"per my last email\"",
+      "touchBase": "\"touch base\""
+    },
+    "slides": {
+      "cover": {
+        "eyebrow": "2026 Year in Review",
+        "question": "Your 2026\nWrapped.",
+        "sub": "We crunched the numbers on everything you dictated this year."
+      },
+      "topWord": {
+        "eyebrow": "Question 01",
+        "question": "What was your #1 most dictated word of 2026?",
+        "serverResultLabel": "Server result",
+        "guessLabel": "Wild guess (still wrong)",
+        "unknownValue": "?????",
+        "takeGuess": "Take a wild guess",
+        "guessAgain": "Guess again",
+        "answerHeadline": "We genuinely\nhave no idea.",
+        "sub": "We don't read your transcripts. For all we know, you spent 2026 whispering \"sourdough\" into Slack."
+      },
+      "peakHour": {
+        "eyebrow": "Question 02",
+        "question": "When was your most chaotic dictation hour?",
+        "chartLabel": "AD-PROFILE ACTIVITY LOG",
+        "answerHeadline": "3:14 AM? Noon?\nNot our business.",
+        "sub": "We don't profile your late-night startup ideas—or the Slack message you deleted before sending."
+      },
+      "aura": {
+        "eyebrow": "Question 03",
+        "question": "What was your 2026 speaking personality?",
+        "badgeStat": "TOP 0.00%",
+        "answerHeadline": "The Ghost.",
+        "sub": "Zero personality profile. Zero ad-targeting dossiers. As far as anyone knows, you are a rumor."
+      },
+      "plotTwist": {
+        "eyebrow": "Plot Twist",
+        "question": "Wait — is there one stat we actually know?",
+        "bigStat": "0 KB",
+        "answerHeadline": "Zero bytes.",
+        "sub": "Of your voice, transcripts, or meetings sold, shared, or used to train AI models in 2026."
+      },
+      "summary": {
+        "eyebrow": "My 2026 OpenWhispr Wrapped",
+        "question": "Nothing to see\nhere. Literally.",
+        "sub": "Private voice dictation & meeting notes that belong only to you."
+      },
+      "meetingTopic": {
+        "eyebrow": "Question 04",
+        "question": "What's the weirdest thing you spoke about in a meeting?",
+        "decryptCta": "Attempt Cloud Decryption",
+        "accessDenied": "ACCESS DENIED · YOUR EYES ONLY ({{count}}x)",
+        "answerHeadline": "Your secret's\nsafe with you.",
+        "sub": "Wild tangents, off-the-record side quests, or bold takes—we don't read your meetings, and meeting audio is never stored."
+      },
+      "twin": {
+        "eyebrow": "Question 05",
+        "question": "Who is your 2026 OpenWhispr Twin?",
+        "answerHeadline": "Literally\neveryone.",
+        "sub": "We know a whole lot of nothing about all of you—so technically, you're a 100% match with every OpenWhispr user on Earth.",
+        "youLabel": "You",
+        "matchBadge": "100% MATCH",
+        "rerollCta": "Meet another twin"
+      }
+    },
+    "shareCard": {
+      "badge": "2026 Wrapped",
+      "headlineLine1": "My 2026 OpenWhispr",
+      "headlineLine2": "Wrapped is empty.",
+      "statWordLabel": "Most Dictated Word",
+      "statWordValue": "No idea",
+      "statWordSub": "Transcripts stay private",
+      "statAuraLabel": "2026 Voice Aura",
+      "statAuraValue": "The Ghost",
+      "statAuraSub": "Top 0.00% most private",
+      "statCloudLabel": "Data Sold or Trained On",
+      "statCloudValue": "0 bytes",
+      "footerLeft": "OpenWhispr · Private Voice Dictation & Notes",
+      "statTwinLabel": "OpenWhispr Twin",
+      "statTwinValue": "Everyone",
+      "statTwinSub": "100% match, 0% data"
+    },
+    "twins": {
+      "everyone": "Everyone",
+      "someoneOnMute": "On mute",
+      "strangerInTokyo": "In Tokyo",
+      "yourNeighbor": "Neighbor",
+      "anotherGhost": "A ghost"
+    }
+  },
+  "writing": {
+    "tabs": {
+      "transforms": "Rewrites",
+      "toneStyle": "Tone & Style"
+    }
+  },
+  "transforms": {
+    "title": "Rewrites",
+    "description": "Select text in any app and press a shortcut to rewrite it in place with AI.",
+    "configureModel": "Choose model",
+    "usesToneStyle": "Uses Tone & Style",
+    "shortcutLabel": "Shortcut",
+    "noShortcut": "No shortcut",
+    "newTransform": "New rewrite",
+    "newTransformDescription": "Create your own reusable rewrite prompt and assign a shortcut.",
+    "editAction": "Edit {{name}}",
+    "deleteAction": "Delete {{name}}",
+    "limitReached": "You've reached the limit of {{max}} rewrites. Delete one to add another.",
+    "waylandBindDescription": "On this Wayland desktop, OpenWhispr only hears shortcuts while an XWayland window has focus. To run a rewrite anywhere, bind its command in your compositor config. You'll find the command when you edit the rewrite.",
+    "modelFootnote": "Runs on your Dictation Cleanup model, even when automatic dictation cleanup is off.",
+    "openModelSettings": "Model settings",
+    "cleanupOffModelNotice": "Automatic dictation cleanup is off, but this model is still used by your rewrite shortcuts.",
+    "cleanupOnlyModelsNotice": "Models made only for dictation cleanup, such as OpenWhispr Text Edit, can't run rewrites.",
+    "editor": {
+      "createTitle": "New rewrite",
+      "editTitle": "Edit rewrite",
+      "description": "Describe how this rewrite should change the text you select.",
+      "nameLabel": "Name",
+      "namePlaceholder": "e.g. Executive Summary",
+      "instructionsLabel": "Instructions",
+      "instructionsPlaceholder": "Rewrite the selected text into concise bullet points with clear action items at the end.",
+      "respectToneStyle": "Apply Tone & Style",
+      "respectToneStyleDescription": "Match your configured Tone & Style for the app you're writing in.",
+      "templatesLabel": "Start from a template"
+    },
+    "deleteDialog": {
+      "title": "Delete “{{name}}”?",
+      "description": "This rewrite and its shortcut will be removed."
+    },
+    "toasts": {
+      "created": "Created rewrite “{{name}}”",
+      "updated": "Updated rewrite “{{name}}”",
+      "deleted": "Deleted rewrite “{{name}}”"
+    },
+    "errors": {
+      "didntRunTitle": "{{name}} didn't run",
+      "selectTextFirst": "Select some text first, then press the shortcut again.",
+      "selectionTooLarge": "Selected text is too long (maximum {{max}} characters).",
+      "targetChanged": "Focus or selection changed before the rewrite could be applied.",
+      "accessibilityUnavailable": "Grant Accessibility permission so OpenWhispr can read and replace selected text.",
+      "modifiersHeld": "Release held shortcut keys before running the rewrite.",
+      "captureFailed": "Couldn't read the selected text from this app.",
+      "noModel": "Choose a Dictation Cleanup model in Settings to run rewrites.",
+      "cleanupOnlyModel": "Your Dictation Cleanup model can only clean up dictation. Choose another model to run rewrites.",
+      "modelNotDownloaded": "Your Dictation Cleanup model isn’t downloaded. Download it or choose another model in Settings to run rewrites.",
+      "workspaceChanged": "Your account or workspace changed before it finished.",
+      "failedTitle": "{{name}} failed",
+      "failedGeneric": "The rewrite couldn't finish. Please try again.",
+      "replaceFailedTitle": "Couldn't replace selection",
+      "heldKeys": "Release held keys and click Retry to paste the rewritten text.",
+      "copiedToClipboard": "The rewritten text was copied to your clipboard instead.",
+      "replaceFailed": "Couldn't paste over the selection. You can view and copy the rewrite below.",
+      "removeShortcutTitle": "Couldn’t Remove Shortcut",
+      "removeShortcutFailed": "Failed to remove the shortcut. Please try again.",
+      "deleteFailed": "Couldn’t delete this rewrite because its shortcut couldn’t be removed. Please try again."
+    },
+    "presets": {
+      "polish": {
+        "name": "Polish",
+        "description": "Tighten phrasing, fix grammar and punctuation, and remove filler while keeping your meaning."
+      },
+      "promptEngineer": {
+        "name": "Prompt Engineer",
+        "description": "Turn rough thoughts or a short request into a structured, clear prompt for an AI assistant."
+      },
+      "concise": {
+        "name": "Make concise",
+        "description": "Shorten text to its essential points without losing meaning."
+      },
+      "fixGrammar": {
+        "name": "Fix grammar",
+        "description": "Fix spelling, grammar, and punctuation while keeping your exact wording and tone."
+      }
+    },
+    "empty": {
+      "title": "No rewrites yet",
+      "description": "Create your own rewrite prompt or start from a template below."
+    }
   }
 }

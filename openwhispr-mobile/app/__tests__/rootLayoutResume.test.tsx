@@ -64,6 +64,27 @@ jest.mock('@/lib/appsflyer', () => ({
   refreshAppsFlyerTrackingAuthorization: async () => undefined,
 }));
 jest.mock('@/lib/productEvents', () => ({ initProductEvents: () => undefined }));
+jest.mock('@/lib/sharedCallImport', () => ({
+  isConfigHydrated: () => true,
+  startSharedCallImportOutbox: () => () => undefined,
+  startSharedCallImportOwnerSync: () => () => undefined,
+}));
+jest.mock('@/lib/sharedCallImportLink', () => ({
+  consumePendingSharedImportId: () => null,
+}));
+jest.mock('@/lib/keyboardFullAccessProbe', () => ({
+  startKeyboardFullAccessProbe: () => () => undefined,
+}));
+jest.mock('@/lib/appResume', () => ({ resolveResumeAction: () => ({ refreshUsage: false }) }));
+jest.mock('@/lib/navigateHome', () => ({ navigateHome: () => undefined }));
+jest.mock('@/db/migrate', () => ({ runMigrations: () => undefined }));
+jest.mock('@/sync/syncEngine', () => ({ initSyncTriggers: () => undefined }));
+// The store loads Sentry, whose ESM build Jest here can't require; nothing in this test reports.
+jest.mock('@sentry/react-native', () => ({
+  addBreadcrumb: jest.fn(),
+  captureException: jest.fn(),
+  captureMessage: jest.fn(),
+}));
 jest.mock('@/lib/authClient', () => ({ getCachedSession: async () => null }));
 jest.mock('@/lib/keyboardToneSync', () => ({ startKeyboardToneSync: () => () => undefined }));
 jest.mock('@/lib/keyboardTranslationSync', () => ({

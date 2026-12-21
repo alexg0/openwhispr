@@ -1,10 +1,13 @@
 import { AppGroupStorage, APP_GROUP_KEYS } from '../../modules/app-group-storage/src';
+import { mirrorPauseOtherAudio } from '@/lib/warmMicSettings';
 import {
   localModelKeyForParakeetVersion,
   type LocalEngineChoice,
 } from '@/services/transcription/localEngine';
 import { DEFAULT_TRANSLATE_PROMPT } from '@/config/prompts/registry';
+import { capDictionaryForLocalGguf } from '@/lib/localCleanupCatalog';
 import { composerPromptParts, type ComposerPromptParts } from '@/services/agent/composerPrompt';
+import { buildProviderPrompt } from '@/services/reasoning/buildProviderPrompt';
 import {
   gatherKeyboardDirectInputs,
   subscribeKeyboardDirectInputs,
@@ -23,6 +26,13 @@ export type KeyboardDirectDisabledReason =
   | 'local_model_missing';
 
 export type KeyboardLocalModel = 'openwhispr-ribbon-1' | 'parakeet-v2' | 'parakeet-v3';
+
+export interface KeyboardAppleCleanupConfig {
+  instructions: string;
+  required: boolean;
+  customPrompt?: boolean;
+  tones?: Record<string, string>;
+}
 
 /**
  * What the keyboard reads from the App Group (`keyboard_direct_config`) to dictate without the
@@ -49,6 +59,13 @@ export interface KeyboardDirectConfig {
     /** Fills `{{agentName}}` in `customPrompt`, so set only beside one. */
     agentName: string | null;
   };
+  /**
+   * Set when the keyboard may run Apple Intelligence (`FoundationModels`) cleanup on device.
+   * `required: false` for Local Mode default prompt (falls back to raw if unavailable on device);
+   * `required: true` for custom prompts or Cloud speech + On-Device cleanup (keyboard stands down
+   * to the app if Apple Intelligence is unavailable on device).
+   */
+  appleCleanup: KeyboardAppleCleanupConfig | null;
   dictionary: { personal: string[]; shared: string[]; prompt: string };
   /** The user's written speech prompt. OpenWhispr Cloud isn't sent it: only `dictionary.prompt`. */
   speechPrompt: string;
@@ -81,10 +98,20 @@ export interface KeyboardDirectInputs {
     cleanupUnavailable: boolean;
   } | null;
   cleanupEnabled: boolean;
-  /** The active custom cleanup prompt; null when the built-in one is in use. */
-  customCleanupPrompt: string | null;
-  /** The assistant's name, as the app sends it with a dictation cleanup. */
-  agentName: string;
+  customCleanupPrompt: boolean;
+  /** Active custom cleanup prompt text, used when building Apple Intelligence instructions. */
+  customCleanupPromptText?: string;
+  /**
+   * Raw preferred cleanup language (preserving regional variants like `en-GB` or `zh-TW`),
+   * matching `cleanupTranscript.ts`. Falls back to `language` when omitted.
+   */
+  cleanupLanguage?: string | null;
+  /** Dictation assistant name substituted into `{{agentName}}` in cleanup prompts. */
+  cleanupAgentName?: string;
+  /** True when the installed iOS native keyboard extension supports Apple Intelligence cleanup. */
+  supportsAppleCleanup?: boolean;
+  /** True when the user has Apple Intelligence local reasoning enabled on iOS. */
+  appleIntelligenceEnabled?: boolean;
   cloudTranscriptionAllowed: boolean;
   overWordLimit: boolean;
   apiBaseUrl: string;
@@ -112,12 +139,65 @@ export interface KeyboardDirectInputs {
   };
 }
 
-// The keyboard sends only to OpenWhispr Cloud, so it may only take dictations the app itself would
-// send there: Cloud transcription, and cleanup either off or on OpenWhispr Cloud.
-function sendsLikeTheApp({ route, cleanupEnabled }: KeyboardDirectInputs): boolean {
+function resolveCustomCleanupPrompt(inputs: KeyboardDirectInputs): string | undefined {
+  const raw = inputs.customCleanupPromptText;
+  if (!raw?.trim()) return undefined;
+  const agentName = inputs.cleanupAgentName?.trim() ?? '';
+  const expanded = raw.replace(/\{\{agentName\}\}/g, (): string => agentName).trim();
+  return expanded ? raw : undefined;
+}
+
+function canUseKeyboardAppleCleanup(inputs: KeyboardDirectInputs): boolean {
+  if (!inputs.cleanupEnabled || !inputs.appleIntelligenceEnabled) return false;
+  if (inputs.route?.cleanupMode !== 'local' || inputs.route.cleanupUnavailable) return false;
+  if (inputs.customCleanupPrompt && !resolveCustomCleanupPrompt(inputs)) return false;
+  return true;
+}
+
+function canRequireKeyboardAppleCleanup(inputs: KeyboardDirectInputs): boolean {
+  return Boolean(inputs.supportsAppleCleanup) && canUseKeyboardAppleCleanup(inputs);
+}
+
+function buildAppleCleanupConfig(
+  inputs: KeyboardDirectInputs,
+  local: boolean,
+): KeyboardAppleCleanupConfig | null {
+  if (!canUseKeyboardAppleCleanup(inputs)) return null;
+  const required = !local || inputs.customCleanupPrompt;
+  if (required && !inputs.supportsAppleCleanup) return null;
+
+  const { personal, shared } = capDictionaryForLocalGguf(inputs.dictionary);
+  const cleanupLanguage =
+    inputs.cleanupLanguage !== undefined ? inputs.cleanupLanguage : inputs.language;
+  const { systemPrompt } = buildProviderPrompt({
+    text: '',
+    language: cleanupLanguage ?? undefined,
+    customDictionary: personal.length > 0 ? personal : undefined,
+    sharedDictionary: shared.length > 0 ? shared : undefined,
+    customPrompt: inputs.customCleanupPrompt ? resolveCustomCleanupPrompt(inputs) : undefined,
+    agentName: inputs.cleanupAgentName,
+  });
+  const instructions = systemPrompt.trim();
+  if (!instructions) return null;
+
+  // Match `transcribeAndCleanup.ts` (`cleanupToneForRequest`): tones are a Cloud cleanup option
+  // and On-Device cleanup never takes one, so keyboard and app behave identically.
+  return {
+    instructions,
+    required,
+    ...(inputs.customCleanupPrompt ? { customPrompt: true } : {}),
+  };
+}
+
+// The keyboard sends one fused /api/transcribe request, so it may only take dictations the app
+// itself would send that way: Cloud transcription with cleanup off, OpenWhispr Cloud cleanup, or
+// on-device Apple Intelligence cleanup on builds that run it inside the keyboard.
+function sendsLikeTheApp(inputs: KeyboardDirectInputs): boolean {
+  const { route, cleanupEnabled } = inputs;
   if (route?.provider !== 'cloud') return false;
   if (!cleanupEnabled) return true;
-  return route.cleanupMode === 'openwhispr' && !route.cleanupUnavailable;
+  if (route.cleanupMode === 'openwhispr' && !route.cleanupUnavailable) return true;
+  return canRequireKeyboardAppleCleanup(inputs);
 }
 
 function isLocal(inputs: KeyboardDirectInputs): boolean {
@@ -126,13 +206,18 @@ function isLocal(inputs: KeyboardDirectInputs): boolean {
 
 // A Local take never reaches the network, so neither the session cookie nor anything the server
 // enforces (policy, word limits) applies. The account is still required: a guest keeps the
-// handoff. The keyboard types the raw transcript, so a custom cleanup prompt, which the user
-// wrote to change that text, keeps the handoff too; the default cleanup is skipped.
+// handoff. Default cleanup runs via Apple Intelligence when available (falling back to raw text);
+// a custom cleanup prompt keeps the handoff unless this build can run Apple Intelligence in the
+// keyboard.
 function localDisabledReason(inputs: KeyboardDirectInputs): KeyboardDirectDisabledReason | null {
   if (!inputs.userId) return 'signed_out';
   switch (inputs.localEngine?.engine) {
     case 'parakeet':
-      return inputs.cleanupEnabled && inputs.customCleanupPrompt !== null ? 'custom_prompt' : null;
+      return inputs.cleanupEnabled &&
+        inputs.customCleanupPrompt &&
+        !canRequireKeyboardAppleCleanup(inputs)
+        ? 'custom_prompt'
+        : null;
     case 'whisper':
       return 'local_engine_unsupported';
     default:
@@ -156,6 +241,7 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
   const enabled = reason === null;
   const local = isLocal(inputs);
   const engine = inputs.localEngine;
+  const appleCleanup = enabled ? buildAppleCleanupConfig(inputs, local) : null;
   // The keyboard translates through /api/reason only, so a route whose AI runs on the device or
   // with the user's own provider (eligible here with cleanup off) never sends its text there. A
   // Local snapshot never translates either, whatever the cleanup route: the keyboard sends nothing
@@ -166,8 +252,15 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
   // The assistant rides on the Cloud path's session and audio upload: a Local take never reaches
   // the network, and a provider or on-device assistant route is the app's to run.
   const assists = enabled && !local && inputs.assistant.onCloud;
+  const serverCleanupEnabled =
+    !local &&
+    inputs.cleanupEnabled &&
+    inputs.route?.cleanupMode === 'openwhispr' &&
+    !inputs.route.cleanupUnavailable;
+  // OpenWhispr Cloud cleanup runs a custom prompt in a request of its own, so the keyboard sends
+  // it there; the Apple Intelligence path above keeps the on-device one.
   const customPrompt =
-    enabled && !local && inputs.cleanupEnabled ? inputs.customCleanupPrompt : null;
+    enabled && serverCleanupEnabled ? (resolveCustomCleanupPrompt(inputs) ?? null) : null;
   return {
     version: 3,
     enabled,
@@ -185,14 +278,16 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
     apiBaseUrl: inputs.apiBaseUrl,
     appVersion: inputs.appVersion,
     language: inputs.language,
-    // The keyboard keeps a local take's raw on-device transcript: it never runs cleanup there.
+    // Server-side cleanup runs only for OpenWhispr Cloud cleanup; Local Mode and Apple
+    // Intelligence cleanup leave `/api/transcribe` in raw transcription mode.
     cleanup: {
-      enabled: local ? false : inputs.cleanupEnabled,
+      enabled: serverCleanupEnabled,
       language: inputs.language,
-      toneApplies: local ? false : inputs.toneApplies,
+      toneApplies: local || appleCleanup || customPrompt !== null ? false : inputs.toneApplies,
       customPrompt,
-      agentName: customPrompt === null ? null : inputs.agentName,
+      agentName: customPrompt === null ? null : (inputs.cleanupAgentName ?? null),
     },
+    appleCleanup,
     dictionary: enabled ? inputs.dictionary : { personal: [], shared: [], prompt: '' },
     speechPrompt: enabled ? inputs.speechPrompt : '',
     snippets: enabled ? inputs.snippets : [],
@@ -214,19 +309,33 @@ export interface KeyboardDirectSyncDeps {
   gather: () => KeyboardDirectInputs;
   subscribe: (listener: () => void) => () => void;
   write: (json: string) => boolean;
+  /** Mirrors the pause switch for the app's warm mic, which reads it from the App Group. */
+  mirrorPauseOtherAudio: (value: boolean) => boolean;
 }
 
 const defaultDeps: KeyboardDirectSyncDeps = {
   gather: gatherKeyboardDirectInputs,
   subscribe: subscribeKeyboardDirectInputs,
   write: (json) => AppGroupStorage.setItem(APP_GROUP_KEYS.KEYBOARD_DIRECT_CONFIG, json),
+  mirrorPauseOtherAudio,
 };
 
-/** Keeps `keyboard_direct_config` up to date, writing only when the snapshot changes. */
+/**
+ * Keeps `keyboard_direct_config` up to date, writing only when the snapshot changes, and mirrors
+ * the pause switch the same way.
+ */
 export function startKeyboardDirectSync(deps: KeyboardDirectSyncDeps = defaultDeps): () => void {
   let written: string | null = null;
+  let mirroredPause: boolean | null = null;
   const sync = (): void => {
-    const json = JSON.stringify(buildKeyboardDirectConfig(deps.gather()));
+    const inputs = deps.gather();
+    if (
+      inputs.pauseOtherAudio !== mirroredPause &&
+      deps.mirrorPauseOtherAudio(inputs.pauseOtherAudio)
+    ) {
+      mirroredPause = inputs.pauseOtherAudio;
+    }
+    const json = JSON.stringify(buildKeyboardDirectConfig(inputs));
     if (json === written) return;
     if (deps.write(json)) written = json;
   };

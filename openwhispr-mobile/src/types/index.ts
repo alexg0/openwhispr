@@ -11,7 +11,7 @@ export type KeyboardTone = 'default' | 'formal' | 'casual' | 'very_casual' | 'ex
 // 'other': a language the keyboard has no word list for, typed without suggestions or autocorrect.
 // 'fr_CH': the same, with è, é and à on keys of their own ('fr' is French with typing help).
 export type KeyboardTypingLanguage = 'en' | 'de' | 'es' | 'fr' | 'fr_CH' | 'other';
-export type KeyboardTypingLayout = 'qwerty' | 'qwertz' | 'azerty';
+export type KeyboardTypingLayout = 'qwerty' | 'qwertz' | 'qwertz_no_umlauts' | 'azerty';
 export type InferenceMode = 'openwhispr' | 'local' | 'providers';
 
 export interface UserConfig {
@@ -53,16 +53,16 @@ export interface UserConfig {
   // One-time Home nudge toward the hardware-keyboard dictation shortcut, shown
   // the first time a hardware keyboard is attached.
   hardwareKeyboardNudgeDismissedAt?: string;
+  wrapped2026BannerDismissedAt?: string;
   keyboardTone?: KeyboardTone;
   // Language code the keyboard translates dictation into; null or unset is Off.
   keyboardTranslationTarget?: string | null;
   // Records and transcribes in the keyboard, without opening the app. Unset is on; read it
   // through keyboardDirectDictationEnabled.
   keyboardDirectDictation?: boolean;
-  // The voice assistant in the keyboard tries to pause other audio for the take instead of
-  // handing off to the app (snapshot `pauseOtherAudio`). Unset is on; read it through
-  // keyboardDirectPauseAudioEnabled. Ordinary dictation on current builds ignores it and reads
-  // the App Group's `pause_other_audio`; compatible older binaries still use it for both.
+  // The one keyboard switch for pausing other audio during a take, for dictation and the voice
+  // assistant alike (snapshot `pauseOtherAudio`; the app mirrors it for its warm mic). Unset is
+  // on; read it through keyboardDirectPauseAudioEnabled.
   keyboardDirectPauseAudio?: boolean;
   // The keyboard's typing help (src/lib/keyboardTypingSync.ts), apart from the dictation language.
   // Unset or null follows the device's languages / the typing language; haptics and word
@@ -106,7 +106,6 @@ export interface Transcript extends CleanupInferenceSnapshot {
   id: string;
   text: string;
   originalText?: string;
-  reasonedText?: string;
   createdAt: number;
   updatedAt: number;
   audioUrl?: string;
@@ -132,6 +131,10 @@ export interface Transcript extends CleanupInferenceSnapshot {
   translationTarget?: string;
   jobId?: string;
   retryCount?: number;
+  cloudId?: string;
+  clientTranscriptionId?: string;
+  syncedAt?: number;
+  syncRejected?: boolean;
 }
 
 export interface ReasoningRequest {
@@ -278,8 +281,10 @@ export interface TranscriptionResponse extends CleanupInferenceSnapshot {
   fileSizeBytes?: number;
   mimeType?: string;
   serverTiming?: Record<string, string | number | boolean | null>;
-  /** Present only when word timestamps were requested (meeting path). t0/t1 in centiseconds. */
+  /** Present only when word or segment timestamps were requested (meeting path). t0/t1 in centiseconds. */
   segments?: WhisperSegment[];
+  /** Granularity of `segments` when present: per-word tokens vs utterance-level segments. */
+  segmentGranularity?: 'word' | 'utterance';
   /** Set only when `text` is a translation into this language. */
   translatedTo?: string;
 }

@@ -4,6 +4,7 @@ const SAMPLE_RATE = 24000;
 const MAX_SYSTEM_PCM_HISTORY_MS = 6000;
 const MAX_SYSTEM_HISTORY_MS = 30000;
 const MAX_MIC_HISTORY_MS = 30000;
+const PENDING_HISTORY_PADDING_MS = 1000;
 const MIN_RMS = MEETING_MIC_ACTIVITY_RMS;
 const BLEED_CHECK_MIN_RMS = 0.003;
 const MIN_SYSTEM_RMS = MEETING_SYSTEM_ACTIVITY_RMS;
@@ -16,6 +17,7 @@ const STALE_SYSTEM_RING_MS = 1000;
 const BLEED_RECENT_WINDOW_MS = 30_000;
 const CLEAN_SYSTEM_SPEECH_CLEAR_MS = 15_000;
 const SYSTEM_PROBE_MIN_MS = 1500;
+const LOCAL_SPEECH_HANGOVER_MS = 350;
 const COARSE_DOWNSAMPLE = 4;
 const FINE_REFINE_RADIUS_SAMPLES = 8;
 const TOP_COARSE_CANDIDATES = 3;
@@ -69,27 +71,46 @@ function downsample4x(samples) {
 }
 
 class MeetingEchoLeakDetector {
-  constructor() {
-    this.systemHistory = [];
-    this.micHistory = [];
+  // `oldestPendingAudioAt` is the start of the oldest audio still waiting for a
+  // decode (Infinity when none): its echo check runs after the decode, so the
+  // history it needs must outlive the backlog.
+  constructor({ oldestPendingAudioAt = () => Infinity } = {}) {
+    this._oldestPendingAudioAt = oldestPendingAudioAt;
     // Pre-allocated ring buffers avoid per-chunk Float32Array allocations.
     this._systemPcmRing = new Float32Array(MAX_SYSTEM_SAMPLES);
-    this._systemPcmWritePos = 0;
-    this._systemPcmCount = 0;
-    this._lastSystemChunkEndMs = null;
     this._scratchSamples = new Float32Array(4096);
     this._scratchSystemWindow = new Float32Array(0);
-    this.lastBleedObservedAtMs = null;
-    this.lastTextEchoObservedAtMs = null;
-    this.cleanSystemSpeechSinceBleedMs = 0;
-    this._doubleTalkStreak = 0;
-    this.cumulativeSystemSpeechMs = 0;
-    this._lastAudibleSystemAtMs = null;
+    this.reset();
   }
 
   _resetSystemRings() {
     this._systemPcmWritePos = 0;
     this._systemPcmCount = 0;
+  }
+
+  _expireStaleSystemRing(timestampMs) {
+    if (
+      this._lastSystemChunkEndMs !== null &&
+      timestampMs - this._lastSystemChunkEndMs > STALE_SYSTEM_RING_MS
+    ) {
+      this._resetSystemRings();
+    }
+  }
+
+  _recordBleedObserved(timestampMs) {
+    this._doubleTalkStreak = 0;
+    this._localSpeechStreak = 0;
+    this._lastLocalSpeechAtMs = null;
+    this.lastBleedObservedAtMs = timestampMs;
+    this.cleanSystemSpeechSinceBleedMs = 0;
+  }
+
+  _hasRecentObservation(observedAtMs, nowMs, windowMs) {
+    if (observedAtMs === null || nowMs - observedAtMs > windowMs) return false;
+    return !(
+      nowMs - observedAtMs > 2000 &&
+      this.cleanSystemSpeechSinceBleedMs >= CLEAN_SYSTEM_SPEECH_CLEAR_MS
+    );
   }
 
   reset() {
@@ -101,39 +122,31 @@ class MeetingEchoLeakDetector {
     this.lastTextEchoObservedAtMs = null;
     this.cleanSystemSpeechSinceBleedMs = 0;
     this._doubleTalkStreak = 0;
+    this._localSpeechStreak = 0;
+    this._lastLocalSpeechAtMs = null;
     this.cumulativeSystemSpeechMs = 0;
     this._lastAudibleSystemAtMs = null;
   }
 
   recordConfirmedTextEcho(timestampMs = Date.now()) {
-    this._doubleTalkStreak = 0;
-    this.lastBleedObservedAtMs = timestampMs;
+    this._recordBleedObserved(timestampMs);
     this.lastTextEchoObservedAtMs = timestampMs;
-    this.cleanSystemSpeechSinceBleedMs = 0;
+  }
+
+  hasRecentLocalSpeech(nowMs = Date.now(), windowMs = LOCAL_SPEECH_HANGOVER_MS) {
+    return (
+      this._lastLocalSpeechAtMs !== null &&
+      nowMs >= this._lastLocalSpeechAtMs &&
+      nowMs - this._lastLocalSpeechAtMs <= windowMs
+    );
   }
 
   hasRecentTextEcho(nowMs = Date.now(), windowMs = BLEED_RECENT_WINDOW_MS) {
-    if (this.lastTextEchoObservedAtMs === null) return false;
-    if (nowMs - this.lastTextEchoObservedAtMs > windowMs) return false;
-    if (
-      nowMs - this.lastTextEchoObservedAtMs > 2000 &&
-      this.cleanSystemSpeechSinceBleedMs >= CLEAN_SYSTEM_SPEECH_CLEAR_MS
-    ) {
-      return false;
-    }
-    return true;
+    return this._hasRecentObservation(this.lastTextEchoObservedAtMs, nowMs, windowMs);
   }
 
   hasRecentBleed(nowMs = Date.now(), windowMs = BLEED_RECENT_WINDOW_MS) {
-    if (this.lastBleedObservedAtMs === null) return false;
-    if (nowMs - this.lastBleedObservedAtMs > windowMs) return false;
-    if (
-      nowMs - this.lastBleedObservedAtMs > 2000 &&
-      this.cleanSystemSpeechSinceBleedMs >= CLEAN_SYSTEM_SPEECH_CLEAR_MS
-    ) {
-      return false;
-    }
-    return true;
+    return this._hasRecentObservation(this.lastBleedObservedAtMs, nowMs, windowMs);
   }
 
   hasProbedSystemAudio(minMs = SYSTEM_PROBE_MIN_MS) {
@@ -246,16 +259,12 @@ class MeetingEchoLeakDetector {
     };
 
     if (rms < MIN_RMS) {
+      this._localSpeechStreak = 0;
       if (
         rms >= BLEED_CHECK_MIN_RMS &&
         this.isSystemSpeaking(timestampMs - durationMs, timestampMs)
       ) {
-        if (
-          this._lastSystemChunkEndMs !== null &&
-          timestampMs - this._lastSystemChunkEndMs > STALE_SYSTEM_RING_MS
-        ) {
-          this._resetSystemRings();
-        }
+        this._expireStaleSystemRing(timestampMs);
         const maxLagSamples = this._maxLagSamples();
         if (this._systemPcmCount >= sampleCount + maxLagSamples) {
           const metrics = this._correlateRawPcmRing(samples, sampleCount, maxLagSamples);
@@ -270,9 +279,7 @@ class MeetingEchoLeakDetector {
               micToSystemRatio,
             })
           ) {
-            this._doubleTalkStreak = 0;
-            this.lastBleedObservedAtMs = timestampMs;
-            this.cleanSystemSpeechSinceBleedMs = 0;
+            this._recordBleedObserved(timestampMs);
           }
         }
       }
@@ -281,15 +288,11 @@ class MeetingEchoLeakDetector {
       return analysis;
     }
 
-    if (
-      this._lastSystemChunkEndMs !== null &&
-      timestampMs - this._lastSystemChunkEndMs > STALE_SYSTEM_RING_MS
-    ) {
-      this._resetSystemRings();
-    }
+    this._expireStaleSystemRing(timestampMs);
 
     const maxLagSamples = this._maxLagSamples();
     if (this._systemPcmCount < sampleCount + maxLagSamples) {
+      this._localSpeechStreak = 0;
       analysis.state = "awaiting_reference";
       this.micHistory.push(analysis);
       this._trimHistory(timestampMs);
@@ -309,17 +312,21 @@ class MeetingEchoLeakDetector {
     analysis.state = this._resolveState(analysis);
 
     if (analysis.state === "suspected_render_bleed") {
-      this._doubleTalkStreak = 0;
-      this.lastBleedObservedAtMs = timestampMs;
-      this.cleanSystemSpeechSinceBleedMs = 0;
+      this._recordBleedObserved(timestampMs);
     } else if (analysis.state === "double_talk") {
       this._doubleTalkStreak += 1;
+      this._localSpeechStreak += 1;
+      if (this._localSpeechStreak >= 2) {
+        this._lastLocalSpeechAtMs = timestampMs;
+      }
       if (this._doubleTalkStreak >= 3) {
         this.lastBleedObservedAtMs = timestampMs;
         this.cleanSystemSpeechSinceBleedMs = 0;
       }
     } else {
       this._doubleTalkStreak = 0;
+      this._localSpeechStreak += 1;
+      this._lastLocalSpeechAtMs = timestampMs;
     }
 
     this.micHistory.push(analysis);
@@ -563,6 +570,16 @@ class MeetingEchoLeakDetector {
         FINAL_BLEED_EXPLAINED
       )
     );
+    const activeCleanLocal = relevant.filter(
+      (entry) =>
+        entry.rms >= MIN_RMS &&
+        entry.systemRms >= MIN_SYSTEM_RMS &&
+        entry.state === "clean_local" &&
+        entry.residualRatio >= 1 - DOUBLE_TALK_EXPLAINED
+    );
+    const hasVerifiedLocalSpeech =
+      doubleTalk.length > 0 ||
+      (activeCleanLocal.length >= 3 && activeCleanLocal.length >= bleedMatches.length);
 
     const averageCorrelation =
       bleedMatches.length > 0
@@ -629,7 +646,7 @@ class MeetingEchoLeakDetector {
     const explainedGate = systemSpeaking ? VAD_GATED_BLEED_EXPLAINED : FINAL_BLEED_EXPLAINED;
 
     const suppress =
-      doubleTalk.length === 0 &&
+      !hasVerifiedLocalSpeech &&
       averageCorrelation >= corrGate &&
       averageResidual <= residualGate &&
       averageExplained >= explainedGate &&
@@ -641,7 +658,7 @@ class MeetingEchoLeakDetector {
       hasBleedEvidence,
       likelyRenderBleed,
       systemSpeaking,
-      reason: suppress ? "render_bleed" : doubleTalk.length > 0 ? "mixed_signal" : "weak_match",
+      reason: suppress ? "render_bleed" : hasVerifiedLocalSpeech ? "mixed_signal" : "weak_match",
       averageCorrelation,
       averageResidual,
       averageExplained,
@@ -660,7 +677,13 @@ class MeetingEchoLeakDetector {
       (entry) => nowMs - entry.timestampMs <= CHUNK_MUTE_WINDOW_MS && entry.rms >= MIN_RMS
     );
 
-    if (recent.some((entry) => entry.state === "double_talk")) {
+    if (
+      recent.some(
+        (entry) =>
+          entry.state === "double_talk" ||
+          (entry.state === "clean_local" && entry.systemRms >= MIN_SYSTEM_RMS)
+      )
+    ) {
       return false;
     }
 
@@ -714,8 +737,9 @@ class MeetingEchoLeakDetector {
   }
 
   _trimHistory(nowMs) {
-    const systemCutoff = nowMs - MAX_SYSTEM_HISTORY_MS;
-    const micCutoff = nowMs - MAX_MIC_HISTORY_MS;
+    const pendingCutoff = this._oldestPendingAudioAt() - PENDING_HISTORY_PADDING_MS;
+    const systemCutoff = Math.min(nowMs - MAX_SYSTEM_HISTORY_MS, pendingCutoff);
+    const micCutoff = Math.min(nowMs - MAX_MIC_HISTORY_MS, pendingCutoff);
 
     while (this.systemHistory.length > 0 && this.systemHistory[0].timestampMs < systemCutoff) {
       this.systemHistory.shift();

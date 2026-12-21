@@ -24,12 +24,12 @@ import {
 } from '@/lib/keyboardDirectSetting';
 import {
   KEYBOARD_TYPING_LANGUAGES,
-  KEYBOARD_TYPING_LAYOUTS,
   clearKeyboardLearnedWords,
   keyboardHapticsEnabled,
   keyboardSuggestionsEnabled,
   keyboardTypingLanguage,
   keyboardTypingLayout,
+  offeredKeyboardTypingLayouts,
   reconcileKeyboardTypingFromAppGroup,
   setKeyboardHapticsEnabled,
   setKeyboardSuggestionsEnabled,
@@ -41,10 +41,8 @@ import {
   MIC_TIME_OPTIONS,
   bluetoothMicTime,
   micTime,
-  pausesOtherAudio,
   setBluetoothMicTime,
   setMicTime,
-  setPausesOtherAudio,
 } from '@/lib/warmMicSettings';
 import { safeHaptics } from '@/lib/utils';
 import { AppGroupStorage } from '../../modules/app-group-storage/src';
@@ -105,9 +103,9 @@ function MenuPicker<Value extends string>({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${label}: ${currentLabel}`}
-        className="flex-row items-center gap-1.5"
+        className="max-w-[200px] flex-row items-center gap-1.5"
       >
-        <Text numberOfLines={1} className="text-[15px] text-secondaryLabel">
+        <Text numberOfLines={1} className="shrink text-[15px] text-secondaryLabel">
           {currentLabel}
         </Text>
         <SystemIcon
@@ -161,19 +159,13 @@ export default function KeyboardSettingsScreen() {
   const handleToggleDirectDictation = useConfigToggle('keyboardDirectDictation');
   // Builds with warm-mic settings own the one dictation switch; an older build whose keyboard
   // only reads the shared snapshot field keeps its single switch, which also covers the assistant.
-  const supportsPauseAudio = AppGroupStorage.supportsWarmMicSettings;
-  const supportsLegacyPauseAudio = !supportsPauseAudio && keyboardDirectPauseAudioSupported();
+  // One switch for dictation and the assistant: upstream's keyboard pause setting.
+  const supportsPauseAudio = keyboardDirectPauseAudioSupported();
   const handleTogglePauseAudio = useConfigToggle('keyboardDirectPauseAudio');
-  const pauseSwitchName = supportsPauseAudio
-    ? 'Pause audio when dictating'
-    : supportsLegacyPauseAudio
-      ? 'Pause audio to dictate'
-      : null;
   const [dictationMode, setDictationMode] = useState(() => LiveActivity.isDictationModeEnabled());
   const [warmMic, setWarmMic] = useState(() => ({
     micTime: micTime(),
     bluetoothTime: bluetoothMicTime(),
-    pausesOtherAudio: pausesOtherAudio(),
   }));
 
   return (
@@ -216,7 +208,9 @@ export default function KeyboardSettingsScreen() {
                 hitSlop={10}
                 accessibilityRole="button"
                 accessibilityLabel={DIRECT_DICTATION_HELP_TITLE}
-                onPress={() => explainDirectDictation(pauseSwitchName)}
+                onPress={() =>
+                  explainDirectDictation(supportsPauseAudio ? 'Pause audio to dictate' : null)
+                }
                 style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}
               >
                 <SystemIcon
@@ -237,27 +231,7 @@ export default function KeyboardSettingsScreen() {
             showChevron={false}
           />
         ) : null}
-        {AppGroupStorage.supportsWarmMicSettings ? (
-          <SettingsRow
-            iconStyle="line"
-            icon="pause.circle"
-            mdIcon="CirclePause"
-            title="Pause audio when dictating"
-            description="Tries to pause music or a podcast during each dictation, then asks iOS to resume it (some apps stay paused). If iOS refuses when OpenWhispr records, it records over the audio; in the keyboard the pause is best effort. When off, audio keeps playing and dictation in the keyboard hands off to the app. Where the keyboard can run the voice assistant, it has its own switch in Voice Assistant settings."
-            rightElement={
-              <SettingsSwitch
-                accessibilityLabel="Pause audio when dictating"
-                value={warmMic.pausesOtherAudio}
-                onValueChange={(next) => {
-                  if (!setPausesOtherAudio(next)) return alertNotSaved();
-                  setWarmMic((current) => ({ ...current, pausesOtherAudio: next }));
-                }}
-              />
-            }
-            showChevron={false}
-          />
-        ) : null}
-        {supportsLegacyPauseAudio && directDictation ? (
+        {supportsPauseAudio && directDictation ? (
           <SettingsRow
             iconStyle="line"
             icon="pause.circle"
@@ -391,7 +365,10 @@ export default function KeyboardSettingsScreen() {
               <MenuPicker
                 hasAutomatic
                 label="Layout"
-                options={KEYBOARD_TYPING_LAYOUTS}
+                options={offeredKeyboardTypingLayouts(
+                  keyboardTypingLanguage(config),
+                  keyboardTypingLayout(config),
+                )}
                 value={keyboardTypingLayout(config)}
                 onChange={setKeyboardTypingLayout}
               />

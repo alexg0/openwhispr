@@ -5,6 +5,7 @@ jest.mock('../LocalWhisperService', () => ({
     getRecommendedModelForLanguage: jest.fn(async () => 'base'),
     transcribe: jest.fn(async () => ({ text: 'whisper text', duration: 1, provider: 'local' })),
     prepareForLanguage: jest.fn(async () => undefined),
+    setRecordingActive: jest.fn(),
     cancelTranscription: jest.fn(async () => undefined),
     cleanup: jest.fn(async () => undefined),
   },
@@ -15,6 +16,7 @@ jest.mock('../LocalParakeetService', () => ({
     isModelDownloaded: jest.fn(async () => true),
     transcribe: jest.fn(async () => ({ text: 'parakeet text', duration: 2, provider: 'local' })),
     prepare: jest.fn(async () => undefined),
+    setRecordingActive: jest.fn(),
     cancelTranscription: jest.fn(async () => undefined),
     cleanup: jest.fn(async () => undefined),
   },
@@ -23,6 +25,7 @@ jest.mock('../../../lib/transcriptionLanguage', () => ({
   getPreferredTranscriptionLanguages: jest.fn(() => []),
   getPreferredTranscriptionLanguage: jest.fn(() => undefined),
   getUploadAndMeetingLanguages: jest.fn(() => []),
+  getUploadAndMeetingLanguage: jest.fn(() => undefined),
 }));
 
 import { LocalWhisperService } from '../LocalWhisperService';
@@ -39,6 +42,7 @@ const mockGetLanguages = getPreferredTranscriptionLanguages as jest.MockedFuncti
   typeof getPreferredTranscriptionLanguages
 >;
 
+// Dictation and uploads read the same list here unless a test sets the upload list apart.
 const setLanguages = (languages: string[]): void => {
   mockGetLanguages.mockReturnValue(languages);
   jest.mocked(getUploadAndMeetingLanguages).mockReturnValue(languages);
@@ -128,33 +132,57 @@ describe('LocalTranscriptionService', () => {
     expect(response.endpoint).toBe('whisper-base');
   });
 
-  // Goal: Whisper on the phone auto-detects for several languages, and knows which were picked.
-  it('hands Whisper the picked set, with no forced language, when several are picked', async () => {
-    setLanguages(['ru', 'en']);
-    mockParakeet.isModelDownloaded.mockResolvedValue(false);
-    await LocalTranscriptionService.transcribe('file://a.wav', { dictation: true });
-    expect(mockWhisper.transcribe).toHaveBeenCalledWith('file://a.wav', {
+  it('forwards segmentTimestamps:true and preserves segmentGranularity for both Parakeet and Whisper', async () => {
+    setLanguages(['en']);
+    mockParakeet.transcribe.mockResolvedValueOnce({
+      text: 'parakeet text',
+      duration: 2,
+      provider: 'local',
+      segments: [{ text: 'parakeet', t0: 0, t1: 50 }],
+      segmentGranularity: 'word',
+    });
+    const parakeetRes = await LocalTranscriptionService.transcribe('file://a.wav', {
+      wordTimestamps: false,
+      segmentTimestamps: true,
+    });
+    expect(mockParakeet.transcribe).toHaveBeenCalledWith('file://a.wav', {
+      version: 'ribbon-1',
+      language: 'en',
+      wordTimestamps: false,
+      segmentTimestamps: true,
+    });
+    expect(parakeetRes.segmentGranularity).toBe('word');
+
+    setLanguages([]);
+    mockWhisper.transcribe.mockResolvedValueOnce({
+      text: 'whisper text',
+      duration: 1,
+      provider: 'local',
+      segments: [{ text: 'whisper text', t0: 0, t1: 100 }],
+      segmentGranularity: 'utterance',
+    });
+    const whisperRes = await LocalTranscriptionService.transcribe('file://b.wav', {
+      wordTimestamps: false,
+      segmentTimestamps: true,
+    });
+    expect(mockWhisper.transcribe).toHaveBeenCalledWith('file://b.wav', {
       modelName: 'base',
       language: undefined,
-      pickedLanguages: ['ru', 'en'],
-      wordTimestamps: undefined,
+      wordTimestamps: false,
+      segmentTimestamps: true,
       prompt: undefined,
     });
+    expect(whisperRes.segmentGranularity).toBe('utterance');
   });
 
-  // Goal: the retake is for dictation; a meeting (these options) and an upload decode as before.
-  it('forces no retake language on a take that is not dictation', async () => {
-    setLanguages(['ru', 'en']);
-    mockParakeet.isModelDownloaded.mockResolvedValue(false);
-    await LocalTranscriptionService.transcribe('file://a.wav', { wordTimestamps: true });
-    expect(mockWhisper.transcribe.mock.calls[0][1]).not.toHaveProperty('pickedLanguages');
-  });
+  it('omits segmentTimestamps from both Parakeet and Whisper calls when unset', async () => {
+    setLanguages(['en']);
+    await LocalTranscriptionService.transcribe('file://a.wav', { wordTimestamps: false });
+    expect(mockParakeet.transcribe.mock.calls[0][1]).not.toHaveProperty('segmentTimestamps');
 
-  it('forces the one picked language on Whisper', async () => {
-    setLanguages(['ru']);
-    mockParakeet.isModelDownloaded.mockResolvedValue(false);
-    await LocalTranscriptionService.transcribe('file://a.wav', {});
-    expect(mockWhisper.transcribe.mock.calls[0][1]).toMatchObject({ language: 'ru' });
+    setLanguages([]);
+    await LocalTranscriptionService.transcribe('file://b.wav', { wordTimestamps: false });
+    expect(mockWhisper.transcribe.mock.calls[0][1]).not.toHaveProperty('segmentTimestamps');
   });
 
   it('falls back to Whisper when CoreML/ONNX models are missing', async () => {
@@ -187,17 +215,19 @@ describe('LocalTranscriptionService', () => {
     });
   });
 
-  it('prepareForLanguage warms the engine the selection routes to', async () => {
+  it('prepareForLanguage warms the engine the selection routes to and releases the other engine', async () => {
     setLanguages(['en']);
     await LocalTranscriptionService.prepareForLanguage('en');
+    expect(mockWhisper.cleanup).toHaveBeenCalled();
     expect(mockParakeet.prepare).toHaveBeenCalledWith('ribbon-1');
     expect(mockWhisper.prepareForLanguage).not.toHaveBeenCalled();
   });
 
-  it('prepareForLanguage never downloads: undownloaded Ribbon resolves to Whisper', async () => {
+  it('prepareForLanguage never downloads: undownloaded Ribbon resolves to Whisper and releases Parakeet', async () => {
     setLanguages(['en']);
     mockParakeet.isModelDownloaded.mockResolvedValue(false);
     await LocalTranscriptionService.prepareForLanguage('en');
+    expect(mockParakeet.cleanup).toHaveBeenCalled();
     expect(mockParakeet.prepare).not.toHaveBeenCalled();
     expect(mockWhisper.prepareForLanguage).toHaveBeenCalledWith('en');
   });
@@ -237,17 +267,77 @@ describe('LocalTranscriptionService', () => {
     expect(mockWhisper.cancelTranscription).toHaveBeenCalled();
     expect(mockParakeet.cancelTranscription).toHaveBeenCalled();
   });
-});
 
-// Approved scope: a second dictation language leaves uploads and meetings as they were.
-it('decodes an upload or meeting by its own language, not the dictation set', async () => {
-  jest.mocked(getPreferredTranscriptionLanguages).mockReturnValue(['ru', 'en']);
-  jest.mocked(getUploadAndMeetingLanguages).mockReturnValue(['ru']);
+  it('cleanup fans out to release all local engines even if one rejects', async () => {
+    let finishParakeet!: () => void;
+    let parakeetSettled = false;
+    mockWhisper.cleanup.mockRejectedValueOnce(new Error('whisper release error'));
+    mockParakeet.cleanup.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishParakeet = () => {
+            parakeetSettled = true;
+            resolve();
+          };
+        }),
+    );
 
-  await LocalTranscriptionService.transcribe('file://a.wav');
+    const pending = LocalTranscriptionService.cleanup();
+    await Promise.resolve();
+    expect(parakeetSettled).toBe(false);
+    finishParakeet();
+    await pending;
+    expect(parakeetSettled).toBe(true);
+    expect(mockWhisper.cleanup).toHaveBeenCalled();
+    expect(mockParakeet.cleanup).toHaveBeenCalled();
+  });
 
-  expect(LocalParakeetService.transcribe).toHaveBeenCalledWith(
-    'file://a.wav',
-    expect.objectContaining({ language: 'ru' }),
-  );
+  it('setRecordingActive fans out to both local engines', () => {
+    LocalTranscriptionService.setRecordingActive(true);
+    expect(mockParakeet.setRecordingActive).toHaveBeenCalledWith(true);
+    expect(mockWhisper.setRecordingActive).toHaveBeenCalledWith(true);
+  });
+
+  it('continues transcribing even if releasing the alternate idle engine rejects', async () => {
+    setLanguages(['en']);
+    mockWhisper.cleanup.mockRejectedValueOnce(new Error('idle release failed'));
+    const res = await LocalTranscriptionService.transcribe('file://a.wav', { language: 'en' });
+    expect(res.text).toBe('parakeet text');
+  });
+
+  it('hands Whisper the picked set, with no forced language, when several are picked', async () => {
+    setLanguages(['ru', 'en']);
+    mockParakeet.isModelDownloaded.mockResolvedValue(false);
+    await LocalTranscriptionService.transcribe('file://a.wav', { dictation: true });
+    expect(mockWhisper.transcribe).toHaveBeenCalledWith('file://a.wav', {
+      modelName: 'base',
+      language: undefined,
+      pickedLanguages: ['ru', 'en'],
+      wordTimestamps: undefined,
+      prompt: undefined,
+    });
+  });
+  it('forces no retake language on a take that is not dictation', async () => {
+    setLanguages(['ru', 'en']);
+    mockParakeet.isModelDownloaded.mockResolvedValue(false);
+    await LocalTranscriptionService.transcribe('file://a.wav', { wordTimestamps: true });
+    expect(mockWhisper.transcribe.mock.calls[0][1]).not.toHaveProperty('pickedLanguages');
+  });
+  it('forces the one picked language on Whisper', async () => {
+    setLanguages(['ru']);
+    mockParakeet.isModelDownloaded.mockResolvedValue(false);
+    await LocalTranscriptionService.transcribe('file://a.wav', {});
+    expect(mockWhisper.transcribe.mock.calls[0][1]).toMatchObject({ language: 'ru' });
+  });
+  it('decodes an upload or meeting by its own language, not the dictation set', async () => {
+    jest.mocked(getPreferredTranscriptionLanguages).mockReturnValue(['ru', 'en']);
+    jest.mocked(getUploadAndMeetingLanguages).mockReturnValue(['ru']);
+
+    await LocalTranscriptionService.transcribe('file://a.wav');
+
+    expect(LocalParakeetService.transcribe).toHaveBeenCalledWith(
+      'file://a.wav',
+      expect.objectContaining({ language: 'ru' }),
+    );
+  });
 });

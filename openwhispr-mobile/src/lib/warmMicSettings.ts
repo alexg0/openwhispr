@@ -1,11 +1,10 @@
 import { AppGroupStorage } from '../../modules/app-group-storage/src';
 
 /**
- * How long the keyboard's microphone stays open after a take, and what a take does to other
- * audio during a dictation take. The App Group is the only store: WarmMicPolicy.swift reads these
- * keys in the app, and the keyboard reads `pause_other_audio` from the same App Group when it
- * judges a dictation take. The voice assistant keeps its own preference
- * (`keyboardDirectPauseAudio`, the snapshot's `pauseOtherAudio`).
+ * How long the keyboard's microphone stays open after a take. The App Group is the only store:
+ * WarmMicPolicy.swift reads these keys in the app. Whether a take pauses other audio is upstream's
+ * one keyboard switch (`keyboardDirectPauseAudio`); keyboardDirectSync mirrors it to
+ * `pauseOtherAudio` below, so the app's warm mic and the keyboard agree.
  */
 export const WARM_MIC_KEYS = {
   micTime: 'warm_mic_seconds',
@@ -49,10 +48,6 @@ export function bluetoothMicTime(): BluetoothMicTime {
   return stored(WARM_MIC_KEYS.bluetoothTime, BLUETOOTH_MIC_TIME_OPTIONS, '60');
 }
 
-export function pausesOtherAudio(): boolean {
-  return AppGroupStorage.getItem(WARM_MIC_KEYS.pauseOtherAudio) === '1';
-}
-
 /** Each setter returns false when the choice couldn't be saved. */
 export function setMicTime(value: MicTime): boolean {
   const saved = AppGroupStorage.setItem(WARM_MIC_KEYS.micTime, value);
@@ -64,6 +59,7 @@ export function setBluetoothMicTime(value: BluetoothMicTime): boolean {
   return AppGroupStorage.setItem(WARM_MIC_KEYS.bluetoothTime, value);
 }
 
-export function setPausesOtherAudio(value: boolean): boolean {
+/** Mirrors the keyboard's pause switch for the app's warm mic; the caller writes only on change. */
+export function mirrorPauseOtherAudio(value: boolean): boolean {
   return AppGroupStorage.setItem(WARM_MIC_KEYS.pauseOtherAudio, value ? '1' : '0');
 }

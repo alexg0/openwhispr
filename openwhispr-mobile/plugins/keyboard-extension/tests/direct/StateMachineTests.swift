@@ -13,6 +13,7 @@ final class FakeCapture: DirectCapture {
   var stopCount = 0
   var resetCount = 0
   var startHook: (() -> Void)?
+  var resetHook: (() -> Void)?
   private var capturing = false
 
   func prewarm() { prewarmCount += 1 }
@@ -34,6 +35,7 @@ final class FakeCapture: DirectCapture {
 
   func reset() {
     resetCount += 1
+    resetHook?()
     stop()
   }
 
@@ -111,13 +113,50 @@ final class FakeLocalTranscriber: DirectLocalTranscriber {
   }
 
   var readyModel: DirectLocalModel?
+  var loadableModels: Set<DirectLocalModel> = []
   var prepared: [DirectLocalModel] = []
   var releases = 0
+  var releaseCalls = 0
   var calls: [Call] = []
+  var waiterHandles: [FakeTranscription] = []
+  /// When true, `waitUntilReady` marks `readyModel = model` and invokes `completion(true)`
+  /// synchronously before returning, exercising synchronous-settle handle protection.
+  var syncWaitReady = false
+  private var waiters: [(model: DirectLocalModel, completion: (Bool) -> Void, handle: FakeTranscription)] = []
 
-  func prepare(_ model: DirectLocalModel) { prepared.append(model) }
+  func canLoad(_ model: DirectLocalModel) -> Bool {
+    readyModel == model || loadableModels.contains(model)
+  }
+
+  @discardableResult
+  func prepare(_ model: DirectLocalModel) -> Bool {
+    prepared.append(model)
+    return canLoad(model)
+  }
+
+  func waitUntilReady(_ model: DirectLocalModel, completion: @escaping (Bool) -> Void) -> DirectCancellable {
+    let handle = FakeTranscription()
+    waiterHandles.append(handle)
+    if syncWaitReady {
+      readyModel = model
+      completion(true)
+      return handle
+    }
+    waiters.append((model: model, completion: completion, handle: handle))
+    return handle
+  }
+
+  func finishLoading(_ model: DirectLocalModel, ready: Bool) {
+    if ready { readyModel = model }
+    let matching = waiters.filter { $0.model == model }
+    waiters.removeAll { $0.model == model }
+    for entry in matching where !entry.handle.cancelled {
+      entry.completion(ready)
+    }
+  }
 
   func release() {
+    releaseCalls += 1
     guard readyModel != nil else { return }
     releases += 1
     readyModel = nil
@@ -134,6 +173,49 @@ final class FakeLocalTranscriber: DirectLocalTranscriber {
 
   func succeed(_ text: String) { calls.last?.completion(.success(text)) }
   func fail() { calls.last?.completion(.failure(NSError(domain: "parakeet", code: 1))) }
+}
+
+final class FakeAppleCleaner: DirectAppleCleaner {
+  struct Call {
+    let text: String
+    let instructions: String
+    let maxResponseTokens: Int
+    let timeoutSeconds: TimeInterval
+    let handle: FakeTranscription
+    let completion: (Result<String, Error>) -> Void
+  }
+
+  var isAvailable = true
+  var calls: [Call] = []
+
+  func clean(
+    text: String,
+    instructions: String,
+    maxResponseTokens: Int,
+    timeoutSeconds: TimeInterval,
+    completion: @escaping (Result<String, Error>) -> Void
+  ) -> DirectCancellable {
+    let handle = FakeTranscription()
+    calls.append(Call(
+      text: text,
+      instructions: instructions,
+      maxResponseTokens: maxResponseTokens,
+      timeoutSeconds: timeoutSeconds,
+      handle: handle,
+      completion: completion
+    ))
+    return handle
+  }
+
+  func succeed(_ text: String) {
+    guard let last = calls.last, !last.handle.cancelled else { return }
+    last.completion(.success(text))
+  }
+
+  func fail() {
+    guard let last = calls.last, !last.handle.cancelled else { return }
+    last.completion(.failure(NSError(domain: "apple-cleanup", code: 1)))
+  }
 }
 
 final class FakeScheduler: DirectScheduler {
@@ -188,18 +270,23 @@ final class Harness {
   let transcriber = FakeLocalTranscriber()
   /// False for a keyboard where Parakeet can't run (takes effect on the next process).
   var transcriberAvailable = true
+  let appleCleaner = FakeAppleCleaner()
+  var appleCleanerAvailable = true
   /// The keyboard's effective translation target, as `readTranslation` reports it.
   var translation: (code: String, label: String)?
   var translationReads = 0
   /// The audio route's port types, as `readRoutePortTypes` reports them.
   var routePortTypes = ["Speaker"]
   var otherAudioPlaying = false
-  /// The stored Pause audio when dictating preference, as `readPausesOtherAudioForDictation` reports it.
-  var pausesForDictation = false
   var callActive = false
   var audioResumes = 0
   var audioResumeCancels = 0
   var audioHolds = 0
+  var audioHoldDrops = 0
+  var holdingOtherAudio = false
+  var audioResumeInFlight = false
+  var holdOtherAudioHook: (() -> Void)?
+  var onStateChangeHook: ((DirectDictationState) -> Void)?
   var tone = "default"
   /// Runs after each `readTranslation`, to change the target between two reads.
   var afterTranslationRead: (() -> Void)?
@@ -246,20 +333,36 @@ final class Harness {
       },
       makeBoundary: { "B" },
       localTranscriber: transcriberAvailable ? transcriber : nil,
+      appleCleaner: appleCleanerAvailable ? appleCleaner : nil,
       isMeetingRecording: { [unowned self] in
         MeetingCaptureLease.isMeetingRecording(defaults: self.meetingDefaults, nowMs: self.clock.ms)
       },
       isOtherAudioPlaying: { [unowned self] in self.otherAudioPlaying },
-      readPausesOtherAudioForDictation: { [unowned self] in self.pausesForDictation },
       isCallActive: { [unowned self] in self.callActive },
-      holdOtherAudio: { [unowned self] in self.audioHolds += 1 },
-      resumeOtherAudio: { [unowned self] in self.audioResumes += 1 },
-      cancelAudioResume: { [unowned self] in self.audioResumeCancels += 1 }
+      holdOtherAudio: { [unowned self] in
+        self.audioHolds += 1
+        self.holdingOtherAudio = true
+        self.holdOtherAudioHook?()
+      },
+      resumeOtherAudio: { [unowned self] in
+        self.audioResumes += 1
+        self.holdingOtherAudio = false
+      },
+      cancelAudioResume: { [unowned self] in self.audioResumeCancels += 1 },
+      isHoldingOtherAudio: { [unowned self] in self.holdingOtherAudio },
+      isAudioResumeInFlight: { [unowned self] in self.holdingOtherAudio || self.audioResumeInFlight },
+      dropHeldOtherAudio: { [unowned self] in
+        self.audioHoldDrops += 1
+        self.holdingOtherAudio = false
+      }
     ))
     machine.readDocumentID = { [unowned self] in self.documentID }
     machine.readContextBefore = { [unowned self] in self.contextBefore }
     machine.onText = { [unowned self] in self.texts.append($0) }
-    machine.onStateChange = { [unowned self] in self.states.append($0) }
+    machine.onStateChange = { [unowned self] state in
+      self.states.append(state)
+      self.onStateChangeHook?(state)
+    }
     machine.onLevel = { [unowned self] in self.levels.append($0) }
     return machine
   }
@@ -323,6 +426,8 @@ extension DirectDictationTests {
     machineBluetoothStartWaitsLonger()
     machineResumesPausedAudio()
     machineStartFailure()
+    machineStartRetryRecoversOnFreshWebView()
+    machineHoldOtherAudioDoesNotShortenStartTimeout()
     machineEligibleAgainAfterNewSnapshot()
     machineCapAtFiveMinutes()
     machineEncodeFails()
@@ -366,6 +471,7 @@ extension DirectDictationTests {
     testLocalResultWaitsForSameDocument()
     testLocalNoSpeechNeverTranscribes()
     testLocalAsksTranscriberToPrepare()
+    machineLocalEligibilityDoesNotMutateTranscriberMidTake()
     machineLocalDisappearWhileRecording()
     machineLocalCancelWhileTranscribing()
     machineCloudResultWaitsForSameDocument()
@@ -567,6 +673,48 @@ extension DirectDictationTests {
     h.transcriber.readyModel = .parakeetV2
     _ = h.dictation.isEligible
     expect(h.transcriber.prepared.count, 1, "local: a ready model isn't asked for again")
+  }
+
+  static func machineLocalEligibilityDoesNotMutateTranscriberMidTake() {
+    // Active take with a ready model: snapshot changing mid-take must never call prepare() or
+    // release(), leaving the active take undisturbed.
+    let ready = Harness()
+    defer { ready.cleanup() }
+    ready.useLocal(.parakeetV2)
+    ready.record(seconds: 1)
+    ready.configJSON = localConfig(model: .parakeetV3)
+    ready.transcriber.loadableModels = [.parakeetV3]
+    _ = ready.dictation.isEligible
+    _ = ready.dictation.isEligibleIgnoringTranslation
+    expect(ready.transcriber.prepared, [], "mid-take ready: never calls prepare for another model")
+    expect(ready.transcriber.releases, 0, "mid-take ready: never releases active model")
+    ready.dictation.confirm()
+    expect(ready.transcriber.calls.count, 1, "mid-take ready: transcribes with original model")
+    ready.transcriber.succeed("steady")
+    expect(ready.texts, ["steady"], "mid-take ready: delivers transcript")
+
+    // Active take during a cold-start load: snapshot swapping mid-take must never call prepare()
+    // for the new model (which would detach the loading model and fail its waiters).
+    let cold = Harness()
+    defer { cold.cleanup() }
+    cold.useLocal(.ribbon1, ready: false)
+    cold.transcriber.loadableModels = [.ribbon1, .parakeetV3]
+    cold.record(seconds: 1)
+    let preparedBeforeSwap = cold.transcriber.prepared.count
+    cold.configJSON = localConfig(model: .parakeetV3)
+    _ = cold.dictation.isEligible
+    _ = cold.dictation.isEligibleIgnoringTranslation
+    expect(cold.transcriber.prepared.count, preparedBeforeSwap, "mid-take cold: never calls prepare while job != nil")
+    expect(cold.transcriber.releaseCalls, 0, "mid-take cold: never releases while job != nil")
+    // Switching to Cloud mid-take must also never call release() while job != nil.
+    cold.configJSON = validConfig
+    _ = cold.dictation.isEligible
+    expect(cold.transcriber.releaseCalls, 0, "mid-take cold -> cloud: never releases while job != nil")
+    cold.dictation.confirm()
+    cold.transcriber.finishLoading(.ribbon1, ready: true)
+    expect(cold.transcriber.calls.count, 1, "mid-take cold: transcribes once original model finishes loading")
+    cold.transcriber.succeed("cold steady")
+    expect(cold.texts, ["cold steady"], "mid-take cold: delivers transcript")
   }
 
   static func machineLocalDisappearWhileRecording() {
@@ -1364,16 +1512,13 @@ extension DirectDictationTests {
   }
 
   /// WebKit's capture pauses other audio and never tells it to resume, so the keyboard blocks
-  /// direct dictation while other audio plays unless the stored dictation switch (read through
-  /// `readPausesOtherAudioForDictation`, not the snapshot) is on, always blocks during active
-  /// calls, and otherwise asks iOS to resume once capture finishes releasing audio. The
-  /// assistant's gate is the snapshot's `pauseOtherAudio`, pinned in `assistantPauseAudio`.
+  /// direct capture while other audio plays unless `pauseOtherAudio` is on, always blocks during
+  /// active calls, and otherwise asks iOS to resume once capture finishes releasing audio.
   static func machineResumesPausedAudio() {
     let delay = DirectAudioRoute.resumeOtherAudioDelay
-    // The snapshot never carries the dictation preference: each take reads the stored preference.
-    let pausingConfig = validConfig
+    let pausingConfig = validConfig.replacingOccurrences(of: #","futureField":1"#, with: #","pauseOtherAudio":true"#)
 
-    // Default (stored switch off) blocks eligibility and start while other audio plays.
+    // Default (pauseOtherAudio false) blocks eligibility and start while other audio plays.
     do {
       let blocked = Harness()
       defer { blocked.cleanup() }
@@ -1386,51 +1531,24 @@ extension DirectDictationTests {
       expect(blocked.audioResumes, 0, "pause audio off: no resume fired")
     }
 
-    // An older snapshot still carries the shared field the assistant uses, on by default: with
-    // the stored dictation preference off, dictation must not record over the music.
-    do {
-      let legacyOn = validConfig.replacingOccurrences(of: #","futureField":1"#, with: #","pauseOtherAudio":true"#)
-      let off = Harness()
-      defer { off.cleanup() }
-      off.configJSON = legacyOn
-      off.otherAudioPlaying = true
-      expect(off.dictation.isEligible, false, "stored pause off, snapshot field on: ineligible")
-      off.dictation.start()
-      expect(off.capture.startCount, 0, "stored pause off, snapshot field on: no capture start")
-      expect(off.audioHolds, 0, "stored pause off, snapshot field on: audio not taken")
-
-      // The reverse: stored preference on, snapshot field off (the assistant opted out).
-      let on = Harness()
-      defer { on.cleanup() }
-      on.configJSON = validConfig.replacingOccurrences(of: #","futureField":1"#, with: #","pauseOtherAudio":false"#)
-      on.pausesForDictation = true
-      on.otherAudioPlaying = true
-      expect(on.dictation.isEligible, true, "stored pause on, snapshot field off: eligible")
-      on.dictation.start()
-      expect(on.capture.startCount, 1, "stored pause on, snapshot field off: capture starts")
-      expect(on.audioHolds, 1, "stored pause on, snapshot field off: audio paused for the take")
-    }
-
-    // Active phone/VoIP call blocks eligibility and start even when the stored dictation switch is on.
+    // Active phone/VoIP call blocks eligibility and start even when pauseOtherAudio is true.
     do {
       let call = Harness()
       defer { call.cleanup() }
       call.configJSON = pausingConfig
-      call.pausesForDictation = true
       call.callActive = true
       call.otherAudioPlaying = true
-      expect(call.dictation.isEligible, false, "active call: ineligible even with the stored dictation switch on")
+      expect(call.dictation.isEligible, false, "active call: ineligible even with pauseOtherAudio")
       call.dictation.start()
       expect(call.capture.startCount, 0, "active call: start refused")
       expect(call.state, .idle, "active call: stays idle")
     }
 
-    // Quiet take with the stored dictation switch on: nothing was playing, nothing to resume.
+    // Quiet take with pauseOtherAudio enabled: nothing was playing, nothing to resume.
     do {
       let quiet = Harness()
       defer { quiet.cleanup() }
       quiet.configJSON = pausingConfig
-      quiet.pausesForDictation = true
       quiet.record(seconds: 1)
       quiet.dictation.cancel()
       quiet.scheduler.advance(seconds: delay + 0.01)
@@ -1443,7 +1561,6 @@ extension DirectDictationTests {
       let h = Harness()
       defer { h.cleanup() }
       h.configJSON = pausingConfig
-      h.pausesForDictation = true
       h.otherAudioPlaying = true
       expect(h.dictation.isEligible, true, "pause audio on: eligible while other audio plays")
       var holdsAtCaptureStart = -1
@@ -1468,7 +1585,6 @@ extension DirectDictationTests {
       let again = Harness()
       defer { again.cleanup() }
       again.configJSON = pausingConfig
-      again.pausesForDictation = true
       again.otherAudioPlaying = true
       again.record(seconds: 1)
       expect(again.audioResumeCancels, 1, "resume audio: first take invalidates any queued resume")
@@ -1488,7 +1604,6 @@ extension DirectDictationTests {
       let failed = Harness()
       defer { failed.cleanup() }
       failed.configJSON = pausingConfig
-      failed.pausesForDictation = true
       failed.otherAudioPlaying = true
       failed.dictation.start()
       failed.capture.ended("failed: NotAllowedError")
@@ -1501,7 +1616,6 @@ extension DirectDictationTests {
       let timedOut = Harness()
       defer { timedOut.cleanup() }
       timedOut.configJSON = pausingConfig
-      timedOut.pausesForDictation = true
       timedOut.otherAudioPlaying = true
       timedOut.dictation.start()
       timedOut.scheduler.advance(seconds: DirectAudioRoute.defaultStartTimeout + 0.01)
@@ -1516,7 +1630,6 @@ extension DirectDictationTests {
       let capped = Harness()
       defer { capped.cleanup() }
       capped.configJSON = pausingConfig
-      capped.pausesForDictation = true
       capped.otherAudioPlaying = true
       capped.record(seconds: 1)
       capped.otherAudioPlaying = false
@@ -1532,7 +1645,6 @@ extension DirectDictationTests {
       let cancelledStart = Harness()
       defer { cancelledStart.cleanup() }
       cancelledStart.configJSON = pausingConfig
-      cancelledStart.pausesForDictation = true
       cancelledStart.otherAudioPlaying = true
       cancelledStart.dictation.start()
       cancelledStart.dictation.cancel()
@@ -1545,7 +1657,6 @@ extension DirectDictationTests {
       let interrupted = Harness()
       defer { interrupted.cleanup() }
       interrupted.configJSON = pausingConfig
-      interrupted.pausesForDictation = true
       interrupted.otherAudioPlaying = true
       interrupted.record(seconds: 1)
       interrupted.otherAudioPlaying = false
@@ -1559,7 +1670,6 @@ extension DirectDictationTests {
       let disappearStart = Harness()
       defer { disappearStart.cleanup() }
       disappearStart.configJSON = pausingConfig
-      disappearStart.pausesForDictation = true
       disappearStart.otherAudioPlaying = true
       disappearStart.dictation.start()
       disappearStart.dictation.keyboardWillDisappear()
@@ -1569,7 +1679,6 @@ extension DirectDictationTests {
       let disappearRec = Harness()
       defer { disappearRec.cleanup() }
       disappearRec.configJSON = pausingConfig
-      disappearRec.pausesForDictation = true
       disappearRec.otherAudioPlaying = true
       disappearRec.record(seconds: 1)
       disappearRec.otherAudioPlaying = false
@@ -1583,7 +1692,6 @@ extension DirectDictationTests {
       let staleAppear = Harness()
       defer { staleAppear.cleanup() }
       staleAppear.configJSON = pausingConfig
-      staleAppear.pausesForDictation = true
       staleAppear.otherAudioPlaying = true
       staleAppear.record(seconds: 1)
       staleAppear.otherAudioPlaying = false
@@ -1600,7 +1708,6 @@ extension DirectDictationTests {
       let staleFire = Harness()
       defer { staleFire.cleanup() }
       staleFire.configJSON = pausingConfig
-      staleFire.pausesForDictation = true
       staleFire.otherAudioPlaying = true
       staleFire.record(seconds: 1)
       staleFire.otherAudioPlaying = false
@@ -1615,7 +1722,6 @@ extension DirectDictationTests {
       let callDuringDelay = Harness()
       defer { callDuringDelay.cleanup() }
       callDuringDelay.configJSON = pausingConfig
-      callDuringDelay.pausesForDictation = true
       callDuringDelay.otherAudioPlaying = true
       callDuringDelay.record(seconds: 1)
       callDuringDelay.otherAudioPlaying = false
@@ -1630,7 +1736,6 @@ extension DirectDictationTests {
       let asyncRelease = Harness()
       defer { asyncRelease.cleanup() }
       asyncRelease.configJSON = pausingConfig
-      asyncRelease.pausesForDictation = true
       asyncRelease.otherAudioPlaying = true
       asyncRelease.record(seconds: 1)
       asyncRelease.otherAudioPlaying = false
@@ -1649,7 +1754,6 @@ extension DirectDictationTests {
       let lateBt = Harness()
       defer { lateBt.cleanup() }
       lateBt.configJSON = pausingConfig
-      lateBt.pausesForDictation = true
       lateBt.otherAudioPlaying = true
       lateBt.dictation.start()
       lateBt.dictation.cancel()
@@ -1673,7 +1777,6 @@ extension DirectDictationTests {
       let staleLate = Harness()
       defer { staleLate.cleanup() }
       staleLate.configJSON = pausingConfig
-      staleLate.pausesForDictation = true
       staleLate.otherAudioPlaying = true
       staleLate.dictation.start()
       staleLate.dictation.cancel()
@@ -1691,7 +1794,6 @@ extension DirectDictationTests {
       let prewarm = Harness()
       defer { prewarm.cleanup() }
       prewarm.configJSON = pausingConfig
-      prewarm.pausesForDictation = true
       prewarm.otherAudioPlaying = true
       prewarm.dictation.prepareCapture()
       expect(prewarm.capture.prewarmCount, 0, "prewarm: skipped while other audio plays")
@@ -1753,8 +1855,302 @@ extension DirectDictationTests {
     h.dictation.start()
     h.capture.ended("failed: NotAllowedError")
     expect(h.state, .failed(.captureUnavailable), "start failure: capture unavailable")
+    expect(h.capture.startCount, 1, "start failure: non-recoverable error does not retry")
     expect(h.dictation.isEligible, false, "start failure: path off")
     expect(h.files(), [], "start failure: no record left")
+
+    for reason in ["failed: not attached", "failed: NotFoundError: no mic", "failed: SecurityError: denied", "failed: OverconstrainedError: bad"] {
+      let unrecoverable = Harness()
+      defer { unrecoverable.cleanup() }
+      unrecoverable.dictation.start()
+      unrecoverable.capture.ended(reason)
+      expect(unrecoverable.state, .failed(.captureUnavailable), "\(reason): capture unavailable")
+      expect(unrecoverable.capture.startCount, 1, "\(reason): does not retry")
+      expect(unrecoverable.dictation.isEligible, false, "\(reason): path off")
+      expect(unrecoverable.files(), [], "\(reason): no record left")
+    }
+  }
+
+  /// A stale or jetsam'd WKWebView frequently fails once on wake (`web content process terminated`,
+  /// `track-muted`, `context-interrupted`) before a fresh WebContent process succeeds. Retrying
+  /// once on a clean web view recovers seamlessly without showing "Tap to open app" or tripping
+  /// the 5-minute capture cooldown.
+  static func machineStartRetryRecoversOnFreshWebView() {
+    let delay = DirectAudioRoute.resumeOtherAudioDelay
+    let pausingConfig = validConfig.replacingOccurrences(of: #","futureField":1"#, with: #","pauseOtherAudio":true"#)
+
+    // First transient failure resets the web view, retries once, and completes the take normally.
+    do {
+      let h = Harness()
+      defer { h.cleanup() }
+      var logs: [String] = []
+      h.dictation.onCaptureLog = { logs.append($0) }
+      h.configJSON = pausingConfig
+      h.otherAudioPlaying = true
+      h.dictation.start()
+      h.otherAudioPlaying = false
+      h.scheduler.advance(seconds: 1.5)
+      h.capture.ended("failed: web content process terminated")
+      expect(h.state, .starting, "start retry: stays starting")
+      expect(h.capture.resetCount, 1, "start retry: resets stale web view")
+      expect(h.capture.startCount, 2, "start retry: starts fresh web view")
+      expect(h.dictation.isEligible, true, "start retry: direct path stays on")
+      expect(logs.contains(where: { $0.contains("retrying capture") }), true, "start retry: logged")
+
+      // Retry does not prematurely resume paused audio, and gets a full fresh startTimeout.
+      h.scheduler.advance(seconds: 2.0)
+      expect(h.state, .starting, "start retry: gets full fresh startTimeout past original 3s")
+      expect(h.audioResumes, 0, "start retry: holds paused audio across retry")
+
+      h.capture.started()
+      expect(h.state, .recording, "start retry: transitions to recording")
+      h.feed(h.loud(seconds: 1))
+      h.dictation.confirm()
+      h.transport.uploads.first?.complete(200, sentText)
+      expect(h.texts, ["send it to a@b.co"], "start retry: take completes and inserts")
+      h.scheduler.advance(seconds: delay + 0.01)
+      expect(h.audioResumes, 1, "start retry: resumes paused audio once take ends")
+    }
+
+    // Retry that times out on its fresh startTimeout falls back cleanly and resumes paused audio.
+    do {
+      let h = Harness()
+      defer { h.cleanup() }
+      h.configJSON = pausingConfig
+      h.otherAudioPlaying = true
+      h.dictation.start()
+      h.otherAudioPlaying = false
+      h.scheduler.advance(seconds: 1.5)
+      h.capture.ended("failed: track-muted")
+      h.scheduler.advance(seconds: DirectAudioRoute.defaultStartTimeout + 0.01)
+      expect(h.state, .failed(.captureUnavailable), "retry timeout: falls back to captureUnavailable")
+      expect(h.dictation.isEligible, false, "retry timeout: trips capture cooldown")
+      expect(h.files(), [], "retry timeout: no record left")
+      h.scheduler.advance(seconds: delay + 0.01)
+      expect(h.audioResumes, 1, "retry timeout: resumes paused audio")
+    }
+
+    // Second failure on the fresh web view falls back to captureUnavailable and resumes audio.
+    do {
+      let h = Harness()
+      defer { h.cleanup() }
+      h.configJSON = pausingConfig
+      h.otherAudioPlaying = true
+      h.dictation.start()
+      h.otherAudioPlaying = false
+      h.capture.ended("failed: track-muted")
+      expect(h.state, .starting, "double start failure: first attempt retries")
+      expect(h.capture.startCount, 2, "double start failure: started twice")
+      h.capture.ended("failed: context-interrupted")
+      expect(h.state, .failed(.captureUnavailable), "double start failure: falls back after retry")
+      expect(h.capture.startCount, 2, "double start failure: retries at most once")
+      expect(h.capture.resetCount, 2, "double start failure: resets on retry and on give-up")
+      expect(h.dictation.isEligible, false, "double start failure: trips capture cooldown")
+      expect(h.files(), [], "double start failure: no record left")
+      h.scheduler.advance(seconds: delay + 0.01)
+      expect(h.audioResumes, 1, "double start failure: resumes paused audio after giving up")
+    }
+
+    // Active call or meeting starting during attempt 1 skips retry and yields cleanly to idle
+    // without tripping the 5-minute captureUnavailable cooldown once the call/meeting ends.
+    do {
+      let call = Harness()
+      defer { call.cleanup() }
+      call.dictation.start()
+      call.callActive = true
+      call.capture.ended("failed: context-interrupted")
+      expect(call.state, .idle, "call during start: yields to idle without retry")
+      expect(call.capture.startCount, 1, "call during start: single start only")
+      call.callActive = false
+      expect(call.dictation.isEligible, true, "call during start: no 5-minute cooldown after call ends")
+
+      let suiteName = "DirectDictationTests.retryMeeting.\(UUID().uuidString)"
+      let defaults = UserDefaults(suiteName: suiteName)!
+      defer { defaults.removePersistentDomain(forName: suiteName) }
+      let meeting = Harness()
+      defer { meeting.cleanup() }
+      meeting.configJSON = pausingConfig
+      meeting.otherAudioPlaying = true
+      meeting.meetingDefaults = defaults
+      meeting.dictation.start()
+      meeting.otherAudioPlaying = false
+      defaults.set(String(meeting.clock.ms), forKey: MeetingCaptureLease.heartbeatKey)
+      meeting.capture.ended("failed: track-ended")
+      expect(meeting.state, .idle, "meeting during start: yields to idle without retry")
+      expect(meeting.capture.startCount, 1, "meeting during start: single start only")
+      meeting.scheduler.advance(seconds: delay + 0.01)
+      expect(meeting.audioResumes, 0, "meeting during start: does not resume other audio over active meeting")
+      expect(meeting.audioHoldDrops, 1, "meeting during start: drops held audio without notifying others")
+      defaults.removeObject(forKey: MeetingCaptureLease.heartbeatKey)
+      expect(meeting.dictation.isEligible, true, "meeting during start: no 5-minute cooldown after meeting ends")
+    }
+
+    // A held audio session whose resume was invalidated mid-flight is adopted by the next take,
+    // and overdue/call-blocked resumes release the held session without notifying other apps.
+    do {
+      let h = Harness()
+      defer { h.cleanup() }
+      h.configJSON = pausingConfig
+      h.holdingOtherAudio = true
+      h.dictation.start()
+      expect(h.audioHolds, 0, "inherited hold: does not re-hold when already holding")
+      h.capture.started()
+      h.dictation.cancel()
+      h.scheduler.advance(seconds: delay + 0.01)
+      expect(h.audioResumes, 1, "inherited hold: resumes paused audio when second take ends")
+
+      h.otherAudioPlaying = true
+      h.dictation.start()
+      h.otherAudioPlaying = false
+      h.dictation.cancel()
+      h.callActive = true
+      h.scheduler.advance(seconds: delay + 0.01)
+      expect(h.audioResumes, 1, "call-blocked resume: does not notify others")
+      expect(h.audioHoldDrops, 1, "call-blocked resume: drops held audio session")
+      // Overdue resume deadline on timer fire drops held audio without notifying other apps.
+      let overdueMs = Int64(delay * 1000) + DirectAudioRoute.resumeOtherAudioMaxStalenessMs + 100
+      h.callActive = false
+      h.otherAudioPlaying = true
+      h.dictation.start()
+      h.otherAudioPlaying = false
+      h.dictation.cancel()
+      h.clock.ms += overdueMs
+      h.scheduler.advance(seconds: delay + 0.01)
+      expect(h.audioResumes, 1, "overdue timer resume: does not notify others")
+      expect(h.audioHoldDrops, 2, "overdue timer resume: drops held audio session")
+
+      // Overdue resume deadline observed on keyboardDidAppear drops held audio immediately.
+      h.otherAudioPlaying = true
+      h.dictation.start()
+      h.otherAudioPlaying = false
+      h.dictation.cancel()
+      h.clock.ms += overdueMs
+      h.dictation.keyboardDidAppear()
+      expect(h.audioResumes, 1, "overdue appear resume: does not notify others")
+      expect(h.audioHoldDrops, 3, "overdue appear resume: drops held audio session")
+
+      // Touch-down prepareCapture skips prewarming while an audio resume/deactivation is in flight.
+      h.audioResumeInFlight = true
+      let prewarmsBefore = h.capture.prewarmCount
+      h.dictation.prepareCapture()
+      expect(h.capture.prewarmCount, prewarmsBefore, "prepareCapture: yields while audio resume is in flight")
+      h.audioResumeInFlight = false
+      h.dictation.prepareCapture()
+      expect(h.capture.prewarmCount, prewarmsBefore + 1, "prepareCapture: prewarms once audio resume finishes")
+    }
+
+    // Re-entrant cancel during onStateChange(.starting), holdOtherAudio(), or retry reset() never
+    // orphans capture or drops paused-audio resumption.
+    do {
+      let cancelOnState = Harness()
+      defer { cancelOnState.cleanup() }
+      cancelOnState.onStateChangeHook = { state in
+        if state == .starting { cancelOnState.dictation.cancel() }
+      }
+      cancelOnState.dictation.start()
+      expect(cancelOnState.state, .idle, "re-entrant cancel in onStateChange: returns to idle")
+      expect(cancelOnState.capture.startCount, 0, "re-entrant cancel in onStateChange: never starts capture")
+
+      let cancelInHold = Harness()
+      defer { cancelInHold.cleanup() }
+      cancelInHold.configJSON = pausingConfig
+      cancelInHold.otherAudioPlaying = true
+      cancelInHold.holdOtherAudioHook = { cancelInHold.dictation.cancel() }
+      cancelInHold.dictation.start()
+      expect(cancelInHold.state, .idle, "re-entrant cancel in holdOtherAudio: returns to idle")
+      expect(cancelInHold.capture.startCount, 0, "re-entrant cancel in holdOtherAudio: never starts capture")
+      cancelInHold.scheduler.advance(seconds: delay + 0.01)
+      expect(cancelInHold.audioResumes, 1, "re-entrant cancel in holdOtherAudio: resumes held audio")
+      let cancelInRetryReset = Harness()
+      defer { cancelInRetryReset.cleanup() }
+      cancelInRetryReset.configJSON = pausingConfig
+      cancelInRetryReset.otherAudioPlaying = true
+      cancelInRetryReset.dictation.start()
+      cancelInRetryReset.otherAudioPlaying = false
+      cancelInRetryReset.capture.resetHook = { cancelInRetryReset.dictation.cancel() }
+      cancelInRetryReset.capture.ended("failed: track-muted")
+      expect(cancelInRetryReset.state, .idle, "re-entrant cancel in retry reset: returns to idle")
+      expect(cancelInRetryReset.capture.startCount, 1, "re-entrant cancel in retry reset: does not start retry")
+      cancelInRetryReset.scheduler.advance(seconds: delay + 0.01)
+      expect(cancelInRetryReset.audioResumes, 1, "re-entrant cancel in retry reset: preserves audio resume")
+    }
+
+    // Non-Bluetooth retry resets startedAtMs so confirming shortly after retry (< 700 ms) stays a
+    // quick double-tap (.noSpeech, no second reset), while >= 700 ms post-retry treats it as stuck.
+    do {
+      let quick = Harness()
+      defer { quick.cleanup() }
+      quick.dictation.start()
+      quick.clock.ms += 1_000
+      quick.capture.ended("failed: track-muted")
+      expect(quick.state, .starting, "non-bt retry: retries on fresh web view")
+      quick.clock.ms += 200
+      quick.dictation.confirm()
+      expect(quick.state, .failed(.noSpeech), "non-bt retry quick confirm: no speech")
+      expect(quick.capture.resetCount, 1, "non-bt retry quick confirm: startedAtMs reset avoids stuck reset")
+
+      let stuck = Harness()
+      defer { stuck.cleanup() }
+      stuck.dictation.start()
+      stuck.clock.ms += 1_000
+      stuck.capture.ended("failed: track-muted")
+      stuck.clock.ms += 700
+      stuck.dictation.confirm()
+      expect(stuck.state, .failed(.noSpeech), "non-bt retry stuck confirm: reports noSpeech")
+      expect(stuck.capture.resetCount, 2, "non-bt retry stuck confirm: resets wedged retry web view")
+    }
+
+    // Retry over Bluetooth gets the full 8 s Bluetooth start timeout.
+    do {
+      let bt = Harness()
+      defer { bt.cleanup() }
+      bt.routePortTypes = ["BluetoothHFP"]
+      bt.dictation.start()
+      bt.clock.ms += 1_000
+      bt.capture.ended("failed: track-muted")
+      expect(bt.state, .starting, "bluetooth retry: retries on fresh web view")
+      bt.scheduler.advance(seconds: DirectAudioRoute.defaultStartTimeout + 1.0)
+      expect(bt.state, .starting, "bluetooth retry: uses full 8s Bluetooth start timeout")
+      bt.clock.ms += 200
+      bt.dictation.confirm()
+      expect(bt.state, .failed(.noSpeech), "bluetooth retry confirm: no speech")
+      expect(bt.capture.resetCount, 1, "bluetooth retry confirm: does not treat as stuck")
+    }
+  }
+
+  /// Synchronous AVAudioSession activation in `holdOtherAudio()` (~0.75 s) must not shorten the
+  /// capture start timeout or prematurely trip the 700 ms stuck-confirm threshold.
+  static func machineHoldOtherAudioDoesNotShortenStartTimeout() {
+    let pausingConfig = validConfig.replacingOccurrences(of: #","futureField":1"#, with: #","pauseOtherAudio":true"#)
+
+    do {
+      let h = Harness()
+      defer { h.cleanup() }
+      h.configJSON = pausingConfig
+      h.otherAudioPlaying = true
+      h.holdOtherAudioHook = { h.clock.ms += 800 }
+      h.dictation.start()
+      // 2.5 s after capture.start() (3.3 s since tap) must still be starting.
+      h.scheduler.advance(seconds: 2.5)
+      expect(h.state, .starting, "holdOtherAudio: full 3s start timeout runs after hold completes")
+      // 0.51 s later (3.01 s post-hold) the start timeout fires cleanly.
+      h.scheduler.advance(seconds: 0.51)
+      expect(h.state, .failed(.captureUnavailable), "holdOtherAudio: times out at full 3s post-hold")
+    }
+
+    do {
+      let h = Harness()
+      defer { h.cleanup() }
+      h.configJSON = pausingConfig
+      h.otherAudioPlaying = true
+      h.holdOtherAudioHook = { h.clock.ms += 800 }
+      h.dictation.start()
+      // Confirming 200 ms after capture.start() is still a quick double-tap (< 700 ms), not stuck.
+      h.clock.ms += 200
+      h.dictation.confirm()
+      expect(h.state, .failed(.noSpeech), "holdOtherAudio quick confirm: no speech")
+      expect(h.capture.resetCount, 0, "holdOtherAudio quick confirm: does not treat hold time as stuck")
+    }
   }
 
   static func machineEligibleAgainAfterNewSnapshot() {

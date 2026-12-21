@@ -5,6 +5,11 @@ protocol DirectCancellable {
   func cancel()
 }
 
+struct ClosureCancellable: DirectCancellable {
+  let onCancel: () -> Void
+  func cancel() { onCancel() }
+}
+
 /// The microphone. `WebAudioCapture` in the keyboard; a fake in tests.
 protocol DirectCapture: AnyObject {
   /// Capture is running.
@@ -90,15 +95,13 @@ struct DirectDependencies {
   var makeBoundary: () -> String
   /// Parakeet in the keyboard; nil where it can't run, which leaves Local snapshots ineligible.
   var localTranscriber: DirectLocalTranscriber?
+  /// Apple Intelligence cleanup in the keyboard; nil when unavailable on this runtime.
+  var appleCleaner: DirectAppleCleaner? = nil
   /// The app is recording a meeting (`MeetingCaptureLease`): a new take would take the
   /// microphone from it, so none starts. A take already running is left alone.
   var isMeetingRecording: () -> Bool = { false }
   /// Another app's audio is playing (`AVAudioSession.isOtherAudioPlaying`).
   var isOtherAudioPlaying: () -> Bool = { false }
-  /// The user's Pause audio when dictating switch, read from the App Group as each take is
-  /// judged (never the snapshot, which the app rewrites separately and may be older). Ordinary
-  /// dictation follows it; the assistant follows the snapshot's `pausesOtherAudio` instead.
-  var readPausesOtherAudioForDictation: () -> Bool = { false }
   /// A phone or VoIP call is active (`CXCallObserver`).
   var isCallActive: () -> Bool = { false }
   /// Takes a non-mixable audio session of the keyboard's own just before capture starts while
@@ -110,6 +113,15 @@ struct DirectDependencies {
   var resumeOtherAudio: () -> Void = {}
   /// Cancels any already-dispatched audio-resume work before a new take starts.
   var cancelAudioResume: () -> Void = {}
+  /// True when `holdOtherAudio()` still owns a paused-audio interruption that has not yet been
+  /// deactivated by `resumeOtherAudio()`.
+  var isHoldingOtherAudio: () -> Bool = { false }
+  /// True when an audio hold or queued/in-flight audio-session resume/deactivation is active,
+  /// so touch-down prewarm yields to `start()`'s serialized `cancelAudioResume()`.
+  var isAudioResumeInFlight: () -> Bool = { false }
+  /// Releases a held audio session without notifying other apps to resume (used when a resume
+  /// expired across suspension or a phone call became active).
+  var dropHeldOtherAudio: () -> Void = {}
 }
 
 /// A dictation the keyboard records and transcribes itself when the app isn't running: uploaded
@@ -178,6 +190,7 @@ final class DirectDictation {
   private struct AssistantSession {
     let sessionId: String
     let owner: AssistantOwner
+    var selectedText: String? = nil
     var messages: [DirectAssistantMessage]
     var versions: [String]
     var lastActivityAtMs: Int64
@@ -216,6 +229,8 @@ final class DirectDictation {
     let jobId: String
     let config: DirectDictationConfig
     let engine: JobEngine
+    /// Tone captured when the take started ("default" | "formal" | ...).
+    var tone: String = "default"
     /// Follows the field when iOS renames it while the take is transcribed.
     var documentID: UUID
     var contextBefore: String?
@@ -223,6 +238,7 @@ final class DirectDictation {
     var meter = SpeechActivityMeter()
     var hasLiveSignal = false
     var startedAtMs: Int64 = 0
+    var captureRetries = 0
     var attempt = 0
     var durationMs = 0
     /// Set for a spoken instruction: its text goes to the assistant and is never typed.
@@ -342,11 +358,12 @@ final class DirectDictation {
 
   /// A new take may start: the snapshot decodes, the path hasn't been turned off since the
   /// snapshot last changed, either a cookie exists (Cloud) or the snapshot's Parakeet model is
-  /// loaded (Local), and a language picked in the keyboard is one this take can translate into,
-  /// or exactly the dictation language. Reading it with a Local snapshot whose model isn't ready
-  /// asks the transcriber to load it. Never while the app records a meeting, during an active
-  /// call, or while other audio plays unless pausing other audio is enabled; the context is read
-  /// first so a warm-up still loads the model for the next take.
+  /// ready or loadable on this device (Local), and a language picked in the keyboard is one this
+  /// take can translate into, or exactly the dictation language. Reading it while idle with a
+  /// Local snapshot whose model isn't ready asks the transcriber to load it in parallel. Never
+  /// while the app records a meeting, during an active call, or while other audio plays unless
+  /// pausing other audio is enabled; the context is read first so a warm-up still loads the model
+  /// for the next take.
   var isEligible: Bool {
     guard let (config, _, _) = newTakeContext() else { return false }
     return !deps.isMeetingRecording() && !audioRouteBlocks(config)
@@ -364,7 +381,7 @@ final class DirectDictation {
     }
     guard job == nil, generation == nil, !deps.isMeetingRecording(), readDocumentID?() != nil,
       !DirectAudioRoute.hasBluetoothPort(deps.readRoutePortTypes()),
-      !pausedOtherAudio, !deps.isOtherAudioPlaying(),
+      !pausedOtherAudio, !deps.isAudioResumeInFlight(), !deps.isOtherAudioPlaying(),
       let (config, _, _) = newTakeContext(), !audioRouteBlocks(config)
     else { return }
     deps.capture.prewarm()
@@ -416,6 +433,7 @@ final class DirectDictation {
     jobId: String, config: DirectDictationConfig, engine: JobEngine, recordEngine: String, documentID: UUID,
     tone: String, translation: (code: String, label: String)?, assistant: AssistantTake?
   ) {
+    let token: Int
     do {
       // The record first, so audio on disk always has an owner, and says which engine it is
       // for, so a Local take left behind is never resumed as an upload.
@@ -424,16 +442,18 @@ final class DirectDictation {
         translationTarget: translation?.code, translationLabel: translation?.label
       )
       let writer = try PcmFileWriter(url: deps.store.pcmURL(jobId: jobId))
-      nextToken += 1
-      job = Job(
-        token: nextToken, jobId: jobId, config: config, engine: engine, documentID: documentID,
-        contextBefore: readContextBefore?(), writer: writer, startedAtMs: deps.store.now(), assistant: assistant
-      )
-      // A dictation waiting for its place gives way to a newer dictation, not to an instruction.
+      // Clear any waiting dictation before installing `job`, so a re-entrant `onHeldChange`
+      // callback cannot tear down the job we are about to start.
       if assistant == nil {
         undeliveredText = nil
         suspendedTake = nil
       }
+      nextToken += 1
+      token = nextToken
+      job = Job(
+        token: token, jobId: jobId, config: config, engine: engine, tone: tone, documentID: documentID,
+        contextBefore: readContextBefore?(), writer: writer, startedAtMs: deps.store.now(), assistant: assistant
+      )
     } catch {
       deps.capture.cancelPrewarm()
       deps.store.cancel(jobId: jobId)
@@ -443,13 +463,7 @@ final class DirectDictation {
     let portTypes = deps.readRoutePortTypes()
     isStartingOverBluetooth = DirectAudioRoute.hasBluetoothPort(portTypes)
     state = .starting
-    let token = nextToken
-    let startTimeout = DirectAudioRoute.startTimeout(portTypes: portTypes)
-    startTimer = deps.scheduler.after(startTimeout) { [weak self] in
-      guard self?.job?.token == token else { return }
-      self?.onCaptureLog?("start timeout after \(Int(startTimeout))s")
-      self?.captureUnavailable()
-    }
+    guard state == .starting, job?.token == token else { return }
     // Read before the microphone opens, which is what pauses it. A resume still waiting (or
     // already dispatched) would interrupt this take, so cancel it until this take ends.
     resumeAudioTimer?.cancel()
@@ -461,10 +475,31 @@ final class DirectDictation {
       pausedOtherAudio = true
       // Before capture: the keyboard's session must be the one that pauses the audio.
       deps.holdOtherAudio()
+      guard state == .starting, job?.token == token else {
+        resumeOtherAudioSoon()
+        return
+      }
+    } else if deps.isHoldingOtherAudio() {
+      // A previous take's audio resume was cancelled before deactivation, so this take inherits
+      // responsibility for resuming the paused audio once it finishes.
+      pausedOtherAudio = true
     }
+    let captureStartedAtMs = deps.store.now()
+    job?.startedAtMs = captureStartedAtMs
     lastTakeStartedWithOtherAudio = pausedOtherAudio
-    lastTakeStartedAtMs = deps.store.now()
+    lastTakeStartedAtMs = captureStartedAtMs
+    armStartTimer(for: token, retry: 0, portTypes: portTypes)
     deps.capture.start()
+  }
+
+  private func armStartTimer(for token: Int, retry: Int, portTypes: [String]) {
+    startTimer?.cancel()
+    let startTimeout = DirectAudioRoute.startTimeout(portTypes: portTypes)
+    startTimer = deps.scheduler.after(startTimeout) { [weak self] in
+      guard self?.state == .starting, self?.job?.token == token, self?.job?.captureRetries == retry else { return }
+      self?.onCaptureLog?("start timeout after \(Int(startTimeout))s")
+      self?.captureUnavailable()
+    }
   }
 
   func confirm() {
@@ -552,6 +587,7 @@ final class DirectDictation {
       resumeAudioDeadlineMs = nil
       pausedOtherAudio = false
       lastTakeStartedWithOtherAudio = false
+      deps.dropHeldOtherAudio()
     }
     if let context = generation?.context { _ = validateInstruction(context) }
     var failedOverdueGeneration = false
@@ -710,8 +746,7 @@ final class DirectDictation {
   /// keyboard is in now. Resuming uploads, so only a Cloud snapshot resumes, and only a Cloud
   /// record (the store never returns a Local one; the app's outbox makes those retryable rows).
   private func resumeCloudTake(recordedIn: UUID) -> Bool {
-    guard job == nil, let documentID = readDocumentID?(), let (config, eligible) = eligibleContext(forCapture: false),
-      case let .cloud(cookie) = eligible,
+    guard job == nil, let documentID = readDocumentID?(), let (config, cookie) = cloudContext(forCapture: false),
       let record = deps.store.resumable(userId: config.userId, documentID: recordedIn), record.isCloud
     else { return false }
     nextToken += 1
@@ -724,6 +759,7 @@ final class DirectDictation {
         config: config, jobId: record.jobId, tone: record.tone, cookie: cookie,
         translationTarget: record.translationTarget, translationLabel: record.translationLabel
       )),
+      tone: record.tone,
       documentID: documentID,
       contextBefore: readContextBefore?(),
       writer: nil,
@@ -781,27 +817,91 @@ final class DirectDictation {
   }
 
   private func captureEnded(_ reason: String) {
-    resumeOtherAudioSoon()
     // "stopped" is the echo of our own stop().
-    guard reason != "stopped" else { return }
+    guard reason != "stopped" else {
+      resumeOtherAudioSoon()
+      return
+    }
     switch state {
     case .starting:
       onCaptureLog?("ended state=\(state) ms=0 reason=\(reason)")
+      if let current = job, case let .cloud(context) = current.engine, !validateInstruction(context) {
+        resumeOtherAudioSoon()
+        return
+      }
+      if let current = job, deps.isCallActive() || deps.isMeetingRecording() {
+        resumeOtherAudioSoon()
+        discardCaptureJob(current, resetCapture: true)
+        state = .idle
+        return
+      }
+      if let current = job, shouldRetryCaptureStart(reason: reason, job: current) {
+        retryCaptureStart(current)
+        return
+      }
+      resumeOtherAudioSoon()
       captureUnavailable()
     case .recording:
+      resumeOtherAudioSoon()
       let capturedMs = job?.writer?.durationMs ?? 0
       onCaptureLog?("ended state=\(state) ms=\(capturedMs) reason=\(reason)")
       let gain = DirectGain.factor(peakSample: job?.meter.representativePeakSample() ?? 0)
       let hasSpeech = capturedMs > 0 && (job?.hasLiveSignal ?? false) && !(job?.meter.result(gain: gain).noSpeechLikely ?? true)
       // Unexpected capture death without usable speech (0 ms, < 250 ms, or dead/silent buffers)
       // is a broken capture session, not user silence: trip the fallback rather than loop on "No speech".
+      // If a phone call or meeting interrupted capture before speech, yield cleanly without tripping
+      // the 5-minute captureUnavailable refusal cooldown.
       if hasSpeech {
         finishRecording(upload: true)
+      } else if let current = job, deps.isCallActive() || deps.isMeetingRecording() {
+        discardCaptureJob(current, resetCapture: true)
+        state = .idle
       } else {
         captureUnavailable()
       }
-    default: break
+    default:
+      resumeOtherAudioSoon()
     }
+  }
+
+  /// A stale or jetsam'd WKWebView frequently fails once on wake before a fresh WebContent process
+  /// succeeds. Retry once on a clean web view before falling back to opening the app, skipping
+  /// errors that rebuilding the web view cannot fix and never grabbing the mic from an active call
+  /// or meeting recording.
+  private func shouldRetryCaptureStart(reason: String, job: Job) -> Bool {
+    guard job.captureRetries == 0, !deps.isCallActive(), !deps.isMeetingRecording() else { return false }
+    if reason == "failed: not attached" { return false }
+    if reason.contains("NotAllowedError") || reason.contains("NotFoundError")
+      || reason.contains("SecurityError") || reason.contains("OverconstrainedError")
+    {
+      return false
+    }
+    return true
+  }
+
+  private func retryCaptureStart(_ current: Job) {
+    let nextRetry = current.captureRetries + 1
+    job?.captureRetries = nextRetry
+    onCaptureLog?("retrying capture on fresh web view")
+    startTimer?.cancel()
+    startTimer = nil
+    deps.capture.reset()
+    guard state == .starting, job?.token == current.token else {
+      resumeOtherAudioSoon()
+      return
+    }
+    // Defensive against any DirectCapture whose reset() emits "stopped" while staying in .starting.
+    resumeAudioTimer?.cancel()
+    resumeAudioTimer = nil
+    resumeAudioDeadlineMs = nil
+    deps.cancelAudioResume()
+    let portTypes = deps.readRoutePortTypes()
+    isStartingOverBluetooth = DirectAudioRoute.hasBluetoothPort(portTypes)
+    let retryStartedAtMs = deps.store.now()
+    job?.startedAtMs = retryStartedAtMs
+    lastTakeStartedAtMs = retryStartedAtMs
+    armStartTimer(for: current.token, retry: nextRetry, portTypes: portTypes)
+    deps.capture.start()
   }
 
   /// WebKit closes its `AudioContext` and stops tracks asynchronously after `stop()` returns.
@@ -839,14 +939,16 @@ final class DirectDictation {
     resumeAudioTimer = nil
     let deadline = resumeAudioDeadlineMs
     resumeAudioDeadlineMs = nil
-    guard pausedOtherAudio else { return }
+    guard pausedOtherAudio, state != .starting && state != .recording else { return }
     pausedOtherAudio = false
     if let deadline, deps.store.now() > deadline {
       lastTakeStartedWithOtherAudio = false
+      deps.dropHeldOtherAudio()
       return
     }
-    guard !deps.isCallActive() else {
+    guard !deps.isCallActive(), !deps.isMeetingRecording() else {
       lastTakeStartedWithOtherAudio = false
+      deps.dropHeldOtherAudio()
       return
     }
     deps.resumeOtherAudio()
@@ -961,7 +1063,13 @@ final class DirectDictation {
     let wav = store.wavURL(jobId: current.jobId)
     // The model loaded now must be the one the take started with: the language may have moved
     // the route from v2 to v3 since, and v2 must never transcribe German.
-    guard let transcriber = deps.localTranscriber, transcriber.readyModel == model else {
+    guard let transcriber = deps.localTranscriber else {
+      failJob(.tryAgain, turnOff: false)
+      return
+    }
+    let readyNow = transcriber.readyModel == model
+    let canWaitForLoad = transcriber.readyModel == nil && transcriber.canLoad(model)
+    guard readyNow || canWaitForLoad else {
       failJob(.tryAgain, turnOff: false)
       return
     }
@@ -974,14 +1082,71 @@ final class DirectDictation {
     }
     state = .transcribing
     let token = current.token
+    guard job?.token == token else { return }
+    if readyNow {
+      runLocalTranscription(
+        transcriber: transcriber, wav: wav, languageHint: languageHint, token: token
+      )
+      return
+    }
+    guard transcriber.prepare(model) else {
+      failJob(.tryAgain, turnOff: false)
+      return
+    }
+    var settled = false
+    var timeout: DirectCancellable?
+    var waiter: DirectCancellable?
+    let settle: (Bool) -> Void = { [weak self] ready in
+      guard !settled else { return }
+      settled = true
+      timeout?.cancel()
+      timeout = nil
+      waiter?.cancel()
+      waiter = nil
+      guard let self, self.job?.token == token else { return }
+      self.inFlight = nil
+      guard ready, transcriber.readyModel == model else {
+        self.failJob(.tryAgain, turnOff: false)
+        return
+      }
+      self.runLocalTranscription(
+        transcriber: transcriber, wav: wav, languageHint: languageHint, token: token
+      )
+    }
+    timeout = deps.scheduler.after(12) { settle(false) }
+    waiter = transcriber.waitUntilReady(model) { ready in settle(ready) }
+    if settled {
+      waiter?.cancel()
+      waiter = nil
+    } else {
+      inFlight = ClosureCancellable {
+        settled = true
+        timeout?.cancel()
+        timeout = nil
+        waiter?.cancel()
+        waiter = nil
+      }
+    }
+  }
+
+  private func runLocalTranscription(
+    transcriber: DirectLocalTranscriber,
+    wav: URL,
+    languageHint: String?,
+    token: Int
+  ) {
     inFlight = transcriber.transcribe(wavURL: wav, languageHint: languageHint) { [weak self] result in
       guard let self, self.job?.token == token else { return }
       self.inFlight = nil
       switch result {
       // No words is a failed take (its PCM kept for a retry), never an empty insert.
       case let .success(text) where !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
-        // Raw Parakeet text: snippets expand and, with no target on a Local job, nothing else.
-        self.translateThenFinish(text: text, original: text, cleanupApplied: nil, token: token)
+        if let appleCleanup = self.job?.config.appleCleanup {
+          self.cleanUpWithAppleIntelligence(raw: text, original: text, spec: appleCleanup, token: token)
+        } else {
+          // Raw Parakeet text: snippets expand and, with no target on a Local job, nothing else.
+          self.translateThenFinish(text: text, original: text, cleanupApplied: nil, token: token)
+        }
       case .success, .failure:
         self.failJob(.tryAgain, turnOff: false)
       }
@@ -1029,6 +1194,10 @@ final class DirectDictation {
       // As the app: a transcript that came back without cleanup gets one cleanup pass.
       if current.config.cleanup.enabled && applied != true {
         cleanUp(raw: text, original: original ?? text, token: token)
+      } else if let appleCleanup = current.config.appleCleanup, applied != true {
+        cleanUpWithAppleIntelligence(
+          raw: text, original: original ?? text, spec: appleCleanup, token: token
+        )
       } else {
         translateThenFinish(text: text, original: original ?? text, cleanupApplied: applied, token: token)
       }
@@ -1050,6 +1219,52 @@ final class DirectDictation {
       upload()
     case .retryable, .rejected:
       failJob(.tryAgain, turnOff: false)
+    }
+  }
+
+  private func cleanUpWithAppleIntelligence(
+    raw: String, original: String, spec: DirectDictationConfig.AppleCleanup, token: Int
+  ) {
+    guard let current = job, current.token == token else { return }
+    guard let cleaner = deps.appleCleaner, cleaner.isAvailable else {
+      translateThenFinish(text: raw, original: original, cleanupApplied: false, token: token)
+      return
+    }
+    let instructions = DirectAppleCleanup.buildInstructions(
+      base: spec.instructions,
+      tone: current.tone,
+      tones: spec.tones
+    )
+    guard !instructions.isEmpty else {
+      translateThenFinish(text: raw, original: original, cleanupApplied: false, token: token)
+      return
+    }
+    let timeout = DirectAppleCleanup.timeoutSeconds(
+      estimatedTranscriptTokens: DirectAppleCleanup.estimateTokens(raw)
+    )
+    inFlight = cleaner.clean(
+      text: raw,
+      instructions: instructions,
+      maxResponseTokens: DirectAppleCleanup.maxOutputTokens,
+      timeoutSeconds: timeout
+    ) { [weak self] result in
+      guard let self, self.job?.token == token else { return }
+      self.inFlight = nil
+      let cleaned: String?
+      switch result {
+      case let .success(candidate):
+        cleaned = DirectAppleCleanup.validatedOutput(
+          rawText: raw, candidate: candidate, isCustomPrompt: spec.customPrompt
+        )
+      case .failure:
+        cleaned = nil
+      }
+      self.translateThenFinish(
+        text: cleaned ?? raw,
+        original: original,
+        cleanupApplied: cleaned != nil,
+        token: token
+      )
     }
   }
 
@@ -1113,19 +1328,22 @@ final class DirectDictation {
       jobId: current.jobId, text: text, originalText: original, cleanupApplied: cleanupApplied,
       translatedTo: translatedTo, translationFailed: translationFailed, durationMs: current.durationMs
     )
-    job = nil
-    state = .idle
     let place = Place(
       userId: current.config.userId, documentID: current.documentID, contextBefore: current.contextBefore,
       atMs: deps.store.now()
     )
-    // Typed now when the keyboard is in the take's place (never held first: the pill would flash
-    // "Insert dictation"); otherwise it waits.
-    if keyboardVisible, let documentID = readDocumentID?(), isPlace(place, documentID: documentID),
-      deliverableUserId() == place.userId {
-      onText?(text)
-    } else {
+    let deliverNow = keyboardVisible
+      && readDocumentID?().map { isPlace(place, documentID: $0) } == true
+      && deliverableUserId() == place.userId
+    job = nil
+    if !deliverNow {
+      // Set before returning to .idle so onStateChange(.idle) sees `hasHeldDictation` immediately
+      // and doesn't flash "Tap to speak" or re-warm a model while hidden.
       undeliveredText = ResultForInsertion(text: text, place: place)
+    }
+    state = .idle
+    if deliverNow {
+      onText?(text)
     }
   }
 
@@ -1159,7 +1377,7 @@ final class DirectDictation {
   /// matter: nothing spoken is typed.
   var canAssist: Bool {
     guard !deps.isMeetingRecording(), let (config, _, _) = assistContext() else { return false }
-    return !audioRouteBlocks(config, assistant: true)
+    return !audioRouteBlocks(config)
   }
 
   /// The take being recorded or transcribed is an instruction, or the assistant is writing.
@@ -1244,7 +1462,7 @@ final class DirectDictation {
     }
     if assistantNeedsSignIn { return .signInAgain }
     guard job == nil, generation == nil, !deps.isMeetingRecording(), let documentID = readDocumentID?(),
-      let (config, cookie, _) = assistContext(), !audioRouteBlocks(config, assistant: true)
+      let (config, cookie, _) = assistContext(), !audioRouteBlocks(config)
     else { return .tryAgain }
     if let sessionId {
       guard liveSession(sessionId, owner: AssistantOwner(config, cookie)) != nil else { return .sessionExpired }
@@ -1284,20 +1502,31 @@ final class DirectDictation {
       config: config, jobId: deps.makeJobId(), tone: "default", cookie: cookie, translationTarget: nil,
       translationLabel: nil, isAssistantInstruction: true
     )
-    // As the app: another version is asked for without the tone or the field.
+    // As the app: another version keeps any rewrite target without the tone or cursor context.
     generate(
       session: session, userMessage: .user(DirectAssistantRequests.regenerateInstruction),
-      systemPrompt: DirectAssistantRequests.systemPrompt(assistant, tone: nil, field: .empty), context: context
+      systemPrompt: DirectAssistantRequests.systemPrompt(
+        assistant, tone: nil, field: DirectAssistantField(selectedText: session.selectedText)
+      ),
+      context: context
     )
     if case let .failed(failure) = state { return failure }
     return nil
   }
 
   private func assistContext(forCapture: Bool = true) -> (DirectDictationConfig, String, DirectDictationConfig.Assistant)? {
-    guard !assistantNeedsSetup, let (config, eligible) = eligibleContext(forCapture: forCapture),
-      case let .cloud(cookie) = eligible, let assistant = config.assistant
+    guard !assistantNeedsSetup, let (config, cookie) = cloudContext(forCapture: forCapture),
+      let assistant = config.assistant
     else { return nil }
     return (config, cookie, assistant)
+  }
+
+  private func cloudContext(forCapture: Bool) -> (DirectDictationConfig, String)? {
+    guard let config = currentConfig(forCapture: forCapture),
+      case .cloud = config.engine,
+      let cookie = deps.readCookie(config.userId), !cookie.isEmpty
+    else { return nil }
+    return (config, cookie)
   }
 
   /// The session, while it belongs to this account and was last used within the app's 15 minutes.
@@ -1332,16 +1561,18 @@ final class DirectDictation {
         state = .failed(.sessionExpired)
         return
       }
-      // As the app: a change keeps the tone and drops the field, which the first request carried.
+      // As the app: a change keeps the tone and any rewrite target while dropping cursor context.
       generate(
         session: session, userMessage: .user(DirectAssistantRequests.followUpInstruction(instruction)),
-        systemPrompt: DirectAssistantRequests.systemPrompt(assistant, tone: context.tone, field: .empty),
+        systemPrompt: DirectAssistantRequests.systemPrompt(
+          assistant, tone: context.tone, field: DirectAssistantField(selectedText: session.selectedText)
+        ),
         context: context
       )
       return
     }
     let session = AssistantSession(
-      sessionId: deps.makeJobId(), owner: owner, messages: [], versions: [],
+      sessionId: deps.makeJobId(), owner: owner, selectedText: take.field.selectedText, messages: [], versions: [],
       lastActivityAtMs: deps.store.now()
     )
     generate(
@@ -1464,10 +1695,10 @@ final class DirectDictation {
 
   // MARK: - Eligibility
 
-  private func audioRouteBlocks(_ config: DirectDictationConfig, assistant: Bool = false) -> Bool {
+  private func audioRouteBlocks(_ config: DirectDictationConfig) -> Bool {
     DirectAudioRoute.blocksDirectCapture(
       otherAudioPlaying: deps.isOtherAudioPlaying(),
-      pausesOtherAudio: assistant ? config.pausesOtherAudio : deps.readPausesOtherAudioForDictation(),
+      pausesOtherAudio: config.pausesOtherAudio,
       callActive: deps.isCallActive()
     )
   }
@@ -1486,6 +1717,12 @@ final class DirectDictation {
       }
       return nil
     }
+    if let appleCleanup = config.appleCleanup, appleCleanup.required {
+      guard deps.appleCleaner?.isAvailable == true else {
+        releaseUnneededLocalModel()
+        return nil
+      }
+    }
     switch config.engine {
     case .cloud:
       releaseUnneededLocalModel()
@@ -1493,11 +1730,16 @@ final class DirectDictation {
       return (config, .cloud(cookie: cookie))
     case let .local(model, languageHint):
       guard let transcriber = deps.localTranscriber else { return nil }
-      guard transcriber.readyModel == model else {
-        // Not ready (or another model loaded): load this one for the next take, and hand off
-        // this time.
-        transcriber.prepare(model)
-        return nil
+      if transcriber.readyModel != model {
+        // Never mutate or swap the transcriber while a take is active (job != nil): doing so
+        // mid-recording would unload the active take's model or fail its cold-start waiters.
+        if job == nil {
+          // Single preflight: starts loading on the Neural Engine in parallel while capture
+          // begins immediately, or logs the refusal and returns false to hand off.
+          guard transcriber.prepare(model) else { return nil }
+        } else {
+          guard transcriber.canLoad(model) else { return nil }
+        }
       }
       return (config, .local(model: model, languageHint: languageHint))
     }

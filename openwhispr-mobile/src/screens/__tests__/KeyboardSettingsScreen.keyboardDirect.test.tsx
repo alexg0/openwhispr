@@ -79,21 +79,16 @@ describe('KeyboardSettingsScreen — dictate without opening the app', () => {
     expect(screen.getByLabelText('Dictate in place').props.value).toBe(false);
   });
 
-  // Intent (captain): one pause switch for dictation on every route, off by default.
-  it('offers one dictation pause switch, off by default, saved for every recorder', () => {
-    const store: Record<string, string> = {};
-    jest.mocked(AppGroupStorage.getItem).mockImplementation((key) => store[key] ?? null);
-    jest.mocked(AppGroupStorage.setItem).mockImplementation((key, value) => {
-      store[key] = value;
-      return true;
-    });
+  // Intent (captain): one pause switch for dictation and the voice assistant, upstream's
+  // keyboard setting, on by default. The app's warm mic follows it through the App Group mirror.
+  it('offers one pause switch, on by default, saved through the keyboard setting', () => {
     render(<KeyboardSettingsScreen />);
-    expect(screen.getAllByLabelText('Pause audio when dictating')).toHaveLength(1);
-    expect(screen.queryByLabelText('Pause audio to dictate')).toBeNull();
-    const toggle = screen.getByLabelText('Pause audio when dictating');
-    expect(toggle.props.value).toBe(false);
-    fireEvent(toggle, 'valueChange', true);
-    expect(store.pause_other_audio).toBe('1');
+    expect(screen.getAllByLabelText('Pause audio to dictate')).toHaveLength(1);
+    expect(screen.queryByLabelText('Pause audio when dictating')).toBeNull();
+    const toggle = screen.getByLabelText('Pause audio to dictate');
+    expect(toggle.props.value).toBe(true);
+    fireEvent(toggle, 'valueChange', false);
+    expect(mockToggles.keyboardDirectPauseAudio).toHaveBeenCalledWith(false);
   });
 
   it('explains when the app still opens behind the help button', () => {
@@ -107,17 +102,16 @@ describe('KeyboardSettingsScreen — dictate without opening the app', () => {
     expect(alert.mock.calls[0][1]).toContain(
       'dictation and the voice assistant both use OpenWhispr Cloud',
     );
-    expect(alert.mock.calls[0][1]).toContain('unless Pause audio when dictating is on');
+    expect(alert.mock.calls[0][1]).toContain('unless Pause audio to dictate is on');
     expect(alert.mock.calls[0][1]).toContain('records a meeting');
   });
 
   // A same-runtime update can leave the keyboard on a build that only reads the shared snapshot
-  // field, so the one switch stays editable there and still covers the assistant.
-  it('keeps the older shared pause switch, calling its config toggle, on a build without warm-mic settings', () => {
+  // field; the same one switch is offered there.
+  it('offers the same pause switch on a build without warm-mic settings', () => {
     AppGroupStorage.supportsWarmMicSettings = false;
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     render(<KeyboardSettingsScreen />);
-    expect(screen.queryByLabelText('Pause audio when dictating')).toBeNull();
     const toggle = screen.getByLabelText('Pause audio to dictate');
     expect(toggle.props.value).toBe(true);
     fireEvent(toggle, 'valueChange', false);
@@ -168,8 +162,8 @@ describe('KeyboardSettingsScreen — keyboard sections', () => {
   });
 });
 
-// Intent: mic time, a separate Bluetooth time and pausing other audio are the user's own settings;
-// the App Group keys are what the native recorder and the keyboard read.
+// Intent: mic time and a separate Bluetooth time are the user's own settings; the App Group keys
+// are what the native recorder reads. Pausing other audio is the keyboard's one switch, tested above.
 describe('KeyboardSettingsScreen — microphone and audio', () => {
   const originalOS = Platform.OS;
   const store: Record<string, string> = {};
@@ -196,29 +190,25 @@ describe('KeyboardSettingsScreen — microphone and audio', () => {
     expect(screen.queryByText('Microphone and audio')).toBeNull();
   });
 
-  it('starts at 10 minutes, 1 minute for Bluetooth audio, and no pausing', () => {
+  it('starts at 10 minutes and 1 minute for Bluetooth audio', () => {
     render(<KeyboardSettingsScreen />);
     expect(screen.getByLabelText('Mic stays open: 10 minutes')).toBeTruthy();
     expect(screen.getByLabelText('With Bluetooth audio: 1 minute')).toBeTruthy();
-    expect(screen.getByLabelText('Pause audio when dictating').props.value).toBe(false);
   });
 
-  it('saves each choice for the recorder and shows it again later', () => {
+  it('saves each timer choice for the recorder and shows it again later', () => {
     const view = render(<KeyboardSettingsScreen />);
     fireEvent.press(screen.getByTestId('menu-1800'));
     fireEvent.press(screen.getByTestId('menu-same'));
-    fireEvent(screen.getByLabelText('Pause audio when dictating'), 'valueChange', true);
     expect(store).toMatchObject({
       warm_mic_seconds: '1800',
       warm_mic_bluetooth_seconds: 'same',
-      pause_other_audio: '1',
     });
     view.unmount();
 
     render(<KeyboardSettingsScreen />);
     expect(screen.getByLabelText('Mic stays open: 30 minutes')).toBeTruthy();
     expect(screen.getByLabelText('With Bluetooth audio: Same as mic')).toBeTruthy();
-    expect(screen.getByLabelText('Pause audio when dictating').props.value).toBe(true);
   });
 
   // Intent: a settings write may close or retime an open mic but never open one.
@@ -232,17 +222,15 @@ describe('KeyboardSettingsScreen — microphone and audio', () => {
   });
 
   // Intent: the screen shows what the recorder will use, so a failed write must not appear saved.
-  it('keeps the saved choices and says so when a write fails', () => {
+  it('keeps the saved timer choices and says so when a write fails', () => {
     jest.mocked(AppGroupStorage.setItem).mockReturnValue(false);
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     render(<KeyboardSettingsScreen />);
     fireEvent.press(screen.getByTestId('menu-1800'));
     fireEvent.press(screen.getByTestId('menu-same'));
-    fireEvent(screen.getByLabelText('Pause audio when dictating'), 'valueChange', true);
     expect(screen.getByLabelText('Mic stays open: 10 minutes')).toBeTruthy();
     expect(screen.getByLabelText('With Bluetooth audio: 1 minute')).toBeTruthy();
-    expect(screen.getByLabelText('Pause audio when dictating').props.value).toBe(false);
-    expect(alert).toHaveBeenCalledTimes(3);
+    expect(alert).toHaveBeenCalledTimes(2);
     expect(AppGroupStorage.refreshWarmMicTimer).not.toHaveBeenCalled();
     alert.mockRestore();
   });

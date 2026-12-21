@@ -3,10 +3,15 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { TranscriptionResponse } from '../../types';
 import { whisperTakesLanguage } from '../../lib/whisperLanguages';
 import { refreshKeyboardEngine } from './keyboardEngineRefresh';
+import { LocalAsrResidency } from './localAsrResidency';
 
 // whisper.rn skips an empty language and whisper.cpp then decodes as English; 'auto' is the
 // only value that turns language detection on.
 const WHISPER_AUTO_LANGUAGE = 'auto';
+
+// A language the registry says Whisper lacks is left to auto-detect.
+const whisperLanguage = (code: string): string =>
+  whisperTakesLanguage(code) ? code : WHISPER_AUTO_LANGUAGE;
 
 export interface LocalModelInfo {
   name: string;
@@ -14,10 +19,6 @@ export interface LocalModelInfo {
   downloaded: boolean;
   path?: string;
 }
-
-// A language the registry says Whisper lacks is left to auto-detect.
-const whisperLanguage = (code: string): string =>
-  whisperTakesLanguage(code) ? code : WHISPER_AUTO_LANGUAGE;
 
 export class LocalWhisperService {
   private static whisperContext: WhisperContext | null = null;
@@ -28,6 +29,10 @@ export class LocalWhisperService {
     ReturnType<typeof FileSystem.createDownloadResumable>
   >();
   private static readonly maxThreads = 4;
+  private static readonly residency = new LocalAsrResidency({
+    isLoaded: () => this.whisperContext !== null,
+    requestRelease: () => this.releaseIfIdle(),
+  });
 
   // Serializes every operation that touches the native context (init, release,
   // transcribe) so a model swap can never release the context out from under an
@@ -41,14 +46,28 @@ export class LocalWhisperService {
     return result;
   }
 
-  private static async releaseContext(): Promise<void> {
-    if (!this.whisperContext) {
-      return;
-    }
+  static setRecordingActive(active: boolean): void {
+    this.residency.setRecordingActive(active);
+  }
 
-    await this.whisperContext.release();
+  private static releaseIfIdle(): Promise<void> {
+    return this.runExclusive(async () => {
+      if (this.residency.isBusy()) {
+        return;
+      }
+      await this.releaseContext();
+    });
+  }
+
+  private static async releaseContext(): Promise<void> {
+    const ctx = this.whisperContext;
     this.whisperContext = null;
     this.currentModel = null;
+    try {
+      await ctx?.release?.();
+    } finally {
+      this.residency.onReleased();
+    }
   }
 
   private static getModelsDir(): string {
@@ -113,7 +132,14 @@ export class LocalWhisperService {
       return;
     }
     const modelPath = model.path;
-    await this.runExclusive(() => this.ensureModelInitialized(modelPath));
+    this.residency.beginOperation('prepare');
+    await this.runExclusive(async () => {
+      try {
+        await this.ensureModelInitialized(modelPath);
+      } finally {
+        await this.residency.endOperation('prepare', () => this.releaseContext());
+      }
+    });
   }
 
   static async transcribe(
@@ -124,16 +150,17 @@ export class LocalWhisperService {
       /** The picked languages, preferred first; checked against what auto-detect hears. */
       pickedLanguages?: string[];
       wordTimestamps?: boolean;
+      segmentTimestamps?: boolean;
       prompt?: string;
     } = {},
   ): Promise<TranscriptionResponse> {
     const modelName = options.modelName ?? 'base';
     const opts = {
-      modelName,
       // An English-only model has no language tokens, so detection would only add an encoder pass.
       language: options.language ?? (modelName.endsWith('.en') ? 'en' : WHISPER_AUTO_LANGUAGE),
       pickedLanguages: options.pickedLanguages ?? [],
       wordTimestamps: options.wordTimestamps ?? false,
+      segmentTimestamps: options.segmentTimestamps ?? false,
       prompt: options.prompt,
     };
 
@@ -164,49 +191,61 @@ export class LocalWhisperService {
 
     const modelPath = model.path;
 
+    this.residency.beginOperation('transcribe');
     return this.runExclusive(async () => {
-      await this.ensureModelInitialized(modelPath);
+      try {
+        await this.ensureModelInitialized(modelPath);
 
-      if (!this.whisperContext) {
-        throw new Error('Failed to initialize Whisper context. Please try again.');
+        if (!this.whisperContext) {
+          throw new Error('Failed to initialize Whisper context. Please try again.');
+        }
+
+        const startTime = Date.now();
+
+        const context = this.whisperContext;
+        const run = (spoken: string) =>
+          context.transcribe(audioUri, {
+            language: spoken,
+            maxThreads: this.maxThreads,
+            maxLen: opts.wordTimestamps ? 1 : 0,
+            tokenTimestamps: opts.wordTimestamps,
+            translate: false,
+            ...(opts.prompt ? { prompt: opts.prompt } : {}),
+          }).promise;
+        const spokenHint = whisperLanguage(opts.language);
+        let result = await run(spokenHint);
+        const preferred = opts.pickedLanguages[0];
+        // Auto-detect can hear a language nobody picked; the take is then redone in the preferred one.
+        if (
+          spokenHint === WHISPER_AUTO_LANGUAGE &&
+          preferred &&
+          whisperTakesLanguage(preferred) &&
+          result.language &&
+          !result.isAborted &&
+          !opts.pickedLanguages.includes(result.language)
+        ) {
+          result = await run(preferred);
+        }
+
+        const duration = (Date.now() - startTime) / 1000;
+
+        return {
+          text: result.result.trim(),
+          duration,
+          provider: 'local',
+          processingMs: Date.now() - startTime,
+          ...(opts.wordTimestamps || opts.segmentTimestamps
+            ? {
+                segments: result.segments,
+                segmentGranularity: opts.wordTimestamps
+                  ? ('word' as const)
+                  : ('utterance' as const),
+              }
+            : {}),
+        };
+      } finally {
+        await this.residency.endOperation('transcribe', () => this.releaseContext());
       }
-
-      const startTime = Date.now();
-
-      const context = this.whisperContext;
-      const run = (spoken: string) =>
-        context.transcribe(audioUri, {
-          language: spoken,
-          maxThreads: this.maxThreads,
-          maxLen: opts.wordTimestamps ? 1 : 0,
-          tokenTimestamps: opts.wordTimestamps,
-          translate: false,
-          ...(opts.prompt ? { prompt: opts.prompt } : {}),
-        }).promise;
-      const spokenHint = whisperLanguage(opts.language);
-      let result = await run(spokenHint);
-      const preferred = opts.pickedLanguages[0];
-      // Auto-detect can hear a language nobody picked; the take is then redone in the preferred one.
-      if (
-        spokenHint === WHISPER_AUTO_LANGUAGE &&
-        preferred &&
-        whisperTakesLanguage(preferred) &&
-        result.language &&
-        !result.isAborted &&
-        !opts.pickedLanguages.includes(result.language)
-      ) {
-        result = await run(preferred);
-      }
-
-      const duration = (Date.now() - startTime) / 1000;
-
-      return {
-        text: result.result.trim(),
-        duration,
-        provider: 'local',
-        processingMs: Date.now() - startTime,
-        ...(opts.wordTimestamps ? { segments: result.segments } : {}),
-      };
     });
   }
 
@@ -331,11 +370,13 @@ export class LocalWhisperService {
       throw new Error(`Model "${modelName}" not found`);
     }
 
-    if (this.currentModel === model.path) {
-      await this.runExclusive(() => this.releaseContext());
-    }
-
-    await FileSystem.deleteAsync(model.path, { idempotent: true });
+    const modelPath = model.path;
+    await this.runExclusive(async () => {
+      if (this.currentModel === modelPath) {
+        await this.releaseContext();
+      }
+      await FileSystem.deleteAsync(modelPath, { idempotent: true });
+    });
     refreshKeyboardEngine();
   }
 

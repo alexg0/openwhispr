@@ -13,6 +13,7 @@ const { createWin32WindowShape } = require("./win32WindowShape");
 const { openExternalUrl: openUrlInExternalBrowser } = require("./externalUrlOpener");
 const HotkeyManager = require("./hotkeyManager");
 const { isGlobeLikeHotkey } = HotkeyManager;
+const { isValidTransformId } = require("./transformSlots");
 const DragManager = require("./dragManager");
 const MainWindowPlacementCoordinator = require("./mainWindowPlacementCoordinator");
 const { plasmaWorkAreas } = require("./plasmaWorkAreas");
@@ -140,6 +141,8 @@ class WindowManager {
     this._isDictatingToggle = false;
     this._dictationLifecycleState = DICTATION_LIFECYCLE.IDLE;
     this._dictationAttempt = null;
+    this._externalStartPending = false;
+    this._externalStartTimer = null;
     this._pendingMeetingNoteNavigation = null;
     this._pendingNoteNavigation = null;
 
@@ -163,6 +166,7 @@ class WindowManager {
     this.mainWindow = new BrowserWindow({
       ...MAIN_WINDOW_CONFIG,
       ...position,
+      title: i18nMain.t("window.voiceRecorderTitle"),
     });
 
     this.setMainWindowInteractivity(false);
@@ -188,7 +192,12 @@ class WindowManager {
             }
           }, 2000);
         } else {
-          this.showLoadFailureDialog("Dictation panel", errorCode, errorDescription, validatedURL);
+          this.showLoadFailureDialog(
+            i18nMain.t("window.voiceRecorderTitle"),
+            errorCode,
+            errorDescription,
+            validatedURL
+          );
         }
       }
     );
@@ -450,14 +459,14 @@ class WindowManager {
 
   resizeMainWindow(sizeKey) {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) {
-      return { success: false, message: "Window not available" };
+      return { success: false, message: i18nMain.t("window.unavailable") };
     }
     return this._enqueueMainWindowMutation(() => this._performMainWindowResize(sizeKey));
   }
 
   resizeAssistantWindowToContent(surfaceHeight) {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) {
-      return { success: false, message: "Window not available" };
+      return { success: false, message: i18nMain.t("window.unavailable") };
     }
 
     return this._enqueueMainWindowMutation(() =>
@@ -467,7 +476,7 @@ class WindowManager {
 
   resizeDictationErrorWindowToContent(surfaceHeight) {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) {
-      return { success: false, message: "Window not available" };
+      return { success: false, message: i18nMain.t("window.unavailable") };
     }
 
     return this._enqueueMainWindowMutation(() =>
@@ -626,7 +635,7 @@ class WindowManager {
       }
       await this._prepareRendererForMainWindowResize(restored, restoreAnchor);
       if (!this.mainWindow || this.mainWindow.isDestroyed()) {
-        return { success: false, message: "Window not available" };
+        return { success: false, message: i18nMain.t("window.unavailable") };
       }
       this._lastResizeBounds = restored;
       this._setResizedMainWindowBounds(restored);
@@ -700,7 +709,7 @@ class WindowManager {
 
     await this._prepareRendererForMainWindowResize(newBounds, position);
     if (!this.mainWindow || this.mainWindow.isDestroyed()) {
-      return { success: false, message: "Window not available" };
+      return { success: false, message: i18nMain.t("window.unavailable") };
     }
     this._setResizedMainWindowBounds(newBounds);
     this._lastResizeBounds = newBounds;
@@ -743,6 +752,18 @@ class WindowManager {
     // use down/up phases and resolve their primary hotkey from the active slot.
     return async (triggeredHotkey, phase) => {
       if (this.hotkeyManager.isInListeningMode()) {
+        return;
+      }
+      if (phase === "start") {
+        this.startDictationExternal();
+        return;
+      }
+      if (phase === "stop") {
+        this.stopDictationExternal();
+        return;
+      }
+      if (phase === "cancel") {
+        this.cancelDictationExternal();
         return;
       }
       if (this.isDictationProcessing()) {
@@ -1052,15 +1073,17 @@ class WindowManager {
     }
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       const isStarting = !this._isDictatingToggle;
-      // Capture the paste target and any selection on every toggle press,
-      // before the overlay steals focus — the paste can't refocus the target
-      // otherwise (#668). The renderer owns the real recording state and may
-      // decline a toggle (mic error, silence gate, Esc cancel), so gating this
-      // on _isDictatingToggle desyncs and leaves a stale target from a
-      // previous app. Press-time capture matches the dictation hotkey call
-      // sites in main.js; a stop-press capture resolves the same frontmost
-      // app, since NSWorkspace ignores the overlay panel.
-      const targetPidPromise = this.textEditMonitor?.captureTargetPid?.();
+      // Capture the paste target and any selection before the overlay steals
+      // focus — the paste can't refocus the target otherwise (#668). A stop
+      // press keeps the macOS app captured when recording began, so a user who
+      // switched apps while speaking still gets the text where they started.
+      // If this state lags the renderer and the press actually starts a
+      // recording, the renderer refreshes the target as recording begins
+      // (capture-dictation-target), so no target outlives its dictation.
+      const keepRecordingTarget = !isStarting && this.textEditMonitor?.lastTargetPid != null;
+      const targetPidPromise = keepRecordingTarget
+        ? undefined
+        : this.textEditMonitor?.captureTargetPid?.();
       void this.selectionManager?.captureTarget?.({ force: !isStarting });
       if (!isStarting) {
         this._mainWindowPlacementCoordinator.cancelPending();
@@ -1091,6 +1114,9 @@ class WindowManager {
       if (this._dictationAttempt !== attempt) return false;
     }
     if (nextState === DICTATION_LIFECYCLE.IDLE) this._dictationAttempt = null;
+    if (nextState !== DICTATION_LIFECYCLE.PREPARING) {
+      this._clearExternalStartPending();
+    }
     if (nextState === this._dictationLifecycleState) return true;
 
     this._dictationLifecycleState = nextState;
@@ -1108,6 +1134,18 @@ class WindowManager {
   // Preparing, recording or processing: the agent window stays off the mic.
   isDictationActive() {
     return this._dictationLifecycleState !== DICTATION_LIFECYCLE.IDLE;
+  }
+
+  getDictationLifecycleState() {
+    return this._dictationLifecycleState;
+  }
+
+  _clearExternalStartPending() {
+    this._externalStartPending = false;
+    if (this._externalStartTimer) {
+      clearTimeout(this._externalStartTimer);
+      this._externalStartTimer = null;
+    }
   }
 
   // Talking to the assistant is the user recording too: it must not read as a
@@ -1138,6 +1176,37 @@ class WindowManager {
 
   sendToggleTranslation() {
     this._sendDictationToggle("toggle-translation", "translation");
+  }
+
+  canRunTransform(transformId) {
+    if (!isValidTransformId(transformId)) return false;
+    if (this._onboardingActive) return false;
+    if (this.hotkeyManager.isInListeningMode()) return false;
+    if (this.isDictationActive()) return false;
+    if (this.macCompoundPushState?.active || this.winPushState?.active) return false;
+    if (this.agentWindow?.blocksSelectionTransforms()) return false;
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return false;
+    return true;
+  }
+
+  async sendRunTransform(transformId) {
+    if (!this.canRunTransform(transformId)) return;
+
+    const targetPidPromise = this.textEditMonitor?.captureTargetPid?.();
+    void this.selectionManager?.captureTarget?.({ force: true });
+    const wasVisible = this.isDictationPanelVisible();
+    this.showDictationPanel({
+      reposition: true,
+      targetPidPromise,
+    });
+    if (targetPidPromise) {
+      await targetPidPromise.catch(() => {});
+    }
+    if (!this.canRunTransform(transformId)) {
+      if (!wasVisible) this.hideDictationPanel({ onlyIfIdle: true });
+      return;
+    }
+    this.mainWindow.webContents.send("run-transform", { transformId });
   }
 
   // The pill explains a refused meeting start the way it explains a refused
@@ -1220,6 +1289,105 @@ class WindowManager {
     }
   }
 
+  startDictationExternal() {
+    if (!this._isOnboardingInputAllowed("dictation")) return false;
+    if (this._shouldBlockDictationInput()) return false;
+    if (this.hotkeyManager.isInListeningMode()) return false;
+    if (this.isDictationProcessing()) return false;
+    if (
+      this._isDictatingToggle ||
+      this._dictationLifecycleState === DICTATION_LIFECYCLE.RECORDING ||
+      this._dictationLifecycleState === DICTATION_LIFECYCLE.PREPARING ||
+      this._externalStartPending
+    ) {
+      return true;
+    }
+    this._clearExternalStartPending();
+    this._externalStartPending = true;
+    this._externalStartTimer = setTimeout(() => {
+      this._externalStartPending = false;
+      this._externalStartTimer = null;
+    }, 1500);
+    this._externalStartTimer.unref?.();
+    this.sendPrepareDictation({ inputKind: "dictation" });
+    this.sendStartDictation();
+    return true;
+  }
+
+  stopDictationExternal() {
+    if (this.hotkeyManager.isInListeningMode()) return false;
+    if (this.winPushState?.active) {
+      this.handleWindowsPushKeyUp(undefined);
+      return true;
+    }
+    if (this.macCompoundPushState?.active) {
+      this.forceStopMacCompoundPush("external");
+      return true;
+    }
+    if (
+      this._dictationLifecycleState === DICTATION_LIFECYCLE.PREPARING ||
+      (this._externalStartPending && !this._isDictatingToggle)
+    ) {
+      this._clearExternalStartPending();
+      this.sendCancelDictationPreparation();
+      this.hideDictationPanel();
+      this.setDictationLifecycleState(DICTATION_LIFECYCLE.IDLE);
+      return true;
+    }
+    if (
+      this._isDictatingToggle ||
+      this._dictationLifecycleState === DICTATION_LIFECYCLE.RECORDING
+    ) {
+      this._clearExternalStartPending();
+      this.sendStopDictation();
+      return true;
+    }
+    return false;
+  }
+
+  cancelDictationExternal() {
+    if (this.hotkeyManager.isInListeningMode()) return false;
+    const hadPendingStart = this._externalStartPending;
+    this._clearExternalStartPending();
+
+    let hadActivePush = false;
+    let wasPushRecording = false;
+    if (this.winPushState?.active) {
+      hadActivePush = true;
+      wasPushRecording = Boolean(this.winPushState.isRecording);
+      if (this.winPushState.safetyTimeoutId) {
+        clearTimeout(this.winPushState.safetyTimeoutId);
+      }
+      this.winPushState = null;
+    }
+    if (this.macCompoundPushState?.active) {
+      hadActivePush = true;
+      wasPushRecording = wasPushRecording || Boolean(this.macCompoundPushState.isRecording);
+      if (this.macCompoundPushState.safetyTimeoutId) {
+        clearTimeout(this.macCompoundPushState.safetyTimeoutId);
+      }
+      this.macCompoundPushState = null;
+    }
+
+    const isPreparing =
+      this._dictationLifecycleState === DICTATION_LIFECYCLE.PREPARING ||
+      hadPendingStart ||
+      (hadActivePush && !wasPushRecording);
+    const isRecording =
+      wasPushRecording ||
+      this._isDictatingToggle ||
+      this._dictationLifecycleState === DICTATION_LIFECYCLE.RECORDING;
+
+    if (!isPreparing && !isRecording) return false;
+
+    this.sendCancelDictation();
+    if (!isRecording) {
+      this.hideDictationPanel();
+      this.setDictationLifecycleState(DICTATION_LIFECYCLE.IDLE);
+    }
+    return true;
+  }
+
   getActivationMode() {
     return this._cachedActivationMode;
   }
@@ -1252,13 +1420,16 @@ class WindowManager {
     if (this.hotkeyManager.isInListeningMode()) return;
     const activationMode = this.getActivationMode();
     const nativeListenerKeys = this.hotkeyManager.getNativeListenerKeys(activationMode);
-    // Native desktop shortcuts replace the low-level listener in tap mode. In
-    // push mode, keep the dictation listener as a release-event fallback; the
-    // push state machine makes duplicate backend and low-level phases harmless.
+    // Native desktop shortcuts replace the low-level listener in tap mode (except
+    // COSMIC's transient `cancel` slot, which uses evdev when available). In push
+    // mode, keep the dictation listener as a release-event fallback.
     const keys = this.hotkeyManager.isUsingNativeShortcut()
-      ? activationMode === "push"
-        ? nativeListenerKeys.filter((key) => this.hotkeyManager.slotHasHotkey("dictation", key))
-        : []
+      ? nativeListenerKeys.filter(
+          (key) =>
+            (activationMode === "push" && this.hotkeyManager.slotHasHotkey("dictation", key)) ||
+            (this.hotkeyManager.isUsingCosmic?.() &&
+              this.hotkeyManager.slotHasHotkey("cancel", key))
+        )
       : nativeListenerKeys;
     if (process.platform === "win32" && this.windowsKeyManager) {
       this.windowsKeyManager.setKeys(keys);
@@ -1368,7 +1539,7 @@ class WindowManager {
   // No pill bookkeeping: position ownership below is main-window-only.
   async startControlPanelDrag() {
     if (!this.controlPanelWindow || this.controlPanelWindow.isDestroyed()) {
-      return { success: false, message: "Window not available" };
+      return { success: false, message: i18nMain.t("window.unavailable") };
     }
     return await this.dragManager.startWindowDrag(this.controlPanelWindow);
   }
@@ -1469,7 +1640,10 @@ class WindowManager {
       return;
     }
 
-    this.controlPanelWindow = new BrowserWindow(CONTROL_PANEL_CONFIG);
+    this.controlPanelWindow = new BrowserWindow({
+      ...CONTROL_PANEL_CONFIG,
+      title: i18nMain.t("window.controlPanelTitle"),
+    });
     this._onboardingRestoreBounds = null;
     this._onboardingWindowMode = null;
     this._onboardingWindowState = null;
@@ -1545,7 +1719,12 @@ class WindowManager {
         // An aborted navigation leaves the document in place; any other failure replaced it.
         if (errorCode !== ERR_ABORTED) this.meetingDetectionEngine?.closeCurrentMeetingNote?.();
         if (process.env.NODE_ENV !== "development") {
-          this.showLoadFailureDialog("Control panel", errorCode, errorDescription, validatedURL);
+          this.showLoadFailureDialog(
+            i18nMain.t("window.controlPanelTitle"),
+            errorCode,
+            errorDescription,
+            validatedURL
+          );
         }
         // Show it regardless: a failed load can't reach the renderer path that
         // normally does, and a hidden window leaves the failure invisible.
@@ -2725,6 +2904,7 @@ class WindowManager {
 
   refreshLocalizedUi() {
     MenuManager.setupMainMenu(() => this.openSettings());
+    this.agentWindow?.refreshLocalizedUi();
 
     if (this.controlPanelWindow && !this.controlPanelWindow.isDestroyed()) {
       MenuManager.setupControlPanelMenu(this.controlPanelWindow, (section) =>

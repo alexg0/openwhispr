@@ -84,10 +84,15 @@ import { KeepAlive } from "./settings/KeepAlive";
 import { MeetingTranscriptionPanel } from "./settings/MeetingSettings";
 import { UploadTranscriptionPanel } from "./settings/UploadSettings";
 import LanguageSelector from "./ui/LanguageSelector";
+import { UI_LANGUAGE_OPTIONS } from "../locales/uiLanguages";
 import { Skeleton } from "./ui/skeleton";
 import { useToast } from "./ui/useToast";
 import { useTheme } from "../hooks/useTheme";
-import type { ChineseScriptPreference, InferenceMode } from "../types/electron";
+import type {
+  ChineseScriptPreference,
+  EnglishVariantPreference,
+  InferenceMode,
+} from "../types/electron";
 import logger from "../utils/logger";
 import {
   SettingsRow,
@@ -155,14 +160,15 @@ import { settingsWorkspace } from "../lib/workspaceSwitcher";
 import { showsCreatorLink, type PersonalAction } from "../lib/personalPlanState";
 import { PersonalPlanView } from "./settings/billing/PersonalPlanView";
 import { formatBillingDate } from "./settings/billing/billingFormat";
-import { PlansGrid, type ProCardAction } from "./settings/billing/PlansGrid";
+import { PlansGrid } from "./settings/billing/PlansGrid";
 import {
   billingIntervalChoice,
   personalBusyAction,
-  personalProCardKind,
+  personalPlanGridCards,
   runBusinessTileAction,
   runEnterpriseTileAction,
   runPersonalAction,
+  type BillingIntervalChoice,
   type PersonalPlanHandlers,
 } from "./settings/billing/personalGridHandlers";
 import { PlansBillingPicker } from "./settings/billing/PlansBillingPicker";
@@ -192,20 +198,6 @@ interface SettingsPageProps {
 }
 
 const PERSONAL_BILLING_REQUEST: PlansBillingRequest = { kind: "personal" };
-
-const UI_LANGUAGE_OPTIONS: import("./ui/LanguageSelector").LanguageOption[] = [
-  { value: "en", label: "English", flag: "🇺🇸" },
-  { value: "ar", label: "العربية", flag: "🇦🇪" },
-  { value: "es", label: "Español", flag: "🇪🇸" },
-  { value: "fr", label: "Français", flag: "🇫🇷" },
-  { value: "de", label: "Deutsch", flag: "🇩🇪" },
-  { value: "pt", label: "Português", flag: "🇵🇹" },
-  { value: "it", label: "Italiano", flag: "🇮🇹" },
-  { value: "ru", label: "Русский", flag: "🇷🇺" },
-  { value: "ja", label: "日本語", flag: "🇯🇵" },
-  { value: "zh-CN", label: "简体中文", flag: "🇨🇳" },
-  { value: "zh-TW", label: "繁體中文", flag: "🇹🇼" },
-];
 
 const RETENTION_DAY_OPTIONS = [1, 7, 14, 30, 60, 90];
 
@@ -654,7 +646,10 @@ function TranscriptionSection({
     </SettingsPanel>
   );
 
-  const renderTranscriptionPicker = (mode?: "cloud" | "local") => (
+  const renderTranscriptionPicker = (
+    mode?: "cloud" | "local",
+    afterLocalModels?: React.ReactNode
+  ) => (
     <TranscriptionModelPicker
       selectedCloudProvider={cloudTranscriptionProvider}
       onCloudProviderSelect={setCloudTranscriptionProvider}
@@ -681,6 +676,7 @@ function TranscriptionSection({
             }
       }
       mode={mode}
+      afterLocalModels={afterLocalModels}
       cloudTranscriptionBaseUrl={cloudTranscriptionBaseUrl}
       setCloudTranscriptionBaseUrl={setCloudTranscriptionBaseUrl}
       variant="settings"
@@ -782,8 +778,12 @@ function TranscriptionSection({
             <FourierPilotOption key={accountId} account={accountId} />
           )}
           {effectiveTranscriptionMode === "providers" && renderTranscriptionPicker("cloud")}
-          {effectiveTranscriptionMode === "local" && renderTranscriptionPicker("local")}
-          {previewAvailable && renderPreviewToggle()}
+          {effectiveTranscriptionMode === "local" &&
+            renderTranscriptionPicker(
+              "local",
+              previewAvailable ? renderPreviewToggle() : undefined
+            )}
+          {previewAvailable && effectiveTranscriptionMode !== "local" && renderPreviewToggle()}
 
           {effectiveTranscriptionMode === "self-hosted" && (
             <SelfHostedPanel
@@ -905,6 +905,7 @@ export default function SettingsPage({
     uiLanguage,
     preferredLanguage,
     chineseScriptPreference,
+    englishVariantPreference,
     microphoneSelectionMode,
     selectedMicDeviceId,
     selectedMicDeviceLabel,
@@ -956,6 +957,7 @@ export default function SettingsPage({
       uiLanguage: settings.uiLanguage,
       preferredLanguage: settings.preferredLanguage,
       chineseScriptPreference: settings.chineseScriptPreference,
+      englishVariantPreference: settings.englishVariantPreference,
       microphoneSelectionMode: settings.microphoneSelectionMode,
       selectedMicDeviceId: settings.selectedMicDeviceId,
       selectedMicDeviceLabel: settings.selectedMicDeviceLabel,
@@ -1603,25 +1605,28 @@ export default function SettingsPage({
     }
   }, [switchPreview, usage, toast, t]);
 
-  const subscribePro = useCallback(async () => {
-    if (!usage) return;
-    setProCheckoutOpening(true);
-    try {
-      const result = await usage.openCheckout({
-        plan: billingIntervalChoice(yearlyBilling),
-        tier: "pro",
-      });
-      if (!result.success) {
-        toast({
-          title: t("settingsPage.account.checkout.couldNotOpenTitle"),
-          description: t(checkoutErrorDescriptionKey(result.code)),
-          variant: "destructive",
+  const subscribePro = useCallback(
+    async (interval?: BillingIntervalChoice) => {
+      if (!usage) return;
+      setProCheckoutOpening(true);
+      try {
+        const result = await usage.openCheckout({
+          plan: interval ?? billingIntervalChoice(yearlyBilling),
+          tier: "pro",
         });
+        if (!result.success) {
+          toast({
+            title: t("settingsPage.account.checkout.couldNotOpenTitle"),
+            description: t(checkoutErrorDescriptionKey(result.code)),
+            variant: "destructive",
+          });
+        }
+      } finally {
+        setProCheckoutOpening(false);
       }
-    } finally {
-      setProCheckoutOpening(false);
-    }
-  }, [usage, yearlyBilling, toast, t]);
+    },
+    [usage, yearlyBilling, toast, t]
+  );
 
   // One plan per workspace: the active workspace's plan, in place of the Personal view and picker.
   const planView = isSignedIn
@@ -1632,18 +1637,18 @@ export default function SettingsPage({
     : null;
   const billingEnabled =
     Boolean(AUTH_URL) && activeSection === "plansBilling" && isLoaded && !planView;
+  const covering = coveringWorkspaces(usage?.entitledWorkspaceIds, billingWorkspaces);
+  const coveredByEnterprise = covering.some((workspace) => workspace.plan === "enterprise");
   const { state: personalState, refreshSummary: refreshPersonalSummary } = usePersonalPlanBilling({
     enabled: billingEnabled,
     view: billingView.kind,
     signedIn: Boolean(isSignedIn),
     usage: usage ?? null,
-    coveringWorkspaceNames: coveringWorkspaces(usage?.entitledWorkspaceIds, billingWorkspaces).map(
-      (workspace) => workspace.name
-    ),
+    coveringWorkspaceNames: covering.map((workspace) => workspace.name),
     businessAction: businessTile,
-    hasWorkspacePlanAction: Boolean(
-      businessAction || enterpriseAction || enterpriseTile.kind === "viewWorkspace"
-    ),
+    hasWorkspacePlanAction:
+      !coveredByEnterprise &&
+      Boolean(businessAction || enterpriseAction || enterpriseTile.kind === "viewWorkspace"),
   });
   const { openBillingPortal, isOpening: isOpeningBilling } = useBillingPortal(
     usage,
@@ -1672,21 +1677,20 @@ export default function SettingsPage({
     isOpeningBilling,
     portalAction,
   });
-  const proCardKind = personalProCardKind({
+  const personalGrid = personalPlanGridCards({
     signedIn: Boolean(isSignedIn),
     state: personalState,
     usage: usage ?? null,
+    businessTile,
+    busyAction,
+    proCheckoutOpening,
+    previewLoading,
+    t,
+    formatDate: formatPersonalBillingDate,
+    onPersonalAction: handlePersonalAction,
+    onSubscribePro: (interval) => void subscribePro(interval),
+    onDowngradePro: (interval) => void handleSwitchPlan(interval, "pro"),
   });
-  const proCardAction: ProCardAction =
-    proCardKind === "subscribe"
-      ? { kind: "subscribe", busy: proCheckoutOpening, onClick: () => void subscribePro() }
-      : proCardKind === "downgrade"
-        ? {
-            kind: "downgrade",
-            busy: previewLoading || Boolean(usage?.checkoutLoading),
-            onClick: () => void handleSwitchPlan(billingIntervalChoice(yearlyBilling), "pro"),
-          }
-        : { kind: proCardKind };
 
   const deletionGeneration = useRef<number | null>(null);
   const handleDeleteAccount = useCallback(() => {
@@ -1978,10 +1982,13 @@ export default function SettingsPage({
                         <PlansGrid
                           isSignedIn={isSignedIn}
                           onSignIn={requestSignIn}
+                          currentTier={personalGrid.currentTier}
+                          currentBadge={personalGrid.currentBadge}
+                          free={personalGrid.free}
                           yearly={yearlyBilling}
                           onYearlyChange={setYearlyBilling}
-                          pro={proCardAction}
-                          business={businessTile}
+                          pro={personalGrid.pro}
+                          business={personalGrid.business}
                           businessDowngrade={businessAction}
                           onBusinessAction={(action) =>
                             runBusinessTileAction(action, personalHandlers)
@@ -1995,7 +2002,7 @@ export default function SettingsPage({
                             runEnterpriseTileAction(action, personalHandlers)
                           }
                           onRefreshEntitlement={usage?.refetch}
-                          columns={isCompact ? 2 : 3}
+                          columns={isCompact ? 2 : 4}
                         />
                       }
                     />
@@ -2506,33 +2513,64 @@ export default function SettingsPage({
                   </SettingsRow>
                 </SettingsPanelRow>
                 {preferredLanguage === "auto" && (
-                  <SettingsPanelRow>
-                    <SettingsRow
-                      label={t("settings.language.chineseScriptLabel")}
-                      description={t("settings.language.chineseScriptDescription")}
-                    >
-                      <select
-                        className={`${RETENTION_SELECT_CLASS} w-44`}
-                        aria-label={t("settings.language.chineseScriptLabel")}
-                        value={chineseScriptPreference}
-                        onChange={(event) =>
-                          updateTranscriptionSettings({
-                            chineseScriptPreference: event.target.value as ChineseScriptPreference,
-                          })
-                        }
+                  <>
+                    <SettingsPanelRow>
+                      <SettingsRow
+                        label={t("settings.language.englishVariantLabel")}
+                        description={t("settings.language.englishVariantDescription")}
                       >
-                        <option value="as-transcribed">
-                          {t("settings.language.chineseScriptAsTranscribed")}
-                        </option>
-                        <option value="simplified">
-                          {t("settings.language.chineseScriptSimplified")}
-                        </option>
-                        <option value="traditional">
-                          {t("settings.language.chineseScriptTraditional")}
-                        </option>
-                      </select>
-                    </SettingsRow>
-                  </SettingsPanelRow>
+                        <select
+                          className={`${RETENTION_SELECT_CLASS} w-44`}
+                          aria-label={t("settings.language.englishVariantLabel")}
+                          value={englishVariantPreference}
+                          onChange={(event) =>
+                            updateTranscriptionSettings({
+                              englishVariantPreference: event.target
+                                .value as EnglishVariantPreference,
+                            })
+                          }
+                        >
+                          <option value="as-transcribed">
+                            {t("settings.language.englishVariantAsTranscribed")}
+                          </option>
+                          <option value="en-GB">
+                            {t("settings.language.englishVariantBritish")}
+                          </option>
+                          <option value="en-US">
+                            {t("settings.language.englishVariantAmerican")}
+                          </option>
+                        </select>
+                      </SettingsRow>
+                    </SettingsPanelRow>
+                    <SettingsPanelRow>
+                      <SettingsRow
+                        label={t("settings.language.chineseScriptLabel")}
+                        description={t("settings.language.chineseScriptDescription")}
+                      >
+                        <select
+                          className={`${RETENTION_SELECT_CLASS} w-44`}
+                          aria-label={t("settings.language.chineseScriptLabel")}
+                          value={chineseScriptPreference}
+                          onChange={(event) =>
+                            updateTranscriptionSettings({
+                              chineseScriptPreference: event.target
+                                .value as ChineseScriptPreference,
+                            })
+                          }
+                        >
+                          <option value="as-transcribed">
+                            {t("settings.language.chineseScriptAsTranscribed")}
+                          </option>
+                          <option value="simplified">
+                            {t("settings.language.chineseScriptSimplified")}
+                          </option>
+                          <option value="traditional">
+                            {t("settings.language.chineseScriptTraditional")}
+                          </option>
+                        </select>
+                      </SettingsRow>
+                    </SettingsPanelRow>
+                  </>
                 )}
               </SettingsPanel>
             </div>
@@ -3773,6 +3811,11 @@ EOF`,
         active={activeSection === "hotkeys"}
         linuxPttAvailable={linuxPttAvailable}
         showAlertDialog={showAlertDialog}
+        onOpenTransforms={() => {
+          const { openVocabulary, setSettingsOpen } = navigation.getState();
+          openVocabulary?.("transforms");
+          setSettingsOpen(false);
+        }}
       />
       <LlmsKeepAlive navigation={navigation} />
       <SystemUpdates

@@ -139,10 +139,15 @@ contextBridge.exposeInMainWorld("electronAPI", {
   showDictationPanel: () => ipcRenderer.invoke("show-dictation-panel"),
   openSettingsSection: (section) => ipcRenderer.invoke("open-settings-section", section),
   captureDictationTarget: () => ipcRenderer.invoke("capture-dictation-target"),
-  captureDictationAppCategory: () => ipcRenderer.invoke("capture-dictation-app-category"),
+  resolveDictationTarget: (matchers) => ipcRenderer.invoke("resolve-dictation-target", matchers),
+  listDictationTargetApps: () => ipcRenderer.invoke("list-dictation-target-apps"),
   onToggleDictation: registerListener("toggle-dictation", (callback) => () => callback()),
   onToggleVoiceAgent: registerListener("toggle-voice-agent", (callback) => () => callback()),
   onToggleTranslation: registerListener("toggle-translation", (callback) => () => callback()),
+  onRunTransform: registerListener(
+    "run-transform",
+    (callback) => (_event, payload) => callback(payload)
+  ),
   onMeetingStartRefused: registerListener(
     "meeting-start-refused",
     (callback) => (_event, code) => callback(code)
@@ -576,6 +581,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   // One-time "GPU pack needs re-downloading" notice
   takeGpuPackMigrationNotice: () => ipcRenderer.invoke("take-gpu-pack-migration-notice"),
+  takeLocalDataWipeNotice: () => ipcRenderer.invoke("take-local-data-wipe-notice"),
   onGpuPackMigrationNoticeReady: registerListener(
     "gpu-pack-migration-notice-ready",
     (callback) => () => callback()
@@ -623,6 +629,16 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getSpeakerMappings: (noteId) => ipcRenderer.invoke("get-speaker-mappings", noteId),
   setSpeakerMapping: (noteId, speakerId, displayName, email, profileId) =>
     ipcRenderer.invoke("set-speaker-mapping", noteId, speakerId, displayName, email, profileId),
+  lockLiveMeetingSegment: (noteId, segmentId, displayName, profileId, email, meta) =>
+    ipcRenderer.invoke(
+      "lock-live-meeting-segment",
+      noteId,
+      segmentId,
+      displayName,
+      profileId,
+      email,
+      meta
+    ),
   removeSpeakerMapping: (noteId, speakerId) =>
     ipcRenderer.invoke("remove-speaker-mapping", noteId, speakerId),
   getSpeakerProfiles: () => ipcRenderer.invoke("get-speaker-profiles"),
@@ -837,6 +853,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   // Anthropic reasoning
   processAnthropicReasoning: (text, modelId, agentName, config) =>
     ipcRenderer.invoke("process-anthropic-reasoning", text, modelId, agentName, config),
+  cancelAnthropicReasoning: (...args) => ipcRenderer.send("anthropic-reasoning-cancel", ...args),
 
   // Enterprise reasoning (Bedrock, Azure, Vertex) — runs in main process so
   // Node-only SDKs (AWS/Azure/Google credential providers) can resolve.
@@ -941,8 +958,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
       : ipcRenderer.invoke("capture-screen-context", options),
   setScreenContextEnabled: (enabled) => ipcRenderer.invoke("screen-context-set-enabled", enabled),
   toggleMediaPlayback: () => ipcRenderer.invoke("toggle-media-playback"),
-  pauseMediaPlayback: () => ipcRenderer.invoke("pause-media-playback"),
-  resumeMediaPlayback: () => ipcRenderer.invoke("resume-media-playback"),
+  pauseMediaPlayback: (sessionId) => ipcRenderer.invoke("pause-media-playback", sessionId),
+  resumeMediaPlayback: (sessionId, restore) =>
+    ipcRenderer.invoke("resume-media-playback", sessionId, restore),
   getModelCacheRoot: () => ipcRenderer.invoke("get-model-cache-root"),
   openWhisperModelsFolder: () => ipcRenderer.invoke("open-whisper-models-folder"),
   authClearSession: (expectedGeneration) =>
@@ -1155,6 +1173,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
     "meeting-speakers-merged",
     (callback) => (_event, data) => callback(data)
   ),
+  onMeetingSpeakerNameCleared: registerListener(
+    "meeting-speaker-name-cleared",
+    (callback) => (_event, data) => callback(data)
+  ),
   onMeetingSessionSpeakerConfigUpdated: registerListener(
     "meeting-session-speaker-config-updated",
     (callback) => (_event, data) => callback(data)
@@ -1170,6 +1192,14 @@ contextBridge.exposeInMainWorld("electronAPI", {
   onMeetingSystemAudioSilent: registerListener(
     "meeting-system-audio-silent",
     (callback) => (_event, data) => callback(data)
+  ),
+  onMeetingLocalTranscriptionLagging: registerListener(
+    "meeting-local-transcription-lagging",
+    (callback) => (_event, data) => callback(data)
+  ),
+  onMeetingLocalTranscriptionCaughtUp: registerListener(
+    "meeting-local-transcription-caught-up",
+    (callback) => () => callback()
   ),
   onMeetingSystemAudioDegraded: registerListener(
     "meeting-system-audio-degraded",
@@ -1308,6 +1338,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getVoiceAgentKey: () => ipcRenderer.invoke("get-voice-agent-key"),
   updateTranslationHotkey: (hotkey) => ipcRenderer.invoke("update-translation-hotkey", hotkey),
   getTranslationKey: () => ipcRenderer.invoke("get-translation-key"),
+  updateTransformHotkey: (transformId, hotkey, label, options) =>
+    ipcRenderer.invoke("update-transform-hotkey", transformId, hotkey, label, options),
+  getTransformHotkeys: () => ipcRenderer.invoke("get-transform-hotkeys"),
   onPreviewText: registerListener("preview-text", (callback) => (_event, text) => callback(text)),
   onPreviewAppend: registerListener(
     "preview-append",
@@ -1325,7 +1358,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   startDictationPreview: (opts) => ipcRenderer.invoke("start-dictation-preview", opts),
   stopDictationPreview: (opts) => ipcRenderer.invoke("stop-dictation-preview", opts),
   dismissDictationPreview: () => ipcRenderer.invoke("dismiss-dictation-preview"),
-  updateDictationPreview: (text) => ipcRenderer.invoke("update-dictation-preview", text),
+  updateDictationPreview: (text, opts) =>
+    ipcRenderer.invoke("update-dictation-preview", text, opts),
   completeDictationPreview: (payload) => ipcRenderer.invoke("complete-dictation-preview", payload),
   hideDictationPreview: () => ipcRenderer.invoke("hide-dictation-preview"),
   sendDictationPreviewAudio: (data) => ipcRenderer.send("dictation-preview-audio", data),

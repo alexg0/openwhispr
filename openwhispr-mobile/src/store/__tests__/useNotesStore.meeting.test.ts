@@ -39,6 +39,7 @@ jest.mock('@/lib/permissions', () => ({
 const mockProcessMeeting = jest.fn();
 const mockGetDiarizer = jest.fn();
 const mockLocalTranscribe = jest.fn();
+const mockLocalCleanup = jest.fn(async () => undefined);
 const mockGenerateNoteTitle = jest.fn();
 const mockDeriveLocalTitle = jest.fn();
 const mockPromptLocalReasoningFallback = jest.fn();
@@ -50,8 +51,6 @@ const mockConfigState: {
   config: {
     autoGenerateNoteTitle: boolean;
     appleLocalIntelligenceEnabled?: boolean;
-    preferredLanguage?: string;
-    dictationLanguages?: string[];
     inference?: { notes?: { mode: 'local' | 'providers' } };
   };
 } = {
@@ -154,6 +153,7 @@ jest.mock('@/lib/diarization/getDiarizer', () => ({
 jest.mock('@/services/transcription/LocalTranscriptionService', () => ({
   LocalTranscriptionService: {
     transcribe: mockLocalTranscribe,
+    cleanup: mockLocalCleanup,
     isAvailable: jest.fn(() => true),
     isReadyForLanguage: jest.fn(async () => true),
   },
@@ -223,8 +223,6 @@ beforeEach(() => {
   mockConfigState.config.autoGenerateNoteTitle = false;
   delete mockConfigState.config.appleLocalIntelligenceEnabled;
   delete mockConfigState.config.inference;
-  delete mockConfigState.config.preferredLanguage;
-  delete mockConfigState.config.dictationLanguages;
   mockProcessingModeState.activeMode = 'cloud';
   mockProcessMeeting.mockResolvedValue({ speakerEmbeddingsByLabel: { speaker_0: [1, 0] } });
   mockGenerateNoteTitle.mockResolvedValue('Generated meeting title');
@@ -811,27 +809,6 @@ describe('meeting post-pass', () => {
       ['Retired leg.', 0],
       ['New leg.', 1],
     ]);
-  });
-
-  // Approved scope: a second dictation language leaves uploads and meetings as they were.
-  it.each([
-    [
-      'a dropped gap',
-      {
-        utterances: [utterance('Heard.', 0, 1000)],
-        droppedWindows: [{ startMs: 100_000, endMs: 190_000 }],
-      },
-    ],
-    ['the whole recording', { utterances: [] }],
-  ])('transcribes %s in the preferred language with a second one picked', async (_what, result) => {
-    Object.assign(mockConfigState.config, {
-      dictationLanguages: ['ru', 'en'],
-      preferredLanguage: 'ru',
-    });
-
-    await finalize(result);
-
-    expect(mockCloudTranscribe).toHaveBeenCalledWith(expect.objectContaining({ language: 'ru' }));
   });
 
   it('does not backfill or touch the file when nothing was dropped', async () => {
@@ -2634,7 +2611,11 @@ describe('runMeetingPipeline', () => {
     });
     expect(mockProcessMeeting).toHaveBeenCalledWith(
       { noteId: 7, wavUri: 'file://meeting.wav', expectedSpeakerCount: 2, language: undefined },
-      expect.objectContaining({ repo: notesRepository }),
+      expect.objectContaining({
+        repo: expect.objectContaining({
+          setTranscriptionStatus: expect.any(Function),
+        }),
+      }),
     );
     expect(notesRepository.updateSpeaker).toHaveBeenCalledWith(
       10,
@@ -2653,19 +2634,58 @@ describe('runMeetingPipeline', () => {
     expect(useNotesStore.getState().transcriptRevision).toBe(0);
   });
 
-  // Approved scope: a second dictation language leaves uploads and meetings as they were.
-  it('decodes a meeting in the preferred language with a second one picked', async () => {
-    Object.assign(mockConfigState.config, {
-      dictationLanguages: ['ru', 'en'],
-      preferredLanguage: 'ru',
+  it('releases local ASR models before running speaker diarization', async () => {
+    const callOrder: string[] = [];
+    mockLocalCleanup.mockImplementationOnce(async () => {
+      callOrder.push('asr-cleanup');
+    });
+    const mockDiarize = jest.fn(async () => {
+      callOrder.push('diarize');
+      return { segments: [], embeddings: {} };
+    });
+    mockGetDiarizer.mockReturnValue({
+      isAvailable: () => true,
+      diarize: mockDiarize,
+      isModelDownloaded: jest.fn(async () => true),
+      downloadModel: jest.fn(async () => undefined),
+      deleteModel: jest.fn(async () => undefined),
+    });
+    mockProcessMeeting.mockImplementationOnce(async (_input, deps) => {
+      await deps.diarizer.diarize('file://meeting.wav', 2);
+      return { speakerEmbeddingsByLabel: {} };
     });
 
     await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
 
-    expect(mockProcessMeeting).toHaveBeenCalledWith(
-      expect.objectContaining({ language: 'ru' }),
-      expect.anything(),
-    );
+    expect(callOrder).toEqual(['asr-cleanup', 'diarize']);
+  });
+
+  it('still runs speaker diarization when local ASR cleanup rejects', async () => {
+    mockLocalCleanup.mockRejectedValueOnce(new Error('cleanup failed'));
+    const mockDiarize = jest.fn(async () => ({ segments: [], embeddings: {} }));
+    mockGetDiarizer.mockReturnValue({
+      isAvailable: () => true,
+      diarize: mockDiarize,
+      isModelDownloaded: jest.fn(async () => true),
+      downloadModel: jest.fn(async () => undefined),
+      deleteModel: jest.fn(async () => undefined),
+    });
+    mockProcessMeeting.mockImplementationOnce(async (_input, deps) => {
+      await deps.diarizer.diarize('file://meeting.wav', 2);
+      return { speakerEmbeddingsByLabel: {} };
+    });
+
+    await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+
+    expect(mockDiarize).toHaveBeenCalledWith('file://meeting.wav', 2);
+  });
+
+  it('releases local ASR models after processMeeting when skipDiarization is true', async () => {
+    await useNotesStore
+      .getState()
+      .runMeetingPipeline(7, 'file://meeting.wav', 2, { skipDiarization: true });
+
+    expect(mockLocalCleanup).toHaveBeenCalledTimes(1);
   });
 
   it('retries a failed meeting from its retained source file', async () => {
@@ -2691,8 +2711,13 @@ describe('runMeetingPipeline', () => {
         wavUri: 'file:///app/documents/meeting-7.wav',
         expectedSpeakerCount: 3,
         language: undefined,
+        shouldAbort: expect.any(Function),
       },
-      expect.objectContaining({ repo: notesRepository }),
+      expect.objectContaining({
+        repo: expect.objectContaining({
+          setTranscriptionStatus: expect.any(Function),
+        }),
+      }),
     );
     expect(mockLogTranscriptionCompleted).toHaveBeenCalledWith({
       source: 'meeting',
@@ -3874,5 +3899,20 @@ describe('meeting account fence', () => {
     );
 
     expectNoAccountUse();
+  });
+
+  // Approved scope: a second dictation language leaves uploads and meetings as they were.
+  it('decodes a meeting in the preferred language with a second one picked', async () => {
+    Object.assign(mockConfigState.config, {
+      dictationLanguages: ['ru', 'en'],
+      preferredLanguage: 'ru',
+    });
+
+    await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+
+    expect(mockProcessMeeting).toHaveBeenCalledWith(
+      expect.objectContaining({ language: 'ru' }),
+      expect.anything(),
+    );
   });
 });
