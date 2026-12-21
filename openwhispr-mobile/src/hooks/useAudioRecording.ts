@@ -63,7 +63,8 @@ const ACTIVE_DICTATION_REFUSAL = 'Another recording is already in progress.';
 let nextDictationLeaseId = 0;
 
 export interface UseAudioRecordingOptions {
-  onComplete?: (text: string, result?: { nativeCopied: boolean }) => void;
+  // localOnly: the take ran on Offline, so nothing about it may reach a server (usage included).
+  onComplete?: (text: string, result?: { nativeCopied: boolean; localOnly?: boolean }) => void;
   nativeDelivery?: 'copy' | 'insert';
   onError?: (error: Error) => void;
   allowsBackgroundRecording?: boolean;
@@ -536,7 +537,10 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
         insert: (text) => {
           insertedText = text;
           setCurrentText(text);
-          options.onComplete?.(text, { nativeCopied: false });
+          options.onComplete?.(text, {
+            nativeCopied: false,
+            ...(isOfflineProfile(job.context.profile) ? { localOnly: true } : {}),
+          });
         },
       });
       if (outcome === 'silent') throw new Error(NO_SPEECH_ERROR_MESSAGE);
@@ -551,7 +555,10 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
           if (typeof row.text === 'string') {
             insertedText = row.text;
             setCurrentText(row.text);
-            options.onComplete?.(row.text, { nativeCopied: true });
+            options.onComplete?.(row.text, {
+              nativeCopied: true,
+              ...(isOfflineProfile(job.context.profile) ? { localOnly: true } : {}),
+            });
           }
         }
       }
@@ -587,6 +594,7 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
           }
           if (
             job.context.route.provider === 'local' &&
+            !isOfflineProfile(job.context.profile) &&
             isLocalModelMissingError(error) &&
             options.onLocalModelMissing
           ) {
@@ -733,6 +741,7 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
         // can reuse it without re-recording.
         if (
           transcriptionProvider === 'local' &&
+          !isOfflineProfile(jobRouteRef.current.profile) &&
           isLocalModelMissingError(transcribeError) &&
           options.onLocalModelMissing
         ) {
@@ -834,6 +843,8 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
           ? { spokenDurationMs: retained.spokenDurationMs }
           : {}),
         provider,
+        // A failed Offline take keeps its restriction, or Retry would send the audio to a server.
+        ...(isOfflineProfile(jobRouteRef.current.profile) ? { localOnly: true } : {}),
         inferenceRoute: provider === 'byok' ? jobRouteRef.current.inferenceRoute : undefined,
         cleanupRoute: jobRouteRef.current.cleanupRoute,
         cleanupUnavailable: jobRouteRef.current.cleanupUnavailable,
@@ -939,7 +950,8 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
     );
 
     setCurrentText(finalText);
-    options.onComplete?.(finalText);
+    if (offlineTake) options.onComplete?.(finalText, { nativeCopied: false, localOnly: true });
+    else options.onComplete?.(finalText);
     if (!saved) options.onError?.(new Error('Your transcript could not be saved to history.'));
   };
 

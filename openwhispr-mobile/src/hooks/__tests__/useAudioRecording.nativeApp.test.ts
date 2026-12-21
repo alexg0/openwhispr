@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { useAudioRecording } from '../useAudioRecording';
 import { transcribeAndCleanup } from '@/lib/transcribeAndCleanup';
+import { recordDictationCompleted } from '@/lib/productEvents';
 
 let mockListener:
   | ((event: {
@@ -332,4 +333,61 @@ it('commits Cancel for the active owner without transcribing the stopped file', 
   expect(mockAuthority.cancelAppCapture).toHaveBeenCalledWith('1731000000000-app');
   expect(mockAuthority.retainAudio).not.toHaveBeenCalled();
   expect(mockComplete).not.toHaveBeenCalled();
+});
+
+// Source: OPEN-67 re-review. An Offline take must stay on this iPhone: no analytics, no Cloud offer.
+const OFFLINE_JOB = {
+  provider: 'local',
+  profile: {
+    profileId: 'offline',
+    dictation: { mode: 'local' },
+    cleanup: { mode: 'local' },
+    cleanupOptions: {},
+  },
+};
+
+it('keeps a native Offline take out of analytics and marks the result local-only', async () => {
+  mockProvider = 'local';
+  mockSnapshotProfileJob.mockReturnValueOnce(OFFLINE_JOB as never);
+  const hook = renderHook(() =>
+    useAudioRecording({
+      recordsDictation: true,
+      followsDictationProfile: true,
+      onComplete: mockComplete,
+      onError: mockError,
+    }),
+  );
+  await act(async () => {
+    await hook.result.current.startRecording();
+    await hook.result.current.stopRecording();
+  });
+  expect(mockComplete).toHaveBeenCalledWith('Hello world.', {
+    nativeCopied: false,
+    localOnly: true,
+  });
+  expect(jest.mocked(recordDictationCompleted)).not.toHaveBeenCalled();
+});
+
+it('never offers Cloud when a native Offline take is missing its model', async () => {
+  mockProvider = 'local';
+  mockSnapshotProfileJob.mockReturnValueOnce(OFFLINE_JOB as never);
+  mockTranscribe.mockRejectedValueOnce(
+    Object.assign(new Error('Model missing'), { code: 'LOCAL_MISSING' }),
+  );
+  const prompt = jest.fn();
+  const hook = renderHook(() =>
+    useAudioRecording({
+      recordsDictation: true,
+      followsDictationProfile: true,
+      onComplete: mockComplete,
+      onLocalModelMissing: prompt,
+      onError: mockError,
+    }),
+  );
+  await act(async () => {
+    await hook.result.current.startRecording();
+    await hook.result.current.stopRecording().catch(() => undefined);
+  });
+  expect(mockAddFailed).toHaveBeenCalled();
+  expect(prompt).not.toHaveBeenCalled();
 });

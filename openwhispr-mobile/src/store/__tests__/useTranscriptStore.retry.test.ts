@@ -1738,6 +1738,28 @@ describe('Try with another profile', () => {
     expect(mockLogTranscriptionCompleted).not.toHaveBeenCalled();
   });
 
+  it('adds the rerun as its own row and leaves the recording row and its audio for Retry', async () => {
+    const original = { ...appRecording(), clientTranscriptionId: 'recording-t1', retryCount: 2 };
+    useTranscriptStore.setState({ transcripts: [original] });
+    mockTranscribeAndCleanup.mockResolvedValueOnce({
+      text: 'We met Monday.',
+      originalText: 'we met monday',
+      cleanupApplied: true,
+      fusedCleanup: false,
+      transcription: { text: 'We met Monday.', provider: 'local', duration: 2 },
+    });
+    const added = await useTranscriptStore
+      .getState()
+      .retryTranscript('t1', { profileId: 'offline' });
+    const rows = useTranscriptStore.getState().transcripts;
+    expect(rows).toHaveLength(2);
+    expect(rows.find((row) => row.id === 't1')).toEqual(original);
+    expect(added.id).not.toBe('t1');
+    expect(added.clientTranscriptionId).not.toBe('recording-t1');
+    expect(added.status).toBe('completed');
+    expect(mockDeleteManagedTranscriptAudio).not.toHaveBeenCalled();
+  });
+
   it('never sends a Local Mode recording through any profile, hybrid included', async () => {
     mockProcessingModeState.activeMode = 'private';
     useTranscriptStore.setState({ transcripts: [appRecording()] });

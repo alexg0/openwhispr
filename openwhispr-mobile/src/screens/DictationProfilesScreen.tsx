@@ -8,6 +8,7 @@ import { useConfigStore } from '@/store/useConfigStore';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import { AppFont } from '@/lib/fonts';
 import { safeHaptics } from '@/lib/utils';
+import { LOCAL_MODEL_TITLES, type LocalModelKey } from '@/lib/localModelCatalog';
 import {
   CUSTOM_PROFILE_ID,
   OUTPUT_PLACEHOLDER,
@@ -16,9 +17,37 @@ import {
   listDictationProfiles,
   validateCustomJson,
   type DictationProfile,
+  type SpeechChoice,
+  type TextChoice,
   type ReasoningEffort,
   type StoredDictationProfiles,
 } from '@/lib/dictationProfiles';
+
+const SPEECH_CHOICES: { label: string; choice: SpeechChoice }[] = [
+  { label: 'Your setting', choice: { kind: 'settings' } },
+  {
+    label: 'OpenAI gpt-transcribe',
+    choice: { kind: 'provider', providerId: 'openai', modelId: 'gpt-transcribe' },
+  },
+  ...(Object.keys(LOCAL_MODEL_TITLES) as LocalModelKey[]).map((modelId) => ({
+    label: LOCAL_MODEL_TITLES[modelId],
+    choice: { kind: 'local', modelId } as SpeechChoice,
+  })),
+];
+
+const TEXT_CHOICES: { label: string; choice: TextChoice }[] = [
+  { label: 'Your setting', choice: { kind: 'settings' } },
+  {
+    label: 'OpenAI gpt-6-luna',
+    choice: { kind: 'provider', providerId: 'openai', modelId: 'gpt-6-luna' },
+  },
+  { label: 'Apple Intelligence', choice: { kind: 'apple' } },
+  { label: 'No cleanup', choice: { kind: 'none' } },
+];
+
+function sameChoice(a: SpeechChoice | TextChoice, b: SpeechChoice | TextChoice): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
 
 function describeChoice(profile: DictationProfile): string {
   const speech =
@@ -51,7 +80,11 @@ export default function DictationProfilesScreen(): React.JSX.Element {
   const [temperature, setTemperature] = useState('');
   const [effort, setEffort] = useState<ReasoningEffort | undefined>();
   const [customJson, setCustomJson] = useState('');
+  const [speechJson, setSpeechJson] = useState('');
+  const [speechChoice, setSpeechChoice] = useState<SpeechChoice>({ kind: 'settings' });
+  const [textChoice, setTextChoice] = useState<TextChoice>({ kind: 'settings' });
   const jsonCheck = validateCustomJson(customJson.trim() === '' ? undefined : customJson);
+  const speechJsonCheck = validateCustomJson(speechJson.trim() === '' ? undefined : speechJson);
   const temperatureValue = temperature.trim() === '' ? undefined : Number(temperature);
   const temperatureBad =
     temperatureValue !== undefined &&
@@ -60,10 +93,15 @@ export default function DictationProfilesScreen(): React.JSX.Element {
   // A prompt without ${output} would send the model no transcript, and an empty one is ignored.
   const promptBad = !prompt.trim() || !prompt.includes(OUTPUT_PLACEHOLDER);
   // Apple Intelligence takes none of the request options, and a profile without cleanup no prompt.
-  const hostedCleanup =
-    editing !== undefined && editing.text.kind !== 'apple' && editing.text.kind !== 'none';
-  const editableCleanup = editing !== undefined && editing.text.kind !== 'none';
-  const invalid = !jsonCheck.ok || temperatureBad || (editableCleanup && promptBad);
+  const hostedCleanup = textChoice.kind !== 'apple' && textChoice.kind !== 'none';
+  const editableCleanup = editing !== undefined && textChoice.kind !== 'none';
+  // Request options only reach a hosted provider; a local speech model takes none.
+  const hostedSpeech = speechChoice.kind !== 'local';
+  const invalid =
+    !jsonCheck.ok ||
+    (hostedSpeech && !speechJsonCheck.ok) ||
+    temperatureBad ||
+    (editableCleanup && promptBad);
 
   const persist = useCallback(
     async (next: StoredDictationProfiles) => {
@@ -88,13 +126,20 @@ export default function DictationProfilesScreen(): React.JSX.Element {
     );
     setEffort(profile.cleanup.reasoningEffort);
     setCustomJson(profile.cleanup.customJson ?? '');
+    setSpeechJson(profile.speechOptions?.customJson ?? '');
+    setSpeechChoice(profile.speech);
+    setTextChoice(profile.text);
   };
 
   const save = async (): Promise<void> => {
     if (!editing || invalid) return;
     Keyboard.dismiss();
+    const editingBase: DictationProfile = { ...editing, speechOptions: undefined };
     const updated: DictationProfile = {
-      ...editing,
+      ...editingBase,
+      speech: speechChoice,
+      text: textChoice,
+      ...(hostedSpeech && speechJson.trim() ? { speechOptions: { customJson: speechJson } } : {}),
       cleanup: {
         ...(prompt.trim() ? { prompt } : {}),
         ...(effort ? { reasoningEffort: effort } : {}),
@@ -130,6 +175,7 @@ export default function DictationProfilesScreen(): React.JSX.Element {
         <Text className="text-[13px] text-secondaryLabel">
           A profile pairs a speech model with a cleanup model and its prompt. Custom keeps today's
           AI Models settings. Automatic uses Online and redoes a stage with Offline when it fails.
+          Profiles apply to dictation in the app; the keyboard keeps using your AI Models settings.
         </Text>
       </View>
       <SettingsSection title="Profile">
@@ -163,8 +209,72 @@ export default function DictationProfilesScreen(): React.JSX.Element {
       </SettingsSection>
 
       {editing ? (
-        <SettingsSection title={`Cleanup · ${editing.name}`}>
+        <SettingsSection title={`Models · ${editing.name}`}>
           <View className="gap-3 px-4 py-3">
+            <Text className="text-[13px] text-secondaryLabel">Speech model</Text>
+            <View className="flex-row flex-wrap gap-2">
+              {SPEECH_CHOICES.map((option) => (
+                <Pressable
+                  key={option.label}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Speech model ${option.label}`}
+                  accessibilityState={{ selected: sameChoice(speechChoice, option.choice) }}
+                  onPress={() => setSpeechChoice(option.choice)}
+                  className={
+                    'rounded-full px-3 py-1 ' +
+                    (sameChoice(speechChoice, option.choice) ? 'bg-brand' : 'bg-tertiarySystemFill')
+                  }
+                >
+                  <Text
+                    className={
+                      sameChoice(speechChoice, option.choice) ? 'text-white' : 'text-label'
+                    }
+                  >
+                    {option.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            {hostedSpeech ? (
+              <>
+                <TextInput
+                  accessibilityLabel="Speech custom JSON"
+                  placeholder='Speech request JSON, e.g. {"temperature": 0}'
+                  value={speechJson}
+                  onChangeText={setSpeechJson}
+                  multiline
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  className="min-h-[44px] text-[15px] text-label"
+                  style={{ fontFamily: AppFont.regular }}
+                />
+                {!speechJsonCheck.ok ? (
+                  <Text className="text-[13px] text-systemRed">That JSON can't be used here.</Text>
+                ) : null}
+              </>
+            ) : null}
+            <Text className="text-[13px] text-secondaryLabel">Cleanup model</Text>
+            <View className="flex-row flex-wrap gap-2">
+              {TEXT_CHOICES.map((option) => (
+                <Pressable
+                  key={option.label}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Cleanup model ${option.label}`}
+                  accessibilityState={{ selected: sameChoice(textChoice, option.choice) }}
+                  onPress={() => setTextChoice(option.choice)}
+                  className={
+                    'rounded-full px-3 py-1 ' +
+                    (sameChoice(textChoice, option.choice) ? 'bg-brand' : 'bg-tertiarySystemFill')
+                  }
+                >
+                  <Text
+                    className={sameChoice(textChoice, option.choice) ? 'text-white' : 'text-label'}
+                  >
+                    {option.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
             {!editableCleanup ? (
               <Text className="text-[13px] text-secondaryLabel">
                 This profile runs no cleanup, so there is nothing to edit.

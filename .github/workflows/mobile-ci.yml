@@ -165,6 +165,8 @@ jobs:
         run: sh openwhispr-mobile/scripts/test-keyboard-options.sh
       - name: Run on-device cleanup language detection tests
         run: sh openwhispr-mobile/scripts/test-spoken-language.sh
+      - name: Typecheck on-device cleanup module
+        run: sh openwhispr-mobile/scripts/test-apple-llm-compile.sh
       - name: Run keyboard typing-engine tests
         run: sh openwhispr-mobile/scripts/test-keyboard-typing.sh test
       - name: Run keyboard direct-dictation tests

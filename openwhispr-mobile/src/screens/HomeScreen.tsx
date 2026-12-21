@@ -796,7 +796,7 @@ function InAppDictation({
     onComplete: (text, result) => {
       if (!result?.nativeCopied) Clipboard.setStringAsync(text);
       onCopied();
-      if (useProcessingModeStore.getState().activeMode === 'cloud') {
+      if (!result?.localOnly && useProcessingModeStore.getState().activeMode === 'cloud') {
         useUsageStore.getState().load(true);
       }
     },

@@ -1050,6 +1050,16 @@ public final class TakeAuthority {
     }
   }
 
+  // URLError codes that mean the request never left the device (no route, host or DNS answer,
+  // roaming or cellular data off). A lost connection or timeout is left out: the server may have
+  // received the audio, so those stay unclassified and are never resent.
+  public static func isUndeliveredTransportError(domain: String?, code: Int?) -> Bool {
+    guard domain == NSURLErrorDomain, let code else { return false }
+    return [NSURLErrorCannotFindHost, NSURLErrorCannotConnectToHost, NSURLErrorDNSLookupFailed,
+            NSURLErrorNotConnectedToInternet, NSURLErrorInternationalRoamingOff,
+            NSURLErrorDataNotAllowed].contains(code)
+  }
+
   private static func classifyProvider(_ attempt: Attempt) -> CloudDisposition {
     guard attempt.provider == .byok else { return .unclassified }
     guard let expected = attempt.expectedUnits else { return .pending }
@@ -1058,6 +1068,9 @@ public final class TakeAuthority {
     guard let data = attempt.transfers.last(where: { ($0.manifest ?? 0) == generation && $0.unit == "whole" })?.completion else {
       return .pending
     }
+    if let completion = try? JSONDecoder().decode(ProviderCompletion.self, from: data),
+       completion.version == 1, completion.status == nil, completion.body == nil,
+       completion.errorCode == "PROVIDER_NETWORK_ERROR" { return .failure }
     // Response rejects a body with status 204 or 205, even if a server sent one.
     if let completion = try? JSONDecoder().decode(ProviderCompletion.self, from: data),
        completion.version == 1, completion.errorCode == nil,
@@ -1085,8 +1098,16 @@ public final class TakeAuthority {
         incomplete = true
         continue
       }
-      guard let response = try? JSONDecoder().decode(CloudCompletion.self, from: data),
-            response.errorDomain == nil, response.errorCode == nil else {
+      guard let response = try? JSONDecoder().decode(CloudCompletion.self, from: data) else {
+        unclassified = true
+        continue
+      }
+      if Self.isUndeliveredTransportError(domain: response.errorDomain, code: response.errorCode) {
+        failed = true
+        allSilent = false
+        continue
+      }
+      guard response.errorDomain == nil, response.errorCode == nil else {
         unclassified = true
         continue
       }

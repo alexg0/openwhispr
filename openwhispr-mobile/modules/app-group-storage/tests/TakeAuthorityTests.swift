@@ -928,6 +928,28 @@ struct TakeAuthorityTests {
       precondition(!sent, "An unknown transfer reached the network again")
     }
 
+    // An upload that never left the device (airplane mode) is a failure Automatic can answer;
+    // a lost connection or timeout may have reached the server, so it stays unclassified above.
+    for (id, provider, completion, classify) in [
+      ("cloud-offline", TakeAuthority.AttemptProvider.cloud,
+       try JSONSerialization.data(withJSONObject: ["status": 0, "body": "", "errorDomain": "NSURLErrorDomain", "errorCode": -1009]),
+       { try relaunched.classifyCloud(takeID: "cloud-offline", ordinal: 0) }),
+      ("provider-offline", TakeAuthority.AttemptProvider.byok,
+       try JSONSerialization.data(withJSONObject: ["version": 1, "errorCode": "PROVIDER_NETWORK_ERROR"]),
+       { try relaunched.classifyProvider(takeID: "provider-offline", ordinal: 0) })
+    ] {
+      _ = try relaunched.createTake(id: id)
+      try relaunched.bindAttemptProvider(takeID: id, ordinal: 0, provider: provider)
+      try relaunched.declareUnits(takeID: id, ordinal: 0, units: ["whole"])
+      try relaunched.admit(takeID: id, ordinal: 0, transferID: id + "-first", unit: "whole") {}
+      try relaunched.retainCompletion(takeID: id, ordinal: 0, transferID: id + "-first", completion: completion)
+      let disposition = try classify()
+      precondition(disposition == .failure, "\(id) was not classified as a failure")
+      _ = try relaunched.recordVerdict(takeID: id, ordinal: 0, verdict: .failure)
+      let fallback = try relaunched.registerRetry(takeID: id)
+      precondition(fallback == 1, "\(id) did not open a fallback attempt")
+    }
+
     _ = try relaunched.createTake(id: "temporary-cloud-error")
     try relaunched.declareUnits(takeID: "temporary-cloud-error", ordinal: 0, units: ["whole"])
     try relaunched.admit(takeID: "temporary-cloud-error", ordinal: 0, transferID: "upload-first", unit: "whole") {}

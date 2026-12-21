@@ -1011,10 +1011,15 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           'This recording used a remote provider. Change Dictation from On-Device in Account → AI Models to retry its original route.',
         );
       }
-      const retryCount = (current.retryCount ?? 0) + 1;
+      // "Try with…" adds the result as its own row and leaves the recording's row, with its audio
+      // and error, to Retry; a Retry has no second row to keep, so it settles the row itself.
+      const keepsOriginal = Boolean(options?.profileId);
+      const retryCount = keepsOriginal ? 0 : (current.retryCount ?? 0) + 1;
       const retryJobId = `${current.jobId ?? id}-retry-${Date.now()}`;
-      const retryClientTranscriptionId =
-        current.clientTranscriptionId ?? current.jobId ?? retryJobId;
+      // A second row with the first row's client id would be one dictation to the backup.
+      const retryClientTranscriptionId = keepsOriginal
+        ? retryJobId
+        : (current.clientTranscriptionId ?? current.jobId ?? retryJobId);
       const tempUris: string[] = [];
       let audioUri = current.audioUrl;
       let fileName = current.audioFileName;
@@ -1076,8 +1081,15 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
               normalizeSpokenDurationMs(current.duration ? current.duration * 1000 : undefined))
             : normalizeSpokenDurationMs(current.spokenDurationMs);
 
+        const {
+          cloudId: _cloudId,
+          syncedAt: _syncedAt,
+          syncRejected: _syncRejected,
+          ...unsynced
+        } = current;
         const updated: Transcript = {
-          ...current,
+          ...(keepsOriginal ? unsynced : current),
+          ...(keepsOriginal ? { id: createTranscriptId(), jobId: retryJobId } : {}),
           text: processed.text,
           originalText: processed.originalText,
           run: processed.transcription.run,
@@ -1097,6 +1109,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           status: 'completed',
           errorMessage: undefined,
           retryCount,
+          ...(keepsOriginal ? { createdAt: Date.now() } : {}),
           updatedAt: Date.now(),
         };
         await exclusive(async () => {
@@ -1105,7 +1118,9 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             set({ isLoading: false });
             return;
           }
-          const transcripts = existing.map((t) => (t.id === id ? updated : t));
+          const transcripts = keepsOriginal
+            ? [...existing, updated]
+            : existing.map((t) => (t.id === id ? updated : t));
           await StorageService.saveTranscripts(transcripts);
           set({ transcripts, isLoading: false });
         });
@@ -1118,7 +1133,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         }
         // Release the retained audio once the completed state is persisted, the
         // same way a first-pass success does.
-        await deleteAudioBestEffort(current.audioUrl, 'failed to release retained audio');
+        if (!keepsOriginal)
+          await deleteAudioBestEffort(current.audioUrl, 'failed to release retained audio');
         return updated;
       } catch (error) {
         const updated: Transcript = {
@@ -1142,7 +1158,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         await exclusive(async () => {
           const existing = get().transcripts;
           rowStillExists = existing.some((t) => t.id === id);
-          if (!rowStillExists) {
+          if (!rowStillExists || keepsOriginal) {
             set({ isLoading: false });
             return;
           }
