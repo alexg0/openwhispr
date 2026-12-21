@@ -7705,8 +7705,8 @@ private struct KeyboardHandoffProvider {
   }
 
   func requestCancel(jobID: String) -> Bool {
-    guard let defaults = sharedDefaults(),
-          let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) else {
+    guard let defaults = Self.guardedDeliveryTestStorage?.defaults ?? sharedDefaults(),
+          let container = Self.guardedDeliveryTestStorage?.container ?? containerURL() else {
       return false
     }
     let cancelled = KeyboardCapturePublisher.cancelRecording(defaults: defaults,
@@ -7867,8 +7867,8 @@ private struct KeyboardHandoffProvider {
 
   @discardableResult
   func requestStart() -> String? {
-    guard let defaults = UserDefaults(suiteName: appGroupId),
-          let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) else {
+    guard let defaults = Self.guardedDeliveryTestStorage?.defaults ?? UserDefaults(suiteName: appGroupId),
+          let container = Self.guardedDeliveryTestStorage?.container ?? containerURL() else {
       return nil
     }
     let nowMs = Int64(Date().timeIntervalSince1970 * 1000)

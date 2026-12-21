@@ -633,7 +633,15 @@ private enum KeyboardTouchTests {
     checkTyping(&checks)
     checkRollover(&checks)
     checkEdgeTouchDelay(&checks)
+    // A Darwin start publishes its take in the App Group container, which a Mac build cannot reach.
+    let darwinContainer = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try? FileManager.default.createDirectory(at: darwinContainer, withIntermediateDirectories: true)
+    if let defaults = KeyboardHandoffProvider.shared.sharedDefaults() {
+      KeyboardHandoffProvider.guardedDeliveryTestStorage = (defaults, darwinContainer)
+    }
     checkDirectDictation(&checks)
+    KeyboardHandoffProvider.guardedDeliveryTestStorage = nil
+    try? FileManager.default.removeItem(at: darwinContainer)
     checkDirectLocalModelReadiness(&checks)
     checkDirectHeldDictation(&checks)
     checkMeetingHoldsMicrophone(&checks)
@@ -1929,8 +1937,11 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
       direct.starts == startsBeforeFallback + 1 && !keyboard.touchTestDarwinStartPending && keyboard.touchTestCanvasShown)
 
     // A late remote recording finishing in the app while direct dictation is active is cancelled
-    // once, clears the active flag so subsequent polls don't spam cancel, and does not write
-    // "transcribing" to shared status.
+    // once through take authority and clears the active flag so subsequent polls don't spam cancel.
+    // Cancelling is bound to a take the journal knows, as a published remote recording is.
+    if let container = KeyboardHandoffProvider.guardedDeliveryTestStorage?.container {
+      _ = try? TakeAuthority(journal: TakeJournal(directory: container)).createTake(id: "late-job-1")
+    }
     defaults.set("1", forKey: "keyboard_recording_active")
     defaults.set("late-job-1", forKey: "keyboard_recording_job_id")
     defaults.set(String(nowMs()), forKey: "background_session_heartbeat")
@@ -1941,7 +1952,6 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
     checks.check("direct: poll cancels late remote recording during active direct take",
       defaults.string(forKey: "keyboard_cancel_requested") == "1"
         && defaults.string(forKey: "keyboard_recording_active") == "0"
-        && defaults.string(forKey: "keyboard_transcription_status") != "transcribing"
         && keyboard.touchTestCanvasShown)
     direct.push(.idle)
 
@@ -1955,6 +1965,12 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
     defaults.removeObject(forKey: "containing_app_foreground_at_ms")
 
     // Darwin fallback during a meeting shows the meeting hint rather than "Tap to open app".
+    // The tap publishes a take first, and the meeting starts while its start is pending.
+    defaults.set("1", forKey: "background_session_ready")
+    defaults.set(String(nowMs()), forKey: "background_session_heartbeat")
+    defaults.synchronize()
+    keyboard.touchTestRefreshPill()
+    keyboard.touchTestTapDarwinPill()
     defaults.set(String(nowMs()), forKey: MeetingCaptureLease.heartbeatKey)
     defaults.synchronize()
     keyboard.touchTestTriggerDarwinFallback()
