@@ -717,7 +717,14 @@ export class TranscriptionService {
         try {
           const { chunks } = await AudioTools.splitOggOpus(audioUri, CLOUD_INLINE_LIMIT);
           // Ogg chunks are cut by size, so their lengths in time are unknown.
-          return this.transcribeChunked(chunks, 'audio/ogg', parameters, sessionCookie, null, options.guardedTake);
+          return this.transcribeChunked(
+            chunks,
+            'audio/ogg',
+            parameters,
+            sessionCookie,
+            null,
+            options.guardedTake,
+          );
         } catch (oggSplitError) {
           // Chained, multiplexed, or oversized-header Ogg-Opus files cannot be container-split;
           // fall back to streaming WAV chunking via OggOpusDecoder unless disk is full.
