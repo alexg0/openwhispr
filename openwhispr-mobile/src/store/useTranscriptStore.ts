@@ -36,7 +36,7 @@ import {
   snapshotTextInference,
   snapshotTranscriptionJob,
 } from '@/lib/inferenceRouting';
-import { findDictationProfile } from '@/lib/dictationProfiles';
+import { findDictationProfile, isOfflineProfile } from '@/lib/dictationProfiles';
 import { useConfigStore } from '@/store/useConfigStore';
 import { logTranscriptionCompleted } from '@/lib/appsflyer';
 import { normalizeSpokenDurationMs } from '@/lib/dictationStats';
@@ -802,14 +802,13 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         });
         if (!saved) return;
         if (newTranscript.jobId) clearKeyboardProviderRecovery(newTranscript.jobId);
-        if (newTranscript.text.trim()) {
+        // A local-only take reaches no server: not analytics, not backup.
+        if (newTranscript.text.trim() && !newTranscript.localOnly) {
           logTranscriptionCompleted({
             source: newTranscript.requestContext ?? 'recording',
             provider: newTranscript.provider,
           });
-          if (!newTranscript.localOnly) {
-            requestTranscriptionSync();
-          }
+          requestTranscriptionSync();
         }
         // Release any retained copy (e.g. a previously-failed row with the same id
         // whose retry just succeeded) once the completed state is persisted.
@@ -895,8 +894,11 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       // Local one keeps its own route, since its audio may not leave this iPhone.
       let profileJob: ReturnType<typeof snapshotNamedProfileJob>;
       if (options?.profileId) {
-        if (current.takeTracked || current.localOnly || current.requestContext === 'file')
+        if (current.requestContext === 'file' || current.requestContext === 'keyboard')
           throw new Error('Try with another profile is available for app dictations only.');
+        // Local Mode keeps every stage on this iPhone, and a profile's stages are remote or hybrid.
+        if (useProcessingModeStore.getState().activeMode === 'private')
+          throw new Error('Try with another profile is unavailable in Local Mode.');
         const profile = findDictationProfile(
           useConfigStore.getState().config?.dictationProfiles,
           options.profileId,
@@ -904,6 +906,9 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         if (!profile) throw new Error('That profile no longer exists.');
         profileJob = snapshotNamedProfileJob(profile, true);
         if (!profileJob) throw new Error('That profile uses your current settings; pick another.');
+        // A take that stayed on this iPhone may only be rerun by a profile that stays on it.
+        if (current.localOnly && !isOfflineProfile(profileJob.profile))
+          throw new Error('This recording stays on this iPhone; try it with Offline.');
       }
       if (current.takeTracked) {
         const { useAuthStore } =
@@ -921,6 +926,21 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             identity,
             initialized: auth.isInitialized,
             localOnlyMode: useProcessingModeStore.getState().activeMode === 'private',
+            ...(profileJob?.profile
+              ? {
+                  profileRerun: {
+                    route: {
+                      provider: profileJob.provider,
+                      inferenceRoute: profileJob.inferenceRoute,
+                      cleanupRoute: profileJob.cleanupRoute,
+                      cleanupUnavailable: profileJob.cleanupUnavailable,
+                    },
+                    localModel: profileJob.localModel ?? null,
+                    cleanupEnabled: profileJob.cleanupEnabled !== false,
+                    profile: profileJob.profile,
+                  },
+                }
+              : {}),
             process: transcribeAndCleanup,
             saveWinner: get().saveTakeWinner,
           });
@@ -1072,6 +1092,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           // Retry succeeded: the row is completed and no longer retryable.
           translationTarget: undefined,
           clientTranscriptionId: retryClientTranscriptionId,
+          ...(isOfflineProfile(profileJob?.profile) ? { localOnly: true } : {}),
           audioUrl: undefined,
           status: 'completed',
           errorMessage: undefined,
@@ -1088,14 +1109,12 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           await StorageService.saveTranscripts(transcripts);
           set({ transcripts, isLoading: false });
         });
-        if (updated.text.trim()) {
+        if (updated.text.trim() && !updated.localOnly) {
           logTranscriptionCompleted({
             source: updated.requestContext ?? 'recording',
             provider: updated.provider,
           });
-          if (!updated.localOnly) {
-            requestTranscriptionSync();
-          }
+          requestTranscriptionSync();
         }
         // Release the retained audio once the completed state is persisted, the
         // same way a first-pass success does.

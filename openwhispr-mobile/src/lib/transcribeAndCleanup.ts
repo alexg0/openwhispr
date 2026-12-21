@@ -255,7 +255,17 @@ async function transcribeWithProfileFallback(
   lifecycle: DictationProcessingLifecycle,
   run: RunRecord,
 ): Promise<{ transcription: TranscriptionResponse; request: TranscriptionRequest }> {
-  const fallback = request.profile?.fallback;
+  // A guarded take's authority is bound to one provider attempt: the take's owner moves it to a
+  // new Offline attempt (processNativeAppTake), never this function, and a repeat the authority
+  // would refuse must not replace the original failure.
+  const fallback =
+    request.provider === 'local' || request.guardedTake ? undefined : request.profile?.fallback;
+  if (request.speechFallbackReason)
+    addFallback(
+      run,
+      'transcription',
+      `Used Offline speech because ${request.speechFallbackReason}.`,
+    );
   if (!fallback) {
     return {
       transcription: await withRetry(
@@ -286,8 +296,6 @@ async function transcribeWithProfileFallback(
       provider: 'local',
       localModel: fallback.localModel,
       inferenceRoute: undefined,
-      // The take's authority was bound to the online provider, so the on-device pass is its own.
-      guardedTake: undefined,
     };
     return {
       transcription: await withRetry(
@@ -477,24 +485,12 @@ async function finishSerialTranscription(
     includeSnippetTriggers: isDictationContext(request.requestContext),
     context: cleanupContextForRequest(request.requestContext),
   });
-  const cleanupApplied = finalText !== originalText;
-  const cleanedTranscription: TranscriptionResponse = {
-    ...transcription,
-    cleanupWarning,
-    text: finalText,
+  return finishCleaned(
+    transcription,
     originalText,
-    cleanupApplied,
-    fusedCleanup: false,
-  };
-  lifecycle.onCleanupDone?.(cleanedTranscription);
-
-  return {
-    text: finalText,
-    originalText,
-    transcription: cleanedTranscription,
-    cleanupApplied,
-    fusedCleanup: false,
-  };
+    { text: finalText, warning: cleanupWarning },
+    lifecycle,
+  );
 }
 
 async function runTranscribeAndCleanup(

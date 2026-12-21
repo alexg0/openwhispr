@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { isOfflineProfile } from '@/lib/dictationProfiles';
 import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import { createTranscriptId, useTranscriptStore } from '../store/useTranscriptStore';
@@ -96,6 +97,9 @@ export interface UseAudioRecordingOptions {
   // word count, never its words, toward the dashboard's first 200 words. A question to the chat,
   // a meeting or a voice sample is not dictation.
   recordsDictation?: boolean;
+  // Only the Home dictation follows the active dictation profile; a note's dictation, the wand,
+  // uploads and chat keep the routes of their own AI Models workflow.
+  followsDictationProfile?: boolean;
 }
 
 type RetainedRecordingAudio = {
@@ -318,7 +322,9 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
       if (nativeAppCapture) {
         const { encodeNativeAppContext, decodeNativeTakeContext } =
           require('../lib/nativeKeyboardContext') as typeof import('../lib/nativeKeyboardContext');
-        const profileJob = snapshotProfileJob(cleanup);
+        const profileJob = options.followsDictationProfile
+          ? snapshotProfileJob(cleanup)
+          : undefined;
         const {
           profile,
           localModel: profileModel,
@@ -413,7 +419,7 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
       }
 
       jobRouteRef.current =
-        (options.recordsDictation ? snapshotProfileJob(cleanup) : undefined) ??
+        (options.followsDictationProfile ? snapshotProfileJob(cleanup) : undefined) ??
         (cleanup
           ? snapshotTranscriptionJob('dictation')
           : { ...snapshotTranscriptionJob('dictation', []), cleanupUnavailable: CLEANUP_OFF });
@@ -549,7 +555,12 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
           }
         }
       }
-      if (outcome === 'delivered' && insertedText && job.productContext) {
+      if (
+        outcome === 'delivered' &&
+        insertedText &&
+        job.productContext &&
+        !isOfflineProfile(job.context.profile)
+      ) {
         const winner = AppGroupStorage.takeAuthority.readWinner(job.id);
         const row = winner?.payload
           ? (JSON.parse(winner.payload) as {
@@ -881,7 +892,8 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
     if (!finalText.trim()) {
       throw new Error(NO_SPEECH_ERROR_MESSAGE);
     }
-    if (options.recordsDictation && captureContext) {
+    const offlineTake = isOfflineProfile(jobRouteRef.current.profile);
+    if (options.recordsDictation && captureContext && !offlineTake) {
       recordDictationCompleted({
         context: captureContext,
         captureId: clientTranscriptionId,
@@ -918,6 +930,7 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
       cleanupUnavailable: processedResult.transcription.cleanupUnavailable,
       cleanupWarning: processedResult.transcription.cleanupWarning,
       requestContext: 'recording',
+      ...(offlineTake ? { localOnly: true } : {}),
       jobId: retained.id,
       clientTranscriptionId,
     }).then(

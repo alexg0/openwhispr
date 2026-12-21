@@ -15,6 +15,7 @@ import {
   encodeNativeUploadContext,
 } from '../nativeKeyboardContext';
 import { retryNativeKeyboardTake } from '../retryNativeKeyboardTake';
+import { DEFAULT_DICTATION_PROFILES, resolveDictationProfile } from '../dictationProfiles';
 import type { Transcript } from '@/types';
 import type { TakeVerdict, TakeWinner } from '../../../modules/app-group-storage/src';
 
@@ -57,7 +58,7 @@ function setup() {
     readContext: jest.fn(() => context),
     readAudio: jest.fn(() => row.audioUrl!),
     registerRetry: jest.fn(() => 1),
-    registerRetryWithContext: jest.fn(() => 1),
+    registerRetryWithContext: jest.fn((_id: string, _context: string) => 1),
     bindProvider: jest.fn(),
     classifyCloud: jest.fn(() => 'pending'),
     classifyProvider: jest.fn(() => 'pending'),
@@ -331,4 +332,79 @@ it('settles only the native whole-take silence classification and holds it behin
   await expect(retryNativeKeyboardTake(input)).resolves.toBe('waiting');
   expect(input.authority.recordVerdict).toHaveBeenCalledWith('take-42', 1, { kind: 'silence' });
   expect(input.saveWinner).not.toHaveBeenCalled();
+});
+
+describe('Try with another profile on a saved app take', () => {
+  const appContext = encodeNativeAppContext({
+    route: { provider: 'local' },
+    language: 'en',
+    localModel: 'parakeet-v3',
+    cleanupEnabled: true,
+    usageIdentity: { userId: 'user-42', isAnonymous: false },
+  });
+  const offline = resolveDictationProfile(
+    DEFAULT_DICTATION_PROFILES.find((profile) => profile.id === 'offline')!,
+  );
+  const profileRerun = {
+    route: { provider: 'local' as const, cleanupRoute: undefined },
+    localModel: 'parakeet-v3' as const,
+    cleanupEnabled: true,
+    profile: offline,
+  };
+
+  it('registers a new attempt with the chosen profile saved as its context', async () => {
+    const input = setup();
+    input.authority.readContext.mockReturnValue(appContext);
+    await retryNativeKeyboardTake({
+      ...input,
+      decodeContext: decodeNativeTakeContext,
+      row: { ...row, requestContext: 'recording' },
+      profileRerun,
+    });
+    const saved = JSON.parse(input.authority.registerRetryWithContext.mock.calls[0][1]);
+    expect(saved).toMatchObject({
+      source: 'app',
+      route: { provider: 'local' },
+      profile: { profileId: 'offline' },
+      usageIdentity: { userId: 'user-42', isAnonymous: false },
+    });
+    expect(input.authority.bindProvider).toHaveBeenCalledWith('take-42', 1, 'local');
+    expect(input.process).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: 'local', profile: offline }),
+    );
+  });
+
+  it('refuses a keyboard take and a different account', async () => {
+    const keyboard = setup();
+    await expect(retryNativeKeyboardTake({ ...keyboard, profileRerun })).rejects.toThrow(
+      'app dictations only',
+    );
+    const other = setup();
+    other.authority.readContext.mockReturnValue(appContext);
+    await expect(
+      retryNativeKeyboardTake({
+        ...other,
+        decodeContext: decodeNativeTakeContext,
+        identity: { userId: 'someone-else', isAnonymous: false },
+        profileRerun,
+      }),
+    ).rejects.toThrow('Sign in with the account that recorded this take');
+    expect(other.process).not.toHaveBeenCalled();
+  });
+
+  it('retries a captured profile take with the profile it was captured with', async () => {
+    const input = setup();
+    input.authority.readContext.mockReturnValue(
+      encodeNativeAppContext({
+        route: { provider: 'local', cleanupRoute: undefined },
+        language: 'en',
+        localModel: 'parakeet-v3',
+        cleanupEnabled: true,
+        profile: offline,
+        usageIdentity: { userId: 'user-42', isAnonymous: false },
+      }),
+    );
+    await retryNativeKeyboardTake({ ...input, decodeContext: decodeNativeTakeContext });
+    expect(input.process).toHaveBeenCalledWith(expect.objectContaining({ profile: offline }));
+  });
 });

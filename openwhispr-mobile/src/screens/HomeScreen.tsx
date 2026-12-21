@@ -389,6 +389,7 @@ export default function HomeScreen() {
   const handleRetryTranscript = async (id: string, profileId?: string) => {
     if (retryingTranscriptIds[id]) return;
     if (
+      !profileId &&
       transcripts.find((transcript) => transcript.id === id)?.provider === 'cloud' &&
       accountRequiredForCloud(user)
     ) {
@@ -819,6 +820,7 @@ function InAppDictation({
     onLocalModelMissing: (retryWithCloud) => promptLocalModelFallback(retryWithCloud),
     onUsageLimitReached,
     recordsDictation: true,
+    followsDictationProfile: true,
   });
 
   const nativeWaveformRecorder = useRef({

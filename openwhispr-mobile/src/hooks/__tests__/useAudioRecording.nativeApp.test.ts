@@ -66,6 +66,7 @@ const mockSaveWinner = jest.fn(async () => {
 const mockAddFailed = jest.fn(async (row: any) => {
   mockRows = [row];
 });
+const mockSnapshotProfileJob = jest.fn((..._args: unknown[]) => undefined);
 const mockComplete = jest.fn();
 const mockError = jest.fn();
 const mockStart = jest.fn(async () => true);
@@ -134,7 +135,7 @@ jest.mock('@/store/useTranscriptStore', () => ({
 jest.mock('@/lib/inferenceRouting', () => ({
   snapshotTranscriptionJob: () => ({ provider: mockProvider }),
   snapshotTextInference: () => ({}),
-  snapshotProfileJob: () => undefined,
+  snapshotProfileJob: (...args: unknown[]) => mockSnapshotProfileJob(...args),
   getPickedLocalModel: () => null,
 }));
 jest.mock('@/store/useConfigStore', () => ({
@@ -188,6 +189,32 @@ beforeEach(() => {
   mockRows = [];
   mockProvider = 'cloud';
   mockContextRaw = '';
+});
+it('follows the active dictation profile only where the screen asks for it', async () => {
+  const noteDictation = renderHook(() =>
+    useAudioRecording({ recordsDictation: true, onComplete: mockComplete, onError: mockError }),
+  );
+  await act(async () => {
+    await noteDictation.result.current.startRecording();
+  });
+  expect(mockSnapshotProfileJob).not.toHaveBeenCalled();
+  await act(async () => {
+    await noteDictation.result.current.stopRecording();
+  });
+  noteDictation.unmount();
+
+  const home = renderHook(() =>
+    useAudioRecording({
+      recordsDictation: true,
+      followsDictationProfile: true,
+      onComplete: mockComplete,
+      onError: mockError,
+    }),
+  );
+  await act(async () => {
+    await home.result.current.startRecording();
+  });
+  expect(mockSnapshotProfileJob).toHaveBeenCalledTimes(1);
 });
 it('starts a native app take and delivers only after History acknowledges it', async () => {
   const hook = renderHook(() =>

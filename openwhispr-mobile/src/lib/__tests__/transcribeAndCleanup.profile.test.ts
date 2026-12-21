@@ -62,7 +62,10 @@ function providerFailure(code: string, status?: number): ProviderExecutionError 
   return new ProviderExecutionError(code as never, 'failed', { status });
 }
 
-async function dictate(profileId: string): ReturnType<typeof transcribeAndCleanup> {
+async function dictate(
+  profileId: string,
+  guarded = false,
+): ReturnType<typeof transcribeAndCleanup> {
   mockConfig = {
     cleanupEnabled: true,
     inference: { dictation: { mode: 'openwhispr' }, cleanup: { mode: 'openwhispr' } },
@@ -74,7 +77,7 @@ async function dictate(profileId: string): ReturnType<typeof transcribeAndCleanu
     ...job,
     audioUri: 'file://take.wav',
     requestContext: 'recording',
-    guardedTake: { takeId: 't1', attempt: 0, usageIdentity: null },
+    ...(guarded ? { guardedTake: { takeId: 't1', attempt: 0, usageIdentity: null } } : {}),
   });
   const settled = pending.catch(() => undefined);
   await jest.runAllTimersAsync();
@@ -169,10 +172,18 @@ describe('Automatic speech stage', () => {
       provider: 'local',
       localModel: 'parakeet-v3',
     });
-    expect(mockTranscribe.mock.calls[1][0].guardedTake).toBeUndefined();
     expect(result.transcription.run?.fallbacks).toEqual([
       { stage: 'transcription', reason: 'Used Offline speech because no network.' },
     ]);
+  });
+
+  it('leaves the move to Offline to the take owner when the take is guarded', async () => {
+    mockTranscribe.mockRejectedValue(providerFailure('PROVIDER_NETWORK_ERROR'));
+
+    await expect(dictate('automatic', true)).rejects.toMatchObject({
+      code: 'PROVIDER_NETWORK_ERROR',
+    });
+    expect(mockTranscribe).toHaveBeenCalledTimes(1);
   });
 
   it('does not fall back on a failure Offline cannot answer', async () => {
@@ -207,5 +218,22 @@ describe('Offline profile', () => {
     } finally {
       globalThis.fetch = original;
     }
+  });
+});
+
+describe('A profile that names its own stages', () => {
+  it('resolves Offline even when the AI Models dictation selection is unusable', () => {
+    mockConfig = {
+      cleanupEnabled: true,
+      inference: {
+        dictation: { mode: 'providers', providerId: 'openai', modelId: '' },
+        cleanup: { mode: 'openwhispr' },
+      },
+      dictationProfiles: { activeId: 'offline', profiles: [] },
+    };
+
+    const job = snapshotProfileJob(true);
+
+    expect(job).toMatchObject({ provider: 'local', localModel: 'parakeet-v3' });
   });
 });

@@ -72,6 +72,28 @@ describe('after cleaning', () => {
     ).toEqual({ ok: false, reason: 'script_missing', detail: 'Cyrillic' });
   });
 
+  it('keeps the raw take when detection is unsure and Spanish came back as English', () => {
+    expect(
+      replyKeepsLanguage({
+        raw: 'nos vemos mañana a las diez en la oficina',
+        reply: 'We will see each other tomorrow at ten in the office.',
+        rawLanguages: [],
+        replyLanguages: [],
+      }),
+    ).toEqual({ ok: false, reason: 'unverified', detail: 'unverified' });
+  });
+
+  it('accepts a Spanish take cleaned in Spanish when detection is unsure', () => {
+    expect(
+      replyKeepsLanguage({
+        raw: 'eh nos vemos mañana a las diez en la oficina',
+        reply: 'Nos vemos mañana a las diez en la oficina.',
+        rawLanguages: [],
+        replyLanguages: [],
+      }),
+    ).toEqual({ ok: true });
+  });
+
   it('accepts a Ukrainian take cleaned in Ukrainian', () => {
     expect(
       replyKeepsLanguage({

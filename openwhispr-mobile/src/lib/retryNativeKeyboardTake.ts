@@ -2,6 +2,7 @@ import type { TakeAttemptProvider, TakeWinner } from '../../modules/app-group-st
 import type { NativeTakeContext } from '@/lib/nativeKeyboardContext';
 import type { DictationProcessingResult } from '@/lib/transcribeAndCleanup';
 import type { TranscriptionRequest, Transcript } from '@/types';
+import { isOfflineProfile } from './dictationProfiles';
 import { recordNativeSuccess, type NativeSuccessAuthority } from './recordNativeSuccess';
 import { releaseWinnerAudio } from './releaseWinnerAudio';
 import type { VerifiedAudioErasure } from './releaseVerifiedTakeAudio';
@@ -29,6 +30,9 @@ export async function retryNativeKeyboardTake(input: {
   initialized: boolean;
   localOnlyMode: boolean;
   cloudFallback?: NativeTakeContext;
+  // "Try with…": the saved app take runs again as a new attempt under the chosen profile's own
+  // route and options, for the account that recorded it.
+  profileRerun?: Pick<NativeTakeContext, 'route' | 'localModel' | 'cleanupEnabled' | 'profile'>;
   process: (request: TranscriptionRequest) => Promise<DictationProcessingResult>;
   saveWinner: (id: string) => Promise<boolean>;
 }): Promise<'saved' | 'waiting' | 'silent'> {
@@ -36,7 +40,11 @@ export async function retryNativeKeyboardTake(input: {
   const rawContext = authority.readContext(row.id);
   if (!rawContext) throw new Error('The original recording settings are unavailable.');
   const original = input.decodeContext(rawContext);
-  const context = input.cloudFallback ?? original;
+  if (input.profileRerun && original.source !== 'app')
+    throw new Error('Try with another profile is available for app dictations only.');
+  const context: NativeTakeContext = input.profileRerun
+    ? { ...original, ...input.profileRerun, cloudFallbackConsent: undefined }
+    : (input.cloudFallback ?? original);
   const captured = original.usageIdentity;
   if (
     input.cloudFallback &&
@@ -63,9 +71,10 @@ export async function retryNativeKeyboardTake(input: {
   if (!audioUri || (row.audioUrl && audioUri !== row.audioUrl))
     throw new Error('The original recording is unavailable.');
 
-  const ordinal = input.cloudFallback
-    ? authority.registerRetryWithContext?.(row.id, JSON.stringify(context))
-    : authority.registerRetry(row.id);
+  const ordinal =
+    input.cloudFallback || input.profileRerun
+      ? authority.registerRetryWithContext?.(row.id, JSON.stringify(context))
+      : authority.registerRetry(row.id);
   if (ordinal === undefined) throw new Error('The retry settings could not be saved.');
   authority.bindProvider(row.id, ordinal, provider);
   let processed: DictationProcessingResult;
@@ -87,6 +96,8 @@ export async function retryNativeKeyboardTake(input: {
       purpose: context.source === 'upload' ? 'upload' : 'dictation',
       localModel: context.localModel,
       cleanupEnabled: context.cleanupEnabled,
+      // The options the take was captured with, so a retry or recovery never runs a different prompt.
+      ...(context.profile ? { profile: context.profile } : {}),
       keyboardTone: context.source === 'keyboard' ? context.tone : undefined,
       translationTarget:
         context.source === 'keyboard' ? (context.translationTarget ?? undefined) : undefined,
@@ -118,6 +129,7 @@ export async function retryNativeKeyboardTake(input: {
   const result: Transcript = {
     ...row,
     takeTracked: true,
+    ...(isOfflineProfile(context.profile) ? { localOnly: true } : {}),
     text: processed.text,
     originalText: processed.originalText,
     run: processed.transcription.run,

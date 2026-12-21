@@ -369,7 +369,7 @@ function nonEmptyText(value: unknown): string | null {
 
 // Custom JSON may add fields but never replace the model, the text or the audio; validateCustomJson
 // refuses these when it is saved, and this drops them again so a stored value can't get through.
-const OWNED_BODY_FIELDS = new Set(['model', 'messages', 'input', 'file', 'stream']);
+const OWNED_BODY_FIELDS = new Set(['model', 'messages', 'input', 'file', 'stream', 'system']);
 
 export function customBodyFields(
   extra: Record<string, unknown> | undefined,

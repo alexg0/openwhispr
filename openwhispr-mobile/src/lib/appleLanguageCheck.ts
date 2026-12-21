@@ -38,9 +38,30 @@ export function baseLanguage(code: string): string {
   return code.toLowerCase().split(/[-_]/)[0];
 }
 
+function letterBigrams(text: string): Set<string> {
+  const letters = (text.toLowerCase().match(/\p{L}/gu) ?? []).join('');
+  const pairs = new Set<string>();
+  for (let index = 0; index + 1 < letters.length; index += 1)
+    pairs.add(letters.slice(index, index + 2));
+  return pairs;
+}
+
+// With no detected language the reply is trusted only when it still holds most of what was said,
+// since a same-script translation (Spanish to English) keeps every script and shares few letters.
+const MIN_PRESERVED_LETTER_PAIRS = 0.6;
+
+function preservesWording(raw: string, reply: string): boolean {
+  const rawPairs = letterBigrams(raw);
+  if (rawPairs.size === 0) return true;
+  const replyPairs = letterBigrams(reply);
+  let kept = 0;
+  for (const pair of rawPairs) if (replyPairs.has(pair)) kept += 1;
+  return kept / rawPairs.size >= MIN_PRESERVED_LETTER_PAIRS;
+}
+
 export type LanguageVerdict =
   | { ok: true }
-  | { ok: false; reason: 'script_missing' | 'language_changed'; detail: string };
+  | { ok: false; reason: 'script_missing' | 'language_changed' | 'unverified'; detail: string };
 
 /** Whether a cleaned reply still has every script and every language the take had. */
 export function replyKeepsLanguage(input: {
@@ -52,18 +73,21 @@ export function replyKeepsLanguage(input: {
   const replyScripts = scriptsIn(input.reply);
   const missingScript = [...scriptsIn(input.raw)].find((script) => !replyScripts.has(script));
   if (missingScript) return { ok: false, reason: 'script_missing', detail: missingScript };
-  // An empty reply list means detection was unsure of the reply, which proves nothing either way.
   if (input.rawLanguages.length > 0 && input.replyLanguages.length > 0) {
     const kept = new Set(input.replyLanguages.map(baseLanguage));
     const lost = input.rawLanguages.find((code) => !kept.has(baseLanguage(code)));
     if (lost) return { ok: false, reason: 'language_changed', detail: lost };
+    return { ok: true };
   }
-  return { ok: true };
+  // Detection was unsure (or an older native build has none): preservation must be shown instead.
+  return preservesWording(input.raw, input.reply)
+    ? { ok: true }
+    : { ok: false, reason: 'unverified', detail: 'unverified' };
 }
 
 export type LanguageGate =
   | { ok: true; languages: string[] }
-  | { ok: false; reason: 'unsupported_language' | 'model_unavailable'; detail: string };
+  | { ok: false; reason: 'unsupported_language'; detail: string };
 
 /**
  * Before Apple Intelligence cleans a take: every language heard in it must be one the model runs
@@ -97,9 +121,11 @@ export function unsupportedLanguageMessage(code: string): string {
 }
 
 export function languageCheckMessage(verdict: Extract<LanguageVerdict, { ok: false }>): string {
-  return verdict.reason === 'script_missing'
-    ? `Apple Intelligence dropped the ${verdict.detail} text from this take.`
-    : `Apple Intelligence changed this take's language (${verdict.detail}).`;
+  if (verdict.reason === 'script_missing')
+    return `Apple Intelligence dropped the ${verdict.detail} text from this take.`;
+  if (verdict.reason === 'unverified')
+    return "Apple Intelligence's reply couldn't be checked against this take's language.";
+  return `Apple Intelligence changed this take's language (${verdict.detail}).`;
 }
 
 export type SampleOutcome = 'cleaned' | 'unchanged' | 'other_language' | 'refused';

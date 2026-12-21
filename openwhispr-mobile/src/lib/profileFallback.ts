@@ -13,7 +13,12 @@ function field(error: unknown, key: 'code' | 'status' | 'name' | 'message'): unk
 export function classifyFailure(error: unknown): FailureKind {
   const code = field(error, 'code');
   const status = field(error, 'status');
-  if (code === 'PROVIDER_NETWORK_ERROR' || code === 'PROVIDER_LOCAL_NETWORK_ERROR') {
+  // A cold start with no network can't read the workspace policy; Offline is never remote.
+  if (
+    code === 'PROVIDER_NETWORK_ERROR' ||
+    code === 'PROVIDER_LOCAL_NETWORK_ERROR' ||
+    code === 'POLICY_UNRESOLVED'
+  ) {
     return 'offline';
   }
   if (field(error, 'name') === 'AbortError' || code === 'PROVIDER_TIMED_OUT') return 'timeout';

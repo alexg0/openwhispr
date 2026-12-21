@@ -10,6 +10,7 @@ import { AppFont } from '@/lib/fonts';
 import { safeHaptics } from '@/lib/utils';
 import {
   CUSTOM_PROFILE_ID,
+  OUTPUT_PLACEHOLDER,
   REASONING_EFFORTS,
   getActiveDictationProfile,
   listDictationProfiles,
@@ -56,6 +57,14 @@ export default function DictationProfilesScreen(): React.JSX.Element {
     temperatureValue !== undefined &&
     (!Number.isFinite(temperatureValue) || temperatureValue < 0 || temperatureValue > 2);
 
+  // A prompt without ${output} would send the model no transcript, and an empty one is ignored.
+  const promptBad = !prompt.trim() || !prompt.includes(OUTPUT_PLACEHOLDER);
+  // Apple Intelligence takes none of the request options, and a profile without cleanup no prompt.
+  const hostedCleanup =
+    editing !== undefined && editing.text.kind !== 'apple' && editing.text.kind !== 'none';
+  const editableCleanup = editing !== undefined && editing.text.kind !== 'none';
+  const invalid = !jsonCheck.ok || temperatureBad || (editableCleanup && promptBad);
+
   const persist = useCallback(
     async (next: StoredDictationProfiles) => {
       await updateConfig({ dictationProfiles: next });
@@ -82,7 +91,7 @@ export default function DictationProfilesScreen(): React.JSX.Element {
   };
 
   const save = async (): Promise<void> => {
-    if (!editing || !jsonCheck.ok || temperatureBad) return;
+    if (!editing || invalid) return;
     Keyboard.dismiss();
     const updated: DictationProfile = {
       ...editing,
@@ -156,66 +165,88 @@ export default function DictationProfilesScreen(): React.JSX.Element {
       {editing ? (
         <SettingsSection title={`Cleanup · ${editing.name}`}>
           <View className="gap-3 px-4 py-3">
-            <TextInput
-              accessibilityLabel="Cleanup prompt"
-              value={prompt}
-              onChangeText={setPrompt}
-              multiline
-              autoCapitalize="none"
-              autoCorrect={false}
-              className="min-h-[160px] text-[15px] leading-[22px] text-label"
-              style={{ fontFamily: AppFont.regular }}
-            />
-            <Text className="text-[13px] text-secondaryLabel">
-              {'${output}'} is replaced by the transcript; the whole prompt is sent as one message.
-            </Text>
-            <View className="flex-row flex-wrap gap-2">
-              {REASONING_EFFORTS.map((level) => (
-                <Pressable
-                  key={level}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: effort === level }}
-                  onPress={() => setEffort(effort === level ? undefined : level)}
-                  className={
-                    'rounded-full px-3 py-1 ' +
-                    (effort === level ? 'bg-brand' : 'bg-tertiarySystemFill')
-                  }
-                >
-                  <Text className={effort === level ? 'text-white' : 'text-label'}>{level}</Text>
-                </Pressable>
-              ))}
-            </View>
-            <TextInput
-              accessibilityLabel="Temperature"
-              placeholder="Temperature (0–2, optional)"
-              value={temperature}
-              onChangeText={setTemperature}
-              keyboardType="numbers-and-punctuation"
-              className="text-[15px] text-label"
-            />
-            {temperatureBad ? (
-              <Text className="text-[13px] text-systemRed">Use a number from 0 to 2.</Text>
+            {!editableCleanup ? (
+              <Text className="text-[13px] text-secondaryLabel">
+                This profile runs no cleanup, so there is nothing to edit.
+              </Text>
             ) : null}
-            <TextInput
-              accessibilityLabel="Custom JSON"
-              placeholder='Custom JSON, e.g. {"top_p": 0.9}'
-              value={customJson}
-              onChangeText={setCustomJson}
-              multiline
-              autoCapitalize="none"
-              autoCorrect={false}
-              className="min-h-[60px] text-[15px] text-label"
-              style={{ fontFamily: AppFont.regular }}
-            />
-            {!jsonCheck.ok ? (
-              <Text className="text-[13px] text-systemRed">That JSON can't be used here.</Text>
+            {editableCleanup ? (
+              <>
+                <TextInput
+                  accessibilityLabel="Cleanup prompt"
+                  value={prompt}
+                  onChangeText={setPrompt}
+                  multiline
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  className="min-h-[160px] text-[15px] leading-[22px] text-label"
+                  style={{ fontFamily: AppFont.regular }}
+                />
+                <Text className="text-[13px] text-secondaryLabel">
+                  {'${output}'} is replaced by the transcript; the whole prompt is sent as one
+                  message.
+                </Text>
+                {promptBad ? (
+                  <Text className="text-[13px] text-systemRed">
+                    The prompt must include {'${output}'}.
+                  </Text>
+                ) : null}
+                {hostedCleanup ? (
+                  <>
+                    <View className="flex-row flex-wrap gap-2">
+                      {REASONING_EFFORTS.map((level) => (
+                        <Pressable
+                          key={level}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: effort === level }}
+                          onPress={() => setEffort(effort === level ? undefined : level)}
+                          className={
+                            'rounded-full px-3 py-1 ' +
+                            (effort === level ? 'bg-brand' : 'bg-tertiarySystemFill')
+                          }
+                        >
+                          <Text className={effort === level ? 'text-white' : 'text-label'}>
+                            {level}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                    <TextInput
+                      accessibilityLabel="Temperature"
+                      placeholder="Temperature (0–2, optional)"
+                      value={temperature}
+                      onChangeText={setTemperature}
+                      keyboardType="numbers-and-punctuation"
+                      className="text-[15px] text-label"
+                    />
+                    {temperatureBad ? (
+                      <Text className="text-[13px] text-systemRed">Use a number from 0 to 2.</Text>
+                    ) : null}
+                    <TextInput
+                      accessibilityLabel="Custom JSON"
+                      placeholder='Custom JSON, e.g. {"top_p": 0.9}'
+                      value={customJson}
+                      onChangeText={setCustomJson}
+                      multiline
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      className="min-h-[60px] text-[15px] text-label"
+                      style={{ fontFamily: AppFont.regular }}
+                    />
+                    {!jsonCheck.ok ? (
+                      <Text className="text-[13px] text-systemRed">
+                        That JSON can't be used here.
+                      </Text>
+                    ) : null}
+                  </>
+                ) : null}
+              </>
             ) : null}
             <Pressable
               onPress={save}
-              disabled={!jsonCheck.ok || temperatureBad}
+              disabled={invalid}
               className={
-                'items-center rounded-[10px] py-3 ' +
-                (jsonCheck.ok && !temperatureBad ? 'bg-brand' : 'bg-brand/30')
+                'items-center rounded-[10px] py-3 ' + (!invalid ? 'bg-brand' : 'bg-brand/30')
               }
             >
               <Text className="text-[15px] font-semibold text-white">Save Profile</Text>

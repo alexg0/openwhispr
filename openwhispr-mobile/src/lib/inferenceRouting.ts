@@ -223,11 +223,13 @@ export function snapshotNamedProfileJob(
     findDictationProfile(useConfigStore.getState().config?.dictationProfiles, id),
   );
   if (!resolved.dictation && !resolved.cleanup && !resolved.cleanupOptions.prompt) return undefined;
-  const base = snapshotTranscriptionJob('dictation', []);
   const speech = resolved.dictation;
+  // Only a stage the profile leaves to settings reads AI Models, so a profile that names its own
+  // speech never fails on an unrelated dictation selection.
+  const base = speech ? undefined : snapshotTranscriptionJob('dictation', []);
   const provider: TranscriptionProvider =
-    speech?.mode === 'providers' ? 'byok' : speech?.mode === 'local' ? 'local' : base.provider;
-  let inferenceRoute = base.inferenceRoute;
+    speech?.mode === 'providers' ? 'byok' : speech?.mode === 'local' ? 'local' : base!.provider;
+  let inferenceRoute = base?.inferenceRoute;
   if (speech?.mode === 'providers') {
     const route = resolveMobileInferenceRoute({
       scope: 'dictation',

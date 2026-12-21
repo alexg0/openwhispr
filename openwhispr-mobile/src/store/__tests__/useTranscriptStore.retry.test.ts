@@ -1721,4 +1721,39 @@ describe('Try with another profile', () => {
     ).rejects.toThrow('app dictations only');
     expect(mockTranscribeAndCleanup).not.toHaveBeenCalled();
   });
+
+  it('keeps an Offline rerun off every server: no analytics event, flagged local-only', async () => {
+    useTranscriptStore.setState({ transcripts: [appRecording()] });
+    mockTranscribeAndCleanup.mockResolvedValueOnce({
+      text: 'We met Monday.',
+      originalText: 'we met monday',
+      cleanupApplied: true,
+      fusedCleanup: false,
+      transcription: { text: 'We met Monday.', provider: 'local', duration: 2 },
+    });
+    const saved = await useTranscriptStore
+      .getState()
+      .retryTranscript('t1', { profileId: 'offline' });
+    expect(saved.localOnly).toBe(true);
+    expect(mockLogTranscriptionCompleted).not.toHaveBeenCalled();
+  });
+
+  it('never sends a Local Mode recording through any profile, hybrid included', async () => {
+    mockProcessingModeState.activeMode = 'private';
+    useTranscriptStore.setState({ transcripts: [appRecording()] });
+    await expect(
+      useTranscriptStore.getState().retryTranscript('t1', { profileId: 'hybrid' }),
+    ).rejects.toThrow('unavailable in Local Mode');
+    expect(mockTranscribeAndCleanup).not.toHaveBeenCalled();
+  });
+
+  it('refuses an online profile for a take that stayed on this iPhone', async () => {
+    useTranscriptStore.setState({
+      transcripts: [failedTranscript({ requestContext: 'recording', localOnly: true })],
+    });
+    await expect(
+      useTranscriptStore.getState().retryTranscript('t1', { profileId: 'online' }),
+    ).rejects.toThrow('stays on this iPhone');
+    expect(mockTranscribeAndCleanup).not.toHaveBeenCalled();
+  });
 });

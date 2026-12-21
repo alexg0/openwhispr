@@ -28,8 +28,14 @@ export async function settleAppTake(input: {
   const persisted = authority.readWinner(row.id);
   if (!persisted || persisted.version !== winner.version || !persisted.historyAcknowledged)
     throw new Error('History has not acknowledged the winning take.');
-  if (ordinal !== 0 || winner.ordinal !== 0 || winner.payload !== payload || !input.isCurrent())
+  if (winner.ordinal !== ordinal || winner.payload !== payload || !input.isCurrent())
     return 'saved';
+  if (ordinal !== 0) {
+    // An Offline fallback attempt: the authority's one-time delivery claim covers the first
+    // attempt only, so this result reaches the field from memory and a relaunch never repeats it.
+    input.insert(row.text);
+    return 'delivered';
+  }
   if (input.delivery === 'copy') {
     return (await authority.copyAppInitial(row.id, winner.version)) ? 'delivered' : 'saved';
   }

@@ -7,6 +7,7 @@ const coded = (code: string, status?: number): Error =>
 describe('classifyFailure', () => {
   it.each([
     ['PROVIDER_NETWORK_ERROR', coded('PROVIDER_NETWORK_ERROR'), 'offline'],
+    ['a cold policy lookup with no network', coded('POLICY_UNRESOLVED'), 'offline'],
     ['a bare fetch rejection', new TypeError('Network request failed'), 'offline'],
     ['an abort', Object.assign(new Error('x'), { name: 'AbortError' }), 'timeout'],
     ['PROVIDER_TIMED_OUT', coded('PROVIDER_TIMED_OUT'), 'timeout'],

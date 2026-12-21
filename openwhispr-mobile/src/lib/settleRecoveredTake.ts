@@ -99,6 +99,8 @@ export async function settleRecoveredTake(input: {
     purpose: context.source === 'upload' ? 'upload' : 'dictation',
     localModel: context.localModel,
     cleanupEnabled: context.cleanupEnabled,
+    // The options the take was captured with, so a retry or recovery never runs a different prompt.
+    ...(context.profile ? { profile: context.profile } : {}),
     keyboardTone: context.source === 'keyboard' ? context.tone : undefined,
     translationTarget:
       context.source === 'keyboard' ? (context.translationTarget ?? undefined) : undefined,

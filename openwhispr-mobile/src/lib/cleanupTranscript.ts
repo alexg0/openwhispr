@@ -76,8 +76,6 @@ export interface ProfileCleanupOptions {
   reasoningEffort?: string;
   temperature?: number;
   customJson?: string;
-  // Offline cleanup answer "apple-anyway": skip the language check.
-  appleAnyway?: boolean;
   // Automatic: retries follow the failure kind instead of the stock cleanup rules.
   automatic?: boolean;
 }
@@ -338,7 +336,7 @@ export async function cleanupTranscript(
       }
       timeoutMs = localCleanupTimeoutMs(localRun.tokens);
       request.spokenLanguages = await AppleLLM.detectLanguages(rawText);
-      if (options.profile && !options.profile.appleAnyway) {
+      if (options.profile) {
         const gate = await gateAppleCleanup(rawText);
         if (!gate.ok) {
           options.onSkipped?.(

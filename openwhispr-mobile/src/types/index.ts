@@ -280,6 +280,8 @@ export interface TranscriptionRequest extends CleanupInferenceSnapshot {
   mimeType?: string;
   jobId?: string;
   clientTranscriptionId?: string;
+  /** Set by the take's owner when it moved the speech stage to the Offline model; goes in the run record. */
+  speechFallbackReason?: string;
   guardedTake?: {
     takeId: string;
     attempt: number;

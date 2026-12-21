@@ -140,6 +140,7 @@ const RESERVED_CUSTOM_KEYS: readonly string[] = [
   'input',
   'file',
   'stream',
+  'system',
 ] as const;
 
 export type CustomJsonResult =
@@ -203,6 +204,14 @@ export interface ResolvedProfile {
   speechOptions?: Pick<StageOptions, 'customJson'>;
   /** The Offline stages the job falls back to, per stage, when the profile asks for it. */
   fallback?: ResolvedProfile;
+}
+
+/** Offline sends nothing to any server: both stages run on this iPhone, or cleanup is off. */
+export function isOfflineProfile(resolved: ResolvedProfile | undefined): boolean {
+  if (!resolved || resolved.fallback) return false;
+  const speechLocal = resolved.dictation?.mode === 'local';
+  const cleanupLocal = resolved.cleanupEnabled === false || resolved.cleanup?.mode === 'local';
+  return speechLocal && cleanupLocal;
 }
 
 export function resolveDictationProfile(

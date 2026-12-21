@@ -89,8 +89,10 @@ it('never delivers a provisional retry, an old owner, or an unacknowledged winne
   await expect(settleAppTake({ ...provisional, ordinal: 1 })).resolves.toBe('waiting');
   expect(provisional.saveWinner).not.toHaveBeenCalled();
   const retry = setup();
-  await expect(settleAppTake({ ...retry, ordinal: 1 })).resolves.toBe('saved');
-  expect(retry.insert).not.toHaveBeenCalled();
+  // A winning Offline fallback attempt is the take's result and reaches the field once, from memory.
+  await expect(settleAppTake({ ...retry, ordinal: 1 })).resolves.toBe('delivered');
+  expect(retry.insert).toHaveBeenCalledWith('We met Monday.');
+  expect(retry.authority.claimAppDelivery).not.toHaveBeenCalled();
   const old = setup();
   await expect(settleAppTake({ ...old, isCurrent: () => false })).resolves.toBe('saved');
   expect(old.insert).not.toHaveBeenCalled();

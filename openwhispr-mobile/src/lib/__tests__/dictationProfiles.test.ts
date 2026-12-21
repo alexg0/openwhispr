@@ -8,6 +8,7 @@ import {
   OFFLINE_CLEANUP_PROMPT,
   ONLINE_CLEANUP_PROMPT,
   renderCleanupPrompt,
+  isOfflineProfile,
   resolveDictationProfile,
   sanitizeResolvedProfile,
   validateCustomJson,
@@ -65,7 +66,7 @@ describe('built-in profiles', () => {
 });
 
 describe('custom JSON', () => {
-  it.each(['model', 'messages', 'input', 'file', 'stream', 'Model'])(
+  it.each(['model', 'messages', 'input', 'file', 'stream', 'system', 'Model'])(
     'refuses a body that sets %s',
     (key) => {
       expect(validateCustomJson(JSON.stringify({ [key]: 'x' })).ok).toBe(false);
@@ -116,5 +117,19 @@ describe('a profile read back from a take', () => {
     ],
   ])('is refused with %s', (_name, value) => {
     expect(sanitizeResolvedProfile(JSON.parse(JSON.stringify(value)))).toBeUndefined();
+  });
+});
+
+describe('which profiles reach no server', () => {
+  const resolved = (id: string) =>
+    resolveDictationProfile(DEFAULT_DICTATION_PROFILES.find((profile) => profile.id === id)!);
+
+  it.each([
+    ['offline', true],
+    ['online', false],
+    ['hybrid', false],
+    ['automatic', false],
+  ])('%s is network-free: %s', (id, expected) => {
+    expect(isOfflineProfile(resolved(id))).toBe(expected);
   });
 });
