@@ -1383,6 +1383,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     return nil
   }
   private var didRequestCancelForCurrentSession = false
+  private var displayedRecordingJobId: String?
+  private var displayedProcessingJobId: String?
+  private var pendingStartJobId: String?
 
   private var layoutMode: KeyboardLayoutMode = .letters
   /// Something was typed on the 123/#+= pages since leaving letters; space then returns to
@@ -1665,6 +1668,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   // in between, and reading its traits then crashes the keyboard.
   override func textDidChange(_ textInput: UITextInput?) {
     super.textDidChange(textInput)
+    retireTakeOnHostReport()
     noteFieldReport()
     syncTypingSessionWithField()
     syncPinyinSessionWithField()
@@ -1681,6 +1685,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     if hasFullAccess {
       _ = consumePendingTranscriptIfAvailable(trigger: "textDidChange")
     }
+  }
+
+  override func selectionDidChange(_ textInput: UITextInput?) {
+    super.selectionDidChange(textInput)
+    Self.lastTake = nil
   }
 
   // The field's text and traits may not be known at viewDidLoad, and iOS needn't send
@@ -1773,6 +1782,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     didDisappear = true
     isRecordButtonPressed = false
     isAgentButtonPressed = false
+    Self.lastTake = nil
     logRecordMarker("viewWillDisappear")
     resetKeyInteractionState()
     hideEmojiPanel()
@@ -3153,11 +3163,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// Text the session doesn't decide on.
   private func insertUntracked(_ text: String) {
     commitPinyinComposition()
+    Self.lastTake = nil
     textDocumentProxy.insertText(text)
     typedDocument = currentDocumentID
   }
 
   private func performEdit(_ edit: TextEdit) {
+    Self.lastTake = nil
     for _ in 0..<edit.deleteCount { textDocumentProxy.deleteBackward() }
     if !edit.insert.isEmpty { textDocumentProxy.insertText(edit.insert) }
     typedDocument = currentDocumentID
@@ -3171,6 +3183,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       emojiPanel?.deleteSearchBackward()
       return
     }
+    Self.lastTake = nil
     lastKeystrokeAt = CACurrentMediaTime()
     if let session = pinyin, session.isComposing {
       session.backspace()
@@ -4120,6 +4133,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     return typedDocument == document && reportingDocument != document
   }
 
+  private static var lastTake: InsertedTake?
+  private static var takeEditedAt: CFTimeInterval = 0
+
   // slider.horizontal.3 reads as "settings for this" on every iOS the extension supports (15.1+).
   private static let optionsIcon = UIImage(systemName: "slider.horizontal.3")
 
@@ -4243,6 +4259,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         state: isSelectedTone ? .on : .off
       ) { [weak self] _ in
         KeyboardHandoffProvider.shared.setTone(item.value)
+        self?.swapLastTake(choosing: item.value)
         self?.optionsSelectionDidChange()
       }
       if locked { action.attributes = [.disabled] }
@@ -4830,6 +4847,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         }
       }
       if offset != 0 {
+        Self.lastTake = nil
         textDocumentProxy.adjustTextPosition(byCharacterOffset: offset)
       }
     case .ended:
@@ -6509,6 +6527,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private func refreshRecordButton(prepareLocal: Bool = true) {
+    displayedProcessingJobId = nil
     issueResetTimer?.invalidate()
     issueResetTimer = nil
 
@@ -6790,6 +6809,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private func showLongRunningRecordState(title: String) {
+    if displayedProcessingJobId == nil {
+      displayedProcessingJobId = displayedRecordingJobId ?? KeyboardHandoffProvider.shared.currentRecordingJobId()
+    }
     issueResetTimer?.invalidate()
     issueResetTimer = nil
     clearRecordButtonTargets()
@@ -7120,7 +7142,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     cancelledProcessingJobId = nil
     isRemoteRecordingActive = false
     didRequestStopForCurrentSession = false
-    KeyboardHandoffProvider.shared.requestStart()
+    guard let jobID = KeyboardHandoffProvider.shared.requestStart() else {
+      isAgentRecordingActive = false
+      showIssueState(title: "Try again")
+      return
+    }
+    pendingStartJobId = jobID
     isDarwinStartPending = true
     darwinStartPendingTicks = 0
     darwinStartActiveTicks = 0
@@ -7148,8 +7175,36 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       .trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
-  private func insertSmartText(_ text: String) {
-    guard !text.isEmpty else { return }
+  private func retireTakeOnHostReport() {
+    guard let take = Self.lastTake else { return }
+    if CACurrentMediaTime() - Self.takeEditedAt >= Metrics.fieldReportSettleDelay ||
+      textDocumentProxy.selectedText?.isEmpty == false ||
+      textDocumentProxy.documentContextBeforeInput == nil ||
+      !take.isAtCaret(documentID: currentDocumentID,
+                      contextBefore: textDocumentProxy.documentContextBeforeInput,
+                      contextAfter: textDocumentProxy.documentContextAfterInput) {
+      Self.lastTake = nil
+    }
+  }
+
+  private func swapLastTake(choosing tone: String) {
+    guard let swap = KeyboardOptionsMenu.rawSwap(
+      choosing: tone, take: Self.lastTake, documentID: currentDocumentID,
+      contextBefore: textDocumentProxy.documentContextBeforeInput,
+      contextAfter: textDocumentProxy.documentContextAfterInput,
+      hasSelection: textDocumentProxy.selectedText?.isEmpty == false
+    ) else { return }
+    performEdit(TextEdit(deleteCount: swap.deleteCount, insert: swap.insert))
+    Self.lastTake = swap.take
+    Self.takeEditedAt = CACurrentMediaTime()
+    typing?.noteInserted(swap.insert)
+    syncShiftWithContextIfNeeded()
+    refreshAfterEdit()
+  }
+
+  @discardableResult
+  private func insertSmartText(_ text: String) -> String? {
+    guard !text.isEmpty else { return nil }
 
     let committedPinyin = commitPinyinComposition()
     var context = textDocumentProxy.documentContextBeforeInput ?? ""
@@ -7176,10 +7231,34 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // Shift follows the text (it was synced before the text arrived).
     syncShiftWithContextIfNeeded()
     refreshAfterEdit()
+    return needsLeadingSpace ? " " : ""
+  }
+
+  private func insertTake(text: String, originalText: String?, tone: String) {
+    let corrected = formatTranscription(text)
+    let raw = originalText.map(formatTranscription) ?? ""
+    let lead = insertSmartText(corrected)
+    if let lead, !raw.isEmpty, raw != corrected, let documentID = currentDocumentID,
+       let contextBefore = textDocumentProxy.documentContextBeforeInput {
+      Self.lastTake = InsertedTake(documentID: documentID, lead: lead, corrected: corrected,
+                                   raw: raw, tone: tone, contextBefore: contextBefore,
+                                   contextAfter: textDocumentProxy.documentContextAfterInput ?? "")
+      Self.takeEditedAt = CACurrentMediaTime()
+    } else {
+      Self.lastTake = nil
+    }
   }
 
   @discardableResult
   private func consumePendingTranscriptIfAvailable(trigger: String) -> Bool {
+    let guarded = KeyboardHandoffProvider.shared.consumeGuardedTranscript { pending in
+      self.insertTake(text: pending.text, originalText: pending.originalText, tone: pending.tone)
+    }
+    if guarded == .inserted {
+      showTransientRecordState(title: "Inserted", systemImage: "checkmark", background: Palette.accent, duration: 1.1)
+      return true
+    }
+    if guarded == .held { return false }
     // A transcript that lands for a cancelled job (the app raced past its cancel
     // checkpoint) must be dropped, never inserted into the field.
     if let cancelledProcessingJobId,
@@ -7278,8 +7357,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         )
         cancelledProcessingJobId = activeJobId
         provider.clearBackgroundSessionReady()
-        provider.requestCancel()
-        provider.forceClearActiveFlag()
+        // Cancellation goes through take authority, which also ends the recording flag.
+        if let activeJobId { _ = provider.requestCancel(jobID: activeJobId) }
         return
       }
       isRemoteRecordingActive = true
@@ -7324,6 +7403,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     darwinStartActiveTicks = 0
     didRequestStopForCurrentSession = false
     didRequestCancelForCurrentSession = false
+    displayedRecordingJobId = pendingStartJobId ?? KeyboardHandoffProvider.shared.currentRecordingJobId()
+    pendingStartJobId = nil
 
     // The pill's targets go, so a press in progress would never report its end.
     clearRecordButtonTargets()
@@ -7340,6 +7421,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     let wasCancel = didRequestCancelForCurrentSession
     didRequestCancelForCurrentSession = false
+    displayedProcessingJobId = wasCancel ? nil : displayedRecordingJobId
+    displayedRecordingJobId = nil
 
     recordButton.removeTarget(self, action: #selector(handleDarwinRecordTapped), for: .touchUpInside)
     recordButton.removeTarget(self, action: #selector(handleStopRecordingTapped), for: .touchUpInside)
@@ -7457,19 +7540,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       loadedDirectDictation?.cancel()
       return
     }
+    let provider = KeyboardHandoffProvider.shared
+    guard let jobID = displayedRecordingJobId, provider.requestCancel(jobID: jobID) else {
+      recordingCaptionLabel.text = "Try again"
+      return
+    }
     didRequestStopForCurrentSession = true
     didRequestCancelForCurrentSession = true
-    // Remember the job so the app's follow-up writes for it (the shared
-    // "transcribing" status from its stopRecording, or a late transcript)
-    // can't resurrect UI for a dictation the user just abandoned.
-    cancelledProcessingJobId = KeyboardHandoffProvider.shared.currentRecordingJobId()
+    // Suppress late UI for the exact take whose cancellation committed.
+    cancelledProcessingJobId = jobID
     logRecordMarker("handleCancelRecordingTapped")
-    KeyboardHandoffProvider.shared.requestCancel()
-    // Defensively flip the active flag locally — if the host app isn't
-    // actually recording (e.g., a stale flag put us in the canvas), the
-    // metering tick won't observe stop_requested, so nothing else would
-    // clear this. Without this we'd be stuck on the canvas.
-    KeyboardHandoffProvider.shared.forceClearActiveFlag()
     recordButton.removeTarget(self, action: #selector(handleStopRecordingTapped), for: .touchUpInside)
 
     setCanvasActionButtonsEnabled(false)
@@ -7497,6 +7577,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // returns to the card — its existing versions stay insertable — instead of
     // idle; a first-time compose has no card, so it returns to idle.
     if isAgentGenerating {
+      if isAgentRecordingActive {
+        guard let jobID = displayedProcessingJobId, provider.cancelGuardedProcessing(jobID: jobID) else {
+          applyRecordButtonStyle(title: "Try again", systemImage: "exclamationmark", solidBackground: Palette.issue)
+          return
+        }
+        cancelledProcessingJobId = jobID
+      }
       logRecordMarker("handleProcessingCancelTapped.agent")
       stopWaitingForAgentResult()
       // Remember this generation so a result the app writes after racing past its
@@ -7504,7 +7591,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       rememberRejectedAgentGeneration()
       isAgentGenerating = false
       agentActionMinUpdatedAtMs = nil
-      provider.cancelProcessingJob()
+      if !isAgentRecordingActive { provider.cancelProcessingJob() }
       provider.clearAgentRequest()
       if isAgentActionInFlight, !agentReviewVersions.isEmpty {
         isAgentActionInFlight = false
@@ -7518,12 +7605,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       return
     }
 
-    cancelledProcessingJobId = provider.currentRecordingJobId()
-    logRecordMarker(
-      "handleProcessingCancelTapped",
-      extra: "job=\(cancelledProcessingJobId ?? "-")"
-    )
-    provider.cancelProcessingJob()
+    guard let jobID = displayedProcessingJobId, provider.cancelGuardedProcessing(jobID: jobID) else {
+      applyRecordButtonStyle(title: "Try again", systemImage: "exclamationmark", solidBackground: Palette.issue)
+      processingCancelButton.isHidden = false
+      return
+    }
+    cancelledProcessingJobId = jobID
+    logRecordMarker("handleProcessingCancelTapped", extra: "job=\(jobID)")
     waitForTranscriptTimer?.invalidate()
     waitForTranscriptTimer = nil
     refreshRecordButton()
@@ -7582,9 +7670,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       self.updateVoiceMeterBars(level: self.pendingDirectLevel)
       self.pendingDirectLevel = 0
     }
-    direct.onText = { [weak self] text in
-      guard let self else { return }
-      self.insertSmartText(self.formatTranscription(text))
+    direct.onText = { [weak self] take in
+      self?.insertTake(text: take.text, originalText: take.originalText, tone: take.tone)
     }
     direct.onAssistantResult = { [weak self] result in self?.handleDirectAssistantResult(result) }
     direct.onAssistantFailure = { [weak self] failure in self?.handleDirectAssistantFailure(failure) }
@@ -7883,7 +7970,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     isRemoteRecordingActive = false
     didRequestStopForCurrentSession = false
     logRecordMarker("handleDarwinRecordTapped.beforeRequest")
-    provider.requestStart()
+    guard let jobID = provider.requestStart() else {
+      showIssueState(title: "Try again")
+      return
+    }
+    pendingStartJobId = jobID
     isDarwinStartPending = true
     darwinStartPendingTicks = 0
     darwinStartActiveTicks = 0
@@ -7900,6 +7991,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private func handleDarwinStartFallback() {
     issueResetTimer?.invalidate()
     issueResetTimer = nil
+    guard let jobID = pendingStartJobId,
+          KeyboardHandoffProvider.shared.cancelGuardedProcessing(jobID: jobID) else {
+      showIssueState(title: "Try again")
+      return
+    }
+    pendingStartJobId = nil
     isDarwinStartPending = false
     darwinStartPendingTicks = 0
     darwinStartActiveTicks = 0
@@ -7908,8 +8005,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // Invalidate a native start still waiting for local startup, so it cannot record after this timeout.
     let provider = KeyboardHandoffProvider.shared
     let wasAgentSession = isAgentRecordingActive || isAgentActionInFlight
-    cancelledProcessingJobId = provider.currentRecordingJobId()
-    provider.cancelProcessingJob()
+    cancelledProcessingJobId = jobID
     provider.clearBackgroundSessionReady()
     provider.clearAgentRequest()
     if wasAgentSession {
@@ -8672,7 +8768,7 @@ private struct KeyboardHandoffProvider {
   private let agentActionKey = "keyboard_agent_action"
   private let agentActionAtMsKey = "keyboard_agent_action_at_ms"
   private let agentHintsHiddenUntilMsKey = "keyboard_agent_hints_hidden_until_ms"
-  static let toneValues = ["default", "formal", "casual", "very_casual", "excited"]
+  static let toneValues = ["default", "formal", "casual", "very_casual", "excited", "raw"]
   private static var darwinStartNotificationName: String {
     "\(resolvedContainingAppBundleID).startRecording"
   }
@@ -8727,8 +8823,25 @@ private struct KeyboardHandoffProvider {
     return normalized
   }()
 
+  enum GuardedTranscriptResult { case none, inserted, held }
+  static var guardedDeliveryTestStorage: (defaults: UserDefaults, container: URL)?
+
+  func consumeGuardedTranscript(insert: (NativeKeyboardDelivery.Content) -> Void) -> GuardedTranscriptResult {
+    guard let defaults = Self.guardedDeliveryTestStorage?.defaults ?? UserDefaults(suiteName: appGroupId),
+          defaults.synchronize() else { return .held }
+    guard defaults.object(forKey: NativeKeyboardDelivery.pendingKey) != nil else { return .none }
+    guard let container = Self.guardedDeliveryTestStorage?.container ?? containerURL() else { return .held }
+    do {
+      let consumed = try NativeKeyboardDelivery.consume(
+        authority: TakeAuthority(journal: TakeJournal(directory: container)), defaults: defaults, insert: insert)
+      return consumed ? .inserted : .held
+    } catch {
+      return .held
+    }
+  }
+
   func consumePendingTranscript() -> String? {
-    guard let sharedDefaults = UserDefaults(suiteName: appGroupId) else {
+    guard let sharedDefaults = Self.guardedDeliveryTestStorage?.defaults ?? UserDefaults(suiteName: appGroupId) else {
       KeyboardLog.storage.error("Unable to open app-group defaults for keyboard handoff.")
       KeyboardLog.echo("Unable to open app-group defaults for keyboard handoff.")
       return nil
@@ -8955,7 +9068,7 @@ private struct KeyboardHandoffProvider {
   }
 
   func clearAgentRequest() {
-    guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
+    guard let defaults = Self.guardedDeliveryTestStorage?.defaults ?? UserDefaults(suiteName: appGroupId) else { return }
     defaults.removeObject(forKey: agentRequestKey)
     defaults.synchronize()
   }
@@ -9059,7 +9172,7 @@ private struct KeyboardHandoffProvider {
   }
 
   func clearAgentResult() {
-    guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
+    guard let defaults = Self.guardedDeliveryTestStorage?.defaults ?? UserDefaults(suiteName: appGroupId) else { return }
     defaults.removeObject(forKey: agentResultKey)
     defaults.synchronize()
   }
@@ -9113,14 +9226,8 @@ private struct KeyboardHandoffProvider {
     return false
   }
 
-  func forceClearActiveFlag() {
-    guard let defaults = sharedDefaults() else { return }
-    defaults.set("0", forKey: recordingActiveKey)
-    defaults.synchronize()
-  }
-
   func clearBackgroundSessionReady() {
-    guard let defaults = sharedDefaults() else { return }
+    guard let defaults = Self.guardedDeliveryTestStorage?.defaults ?? sharedDefaults() else { return }
     defaults.set("0", forKey: backgroundSessionReadyKey)
     defaults.synchronize()
   }
@@ -9148,25 +9255,33 @@ private struct KeyboardHandoffProvider {
     )
   }
 
-  func requestCancel() {
-    guard let defaults = sharedDefaults() else { return }
-    let stoppedAt = String(Int64(Date().timeIntervalSince1970 * 1000))
-    defaults.removeObject(forKey: startRequestedAtMsKey)
-    defaults.set("1", forKey: cancelRequestedKey)
-    defaults.set(stoppedAt, forKey: stopRequestedAtMsKey)
-    defaults.set("1", forKey: stopRequestedKey)
-    defaults.synchronize()
-    postDarwinNotification(Self.darwinStopNotificationName)
-    KeyboardLog.echo("MARKER provider.requestCancel")
+  func requestCancel(jobID: String) -> Bool {
+    guard let defaults = Self.guardedDeliveryTestStorage?.defaults ?? sharedDefaults(),
+          let container = Self.guardedDeliveryTestStorage?.container ?? containerURL() else {
+      return false
+    }
+    let cancelled = KeyboardCapturePublisher.cancelRecording(defaults: defaults,
+      authority: TakeAuthority(journal: TakeJournal(directory: container)), jobID: jobID,
+      stoppedAt: Int64(Date().timeIntervalSince1970 * 1000),
+      notify: { postDarwinNotification(Self.darwinStopNotificationName) })
+    if cancelled { KeyboardLog.echo("MARKER provider.requestCancel") }
+    return cancelled
   }
 
   func currentRecordingJobId() -> String? {
     sharedDefaults()?.string(forKey: recordingJobIdKey)
   }
 
-  /// Cancel during the transcription phase (recording already stopped). Raises
-  /// the cancel flag the app polls at its checkpoints and clears any transcript
-  /// already written for this job, leaving the status idle.
+  func cancelGuardedProcessing(jobID: String) -> Bool {
+    guard let defaults = Self.guardedDeliveryTestStorage?.defaults ?? UserDefaults(suiteName: appGroupId),
+          let container = Self.guardedDeliveryTestStorage?.container ?? containerURL() else {
+      return false
+    }
+    return KeyboardCapturePublisher.cancelProcessing(defaults: defaults,
+      authority: TakeAuthority(journal: TakeJournal(directory: container)), jobID: jobID)
+  }
+
+  /// Agent actions without a recording use their existing cancellation path.
   func cancelProcessingJob() {
     guard let defaults = sharedDefaults() else { return }
     defaults.removeObject(forKey: startRequestedAtMsKey)
@@ -9301,43 +9416,25 @@ private struct KeyboardHandoffProvider {
     return ageMs <= 5_000
   }
 
-  func requestStart() {
-    if let defaults = UserDefaults(suiteName: appGroupId) {
-      let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-      let nowMsString = String(nowMs)
-      let jobId = "\(nowMs)-\(UUID().uuidString)"
-      defaults.set("0", forKey: stopRequestedKey)
-      defaults.removeObject(forKey: cancelRequestedKey)
-      defaults.removeObject(forKey: stopRequestedAtMsKey)
-      defaults.set("0", forKey: recordingActiveKey)
-      defaults.removeObject(forKey: audioLevelKey)
-      defaults.removeObject(forKey: pendingTranscriptKey)
-      defaults.removeObject(forKey: pendingTranscriptJobIdKey)
-      defaults.removeObject(forKey: orphanedRawTranscriptKey)
-      defaults.removeObject(forKey: orphanedRawTranscriptJobIdKey)
-      defaults.set(jobId, forKey: recordingJobIdKey)
-      // The app starts on the Darwin post only for this stamp: any app can
-      // post the name, only our own targets can write the App Group.
-      defaults.set(nowMsString, forKey: startRequestedAtMsKey)
-      defaults.set("recording", forKey: transcriptionStatusKey)
-      defaults.set(nowMsString, forKey: transcriptionStatusUpdatedAtMsKey)
-      defaults.removeObject(forKey: transcriptionErrorKey)
-      // Flush before the Darwin post: the app's start handler records under
-      // whatever job id it reads, and a stale snapshot here is how recordings
-      // end up keyed to the previous session's id (see resolveRecordingJobId's
-      // echo-write for the other half of this handshake).
-      defaults.synchronize()
-      let state = recordingStateSnapshot()
-      KeyboardLog.echo(
-        "MARKER provider.requestStart.reset jobId=\(jobId) sharedActive=\(state.active) sharedReady=\(state.ready) sharedWarm=\(state.warmMic) stopReq=\(state.stopRequested)"
-      )
+  @discardableResult
+  func requestStart() -> String? {
+    guard let defaults = Self.guardedDeliveryTestStorage?.defaults ?? UserDefaults(suiteName: appGroupId),
+          let container = Self.guardedDeliveryTestStorage?.container ?? containerURL() else {
+      return nil
     }
-
-    postDarwinNotification(Self.darwinStartNotificationName)
+    let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+    let jobId = "\(nowMs)-\(UUID().uuidString)"
+    guard KeyboardCapturePublisher.start(defaults: defaults,
+      authority: TakeAuthority(journal: TakeJournal(directory: container)), jobID: jobId, startedAt: nowMs,
+      notify: { postDarwinNotification(Self.darwinStartNotificationName) }) else {
+      KeyboardLog.echo("MARKER provider.requestStart.publicationFailed")
+      return nil
+    }
     let state = recordingStateSnapshot()
     KeyboardLog.echo(
       "MARKER provider.requestStart.posted sharedActive=\(state.active) sharedReady=\(state.ready) sharedWarm=\(state.warmMic) stopReq=\(state.stopRequested)"
     )
+    return jobId
   }
 
   func recordingStateSnapshot() -> (active: String, ready: String, stopRequested: String, warmMic: String) {

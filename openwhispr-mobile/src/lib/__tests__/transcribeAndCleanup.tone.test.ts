@@ -1,6 +1,7 @@
 import { TranscriptionService } from '@/services/transcription/TranscriptionService';
-import { transcribeAndCleanup } from '@/lib/transcribeAndCleanup';
+import { finishRecoveredTranscription, transcribeAndCleanup } from '@/lib/transcribeAndCleanup';
 import { cleanupTranscript } from '@/lib/cleanupTranscript';
+import { isProviderJobActive } from '@/lib/providerJobActivity';
 
 // accountAccess pulls in the router for its sign-in alert; stub it here.
 jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
@@ -82,6 +83,140 @@ beforeEach(() => {
 });
 
 describe('transcribeAndCleanup tone', () => {
+  it.each([false, true])(
+    'passes processing Cancel to the cleanup after a recovered take (fused: %s)',
+    async (fusedCleanup) => {
+      const shouldCancel = jest.fn(() => false);
+      await finishRecoveredTranscription(
+        {
+          audioUri: 'file:///recording.m4a',
+          provider: 'cloud',
+          requestContext: 'keyboard',
+          cleanupRoute: PROVIDER_ROUTE,
+          cleanupEnabled: true,
+        },
+        {
+          transcription: {
+            text: 'We met Monday',
+            provider: 'cloud',
+            duration: 1,
+            cleanupApplied: false,
+          },
+          fusedCleanup,
+        },
+        { shouldCancel },
+      );
+      expect(mockCleanup).toHaveBeenCalledWith(
+        'We met Monday',
+        expect.objectContaining({ shouldCancel }),
+      );
+    },
+  );
+  it('finishes a recovered serial transcript with the same cleanup as the live route', async () => {
+    const request = {
+      audioUri: 'file:///recording.m4a',
+      provider: 'cloud' as const,
+      requestContext: 'keyboard' as const,
+      cleanupRoute: PROVIDER_ROUTE,
+      cleanupEnabled: true,
+    };
+    const transcription = {
+      text: 'We met Monday',
+      provider: 'cloud' as const,
+      duration: 1,
+      processingMs: 120,
+    };
+    mockTranscribe.mockResolvedValueOnce(transcription);
+    const live = await transcribeAndCleanup(request);
+    mockTranscribe.mockClear();
+    const recovered = await finishRecoveredTranscription(request, {
+      transcription,
+      fusedCleanup: false,
+    });
+    expect(recovered).toEqual(live);
+    expect(recovered.text).toBe('cleaned:We met Monday');
+    expect(recovered.originalText).toBe('We met Monday');
+    expect(mockTranscribe).not.toHaveBeenCalled();
+  });
+
+  it('keeps both texts from a recovered fused response without another upload', async () => {
+    const request = {
+      audioUri: 'file:///recording.m4a',
+      provider: 'cloud' as const,
+      requestContext: 'recording' as const,
+      cleanupEnabled: true,
+    };
+    const transcription = {
+      text: 'We met Monday.',
+      originalText: 'we met monday',
+      provider: 'cloud' as const,
+      duration: 1,
+      processingMs: 120,
+      cleanupMs: 30,
+      cleanupApplied: true,
+      fusedCleanup: true,
+    };
+    mockFused.mockResolvedValueOnce(transcription);
+    const live = await transcribeAndCleanup(request);
+    mockFused.mockClear();
+    const recovered = await finishRecoveredTranscription(request, {
+      transcription,
+      fusedCleanup: true,
+    });
+    expect(recovered).toEqual(live);
+    expect(recovered.text).toBe('We met Monday.');
+    expect(recovered.originalText).toBe('we met monday');
+    expect(mockFused).not.toHaveBeenCalled();
+  });
+  it('keeps a guarded Cloud take active until processing finishes', async () => {
+    let finish!: (value: { text: string; provider: string; duration: number }) => void;
+    mockTranscribe.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const processing = transcribeAndCleanup({
+      audioUri: 'file:///recording.m4a',
+      provider: 'cloud',
+      requestContext: 'keyboard',
+      cleanupEnabled: false,
+      guardedTake: { takeId: '1731000000000-recording', attempt: 0 },
+    });
+    expect(isProviderJobActive('1731000000000-recording')).toBe(true);
+    await Promise.resolve();
+    finish({ text: 'We met Monday.', provider: 'cloud', duration: 1 });
+    await processing;
+    expect(isProviderJobActive('1731000000000-recording')).toBe(false);
+  });
+  it('uses the keyboard take’s cleanup setting instead of the current switch', async () => {
+    const disabled = await transcribeAndCleanup({
+      audioUri: 'file://a.wav',
+      provider: 'cloud',
+      requestContext: 'keyboard',
+      keyboardTone: 'default',
+      cleanupEnabled: false,
+    });
+    expect(disabled.text).toBe('hello world');
+    expect(mockFused).not.toHaveBeenCalled();
+    expect(mockCleanup).not.toHaveBeenCalled();
+
+    mockConfig = { cleanupEnabled: false };
+    await transcribeAndCleanup({
+      audioUri: 'file://a.wav',
+      provider: 'cloud',
+      requestContext: 'keyboard',
+      keyboardTone: 'formal',
+      cleanupEnabled: true,
+    });
+    expect(mockCleanup).toHaveBeenCalledWith(
+      'hello world',
+      expect.objectContaining({
+        cleanupEnabled: true,
+        tone: 'formal',
+      }),
+    );
+  });
   it('forces the serial path and passes tone for a non-default keyboard tone', async () => {
     const result = await transcribeAndCleanup({
       audioUri: 'file://a.wav',

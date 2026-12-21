@@ -48,6 +48,34 @@ describe('TranscriptModal', () => {
     expect(screen.getByText('um cleaned sentence')).toBeTruthy();
   });
 
+  it('shows recorded model, stage timing and fallback facts', () => {
+    render(
+      <TranscriptModal
+        visible
+        onClose={jest.fn()}
+        transcript={{
+          id: '3',
+          text: 'Cleaned sentence.',
+          createdAt: 1000,
+          updatedAt: 1000,
+          provider: 'cloud',
+          run: {
+            speechModel: 'whisper-base',
+            transcribeMs: 1200,
+            textModel: 'llama',
+            cleanupMs: 400,
+            fallbacks: [{ stage: 'translation', reason: 'Translation unavailable.' }],
+          },
+        }}
+      />,
+    );
+    expect(
+      screen.getByText(
+        'whisper-base 1.2s · llama 0.4s · Translation fallback: Translation unavailable.',
+      ),
+    ).toBeTruthy();
+  });
+
   it('hides Cleaned and Original tabs when originalText matches text or is absent', () => {
     const { rerender } = render(
       <TranscriptModal

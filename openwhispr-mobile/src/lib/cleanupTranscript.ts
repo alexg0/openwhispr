@@ -51,7 +51,9 @@ interface CleanupOptions
   extends Pick<TextInferenceSnapshot, 'cleanupRoute' | 'cleanupUnavailable'> {
   inferenceRoute?: ReasoningRequest['inferenceRoute'];
   requireProvider?: boolean;
+  cleanupEnabled?: boolean;
   onSkipped?: (reason: string) => void;
+  onAttempt?: (model: string | undefined, elapsedMs: number) => void;
   tone?: KeyboardTone;
   customStyle?: string;
   fromStyleRule?: boolean;
@@ -59,6 +61,7 @@ interface CleanupOptions
   language?: string | null;
   includeSnippetTriggers?: boolean;
   context?: CleanupContext;
+  shouldCancel?: () => boolean;
 }
 
 export const CLEANUP_TIMEOUT_MS = 12_000;
@@ -194,7 +197,7 @@ export async function cleanupTranscript(
   options: CleanupOptions = {},
 ): Promise<string> {
   const cfg = useConfigStore.getState().config;
-  if (!(cfg?.cleanupEnabled ?? true)) return rawText;
+  if (!(options.cleanupEnabled ?? cfg?.cleanupEnabled ?? true)) return rawText;
   // The serial pass goes through /api/reason, which refuses an anonymous
   // onboarding session (the fused pass inside /api/transcribe does not). Skip
   // the doomed round trip and hand the transcript back as is — exactly what
@@ -327,14 +330,15 @@ export async function cleanupTranscript(
     finalRequest.language,
   );
 
+  const startedAt = Date.now();
   try {
-    const startedAt = Date.now();
     let retryCount = 0;
     const retryStrategy = createApiRetryStrategy();
     const result = await withRetry(
       async () => {
-        const { signal, cancel } = createTimeoutSignal(timeoutMs);
+        const { signal, cancel } = createTimeoutSignal(timeoutMs, options.shouldCancel);
         try {
+          if (options.shouldCancel?.()) throw new Error('Cleanup cancelled');
           return await ReasoningService.processText({ ...finalRequest, signal, timeoutMs });
         } finally {
           cancel();
@@ -345,6 +349,7 @@ export async function cleanupTranscript(
         maxRetries: CLEANUP_MAX_RETRIES,
         initialDelay: CLEANUP_INITIAL_RETRY_DELAY_MS,
         shouldRetry: (error) => {
+          if (options.shouldCancel?.()) return false;
           if (error instanceof CleanupOutputInvalidError) return false;
           if (error instanceof Error && error.name === 'AbortError') return false;
           if (
@@ -373,6 +378,7 @@ export async function cleanupTranscript(
         },
       },
     );
+    options.onAttempt?.(result.model, Date.now() - startedAt);
     if (__DEV__) {
       console.log(`[cleanup] elapsedMs=${Date.now() - startedAt} retries=${retryCount}`);
     }
@@ -394,6 +400,7 @@ export async function cleanupTranscript(
     }
     return result.text;
   } catch (err) {
+    options.onAttempt?.(undefined, Date.now() - startedAt);
     options.onSkipped?.(
       `${cleanupFailureReason(err, inferenceRoute.mode === 'local')} Your raw transcript is saved.`,
     );

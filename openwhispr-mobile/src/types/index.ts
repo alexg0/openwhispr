@@ -5,12 +5,24 @@ import type {
   MobileInferenceScope,
 } from '@/lib/mobileProviders';
 import type { KeyboardStyleRule } from '@/lib/keyboardStyleRules';
+import type { LocalModelKey } from '@/lib/localModelCatalog';
 
 export type { KeyboardStyleRule } from '@/lib/keyboardStyleRules';
 
 export type ProcessingMode = 'cloud' | 'private' | 'providers';
 export type TranscriptionProvider = 'local' | 'cloud' | 'byok';
-export type KeyboardTone = 'default' | 'formal' | 'casual' | 'very_casual' | 'excited';
+
+export type RunStage = 'transcription' | 'cleanup' | 'translation';
+export interface RunRecord {
+  speechModel?: string;
+  textModel?: string;
+  translationModel?: string;
+  transcribeMs?: number;
+  cleanupMs?: number;
+  translateMs?: number;
+  fallbacks?: { stage: RunStage; reason: string }[];
+}
+export type KeyboardTone = 'default' | 'formal' | 'casual' | 'very_casual' | 'excited' | 'raw';
 // 'other': a language the keyboard has no word list for, typed without suggestions or autocorrect.
 // 'fr_CH': the same, with è, é and à on keys of their own ('fr' is French with typing help).
 export type KeyboardTypingLanguage = 'en' | 'de' | 'es' | 'fr' | 'fr_CH' | 'zh' | 'other';
@@ -124,6 +136,9 @@ export interface Transcript extends CleanupInferenceSnapshot {
   id: string;
   text: string;
   originalText?: string;
+  run?: RunRecord;
+  takeWinnerVersion?: string;
+  takeTracked?: boolean;
   createdAt: number;
   updatedAt: number;
   audioUrl?: string;
@@ -283,6 +298,14 @@ export interface TranscriptionRequest extends CleanupInferenceSnapshot {
   mimeType?: string;
   jobId?: string;
   clientTranscriptionId?: string;
+  guardedTake?: {
+    takeId: string;
+    attempt: number;
+    fallbackSourceTransferId?: string;
+    usageIdentity?: { userId: string; isAnonymous: boolean } | null;
+  };
+  localModel?: LocalModelKey | null;
+  cleanupEnabled?: boolean;
   requestContext?: 'keyboard' | 'recording' | 'file';
   purpose?: AudioPurpose;
   // Per-job snapshot of the keyboard tone taken at record-start. Threaded to
@@ -297,6 +320,8 @@ export interface TranscriptionRequest extends CleanupInferenceSnapshot {
 }
 
 export interface TranscriptionResponse extends CleanupInferenceSnapshot {
+  guardedTransferIds?: string[];
+  run?: RunRecord;
   cleanupWarning?: string;
   inferenceRoute?: Extract<InferenceRoute, { mode: 'providers' }>;
   text: string;

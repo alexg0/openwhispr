@@ -34,6 +34,8 @@ def main():
         controller = plugin / "ios/KeyboardViewController.swift"
         others = sorted(set((plugin / "ios").glob("*.swift")) - {controller})
         others = [Path(shutil.copy2(path, snapshot / path.name)) for path in others]
+        authority_sources = plugin.parent.parent / "modules/app-group-storage/ios"
+        others.extend(authority_sources / name for name in ("TakeJournal.swift", "TakeAuthority.swift", "NativeKeyboardDelivery.swift", "DirectCaptureLease.swift", "DirectCaptureAdmission.swift", "DirectCloudTransfer.swift"))
 
         def located(path):
             return f"#sourceLocation(file: {json.dumps(str(path), ensure_ascii=False)}, line: 1)\n"

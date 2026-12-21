@@ -65,6 +65,7 @@ const PREVIEW_WRITTEN: Record<KeyboardTone, string> = {
   casual: "Hey, can we push the design sync to Thursday? I'll send the agenda tonight.",
   very_casual: "hey can we push design sync to thursday? i'll send the agenda tonight",
   excited: "Hey! Can we move the design sync to Thursday? I'll send the agenda tonight!",
+  raw: PREVIEW_SPOKEN,
 };
 
 const THUMB_SIZE = 26;
@@ -600,11 +601,11 @@ export function KeyboardToneSettings({ showPreview = true }: { showPreview?: boo
   const notice = !applicable
     ? activeRuleNeedsCleanup
       ? 'Custom styles and tones require Cloud or Bring Your Own Key with Text Cleanup turned on. Raw rules and language overrides still apply.'
-      : 'Tones and custom styles require Cloud or Bring Your Own Key with Text Cleanup turned on. Your choice is saved.'
+      : 'Tones and custom styles require Cloud or Bring Your Own Key with Text Cleanup turned on. Your choice is saved. Raw remains available.'
     : hasCustomPrompt
       ? rules.length > 0
-        ? "You're using a custom cleanup prompt, so built-in tones don't apply. Explicit custom rules still override it."
-        : "You're using a custom cleanup prompt, so tone isn't applied to your dictations. Your choice is saved and will apply if you reset the prompt to the default."
+        ? "You're using a custom cleanup prompt, so built-in tones don't apply. Explicit custom rules still override it. Raw still skips cleanup."
+        : "You're using a custom cleanup prompt, so tone isn't applied to your dictations. Your choice is saved and will apply if you reset the prompt to the default. Raw still skips cleanup."
       : null;
 
   const atRuleLimit = rules.length >= MAX_STYLE_RULES;

@@ -105,6 +105,33 @@ beforeEach(() => {
 });
 
 describe('transcribeAndCleanup translation', () => {
+  it('keeps the measured stage records separately for History', async () => {
+    mockTranscribeService.mockResolvedValue({
+      text: 'hello there',
+      provider: 'cloud',
+      duration: 1,
+      processingMs: 1100,
+    });
+    mockCleanupTranscript.mockImplementation(async (_text, options) => {
+      options.onAttempt('llama', 450);
+      return 'Hello there.';
+    });
+    mockTranslate.mockImplementation(async (_text, options) => {
+      options.onAttempt('gpt-4.1-mini', 800);
+      return { text: 'Hola.', translated: true };
+    });
+    const out = await transcribeAndCleanup({ ...keyboardRequest, translationTarget: 'es' });
+    expect(out.transcription.run).toEqual({
+      transcribeMs: 1100,
+      speechModel: undefined,
+      textModel: 'llama',
+      cleanupMs: 450,
+      translationModel: 'gpt-4.1-mini',
+      translateMs: 800,
+    });
+    expect(out.text).toBe('Hola.');
+  });
+
   it('translates after cleanup and keeps the raw transcript as originalText', async () => {
     mockTranscribe('hello there');
     mockCleanup('Hello there.');

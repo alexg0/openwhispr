@@ -39,18 +39,10 @@ function decodeProviderRoute(
   return result.route;
 }
 
-function readRoute(jobId: string, storageKey: string): TranscriptionJobRoute | undefined {
-  const raw = AppGroupStorage.getItem(storageKey);
-  if (!raw) return undefined;
+export function decodeKeyboardInferenceRoute(
+  value: Record<string, unknown>,
+): TranscriptionJobRoute {
   try {
-    const snapshot = JSON.parse(raw) as {
-      version?: unknown;
-      jobId?: unknown;
-      route?: Record<string, unknown>;
-    };
-    if (snapshot.jobId !== jobId) return undefined;
-    if (snapshot.version !== 1 || !snapshot.route) throw new Error('Invalid route version.');
-    const value = snapshot.route;
     if (value.provider !== 'byok' && value.provider !== 'cloud' && value.provider !== 'local')
       throw new Error('Invalid provider route.');
     const route: TranscriptionJobRoute = { provider: value.provider };
@@ -110,6 +102,23 @@ function readRoute(jobId: string, storageKey: string): TranscriptionJobRoute | u
       }
     }
     return route;
+  } catch {
+    throw new Error('The original keyboard provider route is unavailable. Record again.');
+  }
+}
+
+function readRoute(jobId: string, storageKey: string): TranscriptionJobRoute | undefined {
+  const raw = AppGroupStorage.getItem(storageKey);
+  if (!raw) return undefined;
+  try {
+    const snapshot = JSON.parse(raw) as {
+      version?: unknown;
+      jobId?: unknown;
+      route?: Record<string, unknown>;
+    };
+    if (snapshot.jobId !== jobId) return undefined;
+    if (snapshot.version !== 1 || !snapshot.route) throw new Error('Invalid route version.');
+    return decodeKeyboardInferenceRoute(snapshot.route);
   } catch {
     throw new Error('The original keyboard provider route is unavailable. Record again.');
   }

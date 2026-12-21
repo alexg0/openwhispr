@@ -17,13 +17,18 @@ enum DirectDictationTests {
   static func main() async {
     if CommandLine.arguments.count > 1 { fixtures = URL(fileURLWithPath: CommandLine.arguments[1]) }
     testConfig()
+    testTakeContext()
+    testTakeBinding()
     testAudio()
     testSnippets()
     testSnippetVariables()
     testRequests()
     testStyleRules()
+    testRawTone()
     testStore()
     testStateMachine()
+    testTakeCaptureAuthority()
+    testUnclassifiedCloudResponse()
     testRoute()
     testCredential()
     testLocal()

@@ -1,13 +1,14 @@
 import { KEYBOARD_TONES, isToneApplicable } from '@/lib/keyboardTone';
 
 describe('keyboardTone', () => {
-  it('lists the five tones with default first', () => {
+  it('lists the six tones with default first', () => {
     expect(KEYBOARD_TONES.map((tone) => tone.value)).toEqual([
       'default',
       'formal',
       'casual',
       'very_casual',
       'excited',
+      'raw',
     ]);
   });
 

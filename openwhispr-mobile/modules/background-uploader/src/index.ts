@@ -1,6 +1,13 @@
 import { requireNativeModule } from 'expo';
 import { Platform } from 'react-native';
 
+export interface GuardedUploadIdentity {
+  takeId: string;
+  attempt: number;
+  transferId: string;
+  unit: string;
+}
+
 export interface BackgroundUploadOptions {
   url: string;
   fileUri: string;
@@ -10,6 +17,8 @@ export interface BackgroundUploadOptions {
   parameters?: Record<string, string>;
   headers?: Record<string, string>;
   timeoutSeconds?: number;
+  guardedTake?: GuardedUploadIdentity;
+  guardedPurpose?: 'cloudTranscribe' | 'cloudFused';
 }
 
 export interface BackgroundUploadResult {
@@ -35,7 +44,15 @@ export interface ProviderRequestOptions {
   /** Array fields, sent as one `name[]` part per value. */
   listParameters?: Record<string, string[]>;
   timeoutSeconds?: number;
+  guardedTake?: GuardedUploadIdentity;
 }
+
+type NativeProviderRequestOptions = Omit<ProviderRequestOptions, 'guardedTake'> & {
+  guardedTakeId?: string;
+  guardedAttempt?: number;
+  guardedTransferId?: string;
+  guardedUnit?: string;
+};
 
 export interface ProviderRequestResult {
   status: number;
@@ -46,9 +63,11 @@ export interface ProviderRequestResult {
 }
 
 interface NativeBackgroundUploader {
+  supportsGuardedTake?(): boolean;
+  supportsGuardedProvider?(): boolean;
   listProviderRecoveryJobIds?(): string[];
   clearProviderRecovery?(jobId: string): void;
-  requestProvider(options: ProviderRequestOptions): Promise<ProviderRequestResult>;
+  requestProvider(options: NativeProviderRequestOptions): Promise<ProviderRequestResult>;
   cancelProviderRequest(requestId: string): void;
   upload(options: {
     url: string;
@@ -59,6 +78,11 @@ interface NativeBackgroundUploader {
     parameters: Record<string, string>;
     headers: Record<string, string>;
     timeoutSeconds?: number;
+    guardedTakeId?: string;
+    guardedAttempt?: number;
+    guardedTransferId?: string;
+    guardedUnit?: string;
+    guardedPurpose?: 'cloudTranscribe' | 'cloudFused';
   }): Promise<BackgroundUploadResult>;
 }
 
@@ -67,10 +91,18 @@ const NativeModule: NativeBackgroundUploader | null =
 
 export const BackgroundUploader = {
   listProviderRecoveryJobIds(): string[] {
-    return NativeModule?.listProviderRecoveryJobIds?.() ?? [];
+    if (Platform.OS !== 'ios') return [];
+    if (!NativeModule?.listProviderRecoveryJobIds)
+      throw new Error('The provider recovery inventory is unavailable.');
+    const ids = NativeModule.listProviderRecoveryJobIds();
+    if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string' || !id || id.length > 128))
+      throw new Error('The provider recovery inventory is unreadable.');
+    return ids;
   },
 
   clearProviderRecovery(jobId: string): boolean {
+    if (Platform.OS === 'ios' && !NativeModule?.clearProviderRecovery)
+      throw new Error('Provider recovery erasure is unavailable.');
     if (!NativeModule?.clearProviderRecovery) return false;
     NativeModule.clearProviderRecovery(jobId);
     return true;
@@ -81,7 +113,28 @@ export const BackgroundUploader = {
       throw Object.assign(new Error('Provider requests require an updated iOS native build'), {
         code: 'PROVIDER_TRANSPORT_UNAVAILABLE',
       });
-    return NativeModule.requestProvider(options);
+    const { guardedTake, ...request } = options;
+    if (guardedTake === undefined) return NativeModule.requestProvider(request);
+    if (
+      !guardedTake ||
+      !guardedTake.takeId ||
+      !Number.isSafeInteger(guardedTake.attempt) ||
+      guardedTake.attempt < 0 ||
+      !guardedTake.transferId ||
+      !guardedTake.unit ||
+      NativeModule.supportsGuardedProvider?.() !== true
+    ) {
+      throw Object.assign(new Error('Guarded provider identity or native support is unavailable'), {
+        code: 'PROVIDER_ADMISSION_DENIED',
+      });
+    }
+    return NativeModule.requestProvider({
+      ...request,
+      guardedTakeId: guardedTake.takeId,
+      guardedAttempt: guardedTake.attempt,
+      guardedTransferId: guardedTake.transferId,
+      guardedUnit: guardedTake.unit,
+    });
   },
 
   cancelProviderRequest(requestId: string): void {
@@ -96,6 +149,22 @@ export const BackgroundUploader = {
     if (!NativeModule) {
       throw new Error('BackgroundUploader is only available on iOS');
     }
+    if (options.guardedTake !== undefined) {
+      const guard = options.guardedTake;
+      if (
+        !guard ||
+        !guard.takeId ||
+        !Number.isSafeInteger(guard.attempt) ||
+        guard.attempt < 0 ||
+        !guard.transferId ||
+        !guard.unit ||
+        NativeModule.supportsGuardedTake?.() !== true
+      ) {
+        throw Object.assign(new Error('Guarded upload identity or native support is unavailable'), {
+          code: 'BG_UPLOAD_GUARD_UNAVAILABLE',
+        });
+      }
+    }
     return NativeModule.upload({
       url: options.url,
       fileUri: options.fileUri,
@@ -105,6 +174,11 @@ export const BackgroundUploader = {
       parameters: options.parameters ?? {},
       headers: options.headers ?? {},
       timeoutSeconds: options.timeoutSeconds,
+      guardedTakeId: options.guardedTake?.takeId,
+      guardedAttempt: options.guardedTake?.attempt,
+      guardedTransferId: options.guardedTake?.transferId,
+      guardedUnit: options.guardedTake?.unit,
+      guardedPurpose: options.guardedPurpose,
     });
   },
 };

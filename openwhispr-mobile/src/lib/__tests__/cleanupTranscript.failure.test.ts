@@ -53,6 +53,44 @@ afterEach(() => {
 });
 
 describe('cleanupTranscript keeps the raw transcript', () => {
+  it('aborts a cleanup request when the dictation is cancelled during processing', async () => {
+    jest.useFakeTimers();
+    try {
+      let cancelled = false;
+      let signal: AbortSignal | undefined;
+      mockProcessText.mockImplementation(({ signal: requestSignal }) => {
+        signal = requestSignal;
+        return new Promise((_resolve, reject) => {
+          requestSignal.addEventListener('abort', () => reject(new Error('aborted')));
+        });
+      });
+      const result = cleanupTranscript('um hello there', {
+        inferenceRoute: providerCleanupRoute,
+        shouldCancel: () => cancelled,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(signal).toBeDefined();
+      cancelled = true;
+      jest.advanceTimersByTime(250);
+      expect(signal?.aborted).toBe(true);
+      await expect(result).resolves.toBe('um hello there');
+      expect(mockProcessText).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+  it('honors a captured cleanup switch when the current switch changed', async () => {
+    mockConfig = { cleanupEnabled: false, defaultMode: 'cloud' };
+    mockProcessText.mockResolvedValue({ text: 'Hello there.', model: 'gpt-4.1-mini' });
+    await expect(
+      cleanupTranscript('um hello there', {
+        inferenceRoute: providerCleanupRoute,
+        cleanupEnabled: true,
+      }),
+    ).resolves.toBe('Hello there.');
+    expect(mockProcessText).toHaveBeenCalledTimes(1);
+  });
   it('when the cleanup request fails', async () => {
     mockProcessText.mockRejectedValue(new Error('provider down'));
     const onSkipped = jest.fn();
@@ -101,6 +139,15 @@ describe('cleanupTranscript keeps the raw transcript', () => {
       'Choose a cleanup provider in AI Models. Your raw transcript is saved.',
     );
   });
+});
+
+it('records the model and elapsed time of the cleanup that ran for History', async () => {
+  const clock = jest.spyOn(Date, 'now').mockReturnValueOnce(1000).mockReturnValueOnce(1450);
+  mockProcessText.mockResolvedValue({ text: 'Hello there.', model: 'gpt-4.1-mini' });
+  const onAttempt = jest.fn();
+  await expect(cleanupTranscript('um hello there', { onAttempt })).resolves.toBe('Hello there.');
+  expect(onAttempt).toHaveBeenCalledWith('gpt-4.1-mini', 450);
+  clock.mockRestore();
 });
 
 it('still uses OpenWhispr Cloud by default for a user who never chose a provider', async () => {

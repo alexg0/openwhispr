@@ -19,6 +19,9 @@ import {
 - `convertRecordingToWav(fileUri)` — converts a keyboard recording to `16 kHz` mono WAV for provider-format fallback
 - `returnToPreviousApp()`, `openHostApp()` — send the user back to the keyboard's host app after a handoff; resolve a `ReturnOutcome` (`opened` / `failed` / `no_target` / `skipped`). On iOS 26.4+ the host comes from `HostAppObserver` (the extension can no longer see it)
 - Three event subscriptions emitted by the iOS keyboard extension when a recording finishes, errors, or starts in the background
+- `takeAuthority` — a native App Group journal for capture ownership, attempts, guarded transfers, History winners, delivery claims, Clear and retained-audio erasure
+
+The original attempt precedes each Retry. A later success or silence waits while an earlier attempt is unresolved. A winner stays in the journal until History saves and reads it back; a failed save keeps its audio and payload for recovery. Clear records its fence before it starts erasure, and a refused deletion leaves an obligation to retry. Initial insertion and deferred clipboard delivery use separate one-shot claims, and recovered legacy output is never replayed as a new keyboard insertion.
 
 ## Keys it stores
 

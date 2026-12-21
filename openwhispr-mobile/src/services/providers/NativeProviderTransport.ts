@@ -1,5 +1,6 @@
 import type {
   BackgroundUploader as BackgroundUploaderType,
+  GuardedUploadIdentity,
   ProviderRequestResult,
 } from '../../../modules/background-uploader/src';
 
@@ -87,6 +88,7 @@ export async function requestProviderFileNative(input: {
   headers: Record<string, string>;
   routeSnapshot?: string;
   recoveryAudioUri?: string;
+  guardedTake?: GuardedUploadIdentity;
   signal?: AbortSignal;
 }): Promise<Response> {
   const id = requestId();
@@ -110,6 +112,7 @@ export async function requestProviderFileNative(input: {
       ...(input.listParameters ? { listParameters: input.listParameters } : {}),
       routeSnapshot: input.routeSnapshot,
       recoveryAudioUri: input.recoveryAudioUri,
+      ...(input.guardedTake !== undefined ? { guardedTake: input.guardedTake } : {}),
       timeoutSeconds: PROVIDER_REQUEST_TIMEOUT_SECONDS,
     });
     if (input.signal?.aborted) throw abortError();

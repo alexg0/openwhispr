@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 
 /// What one dictation sends: the snapshot it started with, its job id, the tone and translation
 /// target the user picked in the keyboard, and the session cookie (or the user's own OpenAI key)
@@ -52,9 +53,10 @@ enum DirectRequestError: Error, Equatable {
 }
 
 enum TranscribeOutcome: Equatable {
-  case success(text: String, originalText: String?, cleanupApplied: Bool?)
-  /// 422 NO_SPEECH_DETECTED, or a 200 with empty text.
+  case success(text: String, originalText: String?, cleanupApplied: Bool?, processingMs: Int? = nil, cleanupMs: Int? = nil)
+  /// 422 NO_SPEECH_DETECTED.
   case noSpeech
+  case unclassified
   /// 401
   case unauthorized
   /// 403, 426
@@ -112,7 +114,8 @@ enum DirectDictationRequests {
       && config.cleanup.customStyleTemplate != nil
     // The endpoint's cleanup takes flags only, so a custom prompt's cleanup is a request of its own.
     guard config.cleanup.enabled, config.cleanup.customPrompt == nil,
-      !context.isAssistantInstruction, !context.skipsCleanup, !usesCustomStyleReason
+      !context.isAssistantInstruction, !context.skipsCleanup, !usesCustomStyleReason,
+      context.tone != "raw"
     else { return fields }
 
     fields.append(("cleanup", "full"))
@@ -260,15 +263,24 @@ enum DirectDictationRequests {
     switch status {
     case 200..<300:
       guard let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else {
-        return .retryable
+        return .unclassified
       }
       let original = firstText(object, ["originalText", "original_text", "rawText", "raw_text", "rawTranscript", "raw_transcript"])
       guard let rawText = firstText(object, ["text", "cleanedText", "cleaned_text", "transcript"]) ?? original else {
-        return .noSpeech
+        return .unclassified
       }
       let text = isOpenAI ? rawText.trimmingCharacters(in: .whitespacesAndNewlines) : rawText
       let applied = (object["cleanupApplied"] ?? object["cleanup_applied"]) as? Bool
-      return .success(text: text, originalText: original, cleanupApplied: applied)
+      func milliseconds(_ keys: [String]) -> Int? {
+        keys.lazy.compactMap { key -> Int? in
+          guard let value = object[key] as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(),
+                value.doubleValue.isFinite, value.doubleValue >= 0 else { return nil }
+          return Int(exactly: value.doubleValue.rounded())
+        }.first
+      }
+      let processingMs = milliseconds(["processingMs", "processing_ms", "transcriptionMs", "transcription_ms", "sttProcessingMs", "stt_processing_ms"])
+      let cleanupMs = milliseconds(["cleanupMs", "cleanup_ms", "reasoningMs", "reasoning_ms"])
+      return .success(text: text, originalText: original, cleanupApplied: applied, processingMs: processingMs, cleanupMs: cleanupMs)
     case 422:
       let code = ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["code"] as? String
       return code == "NO_SPEECH_DETECTED" ? .noSpeech : .rejected
@@ -278,6 +290,10 @@ enum DirectDictationRequests {
       return .policyBlocked
     case 429:
       return .limitReached
+    case 0:
+      return .unclassified
+    case 408, 500..<600:
+      return .retryable
     default:
       return isTransient(status) ? .retryable : .rejected
     }
@@ -375,7 +391,7 @@ enum DirectDictationRequests {
       }
       return ruleTone
     }
-    guard !context.tone.isEmpty, context.tone != "default" else { return nil }
+    guard !context.tone.isEmpty, context.tone != "default", context.tone != "raw" else { return nil }
     return context.tone
   }
 
