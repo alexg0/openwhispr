@@ -13,6 +13,12 @@ def main():
         "import Foundation\n\nfinal class Recorder: StopHost {\n"
         "  func stop(teardownFollows: Bool) {\n"
         "    stopRecording(reason: \"test\", teardownFollows: teardownFollows)\n  }\n\n"
+        # The module's keyboard cancel key, with the same value NativeStopTests writes to defaults.
+        "  let cancelRequestedKey = \"keyboard_cancel_requested\"\n"
+        # Heartbeat refresh is a no-op here, like its siblings in StopHost.
+        "  func refreshKeepAliveHeartbeat() {}\n"
+        # The module's releaseWarmMic(reason:notifyOthers:), the overload stopRecording calls.
+        "  func releaseWarmMic(reason: String, notifyOthers: Bool) { calls.append(\"release\") }\n\n"
         + method + "}\n"
     )
     with tempfile.TemporaryDirectory(prefix="native-stop-") as output:
