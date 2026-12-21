@@ -558,6 +558,13 @@ private extension KeyboardViewController {
   func touchTestOpenKeyboardSettings() { openKeyboardSettings() }
   /// The poll that runs while the app transcribes a handed-off recording.
   func touchTestWaitForTranscript() { waitForTranscript() }
+  /// One tick of that poll, run now rather than after its 0.75 s interval.
+  func touchTestTickTranscriptWait() { waitForTranscriptTimer?.fire() }
+  var touchTestWaitingForTranscript: Bool { waitForTranscriptTimer != nil }
+  /// What the Darwin status notification runs.
+  func touchTestApplyHandoffStatus() { applySharedHandoffStatus() }
+  /// The take the recording canvas or the processing pill stands for.
+  var touchTestShownTake: String? { displayedRecordingJobId ?? displayedProcessingJobId }
 }
 
 private struct TouchChecks {
@@ -648,6 +655,7 @@ private enum KeyboardTouchTests {
     checkMeetingHoldsAssistantMicrophone(&checks)
     KeyboardViewController.checkGuardedDelivery(&checks)
     KeyboardViewController.checkGuardedCancelPaths(&checks)
+    checkCrossedTakes(&checks)
     KeyboardViewController.checkDirectAssistant(&checks)
     KeyboardViewController.checkDirectRuntimeLifecycle(&checks)
     checkOptionsButton(&checks)
@@ -2124,6 +2132,143 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
   checks.check("direct: the keyboard that owns the take going away does", direct.disappears == disappearsBefore + 1)
 }
 
+
+/// A newer take can start while the keyboard still shows an older one: the hotkey, a Shortcut
+/// or another keyboard publishes it between two of the keyboard's polls, and the app then drops
+/// whatever the older take would have produced. The keyboard's shown phase, its Stop and Cancel
+/// keys and the end of its transcript wait must all act on the one take on screen (a defect
+/// found in the keyboard handoff review). Takes are published the way the keyboard publishes
+/// its own, and the app's side is the recording flag and heartbeat it writes.
+@MainActor
+private func checkCrossedTakes(_ checks: inout TouchChecks) {
+  TestEnvironment.reset()
+  defer { TestEnvironment.reset() }
+  guard let defaults = KeyboardHandoffProvider.shared.sharedDefaults() else {
+    checks.check("crossed takes: the App Group suite opens", false)
+    return
+  }
+  let keys = [
+    "background_session_ready", "background_session_heartbeat", "containing_app_foreground_at_ms",
+    "keyboard_recording_job_id", "keyboard_recording_active", "keyboard_start_requested_at_ms",
+    "keyboard_stop_requested", "keyboard_stop_requested_at_ms", "keyboard_stop_requested_take",
+    "keyboard_cancel_requested", "keyboard_transcription_status",
+    "keyboard_transcription_status_updated_at_ms", "keyboard_transcription_error",
+    "keyboard_audio_level", "keyboard_pending_transcript", "keyboard_pending_transcript_job_id",
+    "keyboard_orphaned_raw_transcript", "keyboard_orphaned_raw_transcript_job_id",
+    "keyboard_agent_request",
+  ]
+  let saved = keys.map { defaults.object(forKey: $0) }
+  let container = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer {
+    KeyboardHandoffProvider.guardedDeliveryTestStorage = nil
+    for (key, value) in zip(keys, saved) {
+      if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+    }
+    defaults.synchronize()
+    try? FileManager.default.removeItem(at: container)
+  }
+  for key in keys { defaults.removeObject(forKey: key) }
+  defaults.synchronize()
+  do {
+    try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
+  } catch {
+    checks.check("crossed takes: the take journal's folder opens", false)
+    return
+  }
+  // The App Group container, which a Mac build cannot reach, holds the take journal.
+  KeyboardHandoffProvider.guardedDeliveryTestStorage = (defaults, container)
+  let authority = TakeAuthority(journal: TakeJournal(directory: container))
+  func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
+  // Ids as the keyboard makes them, each a second newer than the one before.
+  let firstMs = nowMs()
+  let takes = (0..<5).map { "\(firstMs + Int64($0) * 1_000)-\(UUID().uuidString)" }
+  func publish(_ take: String) -> Bool {
+    (try? KeyboardCapturePublisher.publish(
+      defaults: defaults, authority: authority, jobID: take, startedAt: nowMs())) != nil
+  }
+  func appSetsRecording(_ active: Bool) {
+    defaults.set(active ? "1" : "0", forKey: "keyboard_recording_active")
+    defaults.set(String(nowMs()), forKey: "background_session_heartbeat")
+    defaults.synchronize()
+  }
+  func stopNames(_ take: String) -> Bool {
+    guard defaults.string(forKey: "keyboard_stop_requested") == "1",
+          let stamp = defaults.string(forKey: "keyboard_stop_requested_at_ms") else { return false }
+    return defaults.string(forKey: "keyboard_stop_requested_take") == "\(stamp):\(take)"
+  }
+
+  defaults.set("1", forKey: "background_session_ready")
+  let keyboard = KeyboardViewController.makeLaidOutKeyboard(width: 402)
+  checks.check("crossed takes: the first take publishes", publish(takes[0]))
+  appSetsRecording(true)
+  keyboard.touchTestPoll()
+  checks.check("crossed takes: the keyboard shows the recording the app started",
+    keyboard.touchTestCanvasShown && keyboard.touchTestShownTake == takes[0])
+
+  // A second take starts before the keyboard's next poll; its canvas still shows the first.
+  checks.check("crossed takes: the second take publishes", publish(takes[1]))
+  appSetsRecording(true)
+  keyboard.touchTestTapConfirm()
+  checks.check("crossed takes: Stop for the shown take leaves a newer take recording (stop flag \(defaults.string(forKey: "keyboard_stop_requested") ?? "nil"))",
+    defaults.string(forKey: "keyboard_stop_requested") != "1"
+      && keyboard.touchTestCanvasCaption == "Try again" && keyboard.touchTestCanvasShown)
+
+  keyboard.touchTestPoll()
+  checks.check("crossed takes: the next poll shows the recording of the newer take (shown \(keyboard.touchTestShownTake == takes[0] ? "first" : "other"))",
+    keyboard.touchTestCanvasShown && keyboard.touchTestShownTake == takes[1])
+  keyboard.touchTestTapConfirm()
+  checks.check("crossed takes: Stop then names the take it shows beside its stamp", stopNames(takes[1]))
+
+  // The app ends the second recording: the keyboard waits for its transcript.
+  appSetsRecording(false)
+  keyboard.touchTestPoll()
+  checks.check("crossed takes: the stopped take waits for its transcript",
+    keyboard.touchTestPillTitle == "Transcribing" && keyboard.touchTestWaitingForTranscript
+      && keyboard.touchTestShownTake == takes[1])
+
+  // A third take starts recording while that wait still runs.
+  checks.check("crossed takes: the third take publishes", publish(takes[2]))
+  appSetsRecording(true)
+  keyboard.touchTestPoll()
+  checks.check("crossed takes: a newer recording ends the wait for the take it replaced",
+    keyboard.touchTestCanvasShown && keyboard.touchTestShownTake == takes[2]
+      && !keyboard.touchTestWaitingForTranscript)
+  keyboard.touchTestTapCancel()
+  checks.check("crossed takes: Cancel on that recording cancels the newer take",
+    (try? authority.blockedTakeIDs().contains(takes[2])) == true)
+
+  appSetsRecording(false)
+  keyboard.touchTestPoll()
+
+  // A fourth take is stopped and waits for its transcript, then a fifth is published. The app
+  // drops the fourth take's transcript, so only the keyboard can end that wait.
+  checks.check("crossed takes: the fourth take publishes", publish(takes[3]))
+  appSetsRecording(true)
+  keyboard.touchTestPoll()
+  keyboard.touchTestTapConfirm()
+  appSetsRecording(false)
+  keyboard.touchTestPoll()
+  checks.check("crossed takes: the fourth take waits for its transcript",
+    stopNames(takes[3]) && keyboard.touchTestWaitingForTranscript && keyboard.touchTestShownTake == takes[3])
+  checks.check("crossed takes: the fifth take publishes", publish(takes[4]))
+  keyboard.touchTestTickTranscriptWait()
+  checks.check("crossed takes: the wait for a replaced take ends at its next tick (pill \(keyboard.touchTestPillTitle ?? "nil"))",
+    !keyboard.touchTestWaitingForTranscript && keyboard.touchTestShownTake == nil
+      && keyboard.touchTestPillTitle != "Transcribing")
+
+  // The fifth take recorded and stopped between two polls, and the app reports it transcribing.
+  appSetsRecording(true)
+  appSetsRecording(false)
+  defaults.set("transcribing", forKey: "keyboard_transcription_status")
+  defaults.set(String(nowMs()), forKey: "keyboard_transcription_status_updated_at_ms")
+  defaults.synchronize()
+  keyboard.touchTestApplyHandoffStatus()
+  checks.check("crossed takes: the status shows the newest take transcribing",
+    keyboard.touchTestPillTitle == "Transcribing" && keyboard.touchTestShownTake == takes[4])
+  keyboard.touchTestTapProcessingCancel()
+  checks.check("crossed takes: Cancel on that pill cancels the newest take",
+    (try? authority.blockedTakeIDs().contains(takes[4])) == true && keyboard.touchTestPillTitle != "Try again")
+}
 
 /// While the app records a meeting it writes a capture-lease heartbeat to the App Group; the
 /// keyboard must start no audio: no take of its own, no start notification to the app's warm mic,

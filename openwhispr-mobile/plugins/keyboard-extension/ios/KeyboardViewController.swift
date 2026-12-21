@@ -4960,6 +4960,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     guard !isDirectTakeActive else { return }
     let provider = KeyboardHandoffProvider.shared
     guard let status = provider.transcriptionStatus() else { return }
+    retireShownTakeIfSuperseded(trigger: "handoffStatus")
     switch status {
     case "transcribing", "cleaning":
       // The app flips the shared status to "transcribing" whenever it
@@ -5019,6 +5020,31 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     default:
       break
     }
+  }
+
+  /// Leaves the shown take behind once a newer take has replaced it in the App Group. Nothing
+  /// would end its wait, since the app drops a superseded take's transcript, and the shared
+  /// status names no take, so what it says from then on is about the newer take. Without this,
+  /// the shown phase, Stop and Cancel, and status retirement could each act on a different take.
+  @discardableResult
+  private func retireShownTakeIfSuperseded(trigger: String) -> Bool {
+    let provider = KeyboardHandoffProvider.shared
+    guard !isAgentGenerating, !isDirectTakeActive, !isDarwinStartPending,
+          let shown = displayedRecordingJobId ?? displayedProcessingJobId,
+          let current = provider.currentRecordingJobId(),
+          provider.isTake(shown, supersededBy: current) else { return false }
+    logRecordMarker("\(trigger).supersededTakeRetired", extra: "shown=\(shown) current=\(current)")
+    waitForTranscriptTimer?.invalidate()
+    waitForTranscriptTimer = nil
+    if isRemoteRecordingActive {
+      isRemoteRecordingActive = false
+      hideRecordingCanvas()
+      resetVoiceMeterBars()
+    }
+    displayedRecordingJobId = nil
+    didRequestCancelForCurrentSession = false
+    refreshRecordButton()
+    return true
   }
 
   private static func handoffErrorTitle(detail: String?) -> String {
@@ -5902,6 +5928,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
 
     let active = provider.isRecordingActive()
+    // The shown take ended and a newer one started between two polls: drop the shown one here,
+    // so the branch below adopts the take that records now.
+    if active { retireShownTakeIfSuperseded(trigger: "poll") }
 
     if active && !isRemoteRecordingActive {
       let activeJobId = provider.currentRecordingJobId()
@@ -5961,8 +5990,19 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     darwinStartActiveTicks = 0
     didRequestStopForCurrentSession = false
     didRequestCancelForCurrentSession = false
-    displayedRecordingJobId = pendingStartJobId ?? KeyboardHandoffProvider.shared.currentRecordingJobId()
+    let provider = KeyboardHandoffProvider.shared
+    let current = provider.currentRecordingJobId()
+    if let pending = pendingStartJobId, current.map({ !provider.isTake(pending, supersededBy: $0) }) ?? true {
+      displayedRecordingJobId = pending
+    } else {
+      displayedRecordingJobId = current
+    }
     pendingStartJobId = nil
+    // A transcript wait belongs to the phase this recording replaces; left running, its failure
+    // or timeout would tear down this recording's canvas.
+    waitForTranscriptTimer?.invalidate()
+    waitForTranscriptTimer = nil
+    displayedProcessingJobId = nil
 
     // The pill's targets go, so a press in progress would never report its end.
     clearRecordButtonTargets()
@@ -6075,10 +6115,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       loadedDirectDictation?.confirm()
       return
     }
+    logRecordMarker("handleStopRecordingTapped.beforeRequest")
+    guard let jobID = displayedRecordingJobId, KeyboardHandoffProvider.shared.requestStop(jobID: jobID) else {
+      recordingCaptionLabel.text = "Try again"
+      return
+    }
     didRequestStopForCurrentSession = true
     didRequestCancelForCurrentSession = false
-    logRecordMarker("handleStopRecordingTapped.beforeRequest")
-    KeyboardHandoffProvider.shared.requestStop()
     recordButton.removeTarget(self, action: #selector(handleStopRecordingTapped), for: .touchUpInside)
 
     setCanvasActionButtonsEnabled(false)
@@ -6616,6 +6659,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         self.waitForTranscriptTimer = nil
         return
       }
+      if self.retireShownTakeIfSuperseded(trigger: "waitForTranscript") { return }
       // The app reports failures through the shared status, but Darwin
       // delivery isn't guaranteed — poll it here rather than spinning on
       // "Transcribing" until the timeout.
@@ -7223,6 +7267,7 @@ private struct KeyboardHandoffProvider {
   private let audioLevelKey = "keyboard_audio_level"
   private let stopRequestedKey = "keyboard_stop_requested"
   private let stopRequestedAtMsKey = "keyboard_stop_requested_at_ms"
+  private let stopRequestedTakeKey = "keyboard_stop_requested_take"
   private let startRequestedAtMsKey = "keyboard_start_requested_at_ms"
   private let cancelRequestedKey = "keyboard_cancel_requested"
   private let shownAtMsKey = "keyboard_shown_at_ms"
@@ -7626,6 +7671,13 @@ private struct KeyboardHandoffProvider {
     defaults.synchronize()
   }
 
+  /// Whether a newer take has replaced `shown` in the App Group; the app then drops whatever
+  /// `shown` would have produced, as consumePendingTranscript does here.
+  func isTake(_ shown: String, supersededBy current: String) -> Bool {
+    !shown.isEmpty && !current.isEmpty && shown != current
+      && isPendingSuperseded(pendingJobId: shown, activeJobId: current)
+  }
+
   /// Job IDs embed their creation time ("<ms>-<rand>") in every generator, so
   /// staleness is decided by age: a pending transcript is superseded only when
   /// the active job is strictly newer. A bookkeeping mismatch caused by the
@@ -7688,9 +7740,19 @@ private struct KeyboardHandoffProvider {
     return min(max(value, 0), 1)
   }
 
-  func requestStop() {
-    guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
+  /// Asks the app to stop recording `jobID`, the take the keyboard shows. Refuses when a newer
+  /// take owns the App Group, and names `jobID` beside the stop stamp ("<stamp>:<take>", read by
+  /// DarwinStopRequest in the app) so the app leaves any other take recording.
+  func requestStop(jobID: String) -> Bool {
+    guard let defaults = Self.guardedDeliveryTestStorage?.defaults ?? sharedDefaults() else { return false }
+    // Stamped before the owner check: a newer take's clip can begin only after its id replaces
+    // this one, so the stamp also predates that clip for an app that reads it without the binding.
     let stoppedAt = String(Int64(Date().timeIntervalSince1970 * 1000))
+    guard defaults.synchronize(), defaults.string(forKey: recordingJobIdKey) == jobID else {
+      KeyboardLog.echo("MARKER provider.requestStop.refused job=\(jobID)")
+      return false
+    }
+    defaults.set("\(stoppedAt):\(jobID)", forKey: stopRequestedTakeKey)
     defaults.set(stoppedAt, forKey: stopRequestedAtMsKey)
     defaults.set("1", forKey: stopRequestedKey)
     defaults.set("transcribing", forKey: transcriptionStatusKey)
@@ -7700,8 +7762,9 @@ private struct KeyboardHandoffProvider {
     postDarwinNotification(Self.darwinStopNotificationName)
     let state = recordingStateSnapshot()
     KeyboardLog.echo(
-      "MARKER provider.requestStop sharedActive=\(state.active) sharedReady=\(state.ready) sharedWarm=\(state.warmMic) stopReq=\(state.stopRequested)"
+      "MARKER provider.requestStop job=\(jobID) sharedActive=\(state.active) sharedReady=\(state.ready) sharedWarm=\(state.warmMic) stopReq=\(state.stopRequested)"
     )
+    return true
   }
 
   func requestCancel(jobID: String) -> Bool {

@@ -84,6 +84,32 @@ struct KeyboardRecordingStartupGateTests {
     precondition(
       DarwinStopRequest.evaluate(stopRequested: "1", stopRequestedAtMs: String(clipStart + 50), clipStartedAtMs: clipStart) == .stop)
 
+    // The keyboard's Stop names the take it showed: it stops that take, never a newer one that
+    // started between two keyboard polls (a keyboard Stop must act on the take it shows).
+    let stopStamp = String(clipStart + 50)
+    let shownTake = "1800000000000-shown"
+    let newerTake = "1800000005000-newer"
+    // As the keyboard's requestStop(jobID:) writes it.
+    let namesShown = "\(stopStamp):\(shownTake)"
+    precondition(
+      DarwinStopRequest.evaluate(stopRequested: "1", stopRequestedAtMs: stopStamp, clipStartedAtMs: clipStart,
+                                 stopRequestedTake: namesShown, clipTakeID: newerTake) == .stale,
+      "a Stop for the shown take leaves a newer take recording")
+    precondition(
+      DarwinStopRequest.evaluate(stopRequested: "1", stopRequestedAtMs: stopStamp, clipStartedAtMs: clipStart,
+                                 stopRequestedTake: namesShown, clipTakeID: shownTake) == .stop,
+      "a Stop for the shown take stops it")
+    precondition(
+      DarwinStopRequest.evaluate(stopRequested: "1", stopRequestedAtMs: stopStamp, clipStartedAtMs: clipStart,
+                                 stopRequestedTake: namesShown, clipTakeID: nil) == .stop,
+      "a clip whose take is unknown keeps the stamp rule")
+    // Cancel, the hotkey and the app stop without naming a take; an earlier Stop's binding stays behind.
+    let earlierBinding = "\(clipStart - 900):\(shownTake)"
+    precondition(
+      DarwinStopRequest.evaluate(stopRequested: "1", stopRequestedAtMs: stopStamp, clipStartedAtMs: clipStart,
+                                 stopRequestedTake: earlierBinding, clipTakeID: newerTake) == .stop,
+      "a binding from an earlier stop never holds back a later stop")
+
     // Warm-mic stop outcomes: stalled 0-frame clips tear down the warm mic; user cancel avoids spurious errors.
     precondition(
       RecordingStopPolicy.evaluate(
