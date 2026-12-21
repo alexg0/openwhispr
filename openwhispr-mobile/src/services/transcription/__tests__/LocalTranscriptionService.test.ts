@@ -329,15 +329,15 @@ describe('LocalTranscriptionService', () => {
     await LocalTranscriptionService.transcribe('file://a.wav', {});
     expect(mockWhisper.transcribe.mock.calls[0][1]).toMatchObject({ language: 'ru' });
   });
-it('decodes an upload or meeting by its own language, not the dictation set', async () => {
-  jest.mocked(getPreferredTranscriptionLanguages).mockReturnValue(['ru', 'en']);
-  jest.mocked(getUploadAndMeetingLanguages).mockReturnValue(['ru']);
+  it('decodes an upload or meeting by its own language, not the dictation set', async () => {
+    jest.mocked(getPreferredTranscriptionLanguages).mockReturnValue(['ru', 'en']);
+    jest.mocked(getUploadAndMeetingLanguages).mockReturnValue(['ru']);
 
-  await LocalTranscriptionService.transcribe('file://a.wav');
+    await LocalTranscriptionService.transcribe('file://a.wav');
 
-  expect(LocalParakeetService.transcribe).toHaveBeenCalledWith(
-    'file://a.wav',
-    expect.objectContaining({ language: 'ru' }),
-  );
-});
+    expect(LocalParakeetService.transcribe).toHaveBeenCalledWith(
+      'file://a.wav',
+      expect.objectContaining({ language: 'ru' }),
+    );
+  });
 });

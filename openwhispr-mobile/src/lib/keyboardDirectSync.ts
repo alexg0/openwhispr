@@ -259,7 +259,8 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
     !inputs.route.cleanupUnavailable;
   // OpenWhispr Cloud cleanup runs a custom prompt in a request of its own, so the keyboard sends
   // it there; the Apple Intelligence path above keeps the on-device one.
-  const customPrompt = enabled && serverCleanupEnabled ? resolveCustomCleanupPrompt(inputs) ?? null : null;
+  const customPrompt =
+    enabled && serverCleanupEnabled ? (resolveCustomCleanupPrompt(inputs) ?? null) : null;
   return {
     version: 3,
     enabled,
@@ -328,7 +329,10 @@ export function startKeyboardDirectSync(deps: KeyboardDirectSyncDeps = defaultDe
   let mirroredPause: boolean | null = null;
   const sync = (): void => {
     const inputs = deps.gather();
-    if (inputs.pauseOtherAudio !== mirroredPause && deps.mirrorPauseOtherAudio(inputs.pauseOtherAudio)) {
+    if (
+      inputs.pauseOtherAudio !== mirroredPause &&
+      deps.mirrorPauseOtherAudio(inputs.pauseOtherAudio)
+    ) {
       mirroredPause = inputs.pauseOtherAudio;
     }
     const json = JSON.stringify(buildKeyboardDirectConfig(inputs));

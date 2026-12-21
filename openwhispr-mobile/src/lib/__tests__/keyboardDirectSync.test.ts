@@ -318,7 +318,8 @@ describe('buildKeyboardDirectConfig', () => {
     const config = buildKeyboardDirectConfig(
       inputs({
         cleanupEnabled: false,
-        customCleanupPrompt: true, customCleanupPromptText: 'Use British spelling.',
+        customCleanupPrompt: true,
+        customCleanupPromptText: 'Use British spelling.',
         route: { provider: 'cloud', cleanupMode: 'local', cleanupUnavailable: true },
       }),
     );
@@ -334,7 +335,11 @@ describe('buildKeyboardDirectConfig', () => {
 
   it('carries nothing personal when the path is off', () => {
     const config = buildKeyboardDirectConfig(
-      inputs({ route: null, customCleanupPrompt: true, customCleanupPromptText: 'Use British spelling.' }),
+      inputs({
+        route: null,
+        customCleanupPrompt: true,
+        customCleanupPromptText: 'Use British spelling.',
+      }),
     );
     expect(config.cleanup).toMatchObject({ customPrompt: null, agentName: null });
     expect(config.userId).toBeNull();
@@ -507,14 +512,25 @@ describe('buildKeyboardDirectConfig in Local Mode', () => {
       localEngine: { engine: 'parakeet', version: 'v2' },
     } as const;
     expect(
-      buildKeyboardDirectConfig(inputs({ ...local, customCleanupPrompt: true, customCleanupPromptText: 'Use British spelling.' })),
+      buildKeyboardDirectConfig(
+        inputs({
+          ...local,
+          customCleanupPrompt: true,
+          customCleanupPromptText: 'Use British spelling.',
+        }),
+      ),
     ).toMatchObject({
       enabled: false,
       disabledReason: 'custom_prompt',
       local: null,
     });
     const cleanupOff = buildKeyboardDirectConfig(
-      inputs({ ...local, customCleanupPrompt: true, customCleanupPromptText: 'Use British spelling.', cleanupEnabled: false }),
+      inputs({
+        ...local,
+        customCleanupPrompt: true,
+        customCleanupPromptText: 'Use British spelling.',
+        cleanupEnabled: false,
+      }),
     );
     expect(cleanupOff).toMatchObject({ enabled: true, disabledReason: null });
     expect(cleanupOff.cleanup).toMatchObject({ customPrompt: null, agentName: null });

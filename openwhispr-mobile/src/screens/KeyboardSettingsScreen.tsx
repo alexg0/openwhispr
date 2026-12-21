@@ -208,7 +208,9 @@ export default function KeyboardSettingsScreen() {
                 hitSlop={10}
                 accessibilityRole="button"
                 accessibilityLabel={DIRECT_DICTATION_HELP_TITLE}
-                onPress={() => explainDirectDictation(supportsPauseAudio ? 'Pause audio to dictate' : null)}
+                onPress={() =>
+                  explainDirectDictation(supportsPauseAudio ? 'Pause audio to dictate' : null)
+                }
                 style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}
               >
                 <SystemIcon

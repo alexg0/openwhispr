@@ -1402,7 +1402,6 @@ test('credential reset during a key read prevents a later HTTP request', async (
   finishCredential({ apiKey: 'deleted-key' });
   await expect(result).rejects.toMatchObject({ name: 'AbortError' });
   expect(request).not.toHaveBeenCalled();
-
 });
 
 test.each(['provider.openai', 'custom.another-endpoint'])(
