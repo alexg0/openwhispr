@@ -1,12 +1,20 @@
-import { isProviderJobActive } from '@/lib/providerJobActivity';
+import { isProviderJobActive, withActiveProviderJob } from '@/lib/providerJobActivity';
 import { APP_GROUP_KEYS, AppGroupStorage } from '../../modules/app-group-storage/src';
 import { create } from 'zustand';
+import { Platform } from 'react-native';
+import { erasePendingVerifiedAudio } from '@/lib/erasePendingVerifiedAudio';
+import { eraseVerifiedDirectOutbox } from '@/lib/eraseVerifiedDirectOutbox';
+import { releaseWinnerAudio as releaseVerifiedWinnerAudio } from '@/lib/releaseWinnerAudio';
 import {
   listPendingProviderRecoveryJobs,
   clearKeyboardProviderRecovery,
 } from '@/lib/keyboardInferenceRoute';
 import { AudioTools } from '../../modules/audio-tools/src';
-import { transcribeAndCleanup } from '@/lib/transcribeAndCleanup';
+import { transcribeAndCleanup, finishRecoveredTranscription } from '@/lib/transcribeAndCleanup';
+import { settleRecoveredTake } from '@/lib/settleRecoveredTake';
+import { saveHistoryWinner } from '@/lib/historyWinner';
+import { retryNativeKeyboardTake } from '@/lib/retryNativeKeyboardTake';
+import { decodeNativeTakeContext } from '@/lib/nativeKeyboardContext';
 import {
   getPreferredTranscriptionLanguage,
   getUploadAndMeetingLanguage,
@@ -46,6 +54,7 @@ export type AddTranscriptInput = Omit<Transcript, 'id' | 'createdAt' | 'updatedA
 
 export type FailedTranscriptInput = {
   id?: string;
+  takeTracked?: boolean;
   audioUrl: string;
   audioFileName?: string;
   audioMimeType?: string;
@@ -76,6 +85,7 @@ interface TranscriptState {
   error: string | null;
 
   loadTranscripts: () => Promise<void>;
+  saveTakeWinner: (takeId: string) => Promise<boolean>;
   addTranscript: (transcript: AddTranscriptInput, mayWrite?: () => boolean) => Promise<void>;
   addFailedTranscript: (
     transcript: FailedTranscriptInput,
@@ -223,7 +233,9 @@ let historyEpoch = 0;
 // user delete and queue permanent cloud deletes.
 let accountSwitchEpoch = 0;
 
-function clearIdleKeyboardRecovery(audioToDelete: Set<string>): void {
+// True when recovery entries could not be listed or removed, so Clear cannot claim a full erase.
+function clearIdleKeyboardRecovery(audioToDelete: Set<string>): boolean {
+  let incomplete = false;
   // Only treat keyboard_recording_job_id as live while a handoff or capture is active;
   // a finished handoff leaves the id behind until the keyboard consumes or relaunches.
   const handoffActive =
@@ -237,12 +249,19 @@ function clearIdleKeyboardRecovery(audioToDelete: Set<string>): void {
   try {
     for (const job of listPendingProviderRecoveryJobs()) {
       if (job.jobId === activeKeyboardJobId || isProviderJobActive(job.jobId)) continue;
+      // On iOS provider audio is never proved for deletion here, so its recovery record
+      // stays with it and Clear reports the erasure as incomplete.
+      if (Platform.OS === 'ios' && job.audioUri) {
+        incomplete = true;
+        continue;
+      }
       clearKeyboardProviderRecovery(job.jobId);
       if (job.audioUri && !activeRetryAudioUris.has(job.audioUri)) {
         audioToDelete.add(job.audioUri);
       }
     }
   } catch (cleanupError) {
+    incomplete = true;
     if (__DEV__) {
       console.warn('[transcripts] failed to clear provider recovery:', cleanupError);
     }
@@ -252,14 +271,18 @@ function clearIdleKeyboardRecovery(audioToDelete: Set<string>): void {
   const orphanJobId = AppGroupStorage.getItem(
     APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT_JOB_ID,
   );
-  if (!activeKeyboardJobId || orphanJobId !== activeKeyboardJobId) {
+  if (Platform.OS !== 'ios' && (!activeKeyboardJobId || orphanJobId !== activeKeyboardJobId)) {
     AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT);
     AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT_JOB_ID);
     AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_ORPHANED_TRANSCRIPT_CLEANED_JOB_ID);
   }
+  return incomplete;
 }
 
+// On iOS a recording is deleted only through the fence-bound ownership proof (releaseWinnerAudio,
+// erasePendingVerifiedAudio): another record may still name the same file, which a path delete cannot see.
 function deleteAudioBestEffort(uri: string | undefined, message: string): Promise<void> {
+  if (Platform.OS === 'ios') return Promise.resolve();
   return deleteManagedTranscriptAudio(uri).catch((cleanupError) => {
     if (__DEV__) {
       console.warn(`[transcripts] ${message}:`, cleanupError);
@@ -307,15 +330,212 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
     if (!get().isLoaded) throw new Error('Transcript history is unavailable. Try again.');
   };
 
+  const releaseWinnerAudio = async (id: string): Promise<void> => {
+    try {
+      const winner = AppGroupStorage.takeAuthority.readWinner(id);
+      if (!winner || (!winner.historyAcknowledged && !winner.silent)) return;
+      await releaseVerifiedWinnerAudio(AppGroupStorage.takeAuthority, id, winner.version);
+    } catch (error) {
+      if (__DEV__) console.warn('[transcripts] could not release retained take audio:', error);
+    }
+  };
+
+  let recoveryCandidates: { id: string; ordinal: number }[] = [];
+  const recovering = new Set<string>();
+
+  const currentAccountKey = (): string | null => {
+    const auth = require('@/store/useAuthStore').useAuthStore.getState();
+    if (!auth.isInitialized) return null;
+    return JSON.stringify(auth.user ? [auth.user.id, auth.user.isAnonymous] : null);
+  };
+
+  const mayReadTake = (id: string, accountKey = currentAccountKey()): boolean => {
+    try {
+      const auth = require('@/store/useAuthStore').useAuthStore.getState();
+      if (!auth.isInitialized || accountKey === null || currentAccountKey() !== accountKey)
+        return false;
+      if (AppGroupStorage.takeAuthority.isLegacyUnattributed?.(id)) return true;
+      const raw = AppGroupStorage.takeAuthority.readContext(id);
+      if (!raw) return false;
+      const captured = decodeNativeTakeContext(raw).usageIdentity;
+      const current = auth.user
+        ? { userId: auth.user.id, isAnonymous: auth.user.isAnonymous }
+        : null;
+      return captured?.userId === current?.userId && captured?.isAnonymous === current?.isAnonymous;
+    } catch {
+      return false;
+    }
+  };
+
   const readHistory = async (): Promise<void> => {
+    recoveryCandidates = [];
     set({ isLoading: true, error: null });
     try {
+      const accountKey = currentAccountKey();
       const now = Date.now();
-      const loaded = (await StorageService.getTranscripts()).map(normalizeTranscript);
+      const stored = await StorageService.getTranscripts();
+      const guarded = stored.filter(
+        (row) => row.takeTracked || row.takeWinnerVersion !== undefined,
+      );
       const pendingJobs = listPendingProviderRecoveryJobs();
+      let live: Set<string> | null = null;
+      let blocked = new Set<string>();
+      if (Platform.OS === 'ios') {
+        try {
+          const legacyIds = stored
+            .filter((row) => !row.takeTracked && row.takeWinnerVersion === undefined)
+            .flatMap((row) => [row.id, row.jobId].filter((id): id is string => !!id));
+          blocked = new Set(AppGroupStorage.takeAuthority.listBlocked(legacyIds));
+          for (const id of AppGroupStorage.takeAuthority.listLegacyRecoveryIDs?.() ?? []) {
+            if (stored.some((row) => row.id === id || row.jobId === id)) continue;
+            try {
+              AppGroupStorage.takeAuthority.migrateLegacyHandoffWinner?.(id);
+            } catch {
+              // A conflicting or incomplete source stays in its original storage.
+            }
+          }
+          live = new Set(AppGroupStorage.takeAuthority.listLive());
+        } catch (error) {
+          if (stored.length || pendingJobs.length) throw error;
+        }
+      }
+      const covered = new Set([
+        ...blocked,
+        ...guarded
+          .filter((row) => !live?.has(row.id))
+          .flatMap((row) => [row.id, row.jobId].filter((id): id is string => !!id)),
+      ]);
+      const loaded = stored
+        .filter(
+          (row) =>
+            !covered.has(row.id) &&
+            (!row.jobId || !covered.has(row.jobId)) &&
+            ((!row.takeTracked && row.takeWinnerVersion === undefined) || live?.has(row.id)),
+        )
+        .map(normalizeTranscript);
+      let hasUnsettledTake = Platform.OS === 'ios' && live === null;
+      const recoveredNativeIds = new Set<string>();
+      let removedSilentTake = false;
       const activeKeyboardJobId = AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_RECORDING_JOB_ID);
+      for (const id of live ?? []) {
+        try {
+          if (!mayReadTake(id, accountKey)) {
+            hasUnsettledTake = true;
+            continue;
+          }
+          const handoffOwnsTake =
+            id === activeKeyboardJobId &&
+            (useHandoffStore.getState().isActive ||
+              AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_RECORDING_ACTIVE) === '1');
+          const attempts =
+            !handoffOwnsTake && !isProviderJobActive(id)
+              ? AppGroupStorage.takeAuthority.listRecoveryAttempts(id)
+              : [];
+          let winner = AppGroupStorage.takeAuthority.readWinner(id);
+          if (!winner) {
+            for (const attempt of attempts) {
+              const disposition =
+                attempt.provider === 'cloud'
+                  ? AppGroupStorage.takeAuthority.classifyCloud(id, attempt.ordinal)
+                  : attempt.provider === 'byok'
+                    ? AppGroupStorage.takeAuthority.classifyProvider(id, attempt.ordinal)
+                    : 'pending';
+              if (disposition === 'needsProcessing') {
+                recoveryCandidates.push({ id, ordinal: attempt.ordinal });
+              }
+              if (disposition === 'pending' && attempt.provider) {
+                try {
+                  AppGroupStorage.takeAuthority.abandonInterruptedAttempt(id, attempt.ordinal);
+                  winner = AppGroupStorage.takeAuthority.readWinner(id);
+                  if (winner) break;
+                } catch {
+                  // A transfer still in flight, or an unconfirmed authority, keeps its place.
+                }
+              }
+              if (disposition === 'failure' || disposition === 'silence') {
+                AppGroupStorage.takeAuthority.recordVerdict(id, attempt.ordinal, {
+                  kind: disposition,
+                });
+                winner = AppGroupStorage.takeAuthority.readWinner(id);
+                if (winner) break;
+              }
+            }
+          }
+          if (!winner) {
+            hasUnsettledTake = true;
+            if (
+              !loaded.some((row) => row.id === id) &&
+              !handoffOwnsTake &&
+              !isProviderJobActive(id)
+            ) {
+              const rawContext = AppGroupStorage.takeAuthority.readContext(id);
+              const audioUrl = AppGroupStorage.takeAuthority.readAudio(id);
+              const startedAt = Number(id.split('-')[0]);
+              if (
+                attempts.some((attempt) => attempt.provider) &&
+                rawContext &&
+                audioUrl &&
+                Number.isFinite(startedAt) &&
+                startedAt > 0
+              ) {
+                const context = decodeNativeTakeContext(rawContext);
+                loaded.push({
+                  id,
+                  jobId: id,
+                  takeTracked: true,
+                  text: '',
+                  status: 'failed',
+                  createdAt: startedAt,
+                  updatedAt: startedAt,
+                  audioUrl,
+                  provider: context.route.provider,
+                  inferenceRoute: context.route.inferenceRoute,
+                  cleanupRoute: context.route.cleanupRoute,
+                  cleanupUnavailable: context.route.cleanupUnavailable,
+                  requestContext:
+                    context.source === 'upload'
+                      ? 'file'
+                      : context.source === 'app'
+                        ? 'recording'
+                        : 'keyboard',
+                  keyboardTone: context.source === 'keyboard' ? context.tone : undefined,
+                  translationTarget:
+                    context.source === 'keyboard'
+                      ? (context.translationTarget ?? undefined)
+                      : undefined,
+                  errorMessage:
+                    'This recording is waiting for its earlier attempt. Retry is available.',
+                  retryCount: 0,
+                });
+                recoveredNativeIds.add(id);
+              }
+            }
+          } else if (winner.silent) {
+            const index = loaded.findIndex(
+              (row) => row.id === id && row.takeTracked && row.status === 'failed',
+            );
+            if (index >= 0) {
+              loaded.splice(index, 1);
+              removedSilentTake = true;
+            }
+          } else if (!winner.historyAcknowledged) {
+            const recovered = await saveHistoryWinner(
+              AppGroupStorage.takeAuthority,
+              id,
+              loaded,
+              () => mayReadTake(id, accountKey),
+            );
+            if (recovered) loaded.splice(0, loaded.length, ...recovered);
+          }
+          if (winner && mayReadTake(id, accountKey)) await releaseWinnerAudio(id);
+        } catch {
+          hasUnsettledTake = true;
+        }
+      }
       const recoveredJobIds: string[] = [];
       for (const job of pendingJobs) {
+        const owner = RETRY_JOB_ID.exec(job.jobId)?.[1] ?? job.jobId;
+        if (covered.has(job.jobId) || covered.has(owner) || live?.has(owner)) continue;
         // The keyboard handoff owns insertion and cleanup for its active job.
         if (
           job.jobId === activeKeyboardJobId ||
@@ -376,22 +596,56 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
 
       // Expire retained audio for failed rows past the retention window: drop the
       // uri so the row becomes non-retryable, and let the GC below delete the file.
-      let mutated = recoveredJobIds.length > 0;
-      const transcripts = loaded.map((transcript) => {
-        if (
-          transcript.status === 'failed' &&
-          isManagedTranscriptAudioUri(transcript.audioUrl) &&
-          now - transcript.updatedAt > RETAINED_AUDIO_MAX_AGE_MS
-        ) {
-          mutated = true;
-          return { ...transcript, audioUrl: undefined };
-        }
-        return transcript;
-      });
+      let mutated =
+        stored.some((row) => covered.has(row.id) || (!!row.jobId && covered.has(row.jobId))) ||
+        recoveredNativeIds.size > 0 ||
+        removedSilentTake ||
+        recoveredJobIds.length > 0;
+      const stillLive = recoveredNativeIds.size
+        ? new Set(AppGroupStorage.takeAuthority.listLive())
+        : null;
+      const transcripts = loaded
+        .filter((row) => !recoveredNativeIds.has(row.id) || stillLive?.has(row.id))
+        .map((transcript) => {
+          if (
+            transcript.status === 'failed' &&
+            isManagedTranscriptAudioUri(transcript.audioUrl) &&
+            now - transcript.updatedAt > RETAINED_AUDIO_MAX_AGE_MS
+          ) {
+            mutated = true;
+            return { ...transcript, audioUrl: undefined };
+          }
+          return transcript;
+        });
       if (mutated) {
         await StorageService.saveTranscripts(transcripts);
       }
-      set({ transcripts, isLoading: false, isLoaded: true });
+      const current = get().currentTranscript;
+      set({
+        transcripts,
+        currentTranscript:
+          current &&
+          (covered.has(current.id) ||
+            (!!current.jobId && covered.has(current.jobId)) ||
+            ((current.takeTracked || current.takeWinnerVersion !== undefined) &&
+              (!live?.has(current.id) || !transcripts.some((row) => row.id === current.id))))
+            ? null
+            : current,
+        isLoading: false,
+        isLoaded: true,
+      });
+      if (Platform.OS === 'ios') {
+        try {
+          await erasePendingVerifiedAudio();
+        } catch (error) {
+          if (__DEV__) console.warn('[transcripts] could not erase covered audio:', error);
+        }
+        try {
+          await eraseVerifiedDirectOutbox();
+        } catch (error) {
+          if (__DEV__) console.warn('[transcripts] could not erase covered outbox:', error);
+        }
+      }
       for (const jobId of recoveredJobIds) clearKeyboardProviderRecovery(jobId);
       if (
         recoveredJobIds.length > 0 &&
@@ -403,8 +657,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         requestTranscriptionSync();
       }
 
-      // Reclaim every managed file no surviving row still points at — expired
-      // audio (cleared above) plus orphans from interrupted captures.
+      // iOS audio can belong to a native or legacy take not represented by a History row.
+      // Its journal owns deletion; the JS orphan sweep cannot prove exclusive ownership.
       const keepUris = transcripts
         .map((transcript) => transcript.audioUrl)
         .filter((uri): uri is string => isManagedTranscriptAudioUri(uri));
@@ -422,13 +676,25 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         !keepUris.includes(pendingAudio)
       )
         keepUris.push(pendingAudio);
-      await garbageCollectTranscriptAudio(keepUris).catch((error) => {
-        if (__DEV__) {
-          console.warn('[transcripts] audio garbage collection failed:', error);
-        }
-      });
+      if (Platform.OS !== 'ios' && !hasUnsettledTake) {
+        await garbageCollectTranscriptAudio(keepUris).catch((error) => {
+          if (__DEV__) {
+            console.warn('[transcripts] audio garbage collection failed:', error);
+          }
+        });
+      }
     } catch (error) {
-      set({ error: (error as Error).message, isLoading: false });
+      const current = get().currentTranscript;
+      set({
+        transcripts: get().transcripts.filter(
+          (row) => !row.takeTracked && row.takeWinnerVersion === undefined,
+        ),
+        currentTranscript:
+          current?.takeTracked || current?.takeWinnerVersion !== undefined ? null : current,
+        error: (error as Error).message,
+        isLoading: false,
+        isLoaded: false,
+      });
     }
   };
 
@@ -440,10 +706,61 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
     error: null,
 
     loadTranscripts: () => {
-      inFlightLoad ??= exclusive(readHistory).finally(() => {
-        inFlightLoad = null;
-      });
+      inFlightLoad ??= exclusive(readHistory)
+        .then(() => {
+          if (!get().isLoaded) return;
+          for (const candidate of recoveryCandidates) {
+            const row = get().transcripts.find((item) => item.id === candidate.id);
+            if (!row || recovering.has(candidate.id) || isProviderJobActive(candidate.id)) continue;
+            recovering.add(candidate.id);
+            void withActiveProviderJob(candidate.id, async () => {
+              try {
+                await settleRecoveredTake({
+                  row,
+                  ordinal: candidate.ordinal,
+                  authority: AppGroupStorage.takeAuthority,
+                  currentIdentity: () => {
+                    const auth = require('@/store/useAuthStore').useAuthStore.getState();
+                    return {
+                      initialized: auth.isInitialized,
+                      identity: auth.user
+                        ? { userId: auth.user.id, isAnonymous: auth.user.isAnonymous }
+                        : null,
+                      localOnlyMode: useProcessingModeStore.getState().activeMode === 'private',
+                    };
+                  },
+                  finish: finishRecoveredTranscription,
+                  saveWinner: get().saveTakeWinner,
+                });
+              } catch (error) {
+                if (__DEV__) console.warn('[transcripts] could not settle recovered take:', error);
+              } finally {
+                recovering.delete(candidate.id);
+              }
+            });
+          }
+        })
+        .finally(() => {
+          inFlightLoad = null;
+        });
       return inFlightLoad;
+    },
+
+    saveTakeWinner: async (takeId) => {
+      await ensureLoaded();
+      return exclusive(async () => {
+        const accountKey = currentAccountKey();
+        const saved = await saveHistoryWinner(
+          AppGroupStorage.takeAuthority,
+          takeId,
+          get().transcripts,
+          () => mayReadTake(takeId, accountKey),
+        );
+        if (!saved || !mayReadTake(takeId, accountKey)) return false;
+        set({ transcripts: saved, error: null });
+        await releaseWinnerAudio(takeId);
+        return true;
+      });
     },
 
     addTranscript: async (transcript, mayWrite) => {
@@ -491,11 +808,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         // Release any retained copy (e.g. a previously-failed row with the same id
         // whose retry just succeeded) once the completed state is persisted.
         // Best-effort: deletion is idempotent and a leftover file is only waste.
-        await deleteManagedTranscriptAudio(transcript.audioUrl).catch((cleanupError) => {
-          if (__DEV__) {
-            console.warn('[transcripts] failed to release retained audio:', cleanupError);
-          }
-        });
+        await deleteAudioBestEffort(transcript.audioUrl, 'failed to release retained audio');
       } catch (error) {
         set({ error: (error as Error).message, isLoading: false });
         throw error;
@@ -509,14 +822,15 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         const now = Date.now();
         if (options?.mayWrite && !options.mayWrite()) return;
         if (!transcript.audioUrl) throw new Error('Audio file not found');
-        const audioUrl = isManagedTranscriptAudioUri(transcript.audioUrl)
-          ? transcript.audioUrl
-          : await retainTranscriptAudio(transcript.audioUrl, {
-              transcriptId: id,
-              audioFileName: transcript.audioFileName,
-              audioMimeType: transcript.audioMimeType,
-              keepSource: options?.keepSourceAudio,
-            });
+        const audioUrl =
+          transcript.takeTracked || isManagedTranscriptAudioUri(transcript.audioUrl)
+            ? transcript.audioUrl
+            : await retainTranscriptAudio(transcript.audioUrl, {
+                transcriptId: id,
+                audioFileName: transcript.audioFileName,
+                audioMimeType: transcript.audioMimeType,
+                keepSource: options?.keepSourceAudio,
+              });
         if (options?.mayWrite && !options.mayWrite()) return;
 
         const failedSpokenDurationMs = normalizeSpokenDurationMs(transcript.spokenDurationMs);
@@ -533,6 +847,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             ? { spokenDurationMs: failedSpokenDurationMs }
             : {}),
           provider: transcript.provider,
+          ...(transcript.takeTracked ? { takeTracked: true } : {}),
           ...(transcript.localOnly ? { localOnly: true } : {}),
           inferenceRoute: transcript.inferenceRoute,
           cleanupRoute: transcript.cleanupRoute,
@@ -557,7 +872,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           ];
           await StorageService.saveTranscripts(transcripts);
           set({ transcripts, isLoading: false });
-          if (failedTranscript.jobId) clearKeyboardProviderRecovery(failedTranscript.jobId);
+          if (failedTranscript.jobId && !failedTranscript.takeTracked)
+            clearKeyboardProviderRecovery(failedTranscript.jobId);
         } catch (error) {
           set({ error: (error as Error).message, isLoading: false });
           throw error;
@@ -569,6 +885,48 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       await ensureLoaded();
       const current = get().transcripts.find((t) => t.id === id);
       if (!current) throw new Error('Transcript not found');
+      if (current.takeTracked) {
+        const { useAuthStore } =
+          require('@/store/useAuthStore') as typeof import('@/store/useAuthStore');
+        const auth = useAuthStore.getState();
+        const identity = auth.user
+          ? { userId: auth.user.id, isAnonymous: auth.user.isAnonymous }
+          : null;
+        set({ isLoading: true, error: null });
+        try {
+          const outcome = await retryNativeKeyboardTake({
+            row: current,
+            authority: AppGroupStorage.takeAuthority,
+            decodeContext: decodeNativeTakeContext,
+            identity,
+            initialized: auth.isInitialized,
+            localOnlyMode: useProcessingModeStore.getState().activeMode === 'private',
+            process: transcribeAndCleanup,
+            saveWinner: get().saveTakeWinner,
+          });
+          if (outcome === 'waiting') throw new Error('An earlier attempt is still settling.');
+          if (outcome === 'silent') {
+            await exclusive(async () => {
+              const winner = AppGroupStorage.takeAuthority.readWinner(id);
+              if (!winner?.silent) throw new Error('The winning take is no longer available.');
+              const transcripts = get().transcripts.filter((row) => row.id !== id);
+              await StorageService.saveTranscripts(transcripts);
+              set({
+                transcripts,
+                currentTranscript:
+                  get().currentTranscript?.id === id ? null : get().currentTranscript,
+              });
+            });
+            throw new Error('No speech detected.');
+          }
+          const saved = get().transcripts.find((row) => row.id === id);
+          if (!saved || saved.status !== 'completed')
+            throw new Error('The winning take is not saved in History.');
+          return saved;
+        } finally {
+          set({ isLoading: false });
+        }
+      }
       if (!current.audioUrl) throw new Error('Audio file not found');
 
       if (!(await transcriptAudioExists(current.audioUrl))) {
@@ -678,6 +1036,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           ...current,
           text: processed.text,
           originalText: processed.originalText,
+          run: processed.transcription.run,
           duration: processed.transcription.duration,
           ...(spokenDurationMs !== undefined ? { spokenDurationMs } : {}),
           provider: processed.transcription.provider,
@@ -798,6 +1157,17 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           if (deletedCloudId) {
             queueCloudTranscriptionDelete(deletedCloudId);
           }
+          if (Platform.OS === 'ios') {
+            try {
+              if (target) AppGroupStorage.takeAuthority.cancel(target.id);
+              await erasePendingVerifiedAudio();
+            } catch (cleanupError) {
+              if (__DEV__)
+                console.warn('[transcripts] could not erase deleted audio:', cleanupError);
+            }
+          } else {
+            await deleteManagedTranscriptAudio(target?.audioUrl);
+          }
           const current = get().currentTranscript;
           set({
             transcripts,
@@ -824,10 +1194,17 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         let queuedCloudDeletes = false;
         await exclusive(async () => {
           set({ isLoading: true, error: null });
-          // Read stored rows best-effort if not yet loaded so corrupted storage can still be cleared.
-          const stored = get().isLoaded
-            ? get().transcripts
-            : await StorageService.getTranscripts().catch(() => []);
+          let erasureIncomplete = false;
+          let historyErasureUnconfirmed = false;
+          const stored =
+            Platform.OS === 'ios'
+              ? await StorageService.getTranscripts()
+              : get().isLoaded
+                ? get().transcripts
+                : await StorageService.getTranscripts().catch(() => []);
+          if (Platform.OS === 'ios') {
+            AppGroupStorage.takeAuthority.clear(JSON.stringify(stored));
+          }
           historyEpoch += 1;
           await StorageService.clearTranscripts();
           if (deleteFromCloud) {
@@ -843,33 +1220,60 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             // so re-enabling cloud backup later re-downloads cloud history.
             clearTranscriptionsPullCursor();
           }
+          try {
+            if ((await StorageService.getTranscripts()).length !== 0)
+              historyErasureUnconfirmed = true;
+          } catch {
+            historyErasureUnconfirmed = true;
+          }
+          if (Platform.OS === 'ios') {
+            // The proof reads History, so it runs only once the rows that named this audio are gone.
+            try {
+              if (historyErasureUnconfirmed) throw new Error('History was not cleared.');
+              erasureIncomplete = (await erasePendingVerifiedAudio()).length > 0;
+            } catch (error) {
+              erasureIncomplete = true;
+              if (__DEV__) console.warn('[transcripts] could not erase covered audio:', error);
+            }
+          }
           set({ transcripts: [], currentTranscript: null, isLoaded: true });
 
           try {
             const audioToDelete = new Set<string>();
             for (const row of stored) {
-              if (row.audioUrl && !activeRetryAudioUris.has(row.audioUrl)) {
+              if (
+                Platform.OS !== 'ios' &&
+                row.audioUrl &&
+                !activeRetryAudioUris.has(row.audioUrl)
+              ) {
                 audioToDelete.add(row.audioUrl);
               }
             }
 
-            clearIdleKeyboardRecovery(audioToDelete);
+            if (clearIdleKeyboardRecovery(audioToDelete)) erasureIncomplete = true;
 
             // Drop queued keyboard direct-dictation outbox records and cancel any in-flight drain.
             await clearDirectOutbox().catch((cleanupError) => {
+              erasureIncomplete = true;
               if (__DEV__) {
                 console.warn('[transcripts] failed to clear keyboard direct outbox:', cleanupError);
               }
             });
 
-            // Best effort: a file left behind is collected by the next startup load.
-            await Promise.all(
-              [...audioToDelete].map((uri) =>
-                deleteAudioBestEffort(uri, 'failed to release cleared audio'),
-              ),
+            const deletions = await Promise.allSettled(
+              [...audioToDelete].map((uri) => deleteManagedTranscriptAudio(uri)),
             );
+            if (deletions.some((deletion) => deletion.status === 'rejected')) {
+              erasureIncomplete = true;
+            }
           } finally {
             set({ isLoading: false });
+          }
+          if (historyErasureUnconfirmed) {
+            throw new Error('Failed to clear transcription history');
+          }
+          if (erasureIncomplete) {
+            throw new Error('History was cleared, but some recovery data could not be erased.');
           }
         });
         if (queuedCloudDeletes) {
@@ -1175,13 +1579,28 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       const snapshotBeforeClear = get().isLoaded ? get().transcripts : null;
       set({ transcripts: [], currentTranscript: null, isLoaded: false, error: null });
       await exclusive(async () => {
+        // On iOS the native fence is bound to what History holds on disk, as in Clear.
         const stored =
-          snapshotBeforeClear ?? (await StorageService.getTranscripts().catch(() => []));
+          Platform.OS === 'ios'
+            ? await StorageService.getTranscripts().catch(() => [])
+            : (snapshotBeforeClear ?? (await StorageService.getTranscripts().catch(() => [])));
+        if (Platform.OS === 'ios') {
+          AppGroupStorage.takeAuthority.clear(JSON.stringify(stored));
+        }
         await StorageService.clearTranscripts();
         set({ transcripts: [], currentTranscript: null, isLoaded: true, error: null });
+        if (Platform.OS === 'ios') {
+          // The proof reads History, so it runs once the previous account's rows are gone.
+          try {
+            await erasePendingVerifiedAudio();
+          } catch (error) {
+            if (__DEV__)
+              console.warn('[transcripts] could not erase audio on account switch:', error);
+          }
+        }
         const audioToDelete = new Set<string>();
         for (const row of stored) {
-          if (row.audioUrl && !activeRetryAudioUris.has(row.audioUrl)) {
+          if (Platform.OS !== 'ios' && row.audioUrl && !activeRetryAudioUris.has(row.audioUrl)) {
             audioToDelete.add(row.audioUrl);
           }
         }

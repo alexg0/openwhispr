@@ -23,6 +23,7 @@ const PREVIEW_WRITTEN: Record<KeyboardTone, string> = {
   casual: "Hey, can we push the design sync to Thursday? I'll send the agenda tonight.",
   very_casual: "hey can we push design sync to thursday? i'll send the agenda tonight",
   excited: "Hey! Can we move the design sync to Thursday? I'll send the agenda tonight!",
+  raw: PREVIEW_SPOKEN,
 };
 
 function TonePreview({ tone }: { tone: KeyboardTone }) {
@@ -63,9 +64,9 @@ export function KeyboardToneSettings({ showPreview = false }: { showPreview?: bo
     (state) => resolveCustomPrompt(state.customPrompts.cleanup) !== undefined,
   );
   const notice = !applicable
-    ? 'Tone requires Cloud mode with Text Cleanup turned on. Your choice is saved.'
+    ? 'Styled tones require Cloud mode with Text Cleanup turned on. Raw remains available.'
     : hasCustomPrompt
-      ? "You're using a custom cleanup prompt, so tone isn't applied to your dictations. Your choice is saved and will apply if you reset the prompt to the default."
+      ? "You're using a custom cleanup prompt, so styled tones aren't applied. Raw still skips cleanup."
       : null;
 
   const onSelect = useCallback((tone: KeyboardTone): void => {

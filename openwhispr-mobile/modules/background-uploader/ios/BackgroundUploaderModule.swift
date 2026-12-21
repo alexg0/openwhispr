@@ -1,4 +1,5 @@
 import ExpoModulesCore
+import AppGroupStorage
 import Foundation
 import UIKit
 
@@ -11,6 +12,11 @@ private struct UploadRequest: Record {
   @Field var parameters: [String: String] = [:]
   @Field var headers: [String: String] = [:]
   @Field var timeoutSeconds: Double?
+  @Field var guardedTakeId: String?
+  @Field var guardedAttempt: Int?
+  @Field var guardedTransferId: String?
+  @Field var guardedUnit: String?
+  @Field var guardedPurpose: String?
 }
 
 private struct ProviderRequest: Record {
@@ -28,6 +34,10 @@ private struct ProviderRequest: Record {
   @Field var parameters: [String: String] = [:]
   @Field var listParameters: [String: [String]] = [:]
   @Field var timeoutSeconds: Double = 60
+  @Field var guardedTakeId: String?
+  @Field var guardedAttempt: Int?
+  @Field var guardedTransferId: String?
+  @Field var guardedUnit: String?
 }
 
 private enum BackgroundUploaderConstants {
@@ -71,6 +81,31 @@ private enum BackgroundUploaderConstants {
       true
     )
   }
+}
+
+private struct GuardedUploadIdentity: Codable {
+  static let prefix = "openwhispr-guarded-v1:"
+  let takeID: String
+  let ordinal: Int
+  let transferID: String
+
+  var description: String? {
+    guard let data = try? JSONEncoder().encode(self), let json = String(data: data, encoding: .utf8) else { return nil }
+    return Self.prefix + json
+  }
+
+  static func decode(_ description: String?) -> GuardedUploadIdentity? {
+    guard let description, description.hasPrefix(prefix),
+          let data = String(description.dropFirst(prefix.count)).data(using: .utf8) else { return nil }
+    return try? JSONDecoder().decode(Self.self, from: data)
+  }
+}
+
+private struct GuardedUploadCompletion: Codable {
+  let status: Int
+  let body: Data
+  let errorDomain: String?
+  let errorCode: Int?
 }
 
 private final class PendingUpload {
@@ -125,6 +160,28 @@ private final class UploadDelegate: NSObject, URLSessionDataDelegate, URLSession
     let orphanData = orphanedBuffers.removeValue(forKey: task.taskIdentifier) ?? Data()
     lock.unlock()
 
+    if task.taskDescription?.hasPrefix(GuardedUploadIdentity.prefix) == true {
+      guard let identity = GuardedUploadIdentity.decode(task.taskDescription),
+            let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: BackgroundUploaderConstants.appGroupId) else {
+        upload?.promise.reject("BG_UPLOAD_GUARD_UNAVAILABLE", "The upload result could not be safely retained.")
+        return
+      }
+      let errorInfo = error as NSError?
+      let completion = GuardedUploadCompletion(status: (task.response as? HTTPURLResponse)?.statusCode ?? 0,
+        body: upload?.responseData ?? orphanData, errorDomain: errorInfo?.domain, errorCode: errorInfo?.code)
+      do {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        try TakeAuthority(journal: TakeJournal(directory: container)).retainCompletion(
+          takeID: identity.takeID, ordinal: identity.ordinal, transferID: identity.transferID,
+          completion: encoder.encode(completion))
+      } catch {
+        upload?.promise.reject("BG_UPLOAD_GUARD_UNAVAILABLE", "The upload result could not be safely retained.")
+        return
+      }
+      if let upload { handleAlive(upload: upload, task: task, error: error) }
+      return
+    }
     if let upload {
       handleAlive(upload: upload, task: task, error: error)
     } else if error == nil {
@@ -158,6 +215,18 @@ private final class UploadDelegate: NSObject, URLSessionDataDelegate, URLSession
   }
 
   private func handleOrphaned(responseData: Data, jobId: String?) {
+    guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: BackgroundUploaderConstants.appGroupId) else { return }
+    let authority = TakeAuthority(journal: TakeJournal(directory: container))
+    do {
+      try authority.writeLegacyRecovery(takeID: jobId) {
+        self.publishLegacyOrphan(responseData: responseData, jobId: jobId)
+      }
+    } catch {
+      return
+    }
+  }
+
+  private func publishLegacyOrphan(responseData: Data, jobId: String?) {
     guard let json = try? JSONSerialization.jsonObject(with: responseData) as? [String: Any],
           let defaults = UserDefaults(suiteName: BackgroundUploaderConstants.appGroupId)
     else {
@@ -325,6 +394,9 @@ public class BackgroundUploaderModule: Module {
   public func definition() -> ModuleDefinition {
     Name("BackgroundUploader")
 
+    Function("supportsGuardedTake") { true }
+    Function("supportsGuardedProvider") { true }
+
     AsyncFunction("upload") { (request: UploadRequest, promise: Promise) in
       self.startUpload(request: request, promise: promise)
     }
@@ -346,23 +418,56 @@ public class BackgroundUploaderModule: Module {
     }
   }
 
-  private func startProviderRequest(request: ProviderRequest, promise: Promise) {
+  fileprivate func startProviderRequest(request: ProviderRequest, promise: Promise) {
     guard let url = URL(string: request.url), ProviderRequestTransport.isAllowedURL(url) else {
       promise.reject(ProviderTransportError.invalidURL.code, ProviderTransportError.invalidURL.message)
       return
     }
     let snapshotJSON = request.routeSnapshot
     let metadata = ProviderJobMetadata.decode(snapshotJSON)
+    let audioUri = request.recoveryAudioUri ?? request.fileUri ?? ""
+    let guardFieldsPresent = request.guardedTakeId != nil || request.guardedAttempt != nil ||
+      request.guardedTransferId != nil || request.guardedUnit != nil
+    let guarded: GuardedProviderRequest?
+    if guardFieldsPresent {
+      guard let takeID = request.guardedTakeId, let ordinal = request.guardedAttempt,
+            let transferID = request.guardedTransferId, let unit = request.guardedUnit,
+            let snapshotJSON, metadata?.jobId == takeID,
+            let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: BackgroundUploaderConstants.appGroupId) else {
+        promise.reject("PROVIDER_ADMISSION_DENIED", "Unable to verify this provider request.")
+        return
+      }
+      guarded = GuardedProviderRequest(authority: TakeAuthority(journal: TakeJournal(directory: container)),
+                                       takeID: takeID, ordinal: ordinal, transferID: transferID, unit: unit) {
+        try ProviderRecoveryStore.savePending(snapshotJSON: snapshotJSON, audioUri: audioUri)
+      }
+    } else {
+      guarded = nil
+    }
+    let legacyAuthority: TakeAuthority?
+    if guarded == nil && snapshotJSON != nil {
+      guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: BackgroundUploaderConstants.appGroupId), metadata != nil else {
+        promise.reject("PROVIDER_ADMISSION_DENIED", "Unable to verify this provider request.")
+        return
+      }
+      legacyAuthority = TakeAuthority(journal: TakeJournal(directory: container))
+    } else {
+      legacyAuthority = nil
+    }
     if let snapshotJSON {
-      let audioUri = request.recoveryAudioUri ?? request.fileUri ?? ""
       if let error = ProviderRequestTransport.recoveryError(snapshotJSON: snapshotJSON, destination: url, audioUri: audioUri) {
         promise.reject(error.code, error.message)
         return
       }
-      do { try ProviderRecoveryStore.savePending(snapshotJSON: snapshotJSON, audioUri: audioUri) }
-      catch {
-        promise.reject("PROVIDER_RECOVERY_UNAVAILABLE", "Unable to preserve the original recording for recovery.")
-        return
+      if let legacyAuthority {
+        do {
+          try legacyAuthority.writeLegacyRecovery(takeID: metadata?.jobId) {
+            try ProviderRecoveryStore.savePending(snapshotJSON: snapshotJSON, audioUri: audioUri)
+          }
+        } catch {
+          promise.reject("PROVIDER_RECOVERY_UNAVAILABLE", "Unable to preserve the original recording for recovery.")
+          return
+        }
       }
     }
     var headers = request.headers
@@ -400,18 +505,37 @@ public class BackgroundUploaderModule: Module {
         UIApplication.shared.endBackgroundTask(backgroundTask)
         backgroundTask = .invalid
       }
-      self.providerTransport.request(requestId: request.requestId, url: url, method: request.method, headers: headers, body: request.body.map { Data($0.utf8) }, bodyFileURL: bodyFileURL, timeout: request.timeoutSeconds) { result in
+      let admit: (() -> Void) throws -> Void = { resume in
+        if let guarded { try guarded.admit(resume) }
+        else if let legacyAuthority { try legacyAuthority.writeLegacyRecovery(takeID: metadata?.jobId, write: resume) }
+        else { resume() }
+      }
+      self.providerTransport.request(requestId: request.requestId, url: url, method: request.method, headers: headers, body: request.body.map { Data($0.utf8) }, bodyFileURL: bodyFileURL, timeout: request.timeoutSeconds, admit: admit) { result in
         DispatchQueue.main.async {
           if backgroundTask != .invalid {
             UIApplication.shared.endBackgroundTask(backgroundTask)
             backgroundTask = .invalid
           }
         }
+        if let guarded {
+          if case .failure(.admissionDenied) = result {
+            promise.reject(ProviderTransportError.admissionDenied.code, ProviderTransportError.admissionDenied.message)
+            return
+          }
+          do { try guarded.retain(result) }
+          catch {
+            promise.reject("PROVIDER_ADMISSION_DENIED", "Unable to retain this provider result.")
+            return
+          }
+        }
         switch result {
         case .success(let response):
-          if (200..<300).contains(response.status), let snapshotJSON, let metadata, let text = metadata.transcript(from: response.body) {
-            do { try ProviderRecoveryStore.saveResult(snapshotJSON: snapshotJSON, text: text) }
-            catch {
+          if let legacyAuthority, (200..<300).contains(response.status), let snapshotJSON, let metadata, let text = metadata.transcript(from: response.body) {
+            do {
+              try legacyAuthority.writeLegacyRecovery(takeID: metadata.jobId) {
+                try ProviderRecoveryStore.saveResult(snapshotJSON: snapshotJSON, text: text)
+              }
+            } catch {
               promise.reject("PROVIDER_RECOVERY_UNAVAILABLE", "The transcript could not be saved for recovery. The original audio is retained.")
               return
             }
@@ -430,7 +554,7 @@ public class BackgroundUploaderModule: Module {
     }
   }
 
-  private func startUpload(request: UploadRequest, promise: Promise) {
+  fileprivate func startUpload(request: UploadRequest, promise: Promise) {
     guard let url = URL(string: request.url) else {
       promise.reject("BG_UPLOAD_BAD_URL", "Invalid URL: \(request.url)")
       return
@@ -485,6 +609,48 @@ public class BackgroundUploaderModule: Module {
     let pending = PendingUpload(promise: promise)
     pending.bodyFileUrl = bodyFileUrl
     pending.bodyBuildMs = bodyBuildMs
+    let guardFieldsPresent = request.guardedTakeId != nil || request.guardedAttempt != nil ||
+      request.guardedTransferId != nil || request.guardedUnit != nil || request.guardedPurpose != nil
+    if guardFieldsPresent {
+      guard let takeID = request.guardedTakeId, let ordinal = request.guardedAttempt,
+            let transferID = request.guardedTransferId, let unit = request.guardedUnit,
+            let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: BackgroundUploaderConstants.appGroupId) else {
+        task.cancel()
+        try? FileManager.default.removeItem(at: bodyFileUrl)
+        promise.reject("BG_UPLOAD_GUARD_UNAVAILABLE", "The upload could not be safely admitted.")
+        return
+      }
+      guard let description = GuardedUploadIdentity(takeID: takeID, ordinal: ordinal, transferID: transferID).description else {
+        task.cancel()
+        try? FileManager.default.removeItem(at: bodyFileUrl)
+        promise.reject("BG_UPLOAD_GUARD_UNAVAILABLE", "The upload could not be safely admitted.")
+        return
+      }
+      task.taskDescription = description
+      do {
+        let purpose: TakeAuthority.TransferPurpose?
+        if let rawPurpose = request.guardedPurpose {
+          guard let value = TakeAuthority.TransferPurpose(rawValue: rawPurpose),
+                value == .cloudTranscribe || value == .cloudFused else {
+            throw NSError(domain: "BackgroundUploader", code: 1)
+          }
+          purpose = value
+        } else {
+          purpose = nil
+        }
+        try TakeAuthority(journal: TakeJournal(directory: container)).admit(
+          takeID: takeID, ordinal: ordinal, transferID: transferID, unit: unit, purpose: purpose
+        ) {
+          UploadDelegate.shared.track(taskIdentifier: task.taskIdentifier, upload: pending)
+          task.resume()
+        }
+      } catch {
+        task.cancel()
+        try? FileManager.default.removeItem(at: bodyFileUrl)
+        promise.reject("BG_UPLOAD_GUARD_UNAVAILABLE", "The upload could not be safely admitted.")
+      }
+      return
+    }
     UploadDelegate.shared.track(taskIdentifier: task.taskIdentifier, upload: pending)
     #if DEBUG
     NSLog(

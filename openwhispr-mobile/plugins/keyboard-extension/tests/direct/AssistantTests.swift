@@ -468,12 +468,11 @@ extension DirectDictationTests {
       expect(a.h.files(), [], "assistant upload rejected: no record or audio left")
       expect(a.h.transport.sends.count, 0, "assistant upload rejected: assistant never asked")
     }
-    // Words that come back empty are no instruction.
     do {
       let a = AssistantHarness()
       defer { a.h.cleanup() }
       a.instruct("   ")
-      expect(a.h.state, .failed(.noSpeech), "assistant empty instruction: no speech")
+      expect(a.h.state, .failed(.tryAgain), "assistant empty instruction: unclassified response")
       expect(a.h.transport.sends.count, 0, "assistant empty instruction: assistant never asked")
     }
     // Capture dying without usable speech trips fallback instead of flashing "No speech",

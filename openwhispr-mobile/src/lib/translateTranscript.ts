@@ -25,6 +25,7 @@ export interface TranslateOptions {
   inferenceRoute?: InferenceRoute;
   cleanupUnavailable?: string;
   onSkipped?: (reason: string) => void;
+  onAttempt?: (model: string | undefined, elapsedMs: number) => void;
   /** Polled while the request runs; true ends it and skips any retry. */
   shouldCancel?: () => boolean;
 }
@@ -109,9 +110,11 @@ export async function translateTranscript(
 
   const routing = routingFor(inferenceRoute);
 
+  let startedAt: number | undefined;
   try {
     const timeoutMs = await timeoutFor(text, inferenceRoute);
     const retryStrategy = createApiRetryStrategy();
+    startedAt = Date.now();
     const result = await withRetry(
       async () => {
         const { signal, cancel } = createTimeoutSignal(timeoutMs, shouldCancel);
@@ -141,6 +144,7 @@ export async function translateTranscript(
           !isAbortError(error) && !shouldCancel?.() && (retryStrategy.shouldRetry?.(error) ?? true),
       },
     );
+    options.onAttempt?.(result.model, Date.now() - startedAt);
     const reply = collapse(result.text);
     if (!reply || (await isCutOff(result.text, inferenceRoute))) {
       onSkipped?.(failureReason);
@@ -151,6 +155,7 @@ export async function translateTranscript(
     if (reply === collapse(text)) return untranslated;
     return { text: result.text, translated: true };
   } catch {
+    if (startedAt !== undefined) options.onAttempt?.(undefined, Date.now() - startedAt);
     onSkipped?.(failureReason);
     return untranslated;
   }

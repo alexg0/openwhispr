@@ -154,13 +154,28 @@ extension DirectDictationTests {
 
     // Responses.
     typealias R = DirectDictationRequests
-    expect(R.parseTranscribe(status: 200, body: json(#"{"text":"Hello.","originalText":"hello","cleanupApplied":true}"#)),
-           .success(text: "Hello.", originalText: "hello", cleanupApplied: true), "200 cleaned")
+    expect(R.parseTranscribe(status: 200, body: json(#"{"text":"Hello.","originalText":"hello","cleanupApplied":true,"cleanupMs":250}"#)),
+           .success(text: "Hello.", originalText: "hello", cleanupApplied: true, cleanupMs: 250), "200 cleaned with reported cleanup time")
+    for key in ["processingMs", "processing_ms", "transcriptionMs", "transcription_ms", "sttProcessingMs", "stt_processing_ms"] {
+      let body = try! JSONSerialization.data(withJSONObject: ["text": "Hello.", key: 900])
+      expect(R.parseTranscribe(status: 200, body: body),
+             .success(text: "Hello.", originalText: nil, cleanupApplied: nil, processingMs: 900), "reported transcription timing alias " + key)
+    }
+    for key in ["cleanup_ms", "reasoningMs", "reasoning_ms"] {
+      let body = try! JSONSerialization.data(withJSONObject: ["text": "Hello.", key: 250])
+      expect(R.parseTranscribe(status: 200, body: body),
+             .success(text: "Hello.", originalText: nil, cleanupApplied: nil, cleanupMs: 250), "reported cleanup timing alias " + key)
+    }
+    for value in ["true", "-1", "1e100", "\"250\""] {
+      expect(R.parseTranscribe(status: 200, body: json("{\"text\":\"Hello.\",\"cleanupMs\":\(value)}")),
+             .success(text: "Hello.", originalText: nil, cleanupApplied: nil), "invalid cleanup time is omitted")
+    }
     expect(R.parseTranscribe(status: 200, body: json(#"{"cleaned_text":"Hi.","raw_text":"hi","cleanup_applied":false}"#)),
            .success(text: "Hi.", originalText: "hi", cleanupApplied: false), "200 snake_case aliases")
     expect(R.parseTranscribe(status: 200, body: json(#"{"originalText":"only raw"}"#)),
            .success(text: "only raw", originalText: "only raw", cleanupApplied: nil), "200 with only originalText")
-    expect(R.parseTranscribe(status: 200, body: json(#"{"text":"  "}"#)), .noSpeech, "200 blank text")
+    expect(R.parseTranscribe(status: 200, body: json(#"{"text":"  "}"#)), .unclassified, "200 blank text is not a silence verdict")
+    expect(R.parseTranscribe(status: 200, body: json(#"{}"#)), .unclassified, "200 missing text is not a silence verdict")
     for key in ["original_text", "rawText", "raw_text", "rawTranscript", "raw_transcript"] {
       let body = try! JSONSerialization.data(withJSONObject: [key: "spoken words"])
       expect(R.parseTranscribe(status: 200, body: body),
@@ -175,9 +190,9 @@ extension DirectDictationTests {
     expect(R.parseTranscribe(status: 500, body: Data()), .retryable, "500")
     expect(R.parseTranscribe(status: 503, body: Data()), .retryable, "503")
     expect(R.parseTranscribe(status: 408, body: Data()), .retryable, "408")
-    expect(R.parseTranscribe(status: 0, body: Data()), .retryable, "transport error")
+    expect(R.parseTranscribe(status: 0, body: Data()), .unclassified, "transport error has an unknown outcome")
     expect(R.parseTranscribe(status: 413, body: Data()), .rejected, "413")
-    expect(R.parseTranscribe(status: 200, body: json("<html>")), .retryable, "200 that isn't JSON")
+    expect(R.parseTranscribe(status: 200, body: json("<html>")), .unclassified, "200 that isn't JSON is not automatically resent")
     expect(R.parseReason(status: 200, body: json(#"{"text":"Cleaned."}"#)), "Cleaned.", "reason 200")
     expect(R.parseReason(status: 200, body: json(#"{"text":""}"#)) == nil, true, "reason empty text")
     expect(R.parseReason(status: 403, body: json(#"{"text":"x"}"#)) == nil, true, "reason refused")

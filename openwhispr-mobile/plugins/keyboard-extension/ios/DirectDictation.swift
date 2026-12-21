@@ -38,11 +38,30 @@ extension DirectCapture {
   func reset() { stop() }
 }
 
+protocol DirectTakeCaptureAuthority {
+  func begin(takeID: String, context: Data, createRecord: () throws -> Void) throws
+  func started(takeID: String) throws
+  func stopped(takeID: String, stop: () throws -> Void) throws
+  func cancel(takeID: String, stop: () throws -> Void) throws
+  func write(takeID: String, write: () throws -> Void) throws
+}
+
 protocol DirectTransport {
   /// Status 0 means a transport error.
   func upload(_ request: URLRequest, fromFile: URL, completion: @escaping (Int, Data) -> Void) -> DirectCancellable
   func send(_ request: URLRequest, completion: @escaping (Int, Data) -> Void) -> DirectCancellable
   func stream(_ request: URLRequest, completion: @escaping (DirectAssistantOutcome) -> Void) -> DirectCancellable
+}
+
+struct DirectWinnerRef {
+  let ordinal: Int
+  let version: String
+}
+
+struct DirectInsertion {
+  let text: String
+  let originalText: String?
+  let tone: String
 }
 
 protocol DirectScheduler {
@@ -122,6 +141,17 @@ struct DirectDependencies {
   /// Releases a held audio session without notifying other apps to resume (used when a resume
   /// expired across suspension or a phone call became active).
   var dropHeldOtherAudio: () -> Void = {}
+  var takeCaptureAuthority: DirectTakeCaptureAuthority? = nil
+  var guardedCloudUpload: ((_ context: DirectRequestContext, _ request: URLRequest, _ body: URL,
+                            _ transferID: String, _ completion: @escaping (Int, Data) -> Void) throws -> DirectCancellable)? = nil
+  var guardedCloudSend: ((_ context: DirectRequestContext, _ request: URLRequest,
+                          _ completion: @escaping (Int, Data) -> Void) throws -> DirectCancellable)? = nil
+  var readDirectContext: ((_ id: String) throws -> Data?)? = nil
+  var retainDirectAudio: ((_ id: String, _ url: URL) throws -> Void)? = nil
+  var settleDirectTake: ((_ record: DirectDictationRecord, _ transferID: String?) throws -> DirectWinnerRef?)? = nil
+  var settleDirectSilence: ((_ id: String, _ local: Bool) throws -> DirectWinnerRef?)? = nil
+  var deliverDirectTake: ((_ id: String, _ version: String, _ ownerIsCurrent: () -> Bool,
+                           _ insert: (DirectInsertion) -> Void) throws -> Void)? = nil
 }
 
 /// A dictation the keyboard records and transcribes itself when the app isn't running: uploaded
@@ -158,7 +188,7 @@ final class DirectDictation {
   /// `directMeterLevel` of each chunk, for the waveform.
   var onLevel: ((Float) -> Void)?
   /// The final text, already snippet-expanded.
-  var onText: ((String) -> Void)?
+  var onText: ((DirectInsertion) -> Void)?
   /// The assistant wrote a version: every version of its session, for the review card. Called
   /// before the state goes back to idle, so the card is up when the pill is redrawn.
   var onAssistantResult: ((DirectAssistantResult) -> Void)?
@@ -241,6 +271,10 @@ final class DirectDictation {
     var captureRetries = 0
     var attempt = 0
     var durationMs = 0
+    var transferID: String?
+    var transcribeMs: Int?
+    var cleanupMs: Int?
+    var translateMs: Int?
     /// Set for a spoken instruction: its text goes to the assistant and is never typed.
     var assistant: AssistantTake?
   }
@@ -309,8 +343,10 @@ final class DirectDictation {
   }
 
   private struct ResultForInsertion {
-    let text: String
+    let insertion: DirectInsertion
     let place: Place
+    let takeID: String?
+    let winnerVersion: String?
   }
 
   /// A Cloud take encoded when the keyboard was covered, not yet sent.
@@ -435,13 +471,29 @@ final class DirectDictation {
   ) {
     let token: Int
     do {
+      var openedWriter: PcmFileWriter?
       // The record first, so audio on disk always has an owner, and says which engine it is
       // for, so a Local take left behind is never resumed as an upload.
-      try deps.store.begin(
-        jobId: jobId, userId: config.userId, documentID: documentID, tone: tone, engine: recordEngine,
-        translationTarget: translation?.code, translationLabel: translation?.label
-      )
-      let writer = try PcmFileWriter(url: deps.store.pcmURL(jobId: jobId))
+      let createRecord = {
+        do {
+          try self.deps.store.begin(
+            jobId: jobId, userId: config.userId, documentID: documentID, tone: tone, engine: recordEngine,
+            translationTarget: translation?.code, translationLabel: translation?.label,
+            takeTracked: assistant == nil && self.deps.takeCaptureAuthority != nil
+          )
+          openedWriter = try PcmFileWriter(url: self.deps.store.pcmURL(jobId: jobId))
+        } catch {
+          self.deps.store.cancel(jobId: jobId)
+          throw error
+        }
+      }
+      if assistant == nil, let authority = deps.takeCaptureAuthority {
+        let context = try DirectTakeContext.encode(config: config, tone: tone, translationTarget: translation?.code)
+        try authority.begin(takeID: jobId, context: context, createRecord: createRecord)
+      } else {
+        try createRecord()
+      }
+      guard let writer = openedWriter else { throw CocoaError(.fileWriteUnknown) }
       // Clear any waiting dictation before installing `job`, so a re-entrant `onHeldChange`
       // callback cannot tear down the job we are about to start.
       if assistant == nil {
@@ -456,7 +508,11 @@ final class DirectDictation {
       )
     } catch {
       deps.capture.cancelPrewarm()
-      deps.store.cancel(jobId: jobId)
+      if assistant == nil, let authority = deps.takeCaptureAuthority {
+        try? authority.cancel(takeID: jobId, stop: {})
+      } else {
+        deps.store.cancel(jobId: jobId)
+      }
       state = .failed(.tryAgain)
       return
     }
@@ -546,14 +602,29 @@ final class DirectDictation {
     job = nil
     generation = nil
     pendingAssistantFailure = nil
-    if wasCapturing {
-      if resetCapture { deps.capture.reset() } else { deps.capture.stop() }
-    } else {
-      deps.capture.cancelPrewarm()
+    let stopCapture = { [self] in
+      if wasCapturing {
+        if resetCapture { self.deps.capture.reset() } else { self.deps.capture.stop() }
+      } else {
+        self.deps.capture.cancelPrewarm()
+      }
     }
-    if let current {
-      current.writer?.close()
-      deps.store.cancel(jobId: current.jobId)
+    if let current, current.assistant == nil, let authority = deps.takeCaptureAuthority {
+      do {
+        try authority.cancel(takeID: current.jobId) {
+          stopCapture()
+          current.writer?.close()
+        }
+      } catch {
+        stopCapture()
+        current.writer?.close()
+      }
+    } else {
+      stopCapture()
+      if let current {
+        current.writer?.close()
+        deps.store.cancel(jobId: current.jobId)
+      }
     }
     state = .idle
   }
@@ -662,7 +733,7 @@ final class DirectDictation {
     }
     if let result = undeliveredText {
       undeliveredText = nil
-      onText?(result.text)
+      deliver(result)
       return
     }
     guard let take = suspendedTake else { return }
@@ -693,7 +764,7 @@ final class DirectDictation {
         undeliveredText = nil
       } else if isPlace(result.place, documentID: documentID), deliverableUserId() == result.place.userId {
         undeliveredText = nil
-        onText?(result.text)
+        deliver(result)
       }
     }
     switch state {
@@ -749,14 +820,26 @@ final class DirectDictation {
     guard job == nil, let documentID = readDocumentID?(), let (config, cookie) = cloudContext(forCapture: false),
       let record = deps.store.resumable(userId: config.userId, documentID: recordedIn), record.isCloud
     else { return false }
+    var captured = config
+    if record.takeTracked == true {
+      do {
+        guard let read = deps.readDirectContext, let data = try read(record.jobId),
+              let saved = DirectTakeContext.decodeConfig(data), saved.userId == config.userId,
+              case .cloud = saved.engine else { throw CocoaError(.fileReadCorruptFile) }
+        captured = saved
+      } catch {
+        state = .failed(.setUpInApp)
+        return true
+      }
+    }
     nextToken += 1
     job = Job(
       token: nextToken,
       jobId: record.jobId,
-      config: config,
+      config: captured,
       // The target the take started with, not today's.
       engine: .cloud(DirectRequestContext(
-        config: config, jobId: record.jobId, tone: record.tone, cookie: cookie,
+        config: captured, jobId: record.jobId, tone: record.tone, cookie: cookie,
         translationTarget: record.translationTarget, translationLabel: record.translationLabel
       )),
       tone: record.tone,
@@ -769,6 +852,16 @@ final class DirectDictation {
     if !FileManager.default.fileExists(atPath: deps.store.audioURL(jobId: record.jobId).path) {
       guard encodeRecovered(jobId: record.jobId) else { return true }
     }
+    if record.takeTracked == true {
+      do {
+        guard let retain = deps.retainDirectAudio else { throw CocoaError(.fileWriteUnknown) }
+        try retain(record.jobId, deps.store.audioURL(jobId: record.jobId))
+      } catch {
+        job = nil
+        state = .failed(.tryAgain)
+        return true
+      }
+    }
     upload()
     return true
   }
@@ -779,8 +872,8 @@ final class DirectDictation {
     let pcm = store.pcmURL(jobId: jobId)
     do {
       let scan = try PcmFileScan.scan(pcm)
-      guard scan.activity.durationMs > 0, !scan.activity.noSpeechLikely else {
-        store.cancel(jobId: jobId)
+      guard scan.activity.durationMs > 0 else {
+        if let current = job { abandon(current) }
         job = nil
         return false
       }
@@ -788,7 +881,7 @@ final class DirectDictation {
       try encode(jobId: jobId, durationMs: scan.activity.durationMs, gain: DirectGain.factor(peakSample: scan.peakSample))
       return true
     } catch {
-      try? store.fail(jobId: jobId, durationMs: job?.durationMs ?? 0)
+      if let current = job { abandon(current) }
       job = nil
       return false
     }
@@ -797,7 +890,12 @@ final class DirectDictation {
   // MARK: - Capture
 
   private func captureStarted() {
-    guard state == .starting, let token = job?.token else { return }
+    guard state == .starting, let current = job else { return }
+    let token = current.token
+    if current.assistant == nil, let authority = deps.takeCaptureAuthority {
+      do { try authority.started(takeID: current.jobId) }
+      catch { captureUnavailable(); return }
+    }
     startTimer?.cancel()
     startTimer = nil
     lastStuckConfirmAtMs = nil
@@ -957,9 +1055,24 @@ final class DirectDictation {
   private func discardCaptureJob(_ current: Job, resetCapture: Bool) {
     cancelTimers()
     job = nil
-    if resetCapture { deps.capture.reset() } else { deps.capture.stop() }
-    current.writer?.close()
-    deps.store.cancel(jobId: current.jobId)
+    let stopCapture = { [self] in
+      if resetCapture { self.deps.capture.reset() } else { self.deps.capture.stop() }
+    }
+    if current.assistant == nil, let authority = deps.takeCaptureAuthority {
+      do {
+        try authority.cancel(takeID: current.jobId) {
+          stopCapture()
+          current.writer?.close()
+        }
+      } catch {
+        stopCapture()
+        current.writer?.close()
+      }
+    } else {
+      stopCapture()
+      current.writer?.close()
+      deps.store.cancel(jobId: current.jobId)
+    }
   }
 
   private func captureUnavailable() {
@@ -993,18 +1106,51 @@ final class DirectDictation {
       return
     }
     cancelTimers()
-    deps.capture.stop()
-    current.writer?.close()
+    if current.assistant == nil, let authority = deps.takeCaptureAuthority {
+      do {
+        try authority.stopped(takeID: current.jobId) {
+          self.deps.capture.stop()
+          current.writer?.close()
+        }
+      } catch {
+        deps.capture.stop()
+        current.writer?.close()
+        job = nil
+        state = .failed(.tryAgain)
+        return
+      }
+    } else {
+      deps.capture.stop()
+      current.writer?.close()
+    }
     current.durationMs = capturedMs
     let store = deps.store
     let jobId = current.jobId
 
     let gain = DirectGain.factor(peakSample: current.meter.representativePeakSample())
     let activity = current.meter.result(gain: gain)
-    if activity.noSpeechLikely {
-      store.cancel(jobId: jobId)
+    if current.durationMs == 0 {
+      abandon(current)
       job = nil
-      state = shouldUpload ? .failed(.noSpeech) : .idle
+      state = shouldUpload ? .failed(.tryAgain) : .idle
+      return
+    }
+    if case .local = current.engine, activity.noSpeechLikely {
+      if deps.takeCaptureAuthority != nil {
+        do {
+          guard let settle = deps.settleDirectSilence else { throw CocoaError(.fileWriteUnknown) }
+          let winner = try settle(jobId, true)
+          job = nil
+          state = shouldUpload && winner?.ordinal == 0 ? .failed(.noSpeech) : .idle
+        } catch {
+          job = nil
+          state = .failed(.tryAgain)
+        }
+      } else {
+        store.cancel(jobId: jobId)
+        job = nil
+        state = shouldUpload ? .failed(.noSpeech) : .idle
+      }
       return
     }
 
@@ -1021,7 +1167,7 @@ final class DirectDictation {
     do {
       try encode(jobId: jobId, durationMs: current.durationMs, gain: gain)
     } catch {
-      abandon(current)
+      if current.assistant != nil || deps.takeCaptureAuthority == nil { abandon(current) }
       job = nil
       state = shouldUpload ? .failed(.tryAgain) : .idle
       return
@@ -1045,13 +1191,26 @@ final class DirectDictation {
     upload()
   }
 
+  private func writeTake(jobId: String, assistant: Bool, _ write: () throws -> Void) throws {
+    if !assistant, let authority = deps.takeCaptureAuthority {
+      try authority.write(takeID: jobId, write: write)
+    } else {
+      try write()
+    }
+  }
+
   private func encode(jobId: String, durationMs: Int, gain: Float) throws {
     let store = deps.store
-    // Save the duration before replacing PCM, so recovery can use either representation.
-    try store.setDuration(jobId: jobId, durationMs: durationMs)
-    let pcm = store.pcmURL(jobId: jobId)
-    try deps.encode(pcm, store.audioURL(jobId: jobId), gain)
-    try? FileManager.default.removeItem(at: pcm)
+    try writeTake(jobId: jobId, assistant: job?.assistant != nil) {
+      try store.setDuration(jobId: jobId, durationMs: durationMs)
+      let pcm = store.pcmURL(jobId: jobId)
+      try deps.encode(pcm, store.audioURL(jobId: jobId), gain)
+      try? FileManager.default.removeItem(at: pcm)
+    }
+    if job?.assistant == nil, deps.takeCaptureAuthority != nil {
+      guard let retain = deps.retainDirectAudio else { throw CocoaError(.fileWriteUnknown) }
+      try retain(jobId, store.audioURL(jobId: jobId))
+    }
   }
 
   // MARK: - On the device
@@ -1074,8 +1233,10 @@ final class DirectDictation {
       return
     }
     do {
-      try store.setDuration(jobId: current.jobId, durationMs: current.durationMs)
-      try PcmWav.wrap(pcmURL: store.pcmURL(jobId: current.jobId), into: wav)
+      try writeTake(jobId: current.jobId, assistant: current.assistant != nil) {
+        try store.setDuration(jobId: current.jobId, durationMs: current.durationMs)
+        try PcmWav.wrap(pcmURL: store.pcmURL(jobId: current.jobId), into: wav)
+      }
     } catch {
       failJob(.tryAgain, turnOff: false)
       return
@@ -1135,8 +1296,10 @@ final class DirectDictation {
     languageHint: String?,
     token: Int
   ) {
+    let startedAt = deps.store.now()
     inFlight = transcriber.transcribe(wavURL: wav, languageHint: languageHint) { [weak self] result in
       guard let self, self.job?.token == token else { return }
+      self.job?.transcribeMs = Int(max(0, self.deps.store.now() - startedAt))
       self.inFlight = nil
       switch result {
       // No words is a failed take (its PCM kept for a retry), never an empty insert.
@@ -1167,15 +1330,32 @@ final class DirectDictation {
     state = .transcribing
     let store = deps.store
     do {
-      let request = try DirectDictationRequests.makeTranscribeRequest(
-        context,
-        audioURL: store.audioURL(jobId: current.jobId),
-        bodyURL: store.bodyURL(jobId: current.jobId),
-        boundary: deps.makeBoundary()
-      )
+      var request: URLRequest?
+      try writeTake(jobId: current.jobId, assistant: current.assistant != nil) {
+        request = try DirectDictationRequests.makeTranscribeRequest(
+          context,
+          audioURL: store.audioURL(jobId: current.jobId),
+          bodyURL: store.bodyURL(jobId: current.jobId),
+          boundary: deps.makeBoundary()
+        )
+        if current.assistant == nil { try store.markTransferUncertain(jobId: current.jobId) }
+      }
+      guard let request else { throw CocoaError(.fileWriteUnknown) }
       let token = current.token
-      inFlight = deps.transport.upload(request, fromFile: store.bodyURL(jobId: current.jobId)) { [weak self] status, body in
-        self?.transcribed(token: token, status: status, body: body)
+      let startedAt = store.now()
+      let completion: (Int, Data) -> Void = { [weak self] status, body in
+        guard let self, self.job?.token == token else { return }
+        self.job?.transcribeMs = Int(max(0, store.now() - startedAt))
+        self.transcribed(token: token, status: status, body: body)
+      }
+      let bodyURL = store.bodyURL(jobId: current.jobId)
+      if current.assistant == nil && deps.takeCaptureAuthority != nil {
+        guard let guarded = deps.guardedCloudUpload else { throw CocoaError(.fileWriteUnknown) }
+        let transferID = UUID().uuidString
+        job?.transferID = transferID
+        inFlight = try guarded(context, request, bodyURL, transferID, completion)
+      } else {
+        inFlight = deps.transport.upload(request, fromFile: bodyURL, completion: completion)
       }
     } catch {
       failJob(.tryAgain, turnOff: false)
@@ -1188,11 +1368,14 @@ final class DirectDictation {
     inFlight = nil
     let outcome = DirectDictationRequests.parseTranscribe(status: status, body: body)
     switch outcome {
-    case let .success(text, _, _) where current.assistant != nil:
+    case let .success(text, _, _, _, _) where current.assistant != nil:
       instructed(text, by: current)
-    case let .success(text, original, applied):
+    case let .success(text, original, applied, processingMs, cleanupMs):
+      if let processingMs { job?.transcribeMs = processingMs }
+      job?.cleanupMs = cleanupMs
       // As the app: a transcript that came back without cleanup gets one cleanup pass.
-      if current.config.cleanup.enabled && applied != true {
+      if case let .cloud(context) = current.engine,
+         current.config.cleanup.enabled && context.tone != "raw" && applied != true {
         cleanUp(raw: text, original: original ?? text, token: token)
       } else if let appleCleanup = current.config.appleCleanup, applied != true {
         cleanUpWithAppleIntelligence(
@@ -1202,12 +1385,31 @@ final class DirectDictation {
         translateThenFinish(text: text, original: original ?? text, cleanupApplied: applied, token: token)
       }
     case .noSpeech:
-      deps.store.cancel(jobId: current.jobId)
-      job = nil
-      if current.assistant != nil, case let .cloud(context) = current.engine {
-        rememberHiddenAssistantFailure(.noSpeech, context: context)
+      if current.assistant == nil && deps.takeCaptureAuthority != nil {
+        do {
+          guard let settle = deps.settleDirectSilence else { throw CocoaError(.fileWriteUnknown) }
+          let winner = try settle(current.jobId, false)
+          job = nil
+          state = winner?.ordinal == 0 ? .failed(.noSpeech) : .idle
+        } catch {
+          job = nil
+          state = .failed(.tryAgain)
+        }
+      } else {
+        deps.store.cancel(jobId: current.jobId)
+        job = nil
+        if current.assistant != nil, case let .cloud(context) = current.engine {
+          rememberHiddenAssistantFailure(.noSpeech, context: context)
+        }
+        state = .failed(.noSpeech)
       }
-      state = .failed(.noSpeech)
+    case .unclassified:
+      if current.assistant != nil {
+        failJob(.tryAgain, turnOff: false)
+      } else {
+        job = nil
+        state = .failed(.setUpInApp)
+      }
     case .unauthorized:
       failJob(.signInAgain, turnOff: true)
     case .policyBlocked:
@@ -1275,12 +1477,27 @@ final class DirectDictation {
       translateThenFinish(text: raw, original: original, cleanupApplied: false, token: token)
       return
     }
-    inFlight = deps.transport.send(request) { [weak self] status, body in
-      guard let self, self.job?.token == token else { return }
-      self.inFlight = nil
-      let cleaned = DirectDictationRequests.parseReason(status: status, body: body)
-      self.translateThenFinish(text: cleaned ?? raw, original: original, cleanupApplied: cleaned != nil, token: token)
+    do {
+      let startedAt = deps.store.now()
+      inFlight = try sendCloud(context: context, request: request) { [weak self] status, body in
+        guard let self, self.job?.token == token else { return }
+        self.job?.cleanupMs = Int(max(0, self.deps.store.now() - startedAt))
+        self.inFlight = nil
+        let cleaned = DirectDictationRequests.parseReason(status: status, body: body)
+        self.translateThenFinish(text: cleaned ?? raw, original: original, cleanupApplied: cleaned != nil, token: token)
+      }
+    } catch {
+      failJob(.tryAgain, turnOff: false)
     }
+  }
+
+  private func sendCloud(context: DirectRequestContext, request: URLRequest,
+                         completion: @escaping (Int, Data) -> Void) throws -> DirectCancellable {
+    if job?.assistant == nil && deps.takeCaptureAuthority != nil {
+      guard let send = deps.guardedCloudSend else { throw CocoaError(.fileWriteUnknown) }
+      return try send(context, request, completion)
+    }
+    return deps.transport.send(request, completion: completion)
   }
 
   /// Snippets expand first, since their triggers are in the spoken language (as the app's
@@ -1305,17 +1522,23 @@ final class DirectDictation {
              translationFailed: true)
       return
     }
-    inFlight = deps.transport.send(request) { [weak self] status, body in
-      guard let self, self.job?.token == token else { return }
-      self.inFlight = nil
-      let outcome = DirectDictationRequests.parseTranslation(status: status, body: body, input: expanded)
-      if case let .translated(translated) = outcome {
-        self.finish(text: translated, original: original, cleanupApplied: cleanupApplied, translatedTo: target,
-                    translationFailed: false)
-      } else {
-        self.finish(text: expanded, original: original, cleanupApplied: cleanupApplied, translatedTo: nil,
-                    translationFailed: outcome == .failed)
+    do {
+      let startedAt = deps.store.now()
+      inFlight = try sendCloud(context: context, request: request) { [weak self] status, body in
+        guard let self, self.job?.token == token else { return }
+        self.job?.translateMs = Int(max(0, self.deps.store.now() - startedAt))
+        self.inFlight = nil
+        let outcome = DirectDictationRequests.parseTranslation(status: status, body: body, input: expanded)
+        if case let .translated(translated) = outcome {
+          self.finish(text: translated, original: original, cleanupApplied: cleanupApplied, translatedTo: target,
+                      translationFailed: false)
+        } else {
+          self.finish(text: expanded, original: original, cleanupApplied: cleanupApplied, translatedTo: nil,
+                      translationFailed: outcome == .failed)
+        }
       }
+    } catch {
+      failJob(.tryAgain, turnOff: false)
     }
   }
 
@@ -1324,14 +1547,50 @@ final class DirectDictation {
     text: String, original: String, cleanupApplied: Bool?, translatedTo: String?, translationFailed: Bool
   ) {
     guard let current = job else { return }
-    try? deps.store.complete(
-      jobId: current.jobId, text: text, originalText: original, cleanupApplied: cleanupApplied,
-      translatedTo: translatedTo, translationFailed: translationFailed, durationMs: current.durationMs
-    )
+    do {
+      try writeTake(jobId: current.jobId, assistant: current.assistant != nil) {
+        try deps.store.complete(
+          jobId: current.jobId, text: text, originalText: original, cleanupApplied: cleanupApplied,
+          translatedTo: translatedTo, translationFailed: translationFailed, durationMs: current.durationMs,
+          preserveAudio: current.assistant == nil, transcribeMs: current.transcribeMs,
+          cleanupMs: current.cleanupMs, translateMs: current.translateMs
+        )
+      }
+    } catch {
+      job = nil
+      state = .failed(.tryAgain)
+      return
+    }
+    guard let completedRecord = deps.store.record(jobId: current.jobId) else {
+      job = nil
+      state = .failed(.tryAgain)
+      return
+    }
+    var winner: DirectWinnerRef?
+    if current.assistant == nil && deps.takeCaptureAuthority != nil {
+      do {
+        guard let settle = deps.settleDirectTake else {
+          throw CocoaError(.fileWriteUnknown)
+        }
+        winner = try settle(completedRecord, current.transferID)
+      } catch {
+        job = nil
+        state = .failed(.tryAgain)
+        return
+      }
+      guard winner?.ordinal == 0 else {
+        job = nil
+        state = .idle
+        return
+      }
+    }
     let place = Place(
       userId: current.config.userId, documentID: current.documentID, contextBefore: current.contextBefore,
       atMs: deps.store.now()
     )
+    let result = ResultForInsertion(insertion: DirectInsertion(text: text, originalText: original, tone: completedRecord.tone),
+                                    place: place, takeID: winner == nil ? nil : current.jobId,
+                                    winnerVersion: winner?.version)
     let deliverNow = keyboardVisible
       && readDocumentID?().map { isPlace(place, documentID: $0) } == true
       && deliverableUserId() == place.userId
@@ -1339,11 +1598,27 @@ final class DirectDictation {
     if !deliverNow {
       // Set before returning to .idle so onStateChange(.idle) sees `hasHeldDictation` immediately
       // and doesn't flash "Tap to speak" or re-warm a model while hidden.
-      undeliveredText = ResultForInsertion(text: text, place: place)
+      undeliveredText = result
     }
     state = .idle
     if deliverNow {
-      onText?(text)
+      deliver(result)
+    }
+  }
+
+  private func deliver(_ result: ResultForInsertion) {
+    guard let id = result.takeID, let version = result.winnerVersion else {
+      onText?(result.insertion)
+      return
+    }
+    guard let deliver = deps.deliverDirectTake, let insert = onText else { return }
+    do {
+      try deliver(id, version, {
+        guard self.keyboardVisible, let documentID = self.readDocumentID?() else { return false }
+        return self.isPlace(result.place, documentID: documentID) && self.deliverableUserId() == result.place.userId
+      }, insert)
+    } catch {
+      state = .failed(.tryAgain)
     }
   }
 
@@ -1366,7 +1641,9 @@ final class DirectDictation {
     if current.assistant != nil {
       deps.store.cancel(jobId: current.jobId)
     } else {
-      try? deps.store.fail(jobId: current.jobId, durationMs: current.durationMs)
+      try? writeTake(jobId: current.jobId, assistant: false) {
+        try deps.store.fail(jobId: current.jobId, durationMs: current.durationMs)
+      }
     }
   }
 

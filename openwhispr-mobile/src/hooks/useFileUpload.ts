@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Platform } from 'react-native';
+import { AppGroupStorage } from '../../modules/app-group-storage/src';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { AudioTools } from '../../modules/audio-tools/src';
@@ -12,6 +14,15 @@ import {
   snapshotTextInference,
   snapshotTranscriptionJob,
 } from '../lib/inferenceRouting';
+import { encodeNativeUploadContext, decodeNativeTakeContext } from '../lib/nativeKeyboardContext';
+import { processNativeAppTake } from '../lib/processNativeAppTake';
+import { retryNativeKeyboardTake } from '../lib/retryNativeKeyboardTake';
+import { withActiveProviderJob } from '../lib/providerJobActivity';
+import { erasePendingVerifiedAudio } from '../lib/erasePendingVerifiedAudio';
+import { captureDictationContext } from '../lib/productEvents';
+import { useConfigStore } from '../store/useConfigStore';
+import { useAuthStore } from '../store/useAuthStore';
+import { useProcessingModeStore } from '../store/useProcessingModeStore';
 import { transcribeAndCleanup } from '../lib/transcribeAndCleanup';
 import { getUploadAndMeetingLanguage } from '../lib/transcriptionLanguage';
 import { toFriendlyTranscriptionErrorMessage } from '../lib/transcriptionErrors';
@@ -23,7 +34,7 @@ import { MAX_FILE_SIZE } from '../config/constants';
 import type { TranscriptionProvider } from '../types';
 
 export interface UseFileUploadOptions {
-  onComplete?: (text: string) => void;
+  onComplete?: (text: string, result?: { nativeCopied: boolean }) => void;
   onError?: (error: Error) => void;
   // Private mode but the on-device model is unavailable. We never upload
   // silently — the caller prompts, and may invoke retryWithCloud to transcribe
@@ -106,6 +117,14 @@ const isNonRetryableLocalAudioError = (error: unknown): boolean => {
 export function useFileUpload(options: UseFileUploadOptions = {}) {
   const [isProcessing, setIsProcessing] = useState(false);
   const [currentText, setCurrentText] = useState('');
+  const currentTake = useRef<string | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const addTranscript = useTranscriptStore((state) => state.addTranscript);
   const addFailedTranscript = useTranscriptStore((state) => state.addFailedTranscript);
 
@@ -184,6 +203,199 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
 
       setCurrentText('');
       const transcriptId = createTranscriptId();
+      if (Platform.OS === 'ios') {
+        const captured = captureDictationContext();
+        const raw = encodeNativeUploadContext({
+          route: jobRoute,
+          language: getUploadAndMeetingLanguage() ?? null,
+          localModel: getPickedLocalModel('upload') ?? null,
+          cleanupEnabled: useConfigStore.getState().config?.cleanupEnabled ?? true,
+          usageIdentity: captured.identity && {
+            userId: captured.identity.userId,
+            isAnonymous: captured.identity.isAnonymous,
+          },
+        });
+        const context = decodeNativeTakeContext(raw);
+        const authority = AppGroupStorage.takeAuthority;
+        authority.createFileTake(transcriptId, raw);
+        currentTake.current = transcriptId;
+        const mayWrite = () => {
+          const auth = useAuthStore.getState();
+          if (
+            !auth.isInitialized ||
+            context.usageIdentity?.userId !== auth.user?.id ||
+            context.usageIdentity?.isAnonymous !== auth.user?.isAnonymous ||
+            (context.route.provider !== 'local' &&
+              useProcessingModeStore.getState().activeMode === 'private')
+          )
+            return false;
+          try {
+            return !!authority.readContext(transcriptId);
+          } catch {
+            return false;
+          }
+        };
+        // A file no retry can read (corrupt, wrong codec, empty) leaves no failed History row:
+        // the take and its retained audio are released instead.
+        let unreadable = false;
+        const process = async (request: import('../types').TranscriptionRequest) => {
+          const temporary: string[] = [];
+          try {
+            let audioUri = request.audioUri;
+            let fileName = request.fileName;
+            let mimeType = request.mimeType;
+            if (request.provider === 'local' && AudioTools.isAvailable()) {
+              const { LocalTranscriptionService } =
+                require('../services/transcription/LocalTranscriptionService') as typeof import('../services/transcription/LocalTranscriptionService');
+              if (
+                !LocalTranscriptionService.isAvailable() ||
+                !(await LocalTranscriptionService.isReadyForLanguage(
+                  request.localModel ?? undefined,
+                ))
+              ) {
+                throw new Error(
+                  'Local speech model is not available. Please download it first from Settings.',
+                );
+              }
+              const converted = await AudioTools.transcodeToWav(audioUri);
+              temporary.push(converted.uri);
+              if (!Number.isFinite(converted.durationMs) || converted.durationMs <= 0) {
+                throw Object.assign(
+                  new Error("This audio file doesn't contain any playable audio."),
+                  { code: 'EMPTY_AUDIO' },
+                );
+              }
+              audioUri = converted.uri;
+              fileName = fileName
+                ? fileName.includes('.')
+                  ? fileName.replace(/\.[^.]*$/, '.wav')
+                  : `${fileName}.wav`
+                : 'upload.wav';
+              mimeType = 'audio/wav';
+            }
+            return await transcribeAndCleanup(
+              { ...request, audioUri, fileName, mimeType },
+              {
+                onRawTranscript: (text) => {
+                  if (mounted.current && currentTake.current === transcriptId && mayWrite())
+                    setCurrentText(text);
+                },
+                shouldCancel: () => !mayWrite(),
+              },
+            );
+          } catch (error) {
+            if (request.provider === 'local' && isNonRetryableLocalAudioError(error)) {
+              unreadable = true;
+            }
+            throw error;
+          } finally {
+            await AudioTools.cleanup(temporary);
+          }
+        };
+        const retryWithCloud = async () => {
+          if (mounted.current && currentTake.current === transcriptId) setIsProcessing(true);
+          try {
+            await withActiveProviderJob(transcriptId, async () => {
+              const row = useTranscriptStore
+                .getState()
+                .transcripts.find((item) => item.id === transcriptId);
+              if (!row) throw new Error('The selected file is unavailable for Retry.');
+              const auth = useAuthStore.getState();
+              const cloudFallback =
+                context.route.provider === 'local'
+                  ? {
+                      ...context,
+                      route: { provider: 'cloud' as const, ...snapshotTextInference('cloud') },
+                      cloudFallbackConsent: true,
+                    }
+                  : undefined;
+              const result = await retryNativeKeyboardTake({
+                row,
+                authority,
+                decodeContext: decodeNativeTakeContext,
+                identity: auth.user
+                  ? { userId: auth.user.id, isAnonymous: auth.user.isAnonymous }
+                  : null,
+                initialized: auth.isInitialized,
+                localOnlyMode: useProcessingModeStore.getState().activeMode === 'private',
+                cloudFallback,
+                process,
+                saveWinner: (id) => useTranscriptStore.getState().saveTakeWinner(id),
+              });
+              if (result === 'silent') throw new Error('No speech detected.');
+            });
+          } finally {
+            if (mounted.current && currentTake.current === transcriptId) setIsProcessing(false);
+          }
+        };
+        setIsProcessing(true);
+        try {
+          const outcome = await withActiveProviderJob(transcriptId, () =>
+            processNativeAppTake({
+              id: transcriptId,
+              context,
+              fileUri: file.uri,
+              fileName: file.name,
+              mimeType: file.mimeType,
+              authority,
+              analyze: async () => null,
+              process,
+              saveWinner: (id) => useTranscriptStore.getState().saveTakeWinner(id),
+              onFailed: async (row, guard) => {
+                if (!unreadable) await addFailedTranscript(row, { mayWrite: guard });
+              },
+              isCurrent: () =>
+                mounted.current && currentTake.current === transcriptId && mayWrite(),
+              mayWrite,
+              delivery: 'copy',
+              insert: () => undefined,
+            }),
+          );
+          if (outcome === 'silent') throw new Error('No speech detected.');
+          if (
+            outcome === 'delivered' &&
+            mayWrite() &&
+            mounted.current &&
+            currentTake.current === transcriptId
+          ) {
+            const winner = authority.readWinner(transcriptId);
+            const row = winner?.payload ? (JSON.parse(winner.payload) as { text?: unknown }) : null;
+            if (typeof row?.text === 'string') {
+              setCurrentText(row.text);
+              options.onComplete?.(row.text, { nativeCopied: true });
+            }
+          }
+        } catch (error) {
+          if (unreadable) {
+            try {
+              authority.cancel(transcriptId);
+              await erasePendingVerifiedAudio();
+            } catch (cleanupError) {
+              if (__DEV__)
+                console.warn('[upload] could not release unreadable audio:', cleanupError);
+            }
+            throw toFriendlyUploadError(error);
+          }
+          if (
+            context.route.provider === 'local' &&
+            isLocalModelMissingError(error) &&
+            options.onLocalModelMissing
+          ) {
+            options.onLocalModelMissing(() => {
+              void retryWithCloud().catch((retryError) =>
+                options.onError?.(toFriendlyUploadError(retryError)),
+              );
+            });
+            return;
+          }
+          if (isUsageLimitError(error) && options.onUsageLimitReached) {
+            await options.onUsageLimitReached(error, retryWithCloud);
+            return;
+          }
+          throw error;
+        }
+        return;
+      }
       const clientTranscriptionId = `file-${randomUUID()}`;
       const retainedAudioUrl = await retainTranscriptAudio(file.uri, {
         transcriptId,
@@ -287,6 +499,7 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
             id: transcriptId,
             text: finalText,
             originalText: processedResult.originalText,
+            run: processedResult.transcription.run,
             audioUrl: retainedAudioUrl,
             audioFileName: file.name,
             audioMimeType: file.mimeType,

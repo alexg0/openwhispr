@@ -33,7 +33,9 @@ const sanitizePathPart = (value: string): string =>
     .slice(0, 80);
 
 export function isManagedTranscriptAudioUri(uri?: string | null): boolean {
-  return !!uri && !!FileSystem.cacheDirectory && uri.startsWith(TRANSCRIPT_AUDIO_DIR);
+  if (!uri || !FileSystem.cacheDirectory || !uri.startsWith(TRANSCRIPT_AUDIO_DIR)) return false;
+  const name = uri.slice(TRANSCRIPT_AUDIO_DIR.length);
+  return name !== '.' && name !== '..' && /^[a-zA-Z0-9._-]+$/.test(name);
 }
 
 /** The one path a meeting's recording lives at while the meeting records. */
@@ -315,6 +317,9 @@ export async function transcriptAudioExists(uri: string): Promise<boolean> {
 export async function deleteManagedTranscriptAudio(uri?: string | null): Promise<void> {
   if (!isManagedTranscriptAudioUri(uri)) return;
   await FileSystem.deleteAsync(uri as string, { idempotent: true });
+  if ((await FileSystem.getInfoAsync(uri as string)).exists) {
+    throw new Error('The retained recording could not be erased.');
+  }
 }
 
 // Failed rows keep their audio so they can be retried; after this window the

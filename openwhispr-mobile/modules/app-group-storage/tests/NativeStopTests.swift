@@ -14,7 +14,13 @@ final class UIApplication {
   }
 }
 
+enum CaptureOwner { case app, keyboard }
+
 class StopHost {
+  var currentCaptureOwner: CaptureOwner? = .keyboard
+  var dictationMode = true
+  func isDictationModeEnabled() -> Bool { dictationMode }
+  func shutdownAudioPipeline(reason: String) { calls.append("shutdown") }
   var calls: [String] {
     get { Events.log }
     set { Events.log = newValue }
@@ -61,7 +67,6 @@ class StopHost {
   func resumeOtherAudioKeepingMicWarm() { calls.append("resumeOtherAudio") }
   func setWarmMicState(isWarm: Bool) {}
   func startKeepAliveHeartbeat() {}
-  func updateKeepAliveHeartbeat() {}
   func stopKeepAliveHeartbeat() {}
   func resetWarmMicIdleTimer() { calls.append("deadline \(Int(idleSeconds))") }
 }
@@ -93,6 +98,13 @@ struct NativeStopTests {
     expect("a dead input holds the task, then releases", ["beginTask", "release", "rewriteFile"]) { $0.inputFlowing = false }
     expect("paused audio is given back after the task", ["beginTask", "resumeOtherAudio", "rewriteFile"]) { $0.takePausedOtherAudio = true }
     expect("a teardown caller cleans up itself", ["beginTask", "rewriteFile"], teardownFollows: true) { $0.idleSeconds = 0 }
+    // An app take settles the mic as a keyboard take does, and shuts the pipeline only outside dictation mode.
+    expect("app take with Right after releases the mic", ["rewriteFile", "release"]) { $0.currentCaptureOwner = .app; $0.idleSeconds = 0 }
+    expect("app take with a time sets its deadline", ["rewriteFile", "deadline 60"]) { $0.currentCaptureOwner = .app; $0.idleSeconds = 60 }
+    expect("app take hands paused audio back", ["rewriteFile", "resumeOtherAudio"]) { $0.currentCaptureOwner = .app; $0.takePausedOtherAudio = true }
+    expect("app take with a dead input releases", ["rewriteFile", "release"]) { $0.currentCaptureOwner = .app; $0.inputFlowing = false }
+    expect("app take left to teardown settles nothing", ["rewriteFile"], teardownFollows: true) { $0.currentCaptureOwner = .app; $0.idleSeconds = 0 }
+    expect("app take outside dictation mode shuts the pipeline", ["rewriteFile", "shutdown"]) { $0.currentCaptureOwner = .app; $0.dictationMode = false }
     // A stalled take (no frames after 250 ms or more) discards the file and releases once.
     expect("a stalled take releases once", ["release"]) { $0.clipWrittenFrames = 0 }
     expect("a cancelled stalled take releases once", ["release"]) { $0.clipWrittenFrames = 0; $0.cancelRequested = true }

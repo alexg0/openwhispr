@@ -6,6 +6,7 @@ export const KEYBOARD_TONES: { value: KeyboardTone; label: string; description: 
   { value: 'casual', label: 'Casual', description: 'Relaxed and conversational' },
   { value: 'very_casual', label: 'Very Casual', description: 'Loose and informal' },
   { value: 'excited', label: 'Excited', description: 'Energetic and enthusiastic' },
+  { value: 'raw', label: 'Raw', description: 'As transcribed, with no cleanup' },
 ];
 
 export const DEFAULT_KEYBOARD_TONE: KeyboardTone = 'default';

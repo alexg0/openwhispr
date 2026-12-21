@@ -59,7 +59,7 @@ beforeEach(() => {
 
 it('shows illustrative examples and saves a selected tone only on Continue', async () => {
   const screen = render(<ToneStep />);
-  expect(screen.getAllByRole('radio')).toHaveLength(5);
+  expect(screen.getAllByRole('radio')).toHaveLength(6);
   expect(screen.getByRole('radio', { name: /^Default\./ })).toBeSelected();
   fireEvent.press(screen.getByRole('radio', { name: /^Formal\./ }));
   expect(screen.getByRole('radio', { name: /^Formal\./ })).toBeSelected();
@@ -112,8 +112,12 @@ it('reads each tone with its description and example to screen readers', () => {
 it('keeps the intro to the comparison and what live tones need', () => {
   const screen = render(<ToneStep />);
   expect(screen.getByText('Compare the tones')).toBeTruthy();
-  expect(screen.getByText('The same lunch invitation, written five different ways.')).toBeTruthy();
-  expect(screen.getByText('Live tones need Cloud, Text Cleanup, and an account.')).toBeTruthy();
+  expect(screen.getByText('The same lunch invitation, shown in each tone.')).toBeTruthy();
+  expect(
+    screen.getByText(
+      'Styled tones need Cloud, Text Cleanup, and an account. Raw needs none of these.',
+    ),
+  ).toBeTruthy();
   expect(screen.queryByText(/illustrative/)).toBeNull();
   expect(screen.queryByText(/choose Local/)).toBeNull();
 });

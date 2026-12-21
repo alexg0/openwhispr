@@ -28,6 +28,14 @@ public struct Field<Value> {
 
 public struct TestDefinition {
   public let onCreate: (() -> Void)?
+  public let name: String?
+  public let invoke: (() throws -> Any)?
+
+  public init(onCreate: (() -> Void)?, name: String? = nil, invoke: (() throws -> Any)? = nil) {
+    self.onCreate = onCreate
+    self.name = name
+    self.invoke = invoke
+  }
 }
 
 public typealias ModuleDefinition = [TestDefinition]
@@ -58,7 +66,7 @@ public func AsyncFunction<Argument>(
 ) -> TestDefinition { TestDefinition(onCreate: nil) }
 public func Function<Result>(
   _ name: String, _ body: @escaping () throws -> Result
-) -> TestDefinition { TestDefinition(onCreate: nil) }
+) -> TestDefinition { TestDefinition(onCreate: nil, name: name, invoke: { try body() }) }
 public func Function<Argument, Result>(
   _ name: String, _ body: @escaping (Argument) throws -> Result
 ) -> TestDefinition { TestDefinition(onCreate: nil) }

@@ -28,6 +28,11 @@ struct DirectDictationRecord: Codable, Equatable {
   /// The take had a target and `text` was left untranslated for a reason other than an unchanged
   /// reply, so History can say so. Optional: records written before it still decode.
   var translationFailed: Bool?
+  var transferUncertain: Bool? = nil
+  var takeTracked: Bool? = nil
+  var transcribeMs: Int? = nil
+  var cleanupMs: Int? = nil
+  var translateMs: Int? = nil
 
   static let cloudEngine = "cloud"
   /// The spoken instruction of a voice assistant request. Never resumed as a dictation and never
@@ -46,8 +51,6 @@ struct DirectDictationRecord: Codable, Equatable {
 final class DirectDictationStore {
   static let folderName = "direct-dictations"
   static let resumeWindowMs: Int64 = 10 * 60 * 1000
-  static let maxRecords = 500
-  static let maxFailedAudio = 10
 
   private let directory: URL
   /// Epoch milliseconds; the state machine reads it too, so its tests share the store's clock.
@@ -70,15 +73,23 @@ final class DirectDictationStore {
   /// Written before recording starts, so audio on disk always has an owner.
   func begin(
     jobId: String, userId: String, documentID: UUID, tone: String, engine: String,
-    translationTarget: String?, translationLabel: String?
+    translationTarget: String?, translationLabel: String?, takeTracked: Bool = false
   ) throws {
     try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
     try write(DirectDictationRecord(
       jobId: jobId, status: .pending, userId: userId, documentID: documentID, startedAtMs: now(), completedAtMs: nil,
       durationMs: 0, tone: tone, text: nil, originalText: nil, cleanupApplied: nil,
       engine: engine, translationTarget: translationTarget, translationLabel: translationLabel,
-      translatedTo: nil, translationFailed: nil
+      translatedTo: nil, translationFailed: nil, takeTracked: takeTracked ? true : nil
     ))
+  }
+
+  func markTransferUncertain(jobId: String) throws {
+    guard var record = record(jobId: jobId), record.status == .pending else {
+      throw CocoaError(.fileReadNoSuchFile)
+    }
+    record.transferUncertain = true
+    try write(record)
   }
 
   func setDuration(jobId: String, durationMs: Int) throws {
@@ -89,10 +100,12 @@ final class DirectDictationStore {
 
   func complete(
     jobId: String, text: String, originalText: String?, cleanupApplied: Bool?, translatedTo: String?,
-    translationFailed: Bool, durationMs: Int
+    translationFailed: Bool, durationMs: Int, preserveAudio: Bool = false,
+    transcribeMs: Int? = nil, cleanupMs: Int? = nil, translateMs: Int? = nil
   ) throws {
-    guard var record = record(jobId: jobId) else { return }
+    guard var record = record(jobId: jobId) else { throw CocoaError(.fileReadNoSuchFile) }
     record.status = .completed
+    record.transferUncertain = nil
     record.completedAtMs = now()
     record.durationMs = durationMs
     record.text = text
@@ -100,11 +113,13 @@ final class DirectDictationStore {
     record.cleanupApplied = cleanupApplied
     record.translatedTo = translatedTo
     record.translationFailed = translationFailed
+    record.transcribeMs = transcribeMs
+    record.cleanupMs = cleanupMs
+    record.translateMs = translateMs
     try write(record)
-    remove([
-      pcmURL(jobId: jobId), audioURL(jobId: jobId), bodyURL(jobId: jobId), partialURL(jobId: jobId),
-      wavURL(jobId: jobId),
-    ])
+    var disposable = [bodyURL(jobId: jobId), partialURL(jobId: jobId), wavURL(jobId: jobId)]
+    if !preserveAudio { disposable += [pcmURL(jobId: jobId), audioURL(jobId: jobId)] }
+    remove(disposable)
   }
 
   /// History can retry from the encoded take, or from PCM if encoding failed (and always from
@@ -117,7 +132,6 @@ final class DirectDictationStore {
     try write(record)
     remove([bodyURL(jobId: jobId), partialURL(jobId: jobId), wavURL(jobId: jobId)])
     if fileManager.fileExists(atPath: audioURL(jobId: jobId).path) { remove([pcmURL(jobId: jobId)]) }
-    prune()
   }
 
   func cancel(jobId: String) {
@@ -139,22 +153,12 @@ final class DirectDictationStore {
     let cutoff = now() - Self.resumeWindowMs
     return allRecords()
       .filter { record in
-        record.status == .pending && record.isCloud && record.userId == userId && record.documentID == documentID
+        record.status == .pending && record.transferUncertain != true && record.isCloud && record.userId == userId && record.documentID == documentID
           && record.startedAtMs > cutoff
           && (fileManager.fileExists(atPath: audioURL(jobId: record.jobId).path)
             || fileManager.fileExists(atPath: pcmURL(jobId: record.jobId).path))
       }
       .max { order($0, $1) }
-  }
-
-  /// Keeps the 500 newest records and the audio of the 10 newest failed ones.
-  func prune() {
-    let records = allRecords().sorted { order($1, $0) }  // newest first
-    for record in records.dropFirst(Self.maxRecords) { cancel(jobId: record.jobId) }
-    let failed = records.prefix(Self.maxRecords).filter { $0.status == .failed }
-    for record in failed.dropFirst(Self.maxFailedAudio) {
-      remove([audioURL(jobId: record.jobId), pcmURL(jobId: record.jobId), wavURL(jobId: record.jobId)])
-    }
   }
 
   private func allRecords() -> [DirectDictationRecord] {

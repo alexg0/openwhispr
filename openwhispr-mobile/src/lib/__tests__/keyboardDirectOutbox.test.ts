@@ -7,13 +7,20 @@ import {
 
 const mockList = jest.fn();
 const mockRead = jest.fn();
+const mockInfo = jest.fn(async () => ({ exists: true }));
 const mockSave = jest.fn();
+const mockSaveWinner = jest.fn(async () => true);
+const mockMigrateWinner = jest.fn((_id: string, _userId: string) => 'imported');
+const mockEraseCovered = jest.fn();
+const mockReleaseWinnerAudio = jest.fn();
+let mockWinnerAcknowledged = false;
 let mockActiveUserId = 'u1';
 let mockOnAuth: (() => void) | undefined;
 
 jest.mock('expo-file-system/legacy', () => ({
   readDirectoryAsync: (...args: string[]) => mockList(...args),
   readAsStringAsync: (...args: string[]) => mockRead(...args),
+  getInfoAsync: () => mockInfo(),
   deleteAsync: async () => undefined,
 }));
 jest.mock('react-native', () => ({
@@ -37,15 +44,34 @@ jest.mock('@/store/useProcessingModeStore', () => ({
 }));
 jest.mock('@/store/useTranscriptStore', () => ({
   useTranscriptStore: {
-    getState: () => ({ isLoaded: true, transcripts: [], addTranscript: mockSave }),
+    getState: () => ({
+      isLoaded: true,
+      transcripts: [],
+      addTranscript: mockSave,
+      saveTakeWinner: mockSaveWinner,
+    }),
   },
 }));
 jest.mock('@/lib/productEvents', () => ({
   captureDictationContext: jest.fn(),
   recordDictationCompleted: jest.fn(),
 }));
+jest.mock('@/lib/eraseVerifiedDirectOutbox', () => ({
+  eraseVerifiedDirectOutbox: () => mockEraseCovered(),
+  eraseVerifiedDirectOutboxJob: jest.fn(),
+}));
+jest.mock('@/lib/releaseWinnerAudio', () => ({
+  releaseWinnerAudio: (...args: unknown[]) => mockReleaseWinnerAudio(...args),
+}));
 jest.mock('../../../modules/app-group-storage/src', () => ({
-  AppGroupStorage: { getAppGroupContainerPath: () => '/group' },
+  AppGroupStorage: {
+    getAppGroupContainerPath: () => '/group',
+    takeAuthority: {
+      eraseCoveredDirectOutbox: () => mockEraseCovered(),
+      migrateLegacyDirectWinner: (id: string, userId: string) => mockMigrateWinner(id, userId),
+      readWinner: () => ({ version: 'winner-1', historyAcknowledged: mockWinnerAcknowledged }),
+    },
+  },
 }));
 
 const NOW = Date.parse('2026-11-20T12:00:00.000Z');
@@ -69,7 +95,12 @@ function record(overrides: Record<string, unknown> = {}) {
 
 function harness(
   files: Record<string, string>,
-  options: { userId?: string | null; history?: string[]; wrapFails?: boolean } = {},
+  options: {
+    userId?: string | null;
+    history?: string[];
+    wrapFails?: boolean;
+    removeVerified?: (jobId: string) => Promise<void>;
+  } = {},
 ) {
   const disk = { ...files };
   const added: unknown[] = [];
@@ -85,6 +116,7 @@ function harness(
       },
       uri: (name) => `file:///group/direct-dictations/${name}`,
     },
+    ...(options.removeVerified ? { removeVerified: options.removeVerified } : {}),
     now: () => NOW,
     userId: () => (options.userId === undefined ? 'u1' : options.userId),
     hasTranscript: async (jobId) => (options.history ?? []).includes(jobId),
@@ -124,22 +156,102 @@ it('drains the new account after a switch interrupts an in-flight pass', async (
   mockActiveUserId = 'u1';
   const stop = startKeyboardDirectOutbox();
   try {
+    await new Promise<void>((resolve) => setImmediate(resolve));
     mockActiveUserId = 'u2';
     mockOnAuth?.();
     finishListing(['job-1.json']);
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(mockList).toHaveBeenCalledTimes(2);
-    expect(mockSave).toHaveBeenCalledTimes(1);
-    expect(mockSave).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'job-2' }),
-      expect.any(Function),
-    );
+    expect(mockMigrateWinner).toHaveBeenCalledWith('job-2', 'u2');
+    expect(mockSaveWinner).toHaveBeenCalledWith('job-2');
+    expect(mockSave).not.toHaveBeenCalled();
   } finally {
     stop();
   }
 });
 
+it('keeps draining later jobs when releasing an acknowledged winner rejects', async () => {
+  mockWinnerAcknowledged = true;
+  mockReleaseWinnerAudio.mockRejectedValue(new Error('TAKE_AUDIO_UNAVAILABLE'));
+  mockList.mockResolvedValueOnce(['job-1.json', 'job-2.json']);
+  mockRead.mockImplementation(async (path: string) =>
+    JSON.stringify(record({ jobId: path.includes('job-1') ? 'job-1' : 'job-2' })),
+  );
+  mockActiveUserId = 'u1';
+  const stop = startKeyboardDirectOutbox();
+  try {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(mockMigrateWinner).toHaveBeenCalledWith('job-1', 'u1');
+    expect(mockMigrateWinner).toHaveBeenCalledWith('job-2', 'u1');
+    expect(mockReleaseWinnerAudio).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
+    mockWinnerAcknowledged = false;
+    mockReleaseWinnerAudio.mockReset();
+  }
+});
+
 describe('drainKeyboardDirectOutbox', () => {
+  it('uses the native winner and keeps the source when History refuses a legacy completion', async () => {
+    const h = harness({ 'job-1.json': JSON.stringify(record()), 'job-1.m4a': 'audio' });
+    const migrate = jest.fn(() => 'imported' as const);
+    const save = jest.fn(async () => false);
+    h.deps.migrateCompleted = migrate;
+    h.deps.saveMigrated = save;
+    expect(await drainKeyboardDirectOutbox(h.deps)).toEqual({
+      completed: 0,
+      failed: 0,
+      dropped: 0,
+    });
+    expect(migrate).toHaveBeenCalledWith('job-1', 'u1');
+    expect(save).toHaveBeenCalledWith('job-1', expect.any(Function));
+    expect(h.added).toEqual([]);
+    expect(h.disk['job-1.m4a']).toBe('audio');
+    expect(h.disk['job-1.json']).toBeDefined();
+  });
+
+  it('does not attribute a migrated result after an account switch during History save', async () => {
+    const h = harness({ 'job-1.json': JSON.stringify(record()), 'job-1.m4a': 'audio' });
+    let account = 'u1';
+    h.deps.userId = () => account;
+    h.deps.migrateCompleted = () => 'imported';
+    h.deps.saveMigrated = async (_id, mayWrite) => {
+      account = 'u2';
+      expect(mayWrite()).toBe(false);
+      return true;
+    };
+    await drainKeyboardDirectOutbox(h.deps);
+    expect(h.events).toEqual([]);
+    expect(h.disk['job-1.m4a']).toBe('audio');
+  });
+
+  it('never imports a legacy completion whose native fence blocks it', async () => {
+    const h = harness({ 'job-1.json': JSON.stringify(record()), 'job-1.m4a': 'audio' });
+    h.deps.migrateCompleted = () => 'blocked';
+    h.deps.saveMigrated = jest.fn(async () => true);
+    await drainKeyboardDirectOutbox(h.deps);
+    expect(h.deps.saveMigrated).not.toHaveBeenCalled();
+    expect(h.added).toEqual([]);
+    expect(h.disk['job-1.m4a']).toBe('audio');
+  });
+  it('leaves tracked direct takes to the native winner and retains their audio', async () => {
+    for (const status of ['completed', 'failed', 'pending'] as const) {
+      const h = harness({
+        'job-1.json': JSON.stringify(record({ status, takeTracked: true })),
+        'job-1.m4a': 'audio',
+      });
+      expect(await drainKeyboardDirectOutbox(h.deps)).toEqual({
+        completed: 0,
+        failed: 0,
+        dropped: 0,
+      });
+      expect(h.added).toEqual([]);
+      expect(h.disk['job-1.json']).toBeDefined();
+      expect(h.disk['job-1.m4a']).toBe('audio');
+    }
+  });
+
   it('turns a completed dictation into a History row and a counted event, dated when it finished', async () => {
     const h = harness({ 'job-1.json': JSON.stringify(record()) });
     const result = await drainKeyboardDirectOutbox(h.deps);
@@ -240,6 +352,37 @@ describe('drainKeyboardDirectOutbox', () => {
     expect(h.disk).toEqual({});
   });
 
+  it('removes a drained job only through the native ownership proof when one is wired', async () => {
+    const removed: string[] = [];
+    const h = harness(
+      { 'job-1.json': JSON.stringify(record()) },
+      {
+        removeVerified: async (jobId) => {
+          removed.push(jobId);
+        },
+      },
+    );
+    await drainKeyboardDirectOutbox(h.deps);
+    expect(removed).toEqual(['job-1']);
+    expect(h.disk).toHaveProperty(['job-1.json']);
+  });
+
+  it('keeps the files of an already-imported job when the ownership proof refuses', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const h = harness(
+      { 'job-1.json': JSON.stringify(record()), 'job-1.m4a': 'audio' },
+      {
+        history: ['job-1'],
+        removeVerified: async () => {
+          throw new Error('audio still owned');
+        },
+      },
+    );
+    await expect(drainKeyboardDirectOutbox(h.deps)).resolves.toEqual(expect.anything());
+    expect(Object.keys(h.disk).sort()).toEqual(['job-1.json', 'job-1.m4a']);
+    warn.mockRestore();
+  });
+
   it('adds nothing twice', async () => {
     const h = harness({ 'job-1.json': JSON.stringify(record()) }, { history: ['job-1'] });
     await drainKeyboardDirectOutbox(h.deps);
@@ -248,19 +391,27 @@ describe('drainKeyboardDirectOutbox', () => {
     expect(h.disk).toEqual({});
   });
 
-  it("drops another account's dictations with their audio", async () => {
-    const h = harness({
+  it("keeps another account's recording until its owner returns", async () => {
+    const files = {
       'job-1.json': JSON.stringify(record({ userId: 'u2', status: 'failed' })),
       'job-1.m4a': 'audio',
-    });
+    };
+    const h = harness(files);
     expect(await drainKeyboardDirectOutbox(h.deps)).toEqual({
       completed: 0,
       failed: 0,
-      dropped: 1,
+      dropped: 0,
     });
     expect(h.added).toEqual([]);
     expect(h.failed).toEqual([]);
-    expect(h.disk).toEqual({});
+    expect(h.disk).toEqual(files);
+    const owner = harness(h.disk, { userId: 'u2' });
+    expect(await drainKeyboardDirectOutbox(owner.deps)).toEqual({
+      completed: 0,
+      failed: 1,
+      dropped: 0,
+    });
+    expect(owner.failed).toHaveLength(1);
   });
 
   it('reads and deletes nothing when nobody is signed in', async () => {
@@ -353,6 +504,21 @@ describe('drainKeyboardDirectOutbox', () => {
       dropped: 0,
     });
     expect(h.disk).toEqual(files);
+  });
+
+  it('keeps an uncertain direct upload pending after the resume window', async () => {
+    const files = {
+      'job-1.json': JSON.stringify(record({ status: 'pending', transferUncertain: true })),
+      'job-1.m4a': 'audio',
+    };
+    const h = harness(files);
+    await drainKeyboardDirectOutbox(h.deps);
+    expect(h.failed).toEqual([]);
+    expect(h.added).toEqual([]);
+    expect(h.disk).toEqual(files);
+    const switched = harness(files, { userId: 'u2' });
+    await drainKeyboardDirectOutbox(switched.deps);
+    expect(switched.disk).toEqual(files);
   });
 
   it('treats a pending dictation older than 10 minutes as failed', async () => {
@@ -652,6 +818,78 @@ describe('drainKeyboardDirectOutbox', () => {
 });
 
 describe('clearKeyboardDirectOutbox', () => {
+  it('reports unreadable records and continues erasing identifiable recordings', async () => {
+    const h = harness({
+      'unreadable.json': '{broken',
+      'job-1.json': JSON.stringify(record()),
+      'job-1.m4a': 'audio',
+    });
+    await expect(clearKeyboardDirectOutbox(h.deps.files)).rejects.toThrow('could not be erased');
+    expect(h.disk).toEqual({ 'unreadable.json': '{broken' });
+  });
+
+  it('reports an unconfirmed deletion even if the file API did not throw', async () => {
+    const h = harness({ 'job-1.json': JSON.stringify(record()), 'job-1.m4a': 'audio' });
+    const files = h.deps.files!;
+    const remove = files.remove;
+    files.remove = async (name) => {
+      if (name !== 'job-1.m4a') await remove(name);
+    };
+    await expect(clearKeyboardDirectOutbox(files)).rejects.toThrow('could not be erased');
+    expect(h.disk['job-1.m4a']).toBe('audio');
+    expect(h.disk['job-1.json']).toBeDefined();
+    files.remove = remove;
+    await expect(clearKeyboardDirectOutbox(files)).resolves.toBeUndefined();
+    expect(h.disk).toEqual({});
+  });
+
+  it('retains the manifest when an audio deletion throws', async () => {
+    const h = harness({ 'job-1.json': JSON.stringify(record()), 'job-1.m4a': 'audio' });
+    const files = h.deps.files!;
+    const remove = files.remove;
+    files.remove = async (name) => {
+      if (name === 'job-1.m4a') throw new Error('locked');
+      await remove(name);
+    };
+    await expect(clearKeyboardDirectOutbox(files)).rejects.toThrow('could not be erased');
+    expect(h.disk['job-1.json']).toBeDefined();
+    expect(h.disk['job-1.m4a']).toBe('audio');
+  });
+
+  it('reports an orphaned recording whose owner cannot be established', async () => {
+    const h = harness({ 'unidentified.m4a': 'audio' });
+    await expect(clearKeyboardDirectOutbox(h.deps.files)).rejects.toThrow('could not be erased');
+    expect(h.disk['unidentified.m4a']).toBe('audio');
+  });
+
+  it('does not treat an unreadable outbox folder as absent', async () => {
+    mockEraseCovered.mockImplementationOnce(() => {
+      throw new Error('permission denied');
+    });
+    await expect(clearKeyboardDirectOutbox()).rejects.toThrow('permission denied');
+  });
+
+  it('does not drain recovery when covered outbox erasure is refused', async () => {
+    mockList.mockClear();
+    mockEraseCovered.mockImplementationOnce(() => {
+      throw new Error('erasure refused');
+    });
+    await expect(drainKeyboardDirectOutbox()).rejects.toThrow('erasure refused');
+    expect(mockList).not.toHaveBeenCalled();
+  });
+
+  it('uses the native fence for production Clear rather than deleting a live recording', async () => {
+    mockEraseCovered.mockClear();
+    mockList.mockClear();
+    await clearKeyboardDirectOutbox();
+    expect(mockEraseCovered).toHaveBeenCalledTimes(1);
+    expect(mockList).not.toHaveBeenCalled();
+  });
+
+  it('refuses an unavailable iOS outbox instead of treating it as empty', async () => {
+    await expect(clearKeyboardDirectOutbox(null)).rejects.toThrow('outbox is unavailable');
+  });
+
   it('removes completed, failed, and pending dictations with their audio while keeping model logs', async () => {
     const h = harness({
       'local-model.log': 'model log\n',
@@ -683,6 +921,7 @@ describe('clearKeyboardDirectOutbox', () => {
             finishListing = resolve;
           }),
       )
+      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([]);
     mockRead.mockResolvedValueOnce(JSON.stringify(record({ jobId: 'job-1', userId: 'u1' })));
     mockActiveUserId = 'u1';

@@ -339,6 +339,15 @@ function phaseCount(project: Project, targetUuid: string, isa: string) {
     [targetUuid].buildPhases.filter((ref: { value: string }) => phases[ref.value]).length;
 }
 
+const SHARED_AUTHORITY_SOURCES = [
+  'DirectCaptureAdmission.swift',
+  'DirectCaptureLease.swift',
+  'DirectCloudTransfer.swift',
+  'NativeKeyboardDelivery.swift',
+  'TakeAuthority.swift',
+  'TakeJournal.swift',
+];
+
 // Sorted, as phaseFiles returns them.
 const KEYBOARD_SOURCES = [
   'Autocorrector.swift',
@@ -346,28 +355,37 @@ const KEYBOARD_SOURCES = [
   'DirectAssistant.swift',
   'DirectAudioEncoder.swift',
   'DirectAudioRoute.swift',
+  SHARED_AUTHORITY_SOURCES[0],
+  SHARED_AUTHORITY_SOURCES[1],
+  SHARED_AUTHORITY_SOURCES[2],
   'DirectDictation.swift',
   'DirectDictationAudio.swift',
   'DirectDictationConfig.swift',
   'DirectDictationRequests.swift',
   'DirectDictationRuntime.swift',
   'DirectDictationStore.swift',
+  'DirectHistoryWinner.swift',
   'DirectLocalTranscription.swift',
+  'DirectTakeBinding.swift',
+  'DirectTakeContext.swift',
   'EmojiCatalog.swift',
   'EmojiPanelView.swift',
   'HitTargetModel.swift',
   'KeyGeometry.swift',
   'KeyboardAppleCleanupRunner.swift',
   'KeyboardCapitalization.swift',
+  'KeyboardCapturePublisher.swift',
   'KeyboardCredentialStore.swift',
   'KeyboardInteractions.swift',
   'KeyboardOptionsMenu.swift',
   'KeyboardParakeetTranscriber.swift',
   'KeyboardViewController.swift',
   'MeetingCaptureLease.swift',
+  SHARED_AUTHORITY_SOURCES[3],
   'SnippetExpander.swift',
   'SuggestionBarView.swift',
   'SwipeDecoder.swift',
+  ...SHARED_AUTHORITY_SOURCES.slice(4),
   'TrackpadModel.swift',
   'TypingEngine.swift',
   'TypingLexicon.swift',
@@ -510,6 +528,11 @@ describe('withKeyboardExtension helpers', () => {
     const swiftFiles = fs
       .readdirSync(path.join(__dirname, '..', 'ios'))
       .filter((name) => name.endsWith('.swift'));
+    const shared = path.join(__dirname, '../../../modules/app-group-storage/ios');
+    for (const name of SHARED_AUTHORITY_SOURCES) {
+      expect(fs.existsSync(path.join(shared, name))).toBe(true);
+    }
+    swiftFiles.push(...SHARED_AUTHORITY_SOURCES);
 
     expect(
       EXTENSION_FILES.filter((file: { phase: string }) => file.phase === 'Sources')

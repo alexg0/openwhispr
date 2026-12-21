@@ -47,13 +47,22 @@ import {
   getDefaultRecorderOptions,
 } from '../utils/expoAudio';
 import { useAudioRecorder } from 'expo-audio';
+import type { AppRecordingStoppedEvent } from '../../modules/app-group-storage/src';
+import type { NativeTakeContext } from '../lib/nativeKeyboardContext';
+import { getPickedLocalModel } from '../lib/inferenceRouting';
+import { useConfigStore } from '../store/useConfigStore';
+import { useProcessingModeStore } from '../store/useProcessingModeStore';
+import { processNativeAppTake } from '../lib/processNativeAppTake';
+import { withActiveProviderJob } from '../lib/providerJobActivity';
+import { retryNativeKeyboardTake } from '../lib/retryNativeKeyboardTake';
 
 const ACTIVE_DICTATION_REFUSAL = 'Another recording is already in progress.';
 
 let nextDictationLeaseId = 0;
 
 export interface UseAudioRecordingOptions {
-  onComplete?: (text: string) => void;
+  onComplete?: (text: string, result?: { nativeCopied: boolean }) => void;
+  nativeDelivery?: 'copy' | 'insert';
   onError?: (error: Error) => void;
   allowsBackgroundRecording?: boolean;
   // Distinguishes a meeting recorder ('meeting-local') from note/in-app dictation
@@ -140,6 +149,17 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
   const leaseOwnerRef = useRef<Exclude<CaptureLeaseOwner, 'meeting-cloud'> | null>(null);
   // An acquire can still be pending when the hook unmounts; it must not leave the lease held.
   const mountedRef = useRef(true);
+  const nativeRef = useRef<{
+    id: string;
+    context: NativeTakeContext;
+    productContext: ProductEventsCaptureContext | null;
+    cancelled: boolean;
+    handling: boolean;
+    done: Promise<void>;
+    resolve: () => void;
+    reject: (error: unknown) => void;
+  } | null>(null);
+  const nativeStoppedRef = useRef<(event: AppRecordingStoppedEvent) => void>(() => undefined);
 
   const recorderOptions = getDefaultRecorderOptions();
   const audioRecorder = useAudioRecorder(recorderOptions);
@@ -153,7 +173,33 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
     : dictationLeaseOwnerRef.current;
   const saveToHistory = options.saveToHistory !== false;
   const cleanup = options.cleanup !== false;
-  const isCancelled = (): boolean => options.shouldCancel?.() === true;
+  const nativeAppCapture =
+    Platform.OS === 'ios' && saveToHistory && options.recordsDictation === true;
+  const nativeBridge = nativeAppCapture
+    ? (require('../../modules/app-group-storage/src') as typeof import('../../modules/app-group-storage/src'))
+    : null;
+  const isCancelled = (): boolean =>
+    options.shouldCancel?.() === true || nativeRef.current?.cancelled === true;
+
+  useEffect(() => {
+    if (!nativeAppCapture) return;
+    const subscription = nativeBridge?.addAppRecordingStoppedListener((event) =>
+      nativeStoppedRef.current(event),
+    );
+    if (!subscription) options.onError?.(new Error('App recording events are unavailable.'));
+    return () => {
+      mountedRef.current = false;
+      const job = nativeRef.current;
+      if (job && openRef.current && !job.cancelled) {
+        void nativeBridge!.AppGroupStorage.stopAppRecording(job.id)
+          .then((stopped) => {
+            if (stopped) return job.done.catch(() => undefined);
+          })
+          .catch(() => undefined)
+          .finally(() => subscription?.remove());
+      } else subscription?.remove();
+    };
+  }, [nativeAppCapture]);
 
   // Call only once the native recorder has stopped: releasing sooner lets the warm mic re-arm
   // while this recorder's teardown is still deactivating the shared audio session.
@@ -268,6 +314,69 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
         }
       }
 
+      if (nativeAppCapture) {
+        const { encodeNativeAppContext, decodeNativeTakeContext } =
+          require('../lib/nativeKeyboardContext') as typeof import('../lib/nativeKeyboardContext');
+        const route = cleanup
+          ? snapshotTranscriptionJob('dictation')
+          : { ...snapshotTranscriptionJob('dictation', []), cleanupUnavailable: CLEANUP_OFF };
+        const productContext = captureDictationContext();
+        const rawContext = encodeNativeAppContext({
+          route,
+          language: getPreferredTranscriptionLanguage() ?? null,
+          localModel: getPickedLocalModel('dictation') ?? null,
+          cleanupEnabled: cleanup && (useConfigStore.getState().config?.cleanupEnabled ?? true),
+          usageIdentity: productContext.identity && {
+            userId: productContext.identity.userId,
+            isAnonymous: productContext.identity.isAnonymous,
+          },
+        });
+        const context = decodeNativeTakeContext(rawContext);
+        const id = createTranscriptId();
+        const { AppGroupStorage } = nativeBridge!;
+        AppGroupStorage.takeAuthority.createAppCapture(id, rawContext);
+        let resolve!: () => void;
+        let reject!: (error: unknown) => void;
+        const done = new Promise<void>((ok, fail) => {
+          resolve = ok;
+          reject = fail;
+        });
+        void done.catch(() => undefined);
+        const current = {
+          id,
+          context,
+          productContext,
+          cancelled: false,
+          handling: false,
+          done,
+          resolve,
+          reject,
+        };
+        nativeRef.current = current;
+        openRef.current = true;
+        try {
+          if (!(await AppGroupStorage.startAppRecording(id)))
+            throw new Error('The recording could not start.');
+        } catch (error) {
+          await AppGroupStorage.takeAuthority.cancelAppCapture(id).catch(() => undefined);
+          if (nativeRef.current === current) {
+            nativeRef.current = null;
+            openRef.current = false;
+          }
+          throw error;
+        }
+        if (
+          mountedRef.current &&
+          nativeRef.current === current &&
+          !current.handling &&
+          !current.cancelled
+        ) {
+          setIsRecording(true);
+          setCurrentText('');
+        }
+        return;
+      }
+
       try {
         await audioModule.AudioModule.setAudioModeAsync({
           allowsRecording: true,
@@ -326,7 +435,182 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
     }
   };
 
+  nativeStoppedRef.current = (event) => {
+    const job = nativeRef.current;
+    if (!job || !nativeBridge || job.id !== event.takeId || job.handling) return;
+    const { AppGroupStorage } = nativeBridge;
+    job.handling = true;
+    openRef.current = false;
+    if (mountedRef.current) setIsRecording(false);
+    if (job.cancelled || event.reason === 'app.cancel') {
+      job.cancelled = true;
+      job.resolve();
+      return;
+    }
+    if (mountedRef.current) setIsProcessing(true);
+    const retryInCloud = async () => {
+      await withActiveProviderJob(job.id, async () => {
+        const { decodeNativeTakeContext } =
+          require('../lib/nativeKeyboardContext') as typeof import('../lib/nativeKeyboardContext');
+        const auth = require('../store/useAuthStore').useAuthStore.getState();
+        const row = useTranscriptStore.getState().transcripts.find((item) => item.id === job.id);
+        if (!row) throw new Error('The recording is unavailable for Retry.');
+        const fallback =
+          job.context.route.provider === 'local'
+            ? {
+                ...job.context,
+                route: cleanup
+                  ? { provider: 'cloud' as const, ...snapshotTextInference('cloud') }
+                  : { provider: 'cloud' as const, cleanupUnavailable: CLEANUP_OFF },
+                cloudFallbackConsent: true,
+              }
+            : undefined;
+        const outcome = await retryNativeKeyboardTake({
+          row,
+          authority: AppGroupStorage.takeAuthority,
+          decodeContext: decodeNativeTakeContext,
+          identity: auth.user ? { userId: auth.user.id, isAnonymous: auth.user.isAnonymous } : null,
+          initialized: auth.isInitialized,
+          localOnlyMode: useProcessingModeStore.getState().activeMode === 'private',
+          cloudFallback: fallback,
+          process: (request) => transcribeAndCleanup(request),
+          saveWinner: (id) => useTranscriptStore.getState().saveTakeWinner(id),
+        });
+        if (outcome === 'silent') throw new Error(NO_SPEECH_ERROR_MESSAGE);
+      });
+    };
+    void withActiveProviderJob(job.id, async () => {
+      if (!event.fileUri) throw new Error('No recording file is available.');
+      const mayWrite = () => {
+        try {
+          return !job.cancelled && !!AppGroupStorage.takeAuthority.readContext(job.id);
+        } catch {
+          return false;
+        }
+      };
+      let insertedText = '';
+      const delivery = options.nativeDelivery ?? 'insert';
+      const outcome = await processNativeAppTake({
+        id: job.id,
+        context: job.context,
+        fileUri: event.fileUri,
+        fileName: event.fileName,
+        mimeType: event.mimeType,
+        authority: AppGroupStorage.takeAuthority,
+        analyze: (uri) => analyzeSpeechActivity(uri, 'recording'),
+        process: (request) =>
+          transcribeAndCleanup(request, {
+            onRawTranscript: (text) => {
+              if (mountedRef.current && nativeRef.current === job && mayWrite())
+                setCurrentText(text);
+            },
+            shouldCancel: () => !mayWrite() || options.shouldCancel?.() === true,
+          }),
+        saveWinner: (id) => useTranscriptStore.getState().saveTakeWinner(id),
+        onFailed: (row, mayWriteRow) => addFailedTranscript(row, { mayWrite: mayWriteRow }),
+        isCurrent: () => mountedRef.current && nativeRef.current === job && mayWrite(),
+        mayWrite,
+        delivery,
+        insert: (text) => {
+          insertedText = text;
+          setCurrentText(text);
+          options.onComplete?.(text, { nativeCopied: false });
+        },
+      });
+      if (outcome === 'silent') throw new Error(NO_SPEECH_ERROR_MESSAGE);
+      if (outcome === 'delivered' && delivery === 'copy') {
+        const winner = AppGroupStorage.takeAuthority.readWinner(job.id);
+        if (winner?.payload && mayWrite()) {
+          const row = JSON.parse(winner.payload) as {
+            text?: unknown;
+            originalText?: unknown;
+            provider?: TranscriptionProvider;
+          };
+          if (typeof row.text === 'string') {
+            insertedText = row.text;
+            setCurrentText(row.text);
+            options.onComplete?.(row.text, { nativeCopied: true });
+          }
+        }
+      }
+      if (outcome === 'delivered' && insertedText && job.productContext) {
+        const winner = AppGroupStorage.takeAuthority.readWinner(job.id);
+        const row = winner?.payload
+          ? (JSON.parse(winner.payload) as {
+              originalText?: string;
+              provider?: TranscriptionProvider;
+            })
+          : null;
+        recordDictationCompleted({
+          context: job.productContext,
+          captureId: `recording-${job.id}`,
+          words: countSpokenWords(row?.originalText ?? insertedText),
+          provider: row?.provider ?? job.context.route.provider,
+          source: 'dictation',
+          retranscribe: false,
+        });
+      }
+    })
+      .then(
+        () => job.resolve(),
+        async (error) => {
+          if (!mountedRef.current || job.cancelled) {
+            job.reject(error);
+            return;
+          }
+          if (
+            job.context.route.provider === 'local' &&
+            isLocalModelMissingError(error) &&
+            options.onLocalModelMissing
+          ) {
+            options.onLocalModelMissing(
+              () => {
+                void retryInCloud().catch((retryError) => options.onError?.(retryError));
+              },
+              async () => undefined,
+            );
+            job.resolve();
+            return;
+          }
+          if (isUsageLimitError(error) && options.onUsageLimitReached) {
+            try {
+              await options.onUsageLimitReached(error, retryInCloud);
+              job.resolve();
+            } catch (retryError) {
+              options.onError?.(
+                retryError instanceof Error ? retryError : new Error('Retry failed.'),
+              );
+              job.reject(retryError);
+            }
+            return;
+          }
+          options.onError?.(error instanceof Error ? error : new Error('Recording failed.'));
+          job.reject(error);
+        },
+      )
+      .finally(() => {
+        if (nativeRef.current === job) {
+          nativeRef.current = null;
+          if (mountedRef.current) setIsProcessing(false);
+        }
+      });
+  };
+
   const stopRecording = async (): Promise<void> => {
+    if (nativeAppCapture) {
+      const job = nativeRef.current;
+      if (!job || !nativeBridge || stoppingRef.current || job.handling) return;
+      const { AppGroupStorage } = nativeBridge;
+      stoppingRef.current = true;
+      try {
+        if (!(await AppGroupStorage.stopAppRecording(job.id)))
+          throw new Error('The recording is no longer active.');
+      } finally {
+        stoppingRef.current = false;
+      }
+      await job.done;
+      return;
+    }
     let sourceUriToDiscard: string | null = null;
     try {
       const { audioRecorder: recorder } = ensureAudioSupport();
@@ -604,6 +888,7 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
       id: retained.id,
       text: finalText,
       originalText: processedResult.originalText,
+      run: processedResult.transcription.run,
       audioUrl: retained.audioUrl,
       audioFileName: retained.audioFileName,
       audioMimeType: retained.audioMimeType,
@@ -672,6 +957,21 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
   // stop already claimed is left to it, file and processing state alike. The claim is held until
   // the recording is gone, so a send landing meanwhile can't stop it again and read the deleted file.
   const cancelRecording = async (): Promise<void> => {
+    if (nativeAppCapture) {
+      const job = nativeRef.current;
+      if (!job || !nativeBridge || job.cancelled) return;
+      const { AppGroupStorage } = nativeBridge;
+      await AppGroupStorage.takeAuthority.cancelAppCapture(job.id);
+      job.cancelled = true;
+      openRef.current = false;
+      if (nativeRef.current === job) {
+        nativeRef.current = null;
+        setIsRecording(false);
+        setIsProcessing(false);
+        setCurrentText('');
+      }
+      return;
+    }
     if (stoppingRef.current) return;
     if (!audioRecorder || (!audioRecorder.isRecording && !openRef.current)) {
       setIsRecording(false);

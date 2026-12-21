@@ -115,7 +115,7 @@ private final class FakeDirectDictation: DirectDictationControlling {
   var isStartingOverBluetooth = false
   var onStateChange: ((DirectDictationState) -> Void)?
   var onLevel: ((Float) -> Void)?
-  var onText: ((String) -> Void)?
+  var onText: ((DirectInsertion) -> Void)?
   var onLocalModelLog: ((String) -> Void)?
   var onCaptureLog: ((String) -> Void)?
   var onLocalModelReadyChange: (() -> Void)?
@@ -251,8 +251,106 @@ private enum TestPage {
 }
 
 private extension KeyboardViewController {
+  func touchTestSwapTake(_ tone: String) { swapLastTake(choosing: tone) }
+
   static func makeTouchTestStack() -> UIStackView {
     KeyboardViewController().keyboardRowsStack
+  }
+
+  static func checkGuardedCancelPaths(_ checks: inout TouchChecks) {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let domain = "KeyboardGuardedCancelTests-\(UUID().uuidString)"
+    guard let defaults = UserDefaults(suiteName: domain) else { checks.check("guarded cancel: preferences open", false); return }
+    defer {
+      KeyboardHandoffProvider.guardedDeliveryTestStorage = nil
+      defaults.removePersistentDomain(forName: domain)
+      defaults.synchronize()
+      try? FileManager.default.removeItem(at: directory)
+      TestEnvironment.reset()
+    }
+    do {
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      let authority = TakeAuthority(journal: TakeJournal(directory: directory))
+      KeyboardHandoffProvider.guardedDeliveryTestStorage = (defaults, directory)
+      _ = try authority.createTake(id: "agent-take")
+      defaults.set("agent-take", forKey: "keyboard_recording_job_id")
+      let keyboard = KeyboardViewController.makeLaidOutKeyboard(width: 402)
+      keyboard.isAgentGenerating = true
+      keyboard.isAgentRecordingActive = true
+      keyboard.displayedProcessingJobId = "agent-take"
+      keyboard.handleProcessingCancelTapped()
+      checks.check("agent cancel: commits the displayed take before leaving", (try? authority.blockedTakeIDs().contains("agent-take")) == true && defaults.string(forKey: "keyboard_cancel_requested") == "1")
+
+      _ = try authority.createTake(id: "startup-take")
+      defaults.set("startup-take", forKey: "keyboard_recording_job_id")
+      keyboard.pendingStartJobId = "startup-take"
+      keyboard.isDarwinStartPending = true
+      keyboard.handleDarwinStartFallback()
+      checks.check("startup timeout: cancels its exact pending take", (try? authority.blockedTakeIDs().contains("startup-take")) == true && !keyboard.isDarwinStartPending)
+
+      _ = try authority.createTake(id: "stale-take")
+      _ = try authority.createTake(id: "newer-take")
+      defaults.set("newer-take", forKey: "keyboard_recording_job_id")
+      defaults.removeObject(forKey: "keyboard_cancel_requested")
+      keyboard.pendingStartJobId = "stale-take"
+      keyboard.isDarwinStartPending = true
+      keyboard.handleDarwinStartFallback()
+      checks.check("startup timeout: refuses to cancel a newer owner", (try? authority.liveTakeIDs().contains("newer-take")) == true && defaults.string(forKey: "keyboard_cancel_requested") == nil)
+    } catch {
+      checks.check("guarded cancel: fixture setup", false)
+    }
+  }
+
+  static func checkGuardedDelivery(_ checks: inout TouchChecks) {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let domain = "KeyboardGuardedDeliveryTests-\(UUID().uuidString)"
+    guard let defaults = UserDefaults(suiteName: domain) else { checks.check("guarded delivery: preferences open", false); return }
+    defer {
+      KeyboardHandoffProvider.guardedDeliveryTestStorage = nil
+      defaults.removePersistentDomain(forName: domain)
+      defaults.synchronize()
+      try? FileManager.default.removeItem(at: directory)
+      TestEnvironment.reset()
+    }
+    do {
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      let authority = TakeAuthority(journal: TakeJournal(directory: directory))
+      let payload = Data("{\"id\":\"take-1\",\"text\":\"The meeting starts at noon.\",\"originalText\":\"the meeting starts at noon\",\"keyboardTone\":\"formal\"}".utf8)
+      _ = try authority.createTake(id: "take-1")
+      _ = try authority.recordVerdict(takeID: "take-1", ordinal: 0, verdict: .success(payload))
+      let version = try authority.winner(takeID: "take-1")!.version
+      defaults.set("take-1", forKey: "keyboard_recording_job_id")
+      try NativeKeyboardDelivery.stage(authority: authority, defaults: defaults, takeID: "take-1", version: version)
+      KeyboardHandoffProvider.guardedDeliveryTestStorage = (defaults, directory)
+      TestEnvironment.proxy = TestTextProxy()
+      TestEnvironment.proxy.tracksText = true
+      TestEnvironment.proxy.documentContextBeforeInput = "Notes:"
+      TestEnvironment.proxy.documentContextAfterInput = ""
+      let keyboard = KeyboardViewController.makeLaidOutKeyboard(width: 402)
+      let inserted = keyboard.consumePendingTranscriptIfAvailable(trigger: "test")
+      checks.check("guarded delivery: inserts the winner", inserted && TestEnvironment.proxy.documentContextBeforeInput == "Notes: The meeting starts at noon.")
+      checks.check("guarded delivery: does not insert twice", !keyboard.consumePendingTranscriptIfAvailable(trigger: "test") && TestEnvironment.proxy.inserted.count == 1)
+      keyboard.swapLastTake(choosing: "raw")
+      checks.check("Raw replaces only the guarded insertion", TestEnvironment.proxy.documentContextBeforeInput == "Notes: the meeting starts at noon")
+      keyboard.swapLastTake(choosing: "formal")
+      checks.check("The captured tone restores the guarded insertion", TestEnvironment.proxy.documentContextBeforeInput == "Notes: The meeting starts at noon.")
+      keyboard.typeText("x")
+      keyboard.deleteBackwardOnce()
+      keyboard.swapLastTake(choosing: "raw")
+      checks.check("Raw retires after a typed edit even if text is restored", TestEnvironment.proxy.documentContextBeforeInput == "Notes: The meeting starts at noon.")
+      _ = try authority.createTake(id: "take-2")
+      let second = Data("{\"id\":\"take-2\",\"text\":\"A later message.\"}".utf8)
+      _ = try authority.recordVerdict(takeID: "take-2", ordinal: 0, verdict: .success(second))
+      let nextVersion = try authority.winner(takeID: "take-2")!.version
+      defaults.set("take-2", forKey: "keyboard_recording_job_id")
+      try NativeKeyboardDelivery.stage(authority: authority, defaults: defaults, takeID: "take-2", version: nextVersion)
+      defaults.set("stale legacy text", forKey: "keyboard_pending_transcript")
+      try authority.clear(verifiedActiveTakeID: nil)
+      checks.check("guarded delivery: Clear blocks insertion and legacy fallback",
+        !keyboard.consumePendingTranscriptIfAvailable(trigger: "test") && TestEnvironment.proxy.documentContextBeforeInput == "Notes: The meeting starts at noon.")
+    } catch {
+      checks.check("guarded delivery: setup and consumption succeed", false)
+    }
   }
 
   /// The production keyboard laid out at `width` and its content height (or `height`), in
@@ -535,11 +633,21 @@ private enum KeyboardTouchTests {
     checkTyping(&checks)
     checkRollover(&checks)
     checkEdgeTouchDelay(&checks)
+    // A Darwin start publishes its take in the App Group container, which a Mac build cannot reach.
+    let darwinContainer = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try? FileManager.default.createDirectory(at: darwinContainer, withIntermediateDirectories: true)
+    if let defaults = KeyboardHandoffProvider.shared.sharedDefaults() {
+      KeyboardHandoffProvider.guardedDeliveryTestStorage = (defaults, darwinContainer)
+    }
     checkDirectDictation(&checks)
+    KeyboardHandoffProvider.guardedDeliveryTestStorage = nil
+    try? FileManager.default.removeItem(at: darwinContainer)
     checkDirectLocalModelReadiness(&checks)
     checkDirectHeldDictation(&checks)
     checkMeetingHoldsMicrophone(&checks)
     checkMeetingHoldsAssistantMicrophone(&checks)
+    KeyboardViewController.checkGuardedDelivery(&checks)
+    KeyboardViewController.checkGuardedCancelPaths(&checks)
     KeyboardViewController.checkDirectAssistant(&checks)
     KeyboardViewController.checkDirectRuntimeLifecycle(&checks)
     checkOptionsButton(&checks)
@@ -1549,6 +1657,9 @@ private func checkKeyboardSettingsRefused(_ checks: inout TouchChecks) {
 private func checkDirectDictation(_ checks: inout TouchChecks) {
   TestEnvironment.reset()
   defer { TestEnvironment.reset() }
+  TestEnvironment.proxy.tracksText = true
+  TestEnvironment.proxy.documentContextBeforeInput = ""
+  TestEnvironment.proxy.documentContextAfterInput = ""
 
   let keyboard = KeyboardViewController.makeLaidOutKeyboard(width: 402)
   let direct = FakeDirectDictation()
@@ -1707,8 +1818,12 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
   checks.check("direct: a pill refresh keeps Transcribing", keyboard.touchTestPillTitle == "Transcribing")
 
   direct.push(.idle)
-  direct.onText?("hello")
-  checks.check("direct: text goes into the field", TestEnvironment.proxy.inserted == ["hello"])
+  direct.onText?(DirectInsertion(text: "Hello.", originalText: "hello", tone: "formal"))
+  checks.check("direct: text goes into the field", TestEnvironment.proxy.inserted == ["Hello."])
+  keyboard.touchTestSwapTake("raw")
+  checks.check("direct: Raw replaces the exact inserted take", TestEnvironment.proxy.documentContextBeforeInput == "hello")
+  keyboard.touchTestSwapTake("formal")
+  checks.check("direct: the captured tone restores the corrected take", TestEnvironment.proxy.documentContextBeforeInput == "Hello.")
   checks.expect("direct: keys remain tappable after insertion", keyboard.view, center, key)
 
   direct.push(.failed(.limitReached))
@@ -1822,8 +1937,11 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
       direct.starts == startsBeforeFallback + 1 && !keyboard.touchTestDarwinStartPending && keyboard.touchTestCanvasShown)
 
     // A late remote recording finishing in the app while direct dictation is active is cancelled
-    // once, clears the active flag so subsequent polls don't spam cancel, and does not write
-    // "transcribing" to shared status.
+    // once through take authority and clears the active flag so subsequent polls don't spam cancel.
+    // Cancelling is bound to a take the journal knows, as a published remote recording is.
+    if let container = KeyboardHandoffProvider.guardedDeliveryTestStorage?.container {
+      _ = try? TakeAuthority(journal: TakeJournal(directory: container)).createTake(id: "late-job-1")
+    }
     defaults.set("1", forKey: "keyboard_recording_active")
     defaults.set("late-job-1", forKey: "keyboard_recording_job_id")
     defaults.set(String(nowMs()), forKey: "background_session_heartbeat")
@@ -1848,6 +1966,12 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
     defaults.removeObject(forKey: "containing_app_foreground_at_ms")
 
     // Darwin fallback during a meeting shows the meeting hint rather than "Tap to open app".
+    // The tap publishes a take first, and the meeting starts while its start is pending.
+    defaults.set("1", forKey: "background_session_ready")
+    defaults.set(String(nowMs()), forKey: "background_session_heartbeat")
+    defaults.synchronize()
+    keyboard.touchTestRefreshPill()
+    keyboard.touchTestTapDarwinPill()
     defaults.set(String(nowMs()), forKey: MeetingCaptureLease.heartbeatKey)
     defaults.synchronize()
     keyboard.touchTestTriggerDarwinFallback()

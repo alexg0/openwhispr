@@ -11,6 +11,37 @@ public class AppGroupStorageModule: Module {
   private var appGroupId: String {
     "group.\(appBundleId)"
   }
+
+  private func takeAuthority() throws -> TakeAuthority {
+    guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) else {
+      throw NSError(domain: "TakeAuthority", code: 1, userInfo: [NSLocalizedDescriptionKey: "Take storage is unavailable."])
+    }
+    return TakeAuthority(journal: TakeJournal(directory: container))
+  }
+
+  private func verifiedAudioErasure() throws -> (NativeLegacyAudioErasure, NativeRetainedAudio) {
+    guard let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId),
+          let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first,
+          let defaults = UserDefaults(suiteName: appGroupId) else {
+      throw TakeAuthority.AuthorityError.blocked
+    }
+    let authority = try takeAuthority()
+    let direct = group.appendingPathComponent("direct-dictations", isDirectory: true)
+    return (NativeLegacyAudioErasure(authority: authority, defaults: defaults, directory: group,
+                                    appGroupID: appGroupId, cacheDirectory: cache, directDirectory: direct),
+            NativeRetainedAudio(authority: authority, cacheDirectory: cache, directDirectory: direct))
+  }
+
+  private func legacyRecoveryIDs() throws -> [String] {
+    guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId),
+          let defaults = UserDefaults(suiteName: appGroupId) else {
+      throw LegacyRecoveryInventory.InventoryError.unreadable
+    }
+    return try LegacyRecoveryInventory.read(defaults: defaults,
+      directDirectory: container.appendingPathComponent("direct-dictations", isDirectory: true),
+      handoffDirectory: container, appGroupID: appGroupId)
+  }
+  private let clipboardDelivery = NativeClipboardDelivery()
   private let stopRequestedKey = "keyboard_stop_requested"
   private let stopRequestedAtMsKey = "keyboard_stop_requested_at_ms"
   private let cancelRequestedKey = "keyboard_cancel_requested"
@@ -86,7 +117,10 @@ public class AppGroupStorageModule: Module {
   private var clipStartedUptime: TimeInterval = 0
   private var clipWrittenFrames: AVAudioFramePosition = 0
   private var clipTargetSampleRate: Double = 16_000
+  private enum CaptureOwner { case keyboard, app }
   private var currentRecordingJobId: String?
+  private var currentCaptureOwner: CaptureOwner?
+  private var appCaptureOwnerTakeID: String?
   private var latestAudioLevel: Float = 0
   private var didLogFileWriteError: Bool = false
   // Liveness proof for the audio engine. audioEngine.isRunning lies after the
@@ -153,6 +187,7 @@ public class AppGroupStorageModule: Module {
 
     Events(
       "onRecordingStopped",
+      "onAppRecordingStopped",
       "onRecordingError",
       "onBackgroundRecordingStarted",
       "onKeyboardStatusChanged",
@@ -181,6 +216,431 @@ public class AppGroupStorageModule: Module {
         }
       }
       self.logMarker("onCreate")
+    }
+
+    Function("createTakeRecord") { (id: String) throws -> Double in
+      Double(try self.takeAuthority().createTake(id: id))
+    }
+
+    Function("createKeyboardCapture") { (id: String) throws -> Double in
+      guard let defaults = UserDefaults(suiteName: self.appGroupId) else {
+        throw TakeAuthority.AuthorityError.blocked
+      }
+      return Double(try self.takeAuthority().createPublishedKeyboardCapture(takeID: id, defaults: defaults))
+    }
+
+    Function("createAppCapture") { (id: String, context: String) throws -> Double in
+      let data = Data(context.utf8)
+      guard (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else {
+        throw TakeAuthority.AuthorityError.invalidState
+      }
+      self.audioPipelineLock.lock()
+      defer { self.audioPipelineLock.unlock() }
+      self.audioStateLock.lock()
+      let alreadyRecording = self.isClipRecording
+      self.audioStateLock.unlock()
+      guard !alreadyRecording else { throw TakeAuthority.AuthorityError.blocked }
+      return Double(try self.takeAuthority().createPublishedCapture(takeID: id, context: data, publish: {
+        self.appCaptureOwnerTakeID = id
+      }, ownerIsCurrent: { self.appCaptureOwnerTakeID == id }))
+    }
+
+    Function("createFileTake") { (id: String, context: String) throws -> Double in
+      let data = Data(context.utf8)
+      guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+            object["source"] as? String == "upload" else { throw TakeAuthority.AuthorityError.invalidState }
+      self.audioPipelineLock.lock()
+      defer { self.audioPipelineLock.unlock() }
+      self.audioStateLock.lock()
+      let recording = self.isClipRecording
+      self.audioStateLock.unlock()
+      guard !recording else { throw TakeAuthority.AuthorityError.blocked }
+      return Double(try self.takeAuthority().createTake(id: id, context: data, afterCreate: {
+        self.appCaptureOwnerTakeID = id
+      }))
+    }
+
+    Function("createTakeWithContext") { (id: String, context: String) throws -> Double in
+      let data = Data(context.utf8)
+      guard (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else {
+        throw TakeAuthority.AuthorityError.invalidState
+      }
+      return Double(try self.takeAuthority().createTake(id: id, context: data))
+    }
+
+    Function("bindTakeContext") { (id: String, context: String) throws in
+      let data = Data(context.utf8)
+      guard (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else {
+        throw TakeAuthority.AuthorityError.invalidState
+      }
+      try self.takeAuthority().bindContext(takeID: id, context: data)
+    }
+
+    Function("migrateLegacyDirectWinner") { (id: String, userID: String) throws -> String in
+      guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: self.appGroupId) else {
+        throw TakeAuthority.AuthorityError.invalidState
+      }
+      let directory = container.appendingPathComponent("direct-dictations", isDirectory: true)
+      switch try self.takeAuthority().migrateLegacyWinner(id: id, read: {
+        try LegacyDirectWinner.read(directory: directory, id: id, userID: userID)
+      }) {
+      case .absent: return "absent"
+      case .imported: return "imported"
+      case .existing: return "existing"
+      case .blocked: return "blocked"
+      }
+    }
+
+    Function("migrateLegacyHandoffWinner") { (id: String) throws -> String in
+      guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: self.appGroupId),
+            let defaults = UserDefaults(suiteName: self.appGroupId) else { throw TakeAuthority.AuthorityError.invalidState }
+      let file = container.appendingPathComponent("\(self.appGroupId).keyboard_unsaved_takes")
+      switch try self.takeAuthority().migrateLegacyHandoffWinner(id: id, read: {
+        guard defaults.synchronize() else { throw TakeAuthority.AuthorityError.invalidState }
+        let fallback = defaults.object(forKey: "keyboard_unsaved_fallback")
+        guard fallback == nil || fallback is String else { throw TakeAuthority.AuthorityError.invalidState }
+        return try LegacyHandoffWinner.read(id: id, unsavedFile: file, fallback: fallback as? String)
+      }) {
+      case .absent: return "absent"
+      case .imported: return "imported"
+      case .existing: return "existing"
+      case .blocked: return "blocked"
+      }
+    }
+
+    Function("isLegacyUnattributedTake") { (id: String) throws -> Bool in
+      try self.takeAuthority().isLegacyUnattributed(takeID: id)
+    }
+
+    Function("listLegacyRecoveryIDs") { () throws -> [String] in
+      try self.legacyRecoveryIDs()
+    }
+
+    Function("listLiveTakes") { () throws -> [String] in
+      try self.takeAuthority().liveTakeIDs()
+    }
+
+    Function("listBlockedTakes") { (historyIDs: [String]) throws -> [String] in
+      try NativeLegacyFence.blocked(authority: self.takeAuthority(), historyIDs: historyIDs) {
+        try self.legacyRecoveryIDs()
+      }
+    }
+
+    AsyncFunction("retainTakeAudio") { (id: String, source: String, ext: String, preserveSource: Bool, promise: Promise) in
+      DispatchQueue.global(qos: .userInitiated).async {
+        do {
+          guard let url = URL(string: source), url.isFileURL,
+                let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+            throw NativeRetainedAudio.AudioError.invalidPath
+          }
+          let audio = NativeRetainedAudio(authority: try self.takeAuthority(), cacheDirectory: cache)
+          promise.resolve(try audio.retain(takeID: id, source: url, extension: ext, preserveSource: preserveSource))
+        } catch {
+          promise.reject("TAKE_AUDIO_UNAVAILABLE", "Unable to retain the recording for recovery.")
+        }
+      }
+    }
+
+    AsyncFunction("beginVerifiedAudioErasure") { (id: String, version: String?, history: String, revision: String, promise: Promise) in
+      DispatchQueue.global(qos: .userInitiated).async {
+        do {
+          guard let bytes = history.data(using: .utf8) else { throw TakeAuthority.AuthorityError.invalidState }
+          let (guarder, audio) = try self.verifiedAudioErasure()
+          let intent = try guarder.begin(id: id, version: version, history: bytes, revision: revision) { uri, source in
+            guard try audio.removeAudio(uri: uri, source: source) else { throw TakeAuthority.AuthorityError.blocked }
+          }
+          promise.resolve(["uri": intent.uri, "referenceIDs": intent.referenceIDs] as [String: Any])
+        } catch {
+          promise.reject("TAKE_AUDIO_UNAVAILABLE", "Unable to verify and erase the recording.")
+        }
+      }
+    }
+
+    AsyncFunction("finishVerifiedAudioErasure") { (id: String, history: String, revision: String, promise: Promise) in
+      DispatchQueue.global(qos: .userInitiated).async {
+        do {
+          guard let bytes = history.data(using: .utf8) else { throw TakeAuthority.AuthorityError.invalidState }
+          let (guarder, audio) = try self.verifiedAudioErasure()
+          try guarder.finish(id: id, history: bytes, revision: revision, retire: { _, _ in }, verifyAbsent: { uri, source in
+            try audio.audioAbsent(uri: uri, source: source)
+          })
+          promise.resolve(true)
+        } catch {
+          promise.reject("TAKE_AUDIO_UNAVAILABLE", "Unable to finish recording erasure.")
+        }
+      }
+    }
+
+    AsyncFunction("erasePendingTakeAudio") { (history: String, revision: String, promise: Promise) in
+      DispatchQueue.global(qos: .userInitiated).async {
+        do {
+          guard let bytes = history.data(using: .utf8) else { throw TakeAuthority.AuthorityError.invalidState }
+          guard let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+            throw NativeRetainedAudio.AudioError.invalidPath
+          }
+          guard let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: self.appGroupId) else {
+            throw NativeRetainedAudio.AudioError.invalidPath
+          }
+          let authority = try self.takeAuthority()
+          let legacyFile = group.appendingPathComponent("\(self.appGroupId).keyboard_cloud_recovery")
+          let (guarder, audio) = try self.verifiedAudioErasure()
+          guard let defaults = UserDefaults(suiteName: self.appGroupId) else { throw TakeAuthority.AuthorityError.blocked }
+          try guarder.withLegacyLock {
+            try LegacyCloudRecovery.stageCovered(authority: authority, file: legacyFile, cacheDirectory: cache,
+                                                 handoffAudio: { try guarder.handoffAudio(history: bytes) }) {
+              try self.legacyRecoveryIDs()
+            }
+          }
+          let refused = try guarder.erasePending(history: bytes, revision: revision, audio: audio) { keep in
+            let keepsOwner: (String) -> Bool = { id in ((try? LegacyAudioOwnership.owner(id)).map(keep.contains)) ?? true }
+            try LegacyCloudRecovery.retireCovered(authority: authority, file: legacyFile, cacheDirectory: cache, keeping: keepsOwner)
+            try LegacyHandoffErasure.erase(authority: authority, directory: group, appGroupID: self.appGroupId, defaults: defaults) {
+              try self.legacyRecoveryIDs().filter { !keepsOwner($0) }
+            }
+          }
+          promise.resolve(refused)
+        } catch {
+          promise.reject("TAKE_AUDIO_UNAVAILABLE", "Unable to erase covered recordings.")
+        }
+      }
+    }
+
+    Function("readTakeAudio") { (id: String) throws -> String? in
+      try self.takeAuthority().retainedAudio(takeID: id)
+    }
+
+    Function("readTakeContext") { (id: String) throws -> String? in
+      guard let data = try self.takeAuthority().context(takeID: id) else { return nil }
+      guard let text = String(data: data, encoding: .utf8) else { throw TakeAuthority.AuthorityError.invalidState }
+      return text
+    }
+
+    Function("cancelTake") { (id: String) throws in
+      try self.takeAuthority().cancel(takeID: id)
+    }
+
+    Function("registerTakeRetry") { (id: String) throws -> Int in
+      try self.takeAuthority().registerRetry(takeID: id)
+    }
+
+    Function("registerTakeRetryWithContext") { (id: String, context: String) throws -> Int in
+      try self.takeAuthority().registerRetry(takeID: id, context: Data(context.utf8))
+    }
+
+    Function("bindTakeProvider") { (id: String, ordinal: Int, provider: String) throws in
+      guard let value = TakeAuthority.AttemptProvider(rawValue: provider) else { throw TakeAuthority.AuthorityError.invalidState }
+      try self.takeAuthority().bindAttemptProvider(takeID: id, ordinal: ordinal, provider: value)
+    }
+
+    Function("declareTakeUnits") { (id: String, ordinal: Int, units: [String]) throws in
+      try self.takeAuthority().declareUnits(takeID: id, ordinal: ordinal, units: units)
+    }
+
+    Function("replaceTakeManifestAfterFallback") { (id: String, ordinal: Int, sourceTransferID: String, units: [String]) throws in
+      try self.takeAuthority().replaceManifestAfterFallback(takeID: id, ordinal: ordinal, sourceTransferID: sourceTransferID, units: units)
+    }
+
+    AsyncFunction("copyAppInitial") { (id: String, version: String, promise: Promise) in
+      DispatchQueue.main.async {
+        self.audioPipelineLock.lock()
+        defer { self.audioPipelineLock.unlock() }
+        do {
+          try self.clipboardDelivery.copyInitial(authority: self.takeAuthority(), takeID: id, version: version,
+            ownerIsCurrent: { self.appCaptureOwnerTakeID == id }, readChangeCount: {
+              UIPasteboard.general.changeCount
+            }) { text in UIPasteboard.general.string = text }
+          promise.resolve(true)
+        } catch { promise.reject("TAKE_COPY_FAILED", error.localizedDescription) }
+      }
+    }
+
+    Function("claimAppDelivery") { (id: String, version: String) throws -> String? in
+      self.audioPipelineLock.lock()
+      defer { self.audioPipelineLock.unlock() }
+      var text: String?
+      try self.takeAuthority().claimInitialDelivery(takeID: id, version: version, ownerIsCurrent: {
+        self.appCaptureOwnerTakeID == id
+      }, deliver: { payload in
+        guard let object = try JSONSerialization.jsonObject(with: payload) as? [String: Any],
+              object["id"] as? String == id, let value = object["text"] as? String,
+              !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+          throw TakeAuthority.AuthorityError.invalidState
+        }
+        text = value
+      })
+      return text
+    }
+
+    AsyncFunction("copyInitialTake") { (id: String, version: String, promise: Promise) in
+      DispatchQueue.main.async {
+        do {
+          guard let defaults = UserDefaults(suiteName: self.appGroupId) else { throw TakeAuthority.AuthorityError.invalidState }
+          try self.clipboardDelivery.copyInitial(authority: self.takeAuthority(), defaults: defaults, takeID: id, version: version, readChangeCount: {
+            UIPasteboard.general.changeCount
+          }) { text in UIPasteboard.general.string = text }
+          promise.resolve(nil)
+        } catch { promise.reject("TAKE_COPY_FAILED", error.localizedDescription) }
+      }
+    }
+
+    AsyncFunction("copyDeferredTake") { (id: String, version: String, promise: Promise) in
+      DispatchQueue.main.async {
+        do {
+          guard let defaults = UserDefaults(suiteName: self.appGroupId) else { throw TakeAuthority.AuthorityError.invalidState }
+          let copied = try self.clipboardDelivery.copyDeferred(authority: self.takeAuthority(), defaults: defaults, takeID: id, version: version, readChangeCount: {
+            UIPasteboard.general.changeCount
+          }) { text in UIPasteboard.general.string = text }
+          promise.resolve(copied)
+        } catch { promise.reject("TAKE_COPY_FAILED", error.localizedDescription) }
+      }
+    }
+
+    Function("stageKeyboardTake") { (id: String, version: String) throws in
+      guard let defaults = UserDefaults(suiteName: self.appGroupId) else {
+        throw NSError(domain: "TakeAuthority", code: 1, userInfo: [NSLocalizedDescriptionKey: "Take storage is unavailable."])
+      }
+      try NativeKeyboardDelivery.stage(authority: self.takeAuthority(), defaults: defaults, takeID: id, version: version)
+      self.sendKeyboardStatusChanged(trigger: "stageKeyboardTake")
+      self.postDarwinNotification(Self.darwinStatusNotificationName)
+      self.postDarwinNotification(Self.darwinTranscriptReadyNotificationName)
+    }
+
+    Function("clearTakeRecords") { (history: String) throws in
+      guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: self.appGroupId),
+            let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first,
+            let bytes = history.data(using: .utf8) else {
+        throw NSError(domain: "TakeAuthority", code: 1, userInfo: [NSLocalizedDescriptionKey: "Take storage is unavailable."])
+      }
+      let inventory = try LegacyHistoryErasure.read(bytes, cacheDirectory: cache,
+        directDirectory: container.appendingPathComponent("direct-dictations", isDirectory: true))
+      let authority = try self.takeAuthority()
+      let lease = DirectCaptureLease(directory: container, journal: TakeJournal(directory: container))
+      try NativeClearFence.clear(authority: authority, pipelineLock: self.audioPipelineLock,
+                                 directCapture: { try lease.activeTakeLocked() },
+                                 legacyIDs: { try self.legacyRecoveryIDs() },
+                                 historyIDs: inventory.ids, historyAudio: inventory.audio) {
+        self.audioStateLock.lock()
+        defer { self.audioStateLock.unlock() }
+        return (active: self.isClipRecording, takeID: self.currentRecordingJobId)
+      }
+    }
+
+    AsyncFunction("eraseCoveredDirectOutbox") { (history: String, revision: String, promise: Promise) in
+      DispatchQueue.global(qos: .userInitiated).async {
+        do {
+          guard let bytes = history.data(using: .utf8) else { throw TakeAuthority.AuthorityError.invalidState }
+          guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: self.appGroupId) else {
+            throw TakeAuthority.AuthorityError.blocked
+          }
+          let (guarder, _) = try self.verifiedAudioErasure()
+          let outbox = DirectOutboxErasure(directory: container.appendingPathComponent("direct-dictations", isDirectory: true),
+                                           authority: try self.takeAuthority())
+          try guarder.eraseDirect(history: bytes, revision: revision, outbox: outbox)
+          promise.resolve(true)
+        } catch {
+          promise.reject("TAKE_AUDIO_UNAVAILABLE", "Unable to verify and erase the direct recordings.")
+        }
+      }
+    }
+
+    AsyncFunction("eraseDirectOutboxJob") { (id: String, history: String, revision: String, promise: Promise) in
+      DispatchQueue.global(qos: .userInitiated).async {
+        do {
+          guard let bytes = history.data(using: .utf8) else { throw TakeAuthority.AuthorityError.invalidState }
+          guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: self.appGroupId) else {
+            throw TakeAuthority.AuthorityError.blocked
+          }
+          let (guarder, _) = try self.verifiedAudioErasure()
+          let outbox = DirectOutboxErasure(directory: container.appendingPathComponent("direct-dictations", isDirectory: true),
+                                           authority: try self.takeAuthority())
+          try guarder.eraseDirectJob(id: id, history: bytes, revision: revision, outbox: outbox)
+          promise.resolve(true)
+        } catch {
+          promise.reject("TAKE_AUDIO_UNAVAILABLE", "Unable to verify and erase the direct recording.")
+        }
+      }
+    }
+
+    Function("classifyTakeCloud") { (id: String, ordinal: Int) throws -> String in
+      switch try self.takeAuthority().classifyCloud(takeID: id, ordinal: ordinal) {
+      case .pending: return "pending"
+      case .silence: return "silence"
+      case .needsProcessing: return "needsProcessing"
+      case .failure: return "failure"
+      case .unclassified: return "unclassified"
+      }
+    }
+
+    Function("classifyTakeProvider") { (id: String, ordinal: Int) throws -> String in
+      switch try self.takeAuthority().classifyProvider(takeID: id, ordinal: ordinal) {
+      case .pending: return "pending"
+      case .silence: return "silence"
+      case .needsProcessing: return "needsProcessing"
+      case .failure: return "failure"
+      case .unclassified: return "unclassified"
+      }
+    }
+
+    Function("abandonInterruptedTakeAttempt") { (id: String, ordinal: Int) throws -> Int? in
+      try self.takeAuthority().abandonInterruptedAttempt(takeID: id, ordinal: ordinal)
+    }
+
+    Function("recordRecoveredTakeSuccess") { (id: String, ordinal: Int, transferIDs: [String], payload: String) throws -> Int? in
+      try self.takeAuthority().recordRecoveredSuccess(takeID: id, ordinal: ordinal, transferIDs: transferIDs, payload: Data(payload.utf8))
+    }
+
+    Function("recordTakeVerdict") { (id: String, ordinal: Int, kind: String, payload: String?) throws -> Int? in
+      let verdict: TakeAuthority.Verdict
+      switch kind {
+      case "failure" where payload == nil: verdict = .failure
+      case "silence" where payload == nil: verdict = .silence
+      case "success":
+        guard let payload, !payload.isEmpty else { throw TakeAuthority.AuthorityError.invalidState }
+        verdict = .success(Data(payload.utf8))
+      default: throw TakeAuthority.AuthorityError.invalidState
+      }
+      return try self.takeAuthority().recordVerdict(takeID: id, ordinal: ordinal, verdict: verdict)
+    }
+
+    Function("listTakeRecoveryAttempts") { (id: String) throws -> [[String: Any]] in
+      try self.takeAuthority().recoveryAttempts(takeID: id).map { attempt in
+        var result: [String: Any] = [
+          "ordinal": attempt.ordinal,
+          "transfers": attempt.transfers.map { transfer -> [String: Any] in
+            var row: [String: Any] = ["unit": transfer.unit, "transferId": transfer.transferID, "completed": transfer.completed]
+            if let purpose = transfer.purpose { row["purpose"] = purpose.rawValue }
+            return row
+          }
+        ]
+        if let provider = attempt.provider { result["provider"] = provider.rawValue }
+        if let context = attempt.context {
+          guard let text = String(data: context, encoding: .utf8) else { throw TakeAuthority.AuthorityError.invalidState }
+          result["context"] = text
+        }
+        if let units = attempt.expectedUnits { result["expectedUnits"] = units }
+        return result
+      }
+    }
+
+    Function("readTakeCompletion") { (id: String, ordinal: Int, transferID: String) throws -> String? in
+      guard let data = try self.takeAuthority().completion(takeID: id, ordinal: ordinal, transferID: transferID) else { return nil }
+      guard let text = String(data: data, encoding: .utf8) else { throw TakeAuthority.AuthorityError.invalidState }
+      return text
+    }
+
+    Function("readTakeWinner") { (id: String) throws -> [String: Any]? in
+      guard let winner = try self.takeAuthority().winner(takeID: id) else { return nil }
+      var result: [String: Any] = ["ordinal": winner.ordinal, "version": winner.version,
+                                   "silent": winner.silent, "historyAcknowledged": winner.historyAcknowledged]
+      if let payload = winner.payload {
+        guard let text = String(data: payload, encoding: .utf8) else { throw TakeAuthority.AuthorityError.invalidState }
+        result["payload"] = text
+      }
+      return result
+    }
+
+    Function("acknowledgeTakeHistory") { (id: String, version: String) throws in
+      try self.takeAuthority().acknowledgeHistory(takeID: id, version: version)
     }
 
     Function("setItem") { (key: String, value: String) -> Bool in
@@ -301,8 +761,53 @@ public class AppGroupStorageModule: Module {
       }
     }
 
-    Function("startNativeRecording") { () -> Bool in
-      return self.startRecording(trigger: "js.startNativeRecording")
+    AsyncFunction("cancelAppCapture") { (takeId: String, promise: Promise) in
+      DispatchQueue.main.async {
+        self.audioPipelineLock.lock()
+        defer { self.audioPipelineLock.unlock() }
+        do {
+          try self.takeAuthority().cancelCurrentCapture(takeID: takeId, ownerIsCurrent: {
+            self.appCaptureOwnerTakeID == takeId
+          }, afterCommit: {})
+          self.audioStateLock.lock()
+          let matches = self.isClipRecording && self.currentCaptureOwner == .app && self.currentRecordingJobId == takeId
+          self.audioStateLock.unlock()
+          if matches { self.stopRecording(reason: "app.cancel") }
+          if self.appCaptureOwnerTakeID == takeId { self.appCaptureOwnerTakeID = nil }
+          promise.resolve(true)
+        } catch {
+          promise.reject("TAKE_CANCEL_UNAVAILABLE", "Unable to cancel the recording safely.")
+        }
+      }
+    }
+
+    AsyncFunction("startAppRecording") { (takeId: String, promise: Promise) in
+      DispatchQueue.main.async {
+        promise.resolve(self.startAppRecording(takeId: takeId))
+      }
+    }
+
+    AsyncFunction("stopAppRecording") { (takeId: String, promise: Promise) in
+      DispatchQueue.main.async {
+        self.audioPipelineLock.lock()
+        defer { self.audioPipelineLock.unlock() }
+        self.audioStateLock.lock()
+        let matches = self.isClipRecording && self.currentCaptureOwner == .app && self.currentRecordingJobId == takeId
+        self.audioStateLock.unlock()
+        guard matches else { promise.resolve(false); return }
+        self.stopRecording(reason: "app.user")
+        promise.resolve(true)
+      }
+    }
+
+    Function("getAppRecordingLevel") { () -> Double? in
+      self.audioStateLock.lock()
+      defer { self.audioStateLock.unlock() }
+      return self.isClipRecording && self.currentCaptureOwner == .app ? Double(self.latestAudioLevel) : nil
+    }
+
+    Function("startNativeRecording") { (jobId: String) -> Bool in
+      return self.startRecording(trigger: "js.startNativeRecording", expectedJobId: jobId)
     }
 
     Function("stopNativeRecording") { () -> Void in
@@ -863,29 +1368,6 @@ public class AppGroupStorageModule: Module {
     return sorted[index]
   }
 
-  private func resolveRecordingJobId(trigger: String) -> String {
-    if let defaults = UserDefaults(suiteName: appGroupId),
-       let existing = defaults.string(forKey: recordingJobIdKey),
-       !existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      // Echo the value back: if this read raced the keyboard's write and saw
-      // the previous session's id, the recording will run under that id —
-      // rewriting makes the shared key converge on the id the recording
-      // actually uses, keeping the stop event and pending-transcript
-      // staleness checks consistent.
-      defaults.set(existing, forKey: recordingJobIdKey)
-      defaults.synchronize()
-      return existing
-    }
-
-    let generated = "\(Int(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString)"
-    if let defaults = UserDefaults(suiteName: appGroupId) {
-      defaults.set(generated, forKey: recordingJobIdKey)
-      defaults.synchronize()
-    }
-    logMarker("recordingJob.generated", extra: "trigger=\(trigger)")
-    return generated
-  }
-
   private func sharedRecordingJobId() -> String? {
     guard let defaults = UserDefaults(suiteName: appGroupId),
           let jobId = defaults.string(forKey: recordingJobIdKey),
@@ -938,12 +1420,57 @@ public class AppGroupStorageModule: Module {
 
   // MARK: - Recording Lifecycle
 
-  private func startRecording(trigger: String) -> Bool {
+  private func startAppRecording(takeId: String) -> Bool {
+    audioPipelineLock.lock()
+    defer { audioPipelineLock.unlock() }
+    audioStateLock.lock()
+    let alreadyRecording = isClipRecording
+    audioStateLock.unlock()
+    guard !alreadyRecording, !isCaptureLeaseHeld(), appCaptureOwnerTakeID == takeId,
+          let authority = try? takeAuthority() else { return false }
+    if !(isAudioEngineRunning() && isInputFlowing()) {
+      do { try configureAudioSessionForCapture() }
+      catch { return false }
+    }
+    guard ensureAudioEngineRunning(reason: "startAppRecording") else { return false }
+    let target: (AVAudioFile, URL)
+    do { target = try createRecordingFile() }
+    catch { return false }
+    let started = NativeCaptureAdmission.start(expectedTakeID: takeId, ownerIsCurrent: {
+      self.appCaptureOwnerTakeID == takeId
+    }, authority: authority) { id in
+      self.audioStateLock.lock()
+      self.recordingFile = target.0
+      self.recordingFileUrl = target.1
+      self.isClipRecording = true
+      self.clipStartedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
+      self.clipStartedUptime = ProcessInfo.processInfo.systemUptime
+      self.clipWrittenFrames = 0
+      self.clipTargetSampleRate = target.0.processingFormat.sampleRate
+      self.currentRecordingJobId = id
+      self.currentCaptureOwner = .app
+      self.latestAudioLevel = 0
+      self.didLogFileWriteError = false
+      self.audioStateLock.unlock()
+      return true
+    }
+    guard started else {
+      do { try FileManager.default.removeItem(at: target.1) }
+      catch { logMarker("startAppRecording.cleanupFailed", extra: "\(error)") }
+      return false
+    }
+    startMeteringTimer()
+    startKeepAliveHeartbeat()
+    refreshKeepAliveHeartbeat()
+    // The idle time counts from the end of the take, as in startAdmittedRecording.
+    stopWarmMicIdleTimer()
+    return true
+  }
+
+  private func startRecording(trigger: String, expectedJobId: String) -> Bool {
     audioPipelineLock.lock()
     defer { audioPipelineLock.unlock() }
     logMarker("startRecording.begin", extra: "trigger=\(trigger)")
-    let jobId = resolveRecordingJobId(trigger: trigger)
-
     audioStateLock.lock()
     let alreadyRecording = isClipRecording
     audioStateLock.unlock()
@@ -951,7 +1478,15 @@ public class AppGroupStorageModule: Module {
       logMarker("startRecording.rejectedAlreadyRecording", extra: "trigger=\(trigger)")
       return false
     }
+    guard let defaults = UserDefaults(suiteName: appGroupId), let authority = try? takeAuthority() else {
+      return false
+    }
+    return NativeCaptureAdmission.start(expectedTakeID: expectedJobId, defaults: defaults, authority: authority) { jobId in
+      self.startAdmittedRecording(trigger: trigger, jobId: jobId)
+    }
+  }
 
+  private func startAdmittedRecording(trigger: String, jobId: String) -> Bool {
     var didStart = false
     defer {
       if !didStart {
@@ -1099,6 +1634,7 @@ public class AppGroupStorageModule: Module {
     clipWrittenFrames = 0
     clipTargetSampleRate = recordingTarget.0.processingFormat.sampleRate
     currentRecordingJobId = jobId
+    currentCaptureOwner = .keyboard
     latestAudioLevel = 0
     didLogFileWriteError = false
     audioStateLock.unlock()
@@ -1136,6 +1672,7 @@ public class AppGroupStorageModule: Module {
     let startedUptime = clipStartedUptime
     let writtenFrames = clipWrittenFrames
     let targetSampleRate = clipTargetSampleRate
+    let owner = currentCaptureOwner
     let jobId = currentRecordingJobId ?? sharedRecordingJobId()
     if wasRecording {
       isClipRecording = false
@@ -1148,6 +1685,7 @@ public class AppGroupStorageModule: Module {
       clipWrittenFrames = 0
       clipTargetSampleRate = 16_000
       currentRecordingJobId = nil
+      currentCaptureOwner = nil
       latestAudioLevel = 0
       didLogFileWriteError = false
     }
@@ -1159,6 +1697,50 @@ public class AppGroupStorageModule: Module {
     }
 
     stopMeteringTimer()
+    if owner == .app {
+      let appDurationMs = max(0, Int64((ProcessInfo.processInfo.systemUptime - startedUptime) * 1000))
+      if let fileUrl {
+        rewriteAsCanonicalWav(at: fileUrl)
+        let fileSize = fileSizeBytes(for: fileUrl)
+        logMarker(
+          "stopRecording.fileReady",
+          extra: "bytes=\(fileSize ?? -1) durationMs=\(appDurationMs)"
+        )
+        sendEvent("onAppRecordingStopped", [
+          "takeId": jobId ?? "",
+          "reason": reason,
+          "fileUri": fileUrl.absoluteString,
+          "fileName": fileUrl.lastPathComponent,
+          "mimeType": recordingMimeType(for: fileUrl),
+          "recordingFormat": fileUrl.pathExtension.lowercased(),
+          "jobId": jobId ?? "",
+          "fileSizeBytes": fileSize ?? 0,
+          "recordingDurationMs": appDurationMs
+        ])
+      } else {
+        sendEvent("onAppRecordingStopped", ["takeId": jobId ?? "", "reason": "missingFile"])
+        logMarker("stopRecording.missingFileUrl", extra: "reason=\(reason)")
+      }
+      // The mic is settled as a keyboard take's is: closed, handed back or left warm for the idle time.
+      let appClosesMic = warmMicIdleSeconds() == 0
+      let appEngineRunning = isAudioEngineRunning() && isInputFlowing()
+      if teardownFollows {
+        logMarker("stopRecording.leftToTeardown", extra: "reason=\(reason)")
+      } else if !isDictationModeEnabled() {
+        shutdownAudioPipeline(reason: "appRecordingStopped")
+      } else if appClosesMic || !appEngineRunning {
+        releaseWarmMic(reason: "takeEnded", notifyOthers: true)
+      } else if takePausedOtherAudio {
+        resumeOtherAudioKeepingMicWarm()
+      } else {
+        setWarmMicState(isWarm: true)
+        startKeepAliveHeartbeat()
+        refreshKeepAliveHeartbeat()
+        resetWarmMicIdleTimer()
+      }
+      return
+    }
+
     removeDarwinStopObserver()
 
     // Clear any start stamp written while the start observer was off and re-arm
@@ -1962,8 +2544,8 @@ public class AppGroupStorageModule: Module {
     logMarker("darwinStopObserver.removed")
   }
 
-  private func startDarwinRecording() {
-    if startRecording(trigger: "darwin.startNotification") {
+  private func startDarwinRecording(jobId: String) {
+    if startRecording(trigger: "darwin.startNotification", expectedJobId: jobId) {
       logMarker("darwinStartObserver.startSucceeded")
       sendEvent("onBackgroundRecordingStarted", [:])
     } else {
@@ -1989,8 +2571,8 @@ public class AppGroupStorageModule: Module {
       currentJobId: currentJobId,
       stopRequested: defaults.string(forKey: stopRequestedKey) == "1",
       cancelled: cancelled
-    ) {
-      startDarwinRecording()
+    ), let currentJobId {
+      startDarwinRecording(jobId: currentJobId)
     } else if cancelled && hadMatchingPending {
       defaults.removeObject(forKey: cancelRequestedKey)
       defaults.synchronize()
@@ -2074,7 +2656,7 @@ public class AppGroupStorageModule: Module {
       stopRequested: defaults.string(forKey: stopRequestedKey) == "1",
       cancelled: cancelled
     ) {
-      startDarwinRecording()
+      startDarwinRecording(jobId: jobId)
     } else if cancelled {
       defaults.removeObject(forKey: cancelRequestedKey)
       defaults.synchronize()

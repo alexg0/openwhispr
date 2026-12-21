@@ -8,6 +8,14 @@ TESTS="$ROOT/plugins/keyboard-extension/tests"
 OUT="$(mktemp -d)/keyboard-direct-tests"
 swiftc -swift-version 5 -parse-as-library \
   "$IOS/DirectDictationConfig.swift" \
+  "$IOS/DirectTakeContext.swift" \
+  "$IOS/DirectTakeBinding.swift" \
+  "$IOS/DirectHistoryWinner.swift" \
+  "$ROOT/modules/app-group-storage/ios/TakeJournal.swift" \
+  "$ROOT/modules/app-group-storage/ios/TakeAuthority.swift" \
+  "$ROOT/modules/app-group-storage/ios/DirectCaptureLease.swift" \
+  "$ROOT/modules/app-group-storage/ios/DirectCaptureAdmission.swift" \
+  "$ROOT/modules/app-group-storage/ios/DirectCloudTransfer.swift" \
   "$IOS/DirectDictationAudio.swift" \
   "$IOS/DirectAudioEncoder.swift" \
   "$IOS/SnippetExpander.swift" \
@@ -21,5 +29,5 @@ swiftc -swift-version 5 -parse-as-library \
   "$IOS/KeyboardCredentialStore.swift" \
   "$IOS/MeetingCaptureLease.swift" \
   "$TESTS"/direct/*.swift \
-  -o "$OUT"
+  -lsqlite3 -o "$OUT"
 "$OUT" "$TESTS/fixtures"

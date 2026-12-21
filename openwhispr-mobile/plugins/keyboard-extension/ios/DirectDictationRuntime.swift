@@ -21,7 +21,7 @@ protocol DirectDictationControlling: AnyObject {
   func fieldChanged()
   var onStateChange: ((DirectDictationState) -> Void)? { get set }
   var onLevel: ((Float) -> Void)? { get set }
-  var onText: ((String) -> Void)? { get set }
+  var onText: ((DirectInsertion) -> Void)? { get set }
   /// One line per on-device model load or transcription (timings and MB, never text). The runtime
   /// also keeps them in `direct-dictations/local-model.log` in the App Group.
   var onLocalModelLog: ((String) -> Void)? { get set }
@@ -157,7 +157,15 @@ final class DirectDictationRuntime {
     let folder = (container ?? FileManager.default.temporaryDirectory)
       .appendingPathComponent(DirectDictationStore.folderName, isDirectory: true)
     let store = DirectDictationStore(directory: folder, now: { Int64(Date().timeIntervalSince1970 * 1000) })
-    store.prune()
+    let transport = URLSessionTransport()
+    let binding = container.map { directory in
+      DirectTakeBinding(directory: directory, session: transport.session, authorize: { context in
+        guard let current = DirectDictationConfig.decode(defaults?.string(forKey: "keyboard_direct_config")),
+              current.userId == context.config.userId, current.engine == context.config.engine,
+              let cookie = KeyboardCredentialStore.readCookie(accessGroup: appGroupId, userId: current.userId) else { return false }
+        return cookie == context.cookie
+      }, deliver: { work in DispatchQueue.main.async { work() } })
+    }
     #if canImport(FluidAudio)
     let parakeet = KeyboardParakeetTranscriber(appGroupContainer: container)
     self.parakeet = parakeet
@@ -175,7 +183,7 @@ final class DirectDictationRuntime {
     capture.isBluetoothRoute = { DirectAudioRoute.hasBluetoothPort(Self.routePortTypes()) }
     dictation = DirectDictation(DirectDependencies(
       capture: capture,
-      transport: URLSessionTransport(),
+      transport: transport,
       scheduler: MainQueueScheduler(),
       store: store,
       readConfigJSON: { defaults?.string(forKey: "keyboard_direct_config") },
@@ -206,7 +214,37 @@ final class DirectDictationRuntime {
       cancelAudioResume: { audioResumer.invalidate() },
       isHoldingOtherAudio: { audioResumer.isHolding },
       isAudioResumeInFlight: { audioResumer.hasPendingSessionWork },
-      dropHeldOtherAudio: { audioResumer.releaseWithoutNotifying() }
+      dropHeldOtherAudio: { audioResumer.releaseWithoutNotifying() },
+      takeCaptureAuthority: binding?.capture,
+      guardedCloudUpload: { context, request, body, transferID, completion in
+        guard let binding else { throw TakeAuthority.AuthorityError.blocked }
+        return TaskCancellable(task: try binding.upload(context: context, request: request, body: body,
+                                                         transferID: transferID, completion: completion))
+      },
+      guardedCloudSend: { context, request, completion in
+        guard let binding else { throw TakeAuthority.AuthorityError.blocked }
+        return TaskCancellable(task: try binding.send(context: context, request: request, completion: completion))
+      },
+      readDirectContext: { id in
+        guard let binding else { throw TakeAuthority.AuthorityError.blocked }
+        return try binding.context(id: id)
+      },
+      retainDirectAudio: { id, url in
+        guard let binding else { throw TakeAuthority.AuthorityError.blocked }
+        try binding.retainAudio(id: id, url: url)
+      },
+      settleDirectTake: { record, transferID in
+        guard let binding else { throw TakeAuthority.AuthorityError.blocked }
+        return try binding.settle(record: record, transferID: transferID)
+      },
+      settleDirectSilence: { id, local in
+        guard let binding else { throw TakeAuthority.AuthorityError.blocked }
+        return try binding.silence(id: id, local: local)
+      },
+      deliverDirectTake: { id, version, owner, insert in
+        guard let binding else { throw TakeAuthority.AuthorityError.blocked }
+        try binding.insert(id: id, version: version, owner: owner, insert: insert)
+      }
     ))
     #if canImport(FluidAudio)
     parakeet.log = { [weak self] line in
@@ -305,7 +343,7 @@ extension DirectDictationRuntime: DirectDictationControlling {
     set { dictation.onLevel = newValue }
   }
 
-  var onText: ((String) -> Void)? {
+  var onText: ((DirectInsertion) -> Void)? {
     get { dictation.onText }
     set { dictation.onText = newValue }
   }
@@ -404,7 +442,7 @@ extension DirectDictationRuntime: DirectDictationControlling {
 /// No cookie store or cache, so the only credential sent is the explicit Cookie header, and
 /// completions come back on the main thread, where `DirectDictation` lives.
 private final class URLSessionTransport: DirectTransport {
-  private let session: URLSession = {
+  let session: URLSession = {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.httpCookieStorage = nil
     configuration.httpShouldSetCookies = false

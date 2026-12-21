@@ -9,6 +9,71 @@ type EventSubscription = {
 };
 
 interface AppGroupStorageModule {
+  createTakeRecord?(id: string): number;
+  createKeyboardCapture?(id: string): number;
+  createTakeWithContext?(id: string, context: string): number;
+  bindTakeContext?(id: string, context: string): void;
+  migrateLegacyDirectWinner?(
+    id: string,
+    userId: string,
+  ): 'absent' | 'imported' | 'existing' | 'blocked';
+  migrateLegacyHandoffWinner?(id: string): 'absent' | 'imported' | 'existing' | 'blocked';
+  isLegacyUnattributedTake?(id: string): boolean;
+  listLegacyRecoveryIDs?(): string[];
+  listLiveTakes?(): string[];
+  listBlockedTakes?(historyIds: string[]): string[];
+  retainTakeAudio?(
+    id: string,
+    source: string,
+    extension: string,
+    preserveSource: boolean,
+  ): Promise<string>;
+  beginVerifiedAudioErasure?(
+    id: string,
+    version: string | null,
+    history: string,
+    revision: string,
+  ): Promise<{ uri: string; referenceIDs: string[] }>;
+  finishVerifiedAudioErasure?(id: string, history: string, revision: string): Promise<boolean>;
+  erasePendingTakeAudio?(history: string, revision: string): Promise<string[]>;
+  readTakeAudio?(id: string): string | null;
+  readTakeContext?(id: string): string | null;
+  cancelTake?(id: string): void;
+  registerTakeRetry?(id: string): number;
+  registerTakeRetryWithContext?(id: string, context: string): number;
+  bindTakeProvider?(id: string, ordinal: number, provider: TakeAttemptProvider): void;
+  declareTakeUnits?(id: string, ordinal: number, units: string[]): void;
+  replaceTakeManifestAfterFallback?(
+    id: string,
+    ordinal: number,
+    sourceTransferId: string,
+    units: string[],
+  ): void;
+  classifyTakeCloud?(id: string, ordinal: number): TakeTransferDisposition;
+  classifyTakeProvider?(id: string, ordinal: number): TakeTransferDisposition;
+  clearTakeRecords?(history: string): void;
+  eraseCoveredDirectOutbox?(history: string, revision: string): Promise<boolean>;
+  eraseDirectOutboxJob?(id: string, history: string, revision: string): Promise<boolean>;
+  stageKeyboardTake?(id: string, version: string): void;
+  copyInitialTake?(id: string, version: string): Promise<void>;
+  copyDeferredTake?(id: string, version: string): Promise<boolean>;
+  recordTakeVerdict?(
+    id: string,
+    ordinal: number,
+    kind: TakeVerdict['kind'],
+    payload: string | null,
+  ): number | null;
+  listTakeRecoveryAttempts?(id: string): TakeRecoveryAttempt[];
+  readTakeCompletion?(id: string, ordinal: number, transferId: string): string | null;
+  abandonInterruptedTakeAttempt?(id: string, ordinal: number): number | null;
+  recordRecoveredTakeSuccess?(
+    id: string,
+    ordinal: number,
+    transferIds: string[],
+    payload: string,
+  ): number | null;
+  readTakeWinner?(id: string): TakeWinner | null;
+  acknowledgeTakeHistory?(id: string, version: string): void;
   setItem(key: string, value: string): boolean;
   getItem(key: string): string | null;
   removeItem(key: string): boolean;
@@ -19,7 +84,15 @@ interface AppGroupStorageModule {
   getActiveInputModes(): string[];
   returnToPreviousApp(): Promise<unknown>;
   openHostApp(): Promise<unknown>;
-  startNativeRecording(): boolean;
+  startNativeRecording(jobId: string): boolean;
+  startAppRecording?(takeId: string): Promise<boolean>;
+  stopAppRecording?(takeId: string): Promise<boolean>;
+  cancelAppCapture?(takeId: string): Promise<boolean>;
+  getAppRecordingLevel?(): number | null;
+  createAppCapture?(id: string, context: string): number;
+  createFileTake?(id: string, context: string): number;
+  copyAppInitial?(id: string, version: string): Promise<boolean>;
+  claimAppDelivery?(id: string, version: string): string | null;
   stopNativeRecording(): void;
   endProcessingTask(): void;
   armWarmMic(): void;
@@ -33,6 +106,35 @@ interface AppGroupStorageModule {
   wrapPcmAsWav?(pcmPath: string, wavPath: string): boolean;
   supportsKeyboardDirectPauseAudio?: boolean;
   supportsKeyboardAppleCleanup?: boolean;
+}
+
+export type TakeAttemptProvider = 'local' | 'byok' | 'cloud';
+export type TakeTransferDisposition =
+  | 'pending'
+  | 'silence'
+  | 'needsProcessing'
+  | 'failure'
+  | 'unclassified';
+export type TakeVerdict = { kind: 'failure' | 'silence' } | { kind: 'success'; payload: string };
+export interface TakeRecoveryAttempt {
+  ordinal: number;
+  provider?: TakeAttemptProvider;
+  context?: string;
+  expectedUnits?: string[];
+  transfers: {
+    unit: string;
+    transferId: string;
+    completed: boolean;
+    purpose?: 'cloudTranscribe' | 'cloudFused' | 'providerTranscribe';
+  }[];
+}
+
+export interface TakeWinner {
+  ordinal: number;
+  version: string;
+  silent: boolean;
+  historyAcknowledged: boolean;
+  payload?: string;
 }
 
 export interface SpeechActivityAnalysis {
@@ -56,6 +158,17 @@ export interface RecordingConversionResult {
   fileSizeBytes?: number;
 }
 
+export interface AppRecordingStoppedEvent {
+  takeId: string;
+  reason: string;
+  fileUri?: string;
+  fileName?: string;
+  mimeType?: string;
+  recordingFormat?: string;
+  fileSizeBytes?: number;
+  recordingDurationMs?: number;
+}
+
 type AppGroupStorageEvents = {
   onRecordingStopped: (event: {
     fileUri: string;
@@ -66,6 +179,7 @@ type AppGroupStorageEvents = {
     fileSizeBytes?: number;
     recordingDurationMs?: number;
   }) => void;
+  onAppRecordingStopped: (event: AppRecordingStoppedEvent) => void;
   onRecordingError: (event: { message: string }) => void;
   onBackgroundRecordingStarted: () => void;
   onKeyboardStatusChanged: (event: {
@@ -89,6 +203,218 @@ const NativeModuleEvents = NativeModule
   : null;
 
 export const AppGroupStorage = {
+  takeAuthority: {
+    create(id: string): number {
+      if (!NativeModule?.createTakeRecord) throw new Error('Take authority is unavailable.');
+      return NativeModule.createTakeRecord(id);
+    },
+    createAppCapture(id: string, context: string): number {
+      if (!NativeModule?.createAppCapture) throw new Error('App capture authority is unavailable.');
+      return NativeModule.createAppCapture(id, context);
+    },
+    createFileTake(id: string, context: string): number {
+      if (!NativeModule?.createFileTake) throw new Error('File take authority is unavailable.');
+      return NativeModule.createFileTake(id, context);
+    },
+    async cancelAppCapture(id: string): Promise<boolean> {
+      if (!NativeModule?.cancelAppCapture) throw new Error('App capture authority is unavailable.');
+      return NativeModule.cancelAppCapture(id);
+    },
+    async copyAppInitial(id: string, version: string): Promise<boolean> {
+      if (!NativeModule?.copyAppInitial) throw new Error('App capture authority is unavailable.');
+      return NativeModule.copyAppInitial(id, version);
+    },
+    claimAppDelivery(id: string, version: string): string | null {
+      if (!NativeModule?.claimAppDelivery) throw new Error('App capture authority is unavailable.');
+      return NativeModule.claimAppDelivery(id, version);
+    },
+    createKeyboardCapture(id: string): number {
+      if (!NativeModule?.createKeyboardCapture)
+        throw new Error('Capture authority is unavailable.');
+      return NativeModule.createKeyboardCapture(id);
+    },
+    createWithContext(id: string, context: string): number {
+      if (!NativeModule?.createTakeWithContext) throw new Error('Take authority is unavailable.');
+      return NativeModule.createTakeWithContext(id, context);
+    },
+    bindContext(id: string, context: string): void {
+      if (!NativeModule?.bindTakeContext) throw new Error('Take authority is unavailable.');
+      NativeModule.bindTakeContext(id, context);
+    },
+    listLive(): string[] {
+      if (!NativeModule?.listLiveTakes) throw new Error('Take authority is unavailable.');
+      return NativeModule.listLiveTakes();
+    },
+    listLegacyRecoveryIDs(): string[] {
+      if (!NativeModule?.listLegacyRecoveryIDs) throw new Error('Take authority is unavailable.');
+      return NativeModule.listLegacyRecoveryIDs();
+    },
+    migrateLegacyHandoffWinner(id: string): 'absent' | 'imported' | 'existing' | 'blocked' {
+      if (!NativeModule?.migrateLegacyHandoffWinner)
+        throw new Error('Take authority is unavailable.');
+      return NativeModule.migrateLegacyHandoffWinner(id);
+    },
+    isLegacyUnattributed(id: string): boolean {
+      if (!NativeModule?.isLegacyUnattributedTake)
+        throw new Error('Take authority is unavailable.');
+      return NativeModule.isLegacyUnattributedTake(id);
+    },
+    migrateLegacyDirectWinner(
+      id: string,
+      userId: string,
+    ): 'absent' | 'imported' | 'existing' | 'blocked' {
+      if (!NativeModule?.migrateLegacyDirectWinner)
+        throw new Error('Take authority is unavailable.');
+      return NativeModule.migrateLegacyDirectWinner(id, userId);
+    },
+    listBlocked(historyIds: string[] = []): string[] {
+      if (!NativeModule?.listBlockedTakes) throw new Error('Take authority is unavailable.');
+      return NativeModule.listBlockedTakes(historyIds);
+    },
+    retainAudio(
+      id: string,
+      source: string,
+      extension: string,
+      preserveSource = false,
+    ): Promise<string> {
+      if (!NativeModule?.retainTakeAudio) throw new Error('Take authority is unavailable.');
+      return NativeModule.retainTakeAudio(id, source, extension, preserveSource);
+    },
+    beginVerifiedAudioErasure(
+      id: string,
+      version: string | null,
+      history: string,
+      revision: string,
+    ): Promise<{ uri: string; referenceIDs: string[] }> {
+      if (!NativeModule?.beginVerifiedAudioErasure)
+        throw new Error('Take authority is unavailable.');
+      return NativeModule.beginVerifiedAudioErasure(id, version, history, revision);
+    },
+    finishVerifiedAudioErasure(id: string, history: string, revision: string): Promise<boolean> {
+      if (!NativeModule?.finishVerifiedAudioErasure)
+        throw new Error('Take authority is unavailable.');
+      return NativeModule.finishVerifiedAudioErasure(id, history, revision);
+    },
+    erasePendingAudio(history: string, revision: string): Promise<string[]> {
+      if (!NativeModule?.erasePendingTakeAudio) throw new Error('Take authority is unavailable.');
+      return NativeModule.erasePendingTakeAudio(history, revision);
+    },
+    readAudio(id: string): string | null {
+      if (!NativeModule?.readTakeAudio) throw new Error('Take authority is unavailable.');
+      return NativeModule.readTakeAudio(id);
+    },
+    readContext(id: string): string | null {
+      if (!NativeModule?.readTakeContext) throw new Error('Take authority is unavailable.');
+      return NativeModule.readTakeContext(id);
+    },
+    cancel(id: string): void {
+      if (!NativeModule?.cancelTake) throw new Error('Take authority is unavailable.');
+      NativeModule.cancelTake(id);
+    },
+    registerRetry(id: string): number {
+      if (!NativeModule?.registerTakeRetry) throw new Error('Take authority is unavailable.');
+      return NativeModule.registerTakeRetry(id);
+    },
+    registerRetryWithContext(id: string, context: string): number {
+      if (!NativeModule?.registerTakeRetryWithContext)
+        throw new Error('Take authority is unavailable.');
+      return NativeModule.registerTakeRetryWithContext(id, context);
+    },
+    bindProvider(id: string, ordinal: number, provider: TakeAttemptProvider): void {
+      if (!NativeModule?.bindTakeProvider) throw new Error('Take authority is unavailable.');
+      NativeModule.bindTakeProvider(id, ordinal, provider);
+    },
+    declareUnits(id: string, ordinal: number, units: string[]): void {
+      if (!NativeModule?.declareTakeUnits) throw new Error('Take authority is unavailable.');
+      NativeModule.declareTakeUnits(id, ordinal, units);
+    },
+    replaceManifestAfterFallback(
+      id: string,
+      ordinal: number,
+      sourceTransferId: string,
+      units: string[],
+    ): void {
+      if (!NativeModule?.replaceTakeManifestAfterFallback)
+        throw new Error('Take authority is unavailable.');
+      NativeModule.replaceTakeManifestAfterFallback(id, ordinal, sourceTransferId, units);
+    },
+    classifyCloud(id: string, ordinal: number): TakeTransferDisposition {
+      if (!NativeModule?.classifyTakeCloud) throw new Error('Take authority is unavailable.');
+      return NativeModule.classifyTakeCloud(id, ordinal);
+    },
+    classifyProvider(id: string, ordinal: number): TakeTransferDisposition {
+      if (!NativeModule?.classifyTakeProvider) throw new Error('Take authority is unavailable.');
+      return NativeModule.classifyTakeProvider(id, ordinal);
+    },
+    clear(history: string): void {
+      if (!NativeModule?.clearTakeRecords) throw new Error('Take authority is unavailable.');
+      NativeModule.clearTakeRecords(history);
+    },
+    async eraseCoveredDirectOutbox(history: string, revision: string): Promise<void> {
+      if (!NativeModule?.eraseCoveredDirectOutbox)
+        throw new Error('Direct outbox erasure is unavailable.');
+      await NativeModule.eraseCoveredDirectOutbox(history, revision);
+    },
+    async eraseDirectOutboxJob(id: string, history: string, revision: string): Promise<void> {
+      if (!NativeModule?.eraseDirectOutboxJob)
+        throw new Error('Direct outbox erasure is unavailable.');
+      await NativeModule.eraseDirectOutboxJob(id, history, revision);
+    },
+    stageKeyboardDelivery(id: string, version: string): void {
+      if (!NativeModule?.stageKeyboardTake) throw new Error('Take authority is unavailable.');
+      NativeModule.stageKeyboardTake(id, version);
+    },
+    async copyInitial(id: string, version: string): Promise<void> {
+      if (!NativeModule?.copyInitialTake) throw new Error('Take authority is unavailable.');
+      await NativeModule.copyInitialTake(id, version);
+    },
+    async copyDeferred(id: string, version: string): Promise<boolean> {
+      if (!NativeModule?.copyDeferredTake) throw new Error('Take authority is unavailable.');
+      return NativeModule.copyDeferredTake(id, version);
+    },
+    abandonInterruptedAttempt(id: string, ordinal: number): number | null {
+      if (!NativeModule?.abandonInterruptedTakeAttempt)
+        throw new Error('Take authority is unavailable.');
+      return NativeModule.abandonInterruptedTakeAttempt(id, ordinal);
+    },
+    recordRecoveredSuccess(
+      id: string,
+      ordinal: number,
+      transferIds: string[],
+      payload: string,
+    ): number | null {
+      if (!NativeModule?.recordRecoveredTakeSuccess)
+        throw new Error('Take authority is unavailable.');
+      return NativeModule.recordRecoveredTakeSuccess(id, ordinal, transferIds, payload);
+    },
+    recordVerdict(id: string, ordinal: number, verdict: TakeVerdict): number | null {
+      if (!NativeModule?.recordTakeVerdict) throw new Error('Take authority is unavailable.');
+      return NativeModule.recordTakeVerdict(
+        id,
+        ordinal,
+        verdict.kind,
+        verdict.kind === 'success' ? verdict.payload : null,
+      );
+    },
+    listRecoveryAttempts(id: string): TakeRecoveryAttempt[] {
+      if (!NativeModule?.listTakeRecoveryAttempts)
+        throw new Error('Take authority is unavailable.');
+      return NativeModule.listTakeRecoveryAttempts(id);
+    },
+    readCompletion(id: string, ordinal: number, transferId: string): string | null {
+      if (!NativeModule?.readTakeCompletion) throw new Error('Take authority is unavailable.');
+      return NativeModule.readTakeCompletion(id, ordinal, transferId);
+    },
+    readWinner(id: string): TakeWinner | null {
+      if (!NativeModule?.readTakeWinner) throw new Error('Take authority is unavailable.');
+      return NativeModule.readTakeWinner(id);
+    },
+    acknowledgeHistory(id: string, version: string): void {
+      if (!NativeModule?.acknowledgeTakeHistory) throw new Error('Take authority is unavailable.');
+      NativeModule.acknowledgeTakeHistory(id, version);
+    },
+  },
+
   supportsKeyboardDirectDictation: typeof NativeModule?.setKeyboardSessionCredential === 'function',
   supportsKeyboardDirectPauseAudio: Boolean(NativeModule?.supportsKeyboardDirectPauseAudio),
   supportsKeyboardAppleCleanup: Boolean(NativeModule?.supportsKeyboardAppleCleanup),
@@ -196,9 +522,23 @@ export const AppGroupStorage = {
     }
   },
 
-  startNativeRecording(): boolean {
+  async startAppRecording(takeId: string): Promise<boolean> {
+    if (!NativeModule?.startAppRecording) throw new Error('App capture authority is unavailable.');
+    return NativeModule.startAppRecording(takeId);
+  },
+
+  async stopAppRecording(takeId: string): Promise<boolean> {
+    if (!NativeModule?.stopAppRecording) throw new Error('App capture authority is unavailable.');
+    return NativeModule.stopAppRecording(takeId);
+  },
+
+  getAppRecordingLevel(): number | null {
+    return NativeModule?.getAppRecordingLevel?.() ?? null;
+  },
+
+  startNativeRecording(jobId: string): boolean {
     if (!NativeModule) return false;
-    return NativeModule.startNativeRecording();
+    return NativeModule.startNativeRecording(jobId);
   },
 
   stopNativeRecording(): void {
@@ -260,6 +600,13 @@ export const AppGroupStorage = {
     NativeModule.markHotkeyJsReady();
   },
 };
+
+export function addAppRecordingStoppedListener(
+  callback: (event: AppRecordingStoppedEvent) => void,
+): EventSubscription | null {
+  if (!NativeModuleEvents) return null;
+  return NativeModuleEvents.addListener('onAppRecordingStopped', callback);
+}
 
 export function addRecordingStoppedListener(
   callback: (event: {

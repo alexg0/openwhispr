@@ -1,5 +1,18 @@
 import Foundation
 
+private final class RefusedRecoveryEraseDefaults: UserDefaults {
+  var refusedKey: String?
+  var syncCalls = 0
+  var refuseSyncAt: Int?
+  override func removeObject(forKey key: String) {
+    if key != refusedKey { super.removeObject(forKey: key) }
+  }
+  override func synchronize() -> Bool {
+    syncCalls += 1
+    return syncCalls != refuseSyncAt && super.synchronize()
+  }
+}
+
 @main
 struct ProviderRequestTransportTests {
   static func main() throws {
@@ -351,12 +364,54 @@ struct ProviderRequestTransportTests {
     storage.set(snapshot, forKey: "keyboard_upload_route.original-job")
     storage.set("file:///older.wav", forKey: "keyboard_upload_audio.older")
     storage.set("{bad", forKey: "keyboard_provider_result.corrupt")
-    precondition(ProviderRecoveryStore.pendingJobIds(in: storage) == ["corrupt", "indexed", "older", "original-job"], "Index must include every legacy or superseded job")
-    ProviderRecoveryStore.clear(jobId: "original-job", in: storage)
-    precondition(ProviderRecoveryStore.pendingJobIds(in: storage) == ["corrupt", "indexed", "older"], "Clearing one durable job must preserve others")
+    let initialIDs = try ProviderRecoveryStore.pendingJobIds(in: storage)
+    precondition(initialIDs == ["corrupt", "indexed", "older", "original-job"], "Index must include every legacy or superseded job")
+    try ProviderRecoveryStore.clear(jobId: "original-job", in: storage)
+    let remainingIDs = try ProviderRecoveryStore.pendingJobIds(in: storage)
+    precondition(remainingIDs == ["corrupt", "indexed", "older"], "Clearing one durable job must preserve others")
     precondition(storage.string(forKey: "provider_pending_jobs")?.contains("synthetic-secret") == false)
     storage.set("{broken", forKey: "provider_pending_jobs")
-    precondition(ProviderRecoveryStore.pendingJobIds(in: storage) == ["corrupt", "older"], "Per-job records must repair an interrupted index write")
+    do {
+      _ = try ProviderRecoveryStore.pendingJobIds(in: storage)
+      preconditionFailure("An unreadable inventory must not look complete")
+    } catch {}
+    do {
+      try ProviderRecoveryStore.clear(jobId: "older", in: storage)
+      preconditionFailure("Clearing with an unreadable inventory must not discard a record")
+    } catch {}
+    precondition(storage.string(forKey: "keyboard_upload_audio.older") == "file:///older.wav")
+    storage.removeObject(forKey: "provider_pending_jobs")
+    storage.set("file:///unidentified.wav", forKey: "keyboard_upload_audio.")
+    do {
+      _ = try ProviderRecoveryStore.pendingJobIds(in: storage)
+      preconditionFailure("An unidentifiable recovery record must not be ignored")
+    } catch {}
+    storage.removeObject(forKey: "keyboard_upload_audio.")
+    let refusedSuite = "ProviderEraseTests.\(UUID().uuidString)"
+    let refusal = RefusedRecoveryEraseDefaults(suiteName: refusedSuite)!
+    defer { refusal.removePersistentDomain(forName: refusedSuite) }
+    refusal.set("file:///older.wav", forKey: "keyboard_upload_audio.older")
+    refusal.refusedKey = "keyboard_upload_audio.older"
+    refusal.refuseSyncAt = refusal.syncCalls + 1
+    do {
+      _ = try ProviderRecoveryStore.pendingJobIds(in: refusal)
+      preconditionFailure("An unreadable recovery store must not look complete")
+    } catch {}
+    refusal.refuseSyncAt = nil
+    do {
+      try ProviderRecoveryStore.clear(jobId: "older", in: refusal)
+      preconditionFailure("A refused recovery deletion must remain unconfirmed")
+    } catch {}
+    precondition(refusal.string(forKey: "keyboard_upload_audio.older") == "file:///older.wav")
+    refusal.refusedKey = nil
+    refusal.refuseSyncAt = refusal.syncCalls + 2
+    do {
+      try ProviderRecoveryStore.clear(jobId: "older", in: refusal)
+      preconditionFailure("A refused durable write must remain unconfirmed")
+    } catch {}
+    refusal.refuseSyncAt = nil
+    try ProviderRecoveryStore.clear(jobId: "older", in: refusal)
+    precondition(refusal.object(forKey: "keyboard_upload_audio.older") == nil)
     print("Native redirect refusal, expiry, time limits, certificate errors, audio checks, URL rules, and secret-free recovery snapshots passed")
   }
 }

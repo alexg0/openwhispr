@@ -1,5 +1,6 @@
 import Foundation
 import os.log
+internal import AppGroupStorage
 
 /// The App Group handshake the keyboard extension uses (KeyboardHandoffProvider
 /// requestStart/requestStop in KeyboardViewController.swift), driven from the
@@ -59,17 +60,21 @@ final class HotkeyDictationSession {
   func startWarm() async -> String? {
     let startedAt = Self.nowMs()
     let jobId = "\(startedAt)-\(UUID().uuidString)"
-    prepareHotkeyRecording(defaults, jobId: jobId, startedAt: startedAt)
-    // Flush before the post: the app's start handler records under whatever job id it reads.
-    defaults.synchronize()
-    post(HotkeyNotification.startRecording)
+    guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.\(bundleId)"),
+          HotkeyCapturePublisher.start(defaults: defaults,
+            authority: TakeAuthority(journal: TakeJournal(directory: container)), jobID: jobId, startedAt: startedAt,
+            notify: { self.post(HotkeyNotification.startRecording) }) else {
+      Self.log.error("Hotkey capture publication failed")
+      return nil
+    }
 
     let started = await HotkeyDecision.waitUntil(
       timeoutMs: HotkeyDecision.warmStartTimeoutMs, nowMs: Self.nowMs, sleepMs: Self.sleepMs
-    ) { self.isRecording }
+    ) { self.defaults.synchronize() && self.defaults.string(forKey: HotkeyKeys.recordingJobId) == jobId && self.isRecording }
     if !started {
-      defaults.removeObject(forKey: HotkeyKeys.startRequestedAtMs)
-      defaults.synchronize()
+      _ = HotkeyCapturePublisher.cancelStartup(defaults: defaults,
+        authority: TakeAuthority(journal: TakeJournal(directory: container)), jobID: jobId,
+        stoppedAt: Self.nowMs(), notify: { self.post(HotkeyNotification.stopRecording) })
     }
     Self.log.info(
       "start jobId=\(jobId, privacy: .public) started=\(started, privacy: .public) latencyMs=\(Self.nowMs() - startedAt, privacy: .public)")
@@ -96,16 +101,13 @@ final class HotkeyDictationSession {
       recordingActive: isRecording)
   }
 
-  /// Takes the transcript off the keyboard's pending slot so the OpenWhispr
-  /// keyboard never inserts it a second time the next time it opens.
-  func consumeTranscript() {
-    defaults.removeObject(forKey: HotkeyKeys.pendingTranscript)
-    defaults.removeObject(forKey: HotkeyKeys.pendingTranscriptJobId)
-    defaults.set("idle", forKey: HotkeyKeys.transcriptionStatus)
-    defaults.set(String(Self.nowMs()), forKey: HotkeyKeys.transcriptionStatusUpdatedAtMs)
-    defaults.removeObject(forKey: HotkeyKeys.transcriptionError)
-    defaults.synchronize()
+  func deliverGuarded(jobId: String, readClipboard: () -> String?, writeClipboard: (String) -> Void) -> Bool {
+    guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.\(bundleId)") else { return false }
+    let copied = HotkeyCapturePublisher.deliver(defaults: defaults,
+      authority: TakeAuthority(journal: TakeJournal(directory: container)), jobID: jobId,
+      readClipboard: readClipboard, writeClipboard: writeClipboard)
     post(HotkeyNotification.keyboardStatusChanged)
+    return copied
   }
 
   private func post(_ suffix: String) {

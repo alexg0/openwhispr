@@ -204,8 +204,8 @@ export default function HomeScreen() {
   }, []);
 
   const { isProcessing: isFileProcessing, pickAndTranscribeFile } = useFileUpload({
-    onComplete: (text) => {
-      Clipboard.setStringAsync(text);
+    onComplete: (text, result) => {
+      if (!result?.nativeCopied) Clipboard.setStringAsync(text);
       showCopied();
       if (useProcessingModeStore.getState().activeMode === 'cloud') {
         useUsageStore.getState().load(true);
@@ -774,8 +774,9 @@ function InAppDictation({
     cancelRecording,
     audioRecorder,
   } = useAudioRecording({
-    onComplete: (text) => {
-      Clipboard.setStringAsync(text);
+    nativeDelivery: 'copy',
+    onComplete: (text, result) => {
+      if (!result?.nativeCopied) Clipboard.setStringAsync(text);
       onCopied();
       if (useProcessingModeStore.getState().activeMode === 'cloud') {
         useUsageStore.getState().load(true);
@@ -803,7 +804,13 @@ function InAppDictation({
     recordsDictation: true,
   });
 
-  const { currentAmplitude, waveformData } = useAudioWaveform(audioRecorder, isRecording);
+  const nativeWaveformRecorder = useRef({
+    getStatus: () => ({ metering: -50 + 50 * (AppGroupStorage.getAppRecordingLevel() ?? 0) }),
+  }).current;
+  const { currentAmplitude, waveformData } = useAudioWaveform(
+    Platform.OS === 'ios' ? nativeWaveformRecorder : audioRecorder,
+    isRecording,
+  );
 
   useEffect(() => {
     onBusyChange(isRecording || isProcessing);

@@ -1,8 +1,13 @@
 import * as FileSystem from 'expo-file-system/legacy';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { requiresRealAccount } from '@/lib/accountAccess';
 import { captureDictationContext, recordDictationCompleted } from '@/lib/productEvents';
 import { translationFailureReason } from '@/lib/keyboardTranslation';
+import {
+  eraseVerifiedDirectOutbox,
+  eraseVerifiedDirectOutboxJob,
+} from '@/lib/eraseVerifiedDirectOutbox';
+import { releaseWinnerAudio } from '@/lib/releaseWinnerAudio';
 import { countSpokenWords } from '@/lib/wordCount';
 import { normalizeSpokenDurationMs } from '@/lib/dictationStats';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -26,8 +31,18 @@ const JOB_FILE_SUFFIXES = ['pcm', 'body', 'm4a', 'partial.m4a', 'wav'] as const;
 // Bumped when history is cleared so an in-flight drain stops before writing pre-clear dictations.
 let clearGeneration = 0;
 
-async function removeOutboxJob(files: OutboxFiles, jobId: string): Promise<void> {
-  await Promise.all(JOB_FILE_SUFFIXES.map((suffix) => files.remove(`${jobId}.${suffix}`)));
+async function removeOutboxJob(files: OutboxFiles, jobId: string, verify = false): Promise<void> {
+  const audioNames = JOB_FILE_SUFFIXES.map((suffix) => `${jobId}.${suffix}`);
+  const deletions = await Promise.allSettled(audioNames.map((name) => files.remove(name)));
+  if (deletions.some((result) => result.status === 'rejected')) {
+    throw new Error('The keyboard recording could not be erased.');
+  }
+  if (verify) {
+    const remaining = await files.list();
+    if (audioNames.some((name) => remaining.includes(name))) {
+      throw new Error('The keyboard recording could not be erased.');
+    }
+  }
   // Keep the manifest discoverable until all its files have been removed.
   await files.remove(`${jobId}.json`);
 }
@@ -52,6 +67,8 @@ interface DirectDictationRecord {
   translatedTo?: string | null;
   /** The take had a target and `text` was left untranslated (an unchanged reply doesn't count). */
   translationFailed?: boolean | null;
+  transferUncertain?: boolean;
+  takeTracked?: boolean;
 }
 
 export interface OutboxFiles {
@@ -69,6 +86,11 @@ export interface OutboxDeps {
   /** The signed-in real account; null for a guest, an anonymous session or nobody. */
   userId: () => string | null;
   hasTranscript: (jobId: string) => Promise<boolean>;
+  migrateCompleted?: (
+    jobId: string,
+    userId: string,
+  ) => 'absent' | 'imported' | 'existing' | 'blocked';
+  saveMigrated?: (jobId: string, mayWrite: () => boolean) => Promise<boolean>;
   addTranscript: (input: AddTranscriptInput, mayWrite: () => boolean) => Promise<void>;
   addFailedTranscript: (input: FailedTranscriptInput, mayWrite: () => boolean) => Promise<void>;
   recordCompleted: (input: {
@@ -79,6 +101,12 @@ export interface OutboxDeps {
   }) => void;
   /** Wraps a raw 16 kHz take in a WAV file beside it; false when it couldn't. */
   wrapPcmAsWav: (pcmName: string, wavName: string) => Promise<boolean>;
+  /**
+   * Removes a drained job's files only when native code proves no other record owns them, and
+   * rejects, leaving everything in place, when it refuses. iOS sets it; elsewhere files are
+   * removed directly.
+   */
+  removeVerified?: (jobId: string) => Promise<void>;
 }
 
 export interface OutboxResult {
@@ -128,9 +156,13 @@ function durationSeconds(record: DirectDictationRecord): number | undefined {
  * failed or was cut off becomes a row that retries On-Device; nothing here uploads anything.
  */
 export async function drainKeyboardDirectOutbox(
-  deps: OutboxDeps = defaultOutboxDeps(),
+  deps?: OutboxDeps,
   isActive: () => boolean = () => true,
 ): Promise<OutboxResult> {
+  if (!deps && Platform.OS === 'ios') {
+    await eraseVerifiedDirectOutbox();
+  }
+  deps ??= defaultOutboxDeps();
   const result: OutboxResult = { completed: 0, failed: 0, dropped: 0 };
   const { files } = deps;
   const userId = deps.userId();
@@ -139,18 +171,30 @@ export async function drainKeyboardDirectOutbox(
 
   const mayWrite = (): boolean => isActive() && deps.userId() === userId;
   const names = await files.list();
-  const removeJob = (jobId: string): Promise<void> => removeOutboxJob(files, jobId);
+  const removeVerified = deps.removeVerified;
+  // A job a legacy row or another take still owns stays whole and is judged again at the next drain.
+  const removeJob = removeVerified
+    ? (jobId: string): Promise<void> =>
+        removeVerified(jobId).catch((error) => {
+          if (__DEV__)
+            console.warn('[keyboard-outbox] kept a recording another record owns:', error);
+        })
+    : (jobId: string): Promise<void> => removeOutboxJob(files, jobId);
 
   for (const name of names.filter((entry) => entry.endsWith('.json'))) {
     const record = parseRecord(await files.read(name));
     if (!mayWrite()) break;
     if (!record || name !== `${record.jobId}.json`) continue;
-
-    if (record.userId !== userId) {
-      await removeJob(record.jobId);
-      result.dropped += 1;
+    if (record.takeTracked) continue;
+    // An admitted transfer may still answer even after its keyboard process disappears.
+    if (
+      record.status === 'pending' &&
+      record.transferUncertain !== false &&
+      record.transferUncertain != null
+    )
       continue;
-    }
+
+    if (record.userId !== userId) continue;
     // The keyboard may still send it when it next appears.
     if (record.status === 'pending' && deps.now() - record.startedAtMs < RESUME_WINDOW_MS) continue;
 
@@ -158,6 +202,25 @@ export async function drainKeyboardDirectOutbox(
     if (isAssistantTake(record)) {
       await removeJob(record.jobId);
       result.dropped += 1;
+      continue;
+    }
+
+    if (record.status === 'completed' && record.text && deps.migrateCompleted) {
+      const migrated = deps.migrateCompleted(record.jobId, userId);
+      if (!mayWrite()) break;
+      if ((migrated === 'imported' || migrated === 'existing') && deps.saveMigrated) {
+        const saved = await deps.saveMigrated(record.jobId, mayWrite);
+        if (!mayWrite()) break;
+        if (saved && migrated === 'imported') {
+          deps.recordCompleted({
+            captureId: record.jobId,
+            words: countSpokenWords(record.originalText ?? record.text),
+            occurredAt: record.completedAtMs ?? record.startedAtMs,
+            provider: isLocalTake(record) ? 'local' : 'cloud',
+          });
+          result.completed += 1;
+        }
+      }
       continue;
     }
 
@@ -276,7 +339,15 @@ function appGroupFiles(): OutboxFiles | null {
   if (!path) return null;
   const folder = `file://${path}/`;
   return {
-    list: () => FileSystem.readDirectoryAsync(folder).catch(() => [] as string[]),
+    list: async () => {
+      try {
+        return await FileSystem.readDirectoryAsync(folder);
+      } catch (error) {
+        const info = await FileSystem.getInfoAsync(folder);
+        if (!info.exists) return [];
+        throw error;
+      }
+    },
     read: (name) => FileSystem.readAsStringAsync(`${folder}${name}`).catch(() => null),
     size: async (name) => {
       const info = await FileSystem.getInfoAsync(`${folder}${name}`);
@@ -290,10 +361,27 @@ function appGroupFiles(): OutboxFiles | null {
 function defaultOutboxDeps(): OutboxDeps {
   return {
     files: appGroupFiles(),
+    ...(Platform.OS === 'ios' ? { removeVerified: eraseVerifiedDirectOutboxJob } : {}),
     now: () => Date.now(),
     userId: () => {
       const { user } = useAuthStore.getState();
       return requiresRealAccount(user) ? null : (user?.id ?? null);
+    },
+    migrateCompleted: (jobId, userId) =>
+      AppGroupStorage.takeAuthority.migrateLegacyDirectWinner(jobId, userId),
+    saveMigrated: async (jobId, mayWrite) => {
+      const store = useTranscriptStore.getState();
+      if (!store.isLoaded) await store.loadTranscripts();
+      if (!mayWrite()) return false;
+      const winner = AppGroupStorage.takeAuthority.readWinner(jobId);
+      if (!winner) return false;
+      if (winner.historyAcknowledged) {
+        await releaseWinnerAudio(AppGroupStorage.takeAuthority, jobId, winner.version).catch(
+          () => false,
+        );
+        return useTranscriptStore.getState().transcripts.some((row) => row.id === jobId);
+      }
+      return useTranscriptStore.getState().saveTakeWinner(jobId);
     },
     hasTranscript: async (jobId) => {
       const store = useTranscriptStore.getState();
@@ -329,16 +417,46 @@ function defaultOutboxDeps(): OutboxDeps {
  * Drops every dictation queued in the keyboard's direct outbox (and cancels any in-flight drain)
  * so cleared history cannot be restored later. Non-dictation files such as model logs stay put.
  */
-export async function clearKeyboardDirectOutbox(
-  files: OutboxFiles | null = appGroupFiles(),
-): Promise<void> {
+export async function clearKeyboardDirectOutbox(files?: OutboxFiles | null): Promise<void> {
   clearGeneration += 1;
-  if (!files) return;
+  if (Platform.OS === 'ios' && files === undefined) {
+    await eraseVerifiedDirectOutbox();
+    return;
+  }
+  files = files === undefined ? appGroupFiles() : files;
+  if (!files) {
+    if (Platform.OS === 'ios') throw new Error('The keyboard outbox is unavailable.');
+    return;
+  }
   const names = await files.list();
+  const expectedAbsent = new Set<string>();
+  let incomplete = false;
   for (const name of names.filter((entry) => entry.endsWith('.json'))) {
     const record = parseRecord(await files.read(name));
-    if (!record || name !== `${record.jobId}.json`) continue;
-    await removeOutboxJob(files, record.jobId);
+    if (!record || name !== `${record.jobId}.json`) {
+      incomplete = true;
+      continue;
+    }
+    expectedAbsent.add(name);
+    for (const suffix of JOB_FILE_SUFFIXES) expectedAbsent.add(`${record.jobId}.${suffix}`);
+    try {
+      await removeOutboxJob(files, record.jobId, true);
+    } catch {
+      incomplete = true;
+    }
+  }
+  if (
+    names.some(
+      (name) =>
+        JOB_FILE_SUFFIXES.some((suffix) => name.endsWith(`.${suffix}`)) &&
+        !expectedAbsent.has(name),
+    )
+  ) {
+    incomplete = true;
+  }
+  const remaining = await files.list();
+  if (incomplete || remaining.some((name) => expectedAbsent.has(name))) {
+    throw new Error('The keyboard outbox could not be erased.');
   }
 }
 

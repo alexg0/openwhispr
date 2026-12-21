@@ -253,6 +253,39 @@ final class FakeScheduler: DirectScheduler {
   }
 }
 
+final class FakeTakeCaptureAuthority: DirectTakeCaptureAuthority {
+  var events: [String] = []
+  var contexts: [String: Data] = [:]
+  var refuseStart = false
+  var refuseStop = false
+  var refuseWrite = false
+
+  func begin(takeID: String, context: Data, createRecord: () throws -> Void) throws {
+    events.append("begin:\(takeID)")
+    contexts[takeID] = context
+    try createRecord()
+  }
+  func started(takeID: String) throws {
+    events.append("started:\(takeID)")
+    if refuseStart { throw CocoaError(.fileWriteNoPermission) }
+  }
+  func stopped(takeID: String, stop: () throws -> Void) throws {
+    events.append("stopping:\(takeID)")
+    if refuseStop { throw CocoaError(.fileWriteNoPermission) }
+    try stop()
+    events.append("stopped:\(takeID)")
+  }
+  func cancel(takeID: String, stop: () throws -> Void) throws {
+    events.append("cancel:\(takeID)")
+    try stop()
+  }
+  func write(takeID: String, write: () throws -> Void) throws {
+    events.append("write:\(takeID)")
+    if refuseWrite { throw CocoaError(.fileWriteNoPermission) }
+    try write()
+  }
+}
+
 final class Harness {
   let clock = DirectDictationTests.TestClock()
   let folder = DirectDictationTests.tempFolder("machine")
@@ -292,6 +325,22 @@ final class Harness {
   var afterTranslationRead: (() -> Void)?
   /// The App Group the capture-lease heartbeat is read from; nil reads as no meeting.
   var meetingDefaults: UserDefaults?
+  var takeCaptureAuthority: DirectTakeCaptureAuthority?
+  var guardedCloudAvailable = true
+  var refuseDirectRetain = false
+  var refuseGuardedSend = false
+  var guardedSends = 0
+  var guardedUploads = 0
+  var guardedTransferIDs: [String] = []
+  var directWinner: DirectWinnerRef? = DirectWinnerRef(ordinal: 0, version: "winner-1")
+  var directSettlements = 0
+  var settledTransferID: String?
+  var settledInsertion = DirectInsertion(text: "", originalText: nil, tone: "default")
+  var directDeliveries = 0
+  var directSilences = 0
+  var silenceWasLocal: Bool?
+  var refuseDirectSilence = false
+  var refuseDirectDelivery = false
   var encodeError: Error?
   var encodeGains: [Float] = []
   var texts: [String] = []
@@ -354,11 +403,45 @@ final class Harness {
       dropHeldOtherAudio: { [unowned self] in
         self.audioHoldDrops += 1
         self.holdingOtherAudio = false
+      },
+      takeCaptureAuthority: takeCaptureAuthority,
+      guardedCloudUpload: guardedCloudAvailable ? { [unowned self] _, request, body, transferID, completion in
+        self.guardedUploads += 1
+        self.guardedTransferIDs.append(transferID)
+        return self.transport.upload(request, fromFile: body, completion: completion)
+      } : nil,
+      guardedCloudSend: { [unowned self] _, request, completion in
+        if self.refuseGuardedSend { throw CocoaError(.fileWriteUnknown) }
+        self.guardedSends += 1
+        return self.transport.send(request, completion: completion)
+      },
+      readDirectContext: { [unowned self] id in
+        (self.takeCaptureAuthority as? FakeTakeCaptureAuthority)?.contexts[id]
+      },
+      retainDirectAudio: { [unowned self] _, _ in
+        if self.refuseDirectRetain { throw CocoaError(.fileWriteUnknown) }
+      },
+      settleDirectTake: { [unowned self] record, transferID in
+        self.directSettlements += 1
+        self.settledTransferID = transferID
+        self.settledInsertion = DirectInsertion(text: record.text ?? "", originalText: record.originalText, tone: record.tone)
+        return self.directWinner
+      },
+      settleDirectSilence: { [unowned self] _, local in
+        self.directSilences += 1
+        self.silenceWasLocal = local
+        if self.refuseDirectSilence { throw CocoaError(.fileWriteNoPermission) }
+        return self.directWinner
+      },
+      deliverDirectTake: { [unowned self] _, _, owner, insert in
+        guard !self.refuseDirectDelivery && owner() else { throw CocoaError(.fileWriteNoPermission) }
+        self.directDeliveries += 1
+        insert(self.settledInsertion)
       }
     ))
     machine.readDocumentID = { [unowned self] in self.documentID }
     machine.readContextBefore = { [unowned self] in self.contextBefore }
-    machine.onText = { [unowned self] in self.texts.append($0) }
+    machine.onText = { [unowned self] in self.texts.append($0.text) }
     machine.onStateChange = { [unowned self] state in
       self.states.append(state)
       self.onStateChangeHook?(state)
@@ -418,6 +501,220 @@ final class Harness {
 
 extension DirectDictationTests {
   static let sentText = #"{"text":"send it to my email","cleanupApplied":true}"#
+
+  static func testTakeCaptureAuthority() {
+    let authority = FakeTakeCaptureAuthority()
+    let harness = Harness()
+    harness.takeCaptureAuthority = authority
+    harness.record()
+    expect(harness.store.record(jobId: "job-1")?.takeTracked, true, "a journaled direct take marks its outbox record")
+    harness.dictation.confirm()
+    expect(authority.events, ["begin:job-1", "started:job-1", "stopping:job-1", "stopped:job-1", "write:job-1", "write:job-1"],
+           "direct recording orders capture through its take authority")
+    expect(harness.capture.stopCount, 1, "direct stop closes its capture")
+    expect(harness.guardedUploads, 1, "tracked direct recording uses guarded Cloud upload")
+    harness.clock.ms += 1200
+    harness.transport.uploads.first?.complete(200, #"{"text":"send it to my email","cleanupApplied":true,"cleanupMs":250}"#)
+    expect(harness.store.record(jobId: "job-1")?.transcribeMs, 1200, "the recorded run measures the actual Cloud upload")
+    expect(harness.store.record(jobId: "job-1")?.cleanupMs, 250, "the fused cleanup keeps its provider-reported time")
+    expect(harness.files().contains("job-1.m4a"), true, "direct success retains audio for History acknowledgement")
+    expect(harness.store.record(jobId: "job-1")?.status, .completed, "direct success records its result")
+    expect(harness.directSettlements, 1, "tracked direct success settles before delivery")
+    expect(harness.settledTransferID, harness.guardedTransferIDs.first, "settlement names the admitted transfer")
+    expect(harness.directDeliveries, 1, "tracked direct success claims its insertion")
+
+    let reported = Harness()
+    reported.record()
+    reported.dictation.confirm()
+    reported.clock.ms += 1200
+    reported.transport.uploads.first?.complete(200, #"{"text":"send it to my email","cleanupApplied":true,"processingMs":900}"#)
+    expect(reported.store.record(jobId: "job-1")?.transcribeMs, 900, "provider timing takes precedence over upload elapsed time")
+
+    let resumed = Harness()
+    resumed.takeCaptureAuthority = FakeTakeCaptureAuthority()
+    resumed.record(seconds: 2)
+    resumed.configJSON = validConfig.replacingOccurrences(of: "Kubernetes, Gizmo", with: "Different words")
+    resumed.restartProcess()
+    resumed.dictation.keyboardDidAppear()
+    expect(resumed.state, .transcribing, "tracked recovery starts the captured take")
+    expect(resumed.transport.uploads.count, 1, "tracked recovery admits its upload")
+    let resumedBody = (try? Data(contentsOf: resumed.store.bodyURL(jobId: "job-1"))).map { String(decoding: $0, as: UTF8.self) }
+    expect(resumedBody?.contains("Kubernetes, Gizmo"), true, "tracked recovery uses its captured dictionary")
+    expect(resumedBody?.contains("Different words"), false, "tracked recovery ignores later dictionary changes")
+
+    let missingContext = Harness()
+    let lostAuthority = FakeTakeCaptureAuthority()
+    missingContext.takeCaptureAuthority = lostAuthority
+    missingContext.record(seconds: 2)
+    lostAuthority.contexts.removeAll()
+    missingContext.restartProcess()
+    missingContext.dictation.keyboardDidAppear()
+    expect(missingContext.transport.uploads.count, 0, "tracked recovery never sends without its captured settings")
+    expect(missingContext.state, .failed(.setUpInApp), "unreadable tracked settings need the app")
+
+    let refusedRetain = Harness()
+    refusedRetain.takeCaptureAuthority = FakeTakeCaptureAuthority()
+    refusedRetain.refuseDirectRetain = true
+    refusedRetain.record()
+    refusedRetain.dictation.confirm()
+    expect(refusedRetain.guardedUploads, 0, "a direct take never uploads when audio retention is refused")
+    expect(refusedRetain.store.record(jobId: "job-1")?.status, .pending, "a refused audio registration keeps the take for recovery")
+    expect(FileManager.default.fileExists(atPath: refusedRetain.store.audioURL(jobId: "job-1").path), true,
+           "a refused audio registration keeps the encoded recording")
+
+    let refusedCleanup = Harness()
+    refusedCleanup.takeCaptureAuthority = FakeTakeCaptureAuthority()
+    refusedCleanup.record()
+    refusedCleanup.dictation.confirm()
+    refusedCleanup.refuseGuardedSend = true
+    refusedCleanup.transport.uploads.first?.complete(200, #"{"text":"raw words","originalText":"raw words","cleanupApplied":false}"#)
+    expect(refusedCleanup.transport.sends.count, 0, "a refused cleanup guard sends nothing")
+    expect(refusedCleanup.texts, [], "a refused cleanup guard inserts nothing")
+
+    let refusedTranslation = Harness()
+    refusedTranslation.takeCaptureAuthority = FakeTakeCaptureAuthority()
+    refusedTranslation.translation = (code: "es", label: "Spanish")
+    refusedTranslation.record()
+    refusedTranslation.dictation.confirm()
+    refusedTranslation.refuseGuardedSend = true
+    refusedTranslation.transport.uploads.first?.complete(200, sentText)
+    expect(refusedTranslation.transport.sends.count, 0, "a refused translation guard sends nothing")
+    expect(refusedTranslation.texts, [], "a refused translation guard inserts nothing")
+
+    let provisional = Harness()
+    provisional.takeCaptureAuthority = FakeTakeCaptureAuthority()
+    provisional.directWinner = nil
+    provisional.record()
+    provisional.dictation.confirm()
+    provisional.transport.uploads.first?.complete(200, sentText)
+    expect(provisional.texts, [], "an unsettled direct success is never inserted")
+    expect(provisional.directDeliveries, 0, "an unsettled direct success has no delivery claim")
+
+    let retryWinner = Harness()
+    retryWinner.takeCaptureAuthority = FakeTakeCaptureAuthority()
+    retryWinner.directWinner = DirectWinnerRef(ordinal: 1, version: "retry-winner")
+    retryWinner.record()
+    retryWinner.dictation.confirm()
+    retryWinner.transport.uploads.first?.complete(200, sentText)
+    expect(retryWinner.texts, [], "a History Retry winner is never typed by the keyboard")
+    expect(retryWinner.directDeliveries, 0, "a History Retry winner has no direct delivery claim")
+
+    let silent = Harness()
+    silent.takeCaptureAuthority = FakeTakeCaptureAuthority()
+    silent.record()
+    silent.dictation.confirm()
+    silent.transport.uploads.first?.complete(422, #"{"code":"NO_SPEECH_DETECTED"}"#)
+    expect(silent.directSilences, 1, "tracked whole-upload silence settles natively")
+    expect(silent.silenceWasLocal, false, "whole-upload silence uses Cloud classification")
+    expect(silent.state, .failed(.noSpeech), "settled silence reports no speech")
+    expect(silent.files().contains("job-1.m4a"), true, "silent direct audio remains until native release")
+
+    let localSilent = Harness()
+    localSilent.takeCaptureAuthority = FakeTakeCaptureAuthority()
+    localSilent.useLocal(.parakeetV2)
+    localSilent.dictation.start()
+    localSilent.capture.started()
+    localSilent.feed(localSilent.silence(seconds: 1))
+    localSilent.dictation.confirm()
+    expect(localSilent.directSilences, 1, "tracked local silence settles natively")
+    expect(localSilent.silenceWasLocal, true, "local silence is not a Cloud verdict")
+    expect(localSilent.files().contains("job-1.pcm"), true, "local silence retains its recording until native release")
+
+    let refusedSilence = Harness()
+    refusedSilence.takeCaptureAuthority = FakeTakeCaptureAuthority()
+    refusedSilence.refuseDirectSilence = true
+    refusedSilence.record()
+    refusedSilence.dictation.confirm()
+    refusedSilence.transport.uploads.first?.complete(422, #"{"code":"NO_SPEECH_DETECTED"}"#)
+    expect(refusedSilence.state, .failed(.tryAgain), "refused silent settlement does not claim no speech")
+    expect(refusedSilence.files().contains("job-1.m4a"), true, "refused silent settlement retains the recording")
+
+    let refusedDelivery = Harness()
+    refusedDelivery.takeCaptureAuthority = FakeTakeCaptureAuthority()
+    refusedDelivery.refuseDirectDelivery = true
+    refusedDelivery.record()
+    refusedDelivery.dictation.confirm()
+    refusedDelivery.transport.uploads.first?.complete(200, sentText)
+    expect(refusedDelivery.texts, [], "a refused direct claim cannot insert")
+
+    let retried = Harness()
+    retried.takeCaptureAuthority = FakeTakeCaptureAuthority()
+    retried.record()
+    retried.dictation.confirm()
+    retried.transport.uploads.first?.complete(503)
+    expect(retried.guardedTransferIDs.count, 2, "each direct upload admission receives a transfer identity")
+    expect(Set(retried.guardedTransferIDs).count, 2, "a retry never reuses the earlier transfer identity")
+    retried.transport.uploads.last?.complete(200, sentText)
+    expect(retried.settledTransferID, retried.guardedTransferIDs.last, "settlement names the latest admitted transfer")
+
+    let missingGuard = Harness()
+    missingGuard.takeCaptureAuthority = FakeTakeCaptureAuthority()
+    missingGuard.guardedCloudAvailable = false
+    missingGuard.record()
+    missingGuard.dictation.confirm()
+    expect(missingGuard.transport.uploads.count, 0, "tracked direct recording never sends without its guard")
+    expect(missingGuard.state, .failed(.tryAgain), "missing direct Cloud guard refuses the upload")
+
+    let heldResultAuthority = FakeTakeCaptureAuthority()
+    let heldResult = Harness()
+    heldResult.takeCaptureAuthority = heldResultAuthority
+    heldResult.record()
+    heldResult.dictation.confirm()
+    heldResultAuthority.refuseWrite = true
+    heldResult.transport.uploads.first?.complete(200, sentText)
+    expect(heldResult.texts, [], "refused result write delivers no direct text")
+    expect(heldResult.state, .failed(.tryAgain), "refused result write is not reported complete")
+    expect(heldResult.files().contains("job-1.m4a"), true, "refused result write keeps direct audio")
+
+    let missing = Harness()
+    missing.record()
+    missing.dictation.confirm()
+    missing.store.cancel(jobId: "job-1")
+    missing.transport.uploads.first?.complete(200, sentText)
+    expect(missing.texts, [], "missing direct result record delivers no text")
+    expect(missing.state, .failed(.tryAgain), "missing direct result record reports failure")
+
+    let refused = FakeTakeCaptureAuthority()
+    refused.refuseStart = true
+    let refusedHarness = Harness()
+    refusedHarness.takeCaptureAuthority = refused
+    refusedHarness.dictation.start()
+    refusedHarness.capture.started()
+    expect(refusedHarness.state, .failed(.captureUnavailable), "refused direct start is not recorded")
+    expect(refusedHarness.networkCalls, 0, "refused direct start sends nothing")
+    expect(refused.events, ["begin:job-1", "started:job-1", "cancel:job-1"],
+           "refused direct start cancels its exact take")
+
+    let stopAuthority = FakeTakeCaptureAuthority()
+    stopAuthority.refuseStop = true
+    let stopped = Harness()
+    stopped.takeCaptureAuthority = stopAuthority
+    stopped.record()
+    stopped.dictation.confirm()
+    expect(stopped.state, .failed(.tryAgain), "refused direct stop ends without processing")
+    expect(stopped.networkCalls, 0, "refused direct stop sends nothing")
+    expect(stopped.capture.stopCount, 1, "refused direct stop still closes the microphone")
+
+    let writeAuthority = FakeTakeCaptureAuthority()
+    writeAuthority.refuseWrite = true
+    let held = Harness()
+    held.takeCaptureAuthority = writeAuthority
+    held.record()
+    held.dictation.confirm()
+    expect(held.state, .failed(.tryAgain), "refused direct outbox write ends processing")
+    expect(held.networkCalls, 0, "refused direct outbox write sends nothing")
+    expect(held.files().contains("job-1.pcm"), true, "refused direct outbox write keeps the recording")
+    expect(held.store.record(jobId: "job-1")?.status, .pending, "refused direct write cannot publish failure")
+
+    let timeoutAuthority = FakeTakeCaptureAuthority()
+    let timeout = Harness()
+    timeout.takeCaptureAuthority = timeoutAuthority
+    timeout.dictation.start()
+    timeout.scheduler.advance(seconds: 30)
+    expect(timeout.state, .failed(.captureUnavailable), "direct startup timeout ends capture")
+    expect(timeoutAuthority.events, ["begin:job-1", "cancel:job-1"],
+           "startup timeout cancels its exact take")
+  }
 
   static func testStateMachine() {
     machineHappyPath()
@@ -557,16 +854,18 @@ extension DirectDictationTests {
     expect(h.encodeGains.count, 0, "local: never encoded for upload")
     expect(h.transport.uploads.count, 0, "local: no upload")
     expect(h.transport.sends.count, 0, "local: no send")
+    h.clock.ms += 750
     h.transcriber.succeed("send it to my email")
     expect(h.state, .idle, "local: idle")
     expect(h.texts, ["send it to a@b.co"], "local: snippet-expanded text inserted")
     let record = h.store.record(jobId: "job-1")
     expect(record?.status, .completed, "local: record completed")
     expect(record?.engine, "parakeet-v2", "local: record engine")
+    expect(record?.transcribeMs, 750, "local: record measured transcription time")
     expect(record?.cleanupApplied == nil, true, "local: cleanupApplied nil")
     expect(record?.originalText, "send it to my email", "local: original is the raw text")
     expect(record?.durationMs, 1_000, "local: duration")
-    expect(h.files(), ["job-1.json"], "local: .pcm and .wav gone")
+    expect(h.files(), ["job-1.json", "job-1.pcm"], "local: original audio stays until History saves")
     expect(h.networkCalls, 0, "local: no network at all, cleanup on in the snapshot or not")
   }
 
@@ -1145,10 +1444,14 @@ extension DirectDictationTests {
     h.transport.uploads.first?.complete(200, #"{"text":"raw words","cleanupApplied":false}"#)
     expect(h.transport.sends.count, 1, "cleanup then translate: cleanup first")
     expect(sentBody(h.transport.sends.first)["purpose"] as? String, "cleanup", "cleanup then translate: cleanup call")
+    h.clock.ms += 350
     h.transport.sends.first?.complete(200, #"{"text":"Clean words."}"#)
     expect(h.transport.sends.count, 2, "cleanup then translate: then translation")
     expect(sentBody(h.transport.sends.last)["text"] as? String, "Clean words.", "cleanup then translate: translates the cleaned text")
+    h.clock.ms += 600
     h.transport.sends.last?.complete(200, #"{"text":"Palabras limpias."}"#)
+    expect(h.store.record(jobId: "job-1")?.cleanupMs, 350, "a separate cleanup retains its actual elapsed time")
+    expect(h.store.record(jobId: "job-1")?.translateMs, 600, "translation retains its own elapsed time")
     expect(h.texts, ["Palabras limpias."], "cleanup then translate: translation typed")
     let record = h.store.record(jobId: "job-1")
     expect(record?.cleanupApplied, true, "cleanup then translate: cleaned")
@@ -1271,7 +1574,34 @@ extension DirectDictationTests {
     h.transport.uploads.first?.complete(200, sentText)
     expect(h.texts, ["send it to a@b.co"], "recover: text inserted")
     expect(h.store.record(jobId: "job-1")?.durationMs, 2_000, "recovery measures the PCM written before interruption")
-    expect(h.files(), ["job-1.json"], "recover: only the record is left")
+    expect(h.files(), ["job-1.json", "job-1.m4a"], "recover: audio stays until History saves")
+  }
+
+  static func testUnclassifiedCloudResponse() {
+    let disconnected = Harness()
+    defer { disconnected.cleanup() }
+    disconnected.record()
+    disconnected.dictation.confirm()
+    disconnected.transport.uploads.first?.complete(0)
+    disconnected.restartProcess()
+    disconnected.dictation.keyboardDidAppear()
+    expect(disconnected.transport.uploads.count, 1, "an unknown transport outcome is never automatically resent")
+    expect(disconnected.store.record(jobId: "job-1")?.status, .pending, "unknown transport outcome stays pending")
+
+    for body in [#"{}"#, #"{"text":"  "}"#, "<html>"] {
+      let h = Harness()
+      defer { h.cleanup() }
+      h.record()
+      h.dictation.confirm()
+      h.transport.uploads.first?.complete(200, body)
+      expect(h.transport.uploads.count, 1, "unclassified Cloud response is not resent")
+      expect(h.state, .failed(.setUpInApp), "unclassified Cloud response is held for the app")
+      expect(h.store.record(jobId: "job-1")?.status, .pending, "unclassified Cloud response stays pending")
+      expect(h.files().contains("job-1.m4a"), true, "unclassified Cloud response retains audio")
+      h.restartProcess()
+      h.dictation.keyboardDidAppear()
+      expect(h.transport.uploads.count, 1, "a replacement keyboard does not resend an uncertain transfer")
+    }
   }
 
   static func machineRecoverSilenceAfterKill() {
@@ -1282,13 +1612,14 @@ extension DirectDictationTests {
     h.feed(h.silence(seconds: 2))
     h.restartProcess()
     h.dictation.keyboardDidAppear()
-    expect(h.transport.uploads.count, 0, "recover silence: nothing uploaded")
-    expect(h.files(), [], "recover silence: files removed")
+    expect(h.transport.uploads.count, 1, "recovered Cloud silence is decided by the provider")
+    h.transport.uploads.first?.complete(422, #"{"code":"NO_SPEECH_DETECTED"}"#)
+    expect(h.files(), [], "confirmed server silence removes the recovered files")
     h.dictation.start()
     h.restartProcess()
     h.dictation.keyboardDidAppear()
-    expect(h.transport.uploads.count, 0, "a process killed before the first sample has nothing to upload")
-    expect(h.files("job-2"), [], "an empty take is discarded")
+    expect(h.transport.uploads.count, 1, "a process killed before the first sample has nothing to upload")
+    expect(h.store.record(jobId: "job-2")?.status, .failed, "an empty recovered take is failed, not called silent")
   }
 
   // The app couldn't rewrite the shared session after an account switch: never send A's
@@ -1326,7 +1657,7 @@ extension DirectDictationTests {
     let record = h.store.record(jobId: "job-1")
     expect(record?.status, .completed, "happy: record completed")
     expect(record?.text, "send it to a@b.co", "happy: record has the inserted text")
-    expect(h.files(), ["job-1.json"], "happy: only the record is left")
+    expect(h.files(), ["job-1.json", "job-1.m4a"], "happy: audio stays until History saves")
   }
 
   static func machinePrepareCaptureAndInstantStart() {
@@ -2419,9 +2750,11 @@ extension DirectDictationTests {
     h.capture.started()
     h.feed(h.silence(seconds: 1))
     h.dictation.confirm()
-    expect(h.state, .failed(.noSpeech), "local no speech: no speech")
-    expect(h.transport.uploads.count, 0, "local no speech: nothing uploaded")
-    expect(h.files(), [], "local no speech: files deleted")
+    expect(h.state, .transcribing, "Cloud silence waits for the provider")
+    expect(h.transport.uploads.count, 1, "Cloud silence reaches the provider")
+    h.transport.uploads.first?.complete(422, #"{"code":"NO_SPEECH_DETECTED"}"#)
+    expect(h.state, .failed(.noSpeech), "Cloud no speech follows the provider verdict")
+    expect(h.files(), [], "confirmed Cloud no speech removes its files")
   }
 
   static func machineCancelWhileRecording() {
@@ -2484,7 +2817,7 @@ extension DirectDictationTests {
     defer { h.cleanup() }
     h.record(seconds: 1)
     h.dictation.confirm()
-    h.transport.uploads.first?.complete(0)
+    h.transport.uploads.first?.complete(503)
     h.transport.uploads.last?.complete(200, sentText)
     expect(h.texts, ["send it to a@b.co"], "retry success: inserted once")
     expect(h.state, .idle, "retry success: idle")
@@ -2594,8 +2927,8 @@ extension DirectDictationTests {
     h.capture.started()
     h.feed(h.silence(seconds: 2))
     h.dictation.keyboardWillDisappear()
-    expect(h.files(), [], "disappear silence: files removed")
-    expect(h.store.resumable(userId: "u1", documentID: h.documentID!) == nil, true, "disappear silence: nothing to resume")
+    expect(h.store.resumable(userId: "u1", documentID: h.documentID!) != nil, true,
+           "hidden Cloud audio remains available for provider classification")
   }
 
   static func machineResumeOnAppear() {
@@ -2678,7 +3011,7 @@ extension DirectDictationTests {
     var newTexts: [String] = []
     var newStates: [DirectDictationState] = []
     var newLevels: [Float] = []
-    h.dictation.onText = { newTexts.append($0) }
+    h.dictation.onText = { newTexts.append($0.text) }
     h.dictation.onStateChange = { newStates.append($0) }
     h.dictation.onLevel = { newLevels.append($0) }
     h.feed(h.loud(seconds: 1))

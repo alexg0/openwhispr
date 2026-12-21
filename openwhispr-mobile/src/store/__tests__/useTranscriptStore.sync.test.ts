@@ -1,5 +1,16 @@
 jest.mock('../../../modules/app-group-storage/src', () => ({
-  AppGroupStorage: { getItem: jest.fn(() => null), setItem: jest.fn(), removeItem: jest.fn() },
+  AppGroupStorage: {
+    getItem: jest.fn(() => null),
+    setItem: jest.fn(),
+    removeItem: jest.fn(),
+    takeAuthority: {
+      clear: jest.fn(),
+      cancel: jest.fn(),
+      erasePendingAudio: jest.fn(async () => []),
+      listLive: () => [],
+      listBlocked: () => [],
+    },
+  },
   APP_GROUP_KEYS: {
     KEYBOARD_RECORDING_JOB_ID: 'keyboard_recording_job_id',
     KEYBOARD_RECORDING_ACTIVE: 'keyboard_recording_active',
@@ -37,6 +48,8 @@ jest.mock('@/store/useHandoffStore', () => ({
 jest.mock('@/store/useProcessingModeStore', () => ({
   useProcessingModeStore: { getState: () => ({ activeMode: 'cloud' }) },
 }));
+
+import { Platform } from 'react-native';
 
 const mockRequestSync = jest.fn();
 jest.mock('@/sync/syncEngine', () => ({
@@ -202,9 +215,27 @@ describe('useTranscriptStore sync actions', () => {
         AppGroupStorage: { removeItem: jest.Mock };
         APP_GROUP_KEYS: Record<string, string>;
       };
-    expect(AppGroupStorage.removeItem).toHaveBeenCalledWith(
-      APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT,
-    );
+    if (Platform.OS === 'ios') {
+      // The previous account's rows are fenced as History held them, then native code erases what
+      // the fence covered; the store never drops the orphaned raw transcript itself.
+      const { AppGroupStorage: group } = require('../../../modules/app-group-storage/src') as {
+        AppGroupStorage: {
+          takeAuthority: { clear: jest.Mock; erasePendingAudio: jest.Mock };
+        };
+      };
+      expect(group.takeAuthority.clear).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(group.takeAuthority.clear.mock.calls[0][0] as string)).toEqual([
+        expect.objectContaining({ text: 'Keep me' }),
+      ]);
+      expect(group.takeAuthority.erasePendingAudio).toHaveBeenCalledTimes(1);
+      expect(AppGroupStorage.removeItem).not.toHaveBeenCalledWith(
+        APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT,
+      );
+    } else {
+      expect(AppGroupStorage.removeItem).toHaveBeenCalledWith(
+        APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT,
+      );
+    }
   });
 
   it('skips pending cloud deletes during pull, preserves desktop metadata, and discards stale epoch pages', async () => {

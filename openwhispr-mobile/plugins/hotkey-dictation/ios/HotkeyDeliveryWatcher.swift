@@ -43,10 +43,12 @@ final class HotkeyDeliveryWatcher {
       guard let deadlineMs, nowMs >= deadlineMs else { return }
       outcome = HotkeyDecision.timeoutOutcome
     }
-    if case .copy(let text) = outcome {
-      UIPasteboard.general.string = text
-      session.consumeTranscript()
-      HotkeyDictationSession.log.info("delivery.copied chars=\(text.count, privacy: .public)")
+    if case .copy = outcome {
+      if !session.deliverGuarded(jobId: jobId, readClipboard: { UIPasteboard.general.string },
+                                 writeClipboard: { UIPasteboard.general.string = $0 }) {
+        outcome = .failed
+      }
+      HotkeyDictationSession.log.info("delivery.guard completed")
     } else {
       HotkeyDictationSession.log.info("delivery.ended outcome=\(String(describing: outcome), privacy: .public)")
     }

@@ -1,12 +1,14 @@
 jest.mock('@/lib/authClient', () => ({ getCachedSession: () => null }));
 jest.mock('@/lib/keyboardInferenceRoute', () => ({
   snapshotKeyboardInferenceRoute: jest.fn(),
+  decodeKeyboardInferenceRoute: (route: unknown) => route,
   readKeyboardInferenceRoute: jest.fn(() => ({ provider: 'cloud' })),
   readKeyboardProviderResult: jest.fn(),
   clearKeyboardProviderRecovery: jest.fn(),
 }));
 jest.mock('@/lib/inferenceRouting', () => ({
   snapshotTranscriptionJob: () => ({ provider: 'cloud' }),
+  getPickedLocalModel: () => undefined,
 }));
 import { Linking } from 'react-native';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
@@ -33,6 +35,11 @@ const mockHandoffStoreState = {
 const mockSubscription = { remove: jest.fn() };
 const mockMarkRecoveryDeepLink = jest.fn();
 const mockAddTranscript = jest.fn();
+const mockSaveTakeWinner = jest.fn();
+const mockReleaseWinnerAudio = jest.fn(async (..._args: unknown[]) => undefined);
+jest.mock('@/lib/releaseWinnerAudio', () => ({
+  releaseWinnerAudio: (...args: unknown[]) => mockReleaseWinnerAudio(...args),
+}));
 const mockAddFailedTranscript = jest.fn();
 const mockCleanupTranscript = jest.fn();
 const mockTranscribeAndCleanup = jest.fn();
@@ -45,6 +52,22 @@ let mockBackgroundStartedListener: (() => void) | undefined;
 jest.mock('../../../modules/app-group-storage/src', () => ({
   AppGroupStorage: {
     getItem: jest.fn(() => null),
+    takeAuthority: {
+      createKeyboardCapture: jest.fn(),
+      bindContext: jest.fn(),
+      retainAudio: jest.fn(),
+      readContext: jest.fn(),
+      listBlocked: jest.fn(() => []),
+      bindProvider: jest.fn(),
+      classifyCloud: jest.fn(),
+      classifyProvider: jest.fn(),
+      recordVerdict: jest.fn(),
+      recordRecoveredSuccess: jest.fn(),
+      readWinner: jest.fn(),
+      stageKeyboardDelivery: jest.fn(),
+      copyInitial: jest.fn(),
+      cancel: jest.fn(),
+    },
     setItem: jest.fn(),
     removeItem: jest.fn(),
     setKeyboardStatus: jest.fn(),
@@ -100,6 +123,7 @@ jest.mock('@/store/useTranscriptStore', () => ({
   useTranscriptStore: {
     getState: () => ({
       addTranscript: mockAddTranscript,
+      saveTakeWinner: mockSaveTakeWinner,
       addFailedTranscript: mockAddFailedTranscript,
       transcripts: [],
       load: jest.fn(),
@@ -138,7 +162,7 @@ jest.mock('@/lib/transcribeAndCleanup', () => ({
   transcribeAndCleanup: (...args: unknown[]) => mockTranscribeAndCleanup(...args),
 }));
 jest.mock('@/lib/keyboardToneSync', () => ({
-  snapshotKeyboardTone: jest.fn(),
+  snapshotKeyboardTone: jest.fn(() => 'default'),
   readKeyboardToneSnapshot: jest.fn(() => null),
 }));
 // The translation sync reads the dictionary store through the direct-dictation inputs, which
@@ -169,6 +193,7 @@ jest.mock('@/lib/transcriptionErrors', () => ({
 }));
 jest.mock('@/lib/transcriptAudio', () => ({
   deleteManagedTranscriptAudio: jest.fn(async () => undefined),
+  extensionForAudio: jest.requireActual('@/lib/transcriptAudio').extensionForAudio,
   retainTranscriptAudio: (...args: unknown[]) => mockRetainTranscriptAudio(...args),
 }));
 jest.mock('@/lib/permissions', () => ({ isNoSpeechError: () => false }));
@@ -202,6 +227,7 @@ import { readKeyboardAgentJob, snapshotKeyboardAgentRequest } from '@/lib/keyboa
 import { withActiveProviderJob } from '@/lib/providerJobActivity';
 import { recordDictationCompleted } from '@/lib/productEvents';
 import { readKeyboardTranslationSnapshot } from '@/lib/keyboardTranslationSync';
+import { readKeyboardToneSnapshot } from '@/lib/keyboardToneSync';
 import { translateTranscript } from '@/lib/translateTranscript';
 import { useKeyboardHandoff } from '../useKeyboardHandoff';
 import {
@@ -212,6 +238,22 @@ import {
 
 const storage = AppGroupStorage as unknown as {
   getItem: jest.Mock;
+  takeAuthority: {
+    createKeyboardCapture: jest.Mock;
+    bindContext: jest.Mock;
+    retainAudio: jest.Mock;
+    readContext: jest.Mock;
+    listBlocked: jest.Mock;
+    bindProvider: jest.Mock;
+    classifyCloud: jest.Mock;
+    classifyProvider: jest.Mock;
+    recordVerdict: jest.Mock;
+    recordRecoveredSuccess: jest.Mock;
+    readWinner: jest.Mock;
+    stageKeyboardDelivery: jest.Mock;
+    copyInitial: jest.Mock;
+    cancel: jest.Mock;
+  };
   setItem: jest.Mock;
   removeItem: jest.Mock;
   setKeyboardStatus: jest.Mock;
@@ -242,18 +284,68 @@ beforeEach(() => {
   // clearAllMocks keeps mockReturnValue overrides; reset the ones tests override.
   (readKeyboardProviderResult as jest.Mock).mockReset();
   (readKeyboardInferenceRoute as jest.Mock).mockImplementation(() => ({ provider: 'cloud' }));
+  (snapshotKeyboardInferenceRoute as jest.Mock).mockImplementation(() => ({ provider: 'cloud' }));
   (readKeyboardAgentJob as jest.Mock).mockReturnValue(null);
   storage.getItem.mockReturnValue(null);
   storage.setItem.mockReset().mockReturnValue(true);
+  storage.takeAuthority.createKeyboardCapture.mockReset().mockImplementation((jobId: string) => {
+    storage.setItem('keyboard_recording_job_id', jobId);
+    return 1;
+  });
+  const winners = new Map<string, string>();
+  const acknowledged = new Set<string>();
+  storage.takeAuthority.bindProvider.mockReset();
+  storage.takeAuthority.recordVerdict.mockReset().mockImplementation((id, _ordinal, verdict) => {
+    winners.set(id, verdict.payload);
+    return 0;
+  });
+  storage.takeAuthority.recordRecoveredSuccess
+    .mockReset()
+    .mockImplementation((id, _ordinal, _transfers, payload) => {
+      winners.set(id, payload);
+      return 0;
+    });
+  storage.takeAuthority.readWinner.mockReset().mockImplementation((id) =>
+    winners.has(id)
+      ? {
+          ordinal: 0,
+          version: 'winner-1',
+          silent: false,
+          historyAcknowledged: acknowledged.has(id),
+          payload: winners.get(id),
+        }
+      : null,
+  );
+  storage.takeAuthority.stageKeyboardDelivery.mockReset().mockImplementation((id) => {
+    storage.setItem('keyboard_guarded_delivery', winners.get(id));
+  });
+  storage.takeAuthority.copyInitial.mockReset().mockResolvedValue(undefined);
+  mockSaveTakeWinner.mockReset().mockImplementation(async (id: string) => {
+    acknowledged.add(id);
+    return true;
+  });
+  const contexts = new Map<string, string>();
+  storage.takeAuthority.bindContext
+    .mockReset()
+    .mockImplementation((id: string, context: string) => contexts.set(id, context));
+  storage.takeAuthority.readContext
+    .mockReset()
+    .mockImplementation((id: string) => contexts.get(id) ?? null);
   storage.startNativeRecording.mockReturnValue(true);
   storage.returnToPreviousApp.mockResolvedValue({ status: 'opened', hostName: 'Slack' });
   mockCleanupTranscript.mockResolvedValue('clean transcript');
   mockTranscribeAndCleanup.mockResolvedValue({
     text: 'clean transcript',
     originalText: 'raw transcript',
-    transcription: { text: 'raw transcript', duration: 1, provider: 'cloud' },
+    transcription: {
+      text: 'raw transcript',
+      duration: 1,
+      provider: 'cloud',
+      guardedTransferIds: ['transfer-1'],
+    },
   });
   mockRetainTranscriptAudio.mockResolvedValue('file://retained.m4a');
+  storage.takeAuthority.retainAudio.mockResolvedValue('file://retained.m4a');
   mockAnalyzeSpeechActivity.mockResolvedValue(null);
   mockRecordingStoppedListener = undefined;
   mockAuthState.isInitialized = true;
@@ -315,6 +407,114 @@ describe('useKeyboardHandoff — keyboard-settings route', () => {
 });
 
 describe('useKeyboardHandoff — orphaned keyboard transcript', () => {
+  it('guards the legacy History save against a later Clear', async () => {
+    let cleared = false;
+    storage.takeAuthority.listBlocked.mockImplementation(() => (cleared ? ['100-job'] : []));
+    storage.getItem.mockImplementation((key: string) => {
+      if (key === 'keyboard_orphaned_raw_transcript') return 'raw transcript';
+      if (key === 'keyboard_orphaned_raw_transcript_job_id' || key === 'keyboard_recording_job_id')
+        return '100-job';
+      return null;
+    });
+    mountWithInitialUrl('openwhispr://ignored');
+    await waitFor(() => expect(mockAddTranscript).toHaveBeenCalled());
+    const guard = mockAddTranscript.mock.calls[0][1];
+    expect(guard()).toBe(true);
+    cleared = true;
+    expect(guard()).toBe(false);
+    storage.takeAuthority.listBlocked.mockImplementation(() => []);
+  });
+
+  it('does not clean or import an orphan covered by Clear', async () => {
+    storage.takeAuthority.listBlocked.mockImplementationOnce(() => ['100-job']);
+    storage.getItem.mockImplementation((key: string) => {
+      if (key === 'keyboard_orphaned_raw_transcript') return 'raw transcript';
+      if (key === 'keyboard_orphaned_raw_transcript_job_id' || key === 'keyboard_recording_job_id')
+        return '100-job';
+      return null;
+    });
+    mountWithInitialUrl('openwhispr://ignored');
+    await waitFor(() =>
+      expect(storage.takeAuthority.listBlocked).toHaveBeenCalledWith(['100-job']),
+    );
+    expect(mockCleanupTranscript).not.toHaveBeenCalled();
+    expect(mockAddTranscript).not.toHaveBeenCalled();
+  });
+
+  it('keeps an orphan when Clear lands during cleanup', async () => {
+    const cleanup = deferred<string>();
+    let cleared = false;
+    storage.takeAuthority.listBlocked.mockImplementation(() => (cleared ? ['100-job'] : []));
+    mockCleanupTranscript.mockReturnValueOnce(cleanup.promise);
+    storage.getItem.mockImplementation((key: string) => {
+      if (key === 'keyboard_orphaned_raw_transcript') return 'raw transcript';
+      if (key === 'keyboard_orphaned_raw_transcript_job_id' || key === 'keyboard_recording_job_id')
+        return '100-job';
+      return null;
+    });
+    mountWithInitialUrl('openwhispr://ignored');
+    await waitFor(() => expect(mockCleanupTranscript).toHaveBeenCalled());
+    cleared = true;
+    await act(async () => {
+      cleanup.resolve('clean transcript');
+      await cleanup.promise;
+    });
+    expect(mockAddTranscript).not.toHaveBeenCalled();
+    expect(clearKeyboardProviderRecovery).not.toHaveBeenCalledWith('100-job');
+    expect(storage.removeItem).not.toHaveBeenCalledWith('keyboard_orphaned_raw_transcript');
+    storage.takeAuthority.listBlocked.mockImplementation(() => []);
+  });
+  it('keeps a legacy orphan without its own identity instead of assigning the current take', async () => {
+    storage.getItem.mockImplementation((key: string) => {
+      if (key === 'keyboard_orphaned_raw_transcript') return 'raw transcript';
+      if (key === 'keyboard_recording_job_id') return '200-job';
+      return null;
+    });
+    mountWithInitialUrl('openwhispr://ignored');
+    await waitFor(() =>
+      expect(storage.getItem).toHaveBeenCalledWith('keyboard_orphaned_raw_transcript_job_id'),
+    );
+    expect(mockCleanupTranscript).not.toHaveBeenCalled();
+    expect(mockAddTranscript).not.toHaveBeenCalled();
+    expect(storage.removeItem).not.toHaveBeenCalledWith('keyboard_orphaned_raw_transcript');
+  });
+  it('does not replay a legacy orphan into the keyboard or clipboard', async () => {
+    storage.getItem.mockImplementation((key: string) => {
+      if (key === 'keyboard_orphaned_raw_transcript') return 'raw transcript';
+      if (key === 'keyboard_orphaned_raw_transcript_job_id') return '100-job';
+      if (key === 'keyboard_recording_job_id') return '100-job';
+      if (key === 'keyboard_pending_transcript') return 'raw transcript';
+      return null;
+    });
+    mountWithInitialUrl('openwhispr://ignored');
+    await waitFor(() => expect(mockAddTranscript).toHaveBeenCalled());
+    expect(storage.setItem).not.toHaveBeenCalledWith(
+      'keyboard_pending_transcript',
+      expect.anything(),
+    );
+    expect(jest.requireMock('expo-clipboard').setStringAsync).not.toHaveBeenCalled();
+  });
+
+  it('keeps a recovered Raw take uncleaned', async () => {
+    (readKeyboardToneSnapshot as jest.Mock).mockReturnValueOnce('raw');
+    storage.getItem.mockImplementation((key: string) => {
+      if (key === 'keyboard_orphaned_raw_transcript') return 'raw transcript';
+      if (key === 'keyboard_orphaned_raw_transcript_job_id') return '100-job';
+      if (key === 'keyboard_recording_job_id') return '100-job';
+      return null;
+    });
+    mountWithInitialUrl('openwhispr://ignored');
+    await waitFor(() => expect(mockAddTranscript).toHaveBeenCalled());
+    expect(mockCleanupTranscript).not.toHaveBeenCalled();
+    expect(mockAddTranscript).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: 'raw transcript',
+        originalText: 'raw transcript',
+      }),
+      expect.any(Function),
+    );
+  });
+
   it('persists recovered history with the keyboard request context', async () => {
     storage.getItem.mockImplementation((key: string) => {
       if (key === 'keyboard_orphaned_raw_transcript') return 'raw transcript';
@@ -333,6 +533,7 @@ describe('useKeyboardHandoff — orphaned keyboard transcript', () => {
         provider: 'cloud',
         requestContext: 'keyboard',
       }),
+      expect.any(Function),
     );
   });
 
@@ -377,10 +578,12 @@ describe('useKeyboardHandoff — orphaned keyboard transcript', () => {
     await waitFor(() => expect(mockCleanupTranscript).toHaveBeenCalled());
 
     newerJobStarted = true;
-    cleanup.resolve('clean transcript');
-    await cleanup.promise;
-    await waitFor(() => expect(clearKeyboardProviderRecovery).toHaveBeenCalledWith('100-job'));
+    await act(async () => {
+      cleanup.resolve('clean transcript');
+      await cleanup.promise;
+    });
 
+    expect(clearKeyboardProviderRecovery).not.toHaveBeenCalledWith('100-job');
     expect(storage.removeItem).not.toHaveBeenCalledWith('keyboard_orphaned_raw_transcript');
     expect(storage.removeItem).not.toHaveBeenCalledWith('keyboard_orphaned_raw_transcript_job_id');
     expect(mockAddTranscript).not.toHaveBeenCalled();
@@ -406,6 +609,7 @@ describe('useKeyboardHandoff — orphaned keyboard transcript', () => {
     await waitFor(() =>
       expect(mockAddTranscript).toHaveBeenCalledWith(
         expect.objectContaining({ text: 'Cleaned transcript.', cleanupWarning: undefined }),
+        expect.any(Function),
       ),
     );
   });
@@ -430,7 +634,7 @@ describe('useKeyboardHandoff — orphaned keyboard transcript', () => {
     await waitFor(() => expect(mockAddTranscript).toHaveBeenCalledTimes(1));
   });
 
-  it('drops a stale orphan once and clears its recovery keys', async () => {
+  it('keeps a legacy orphan for migration when a newer take is current', async () => {
     storage.getItem.mockImplementation((key: string) => {
       if (key === 'keyboard_orphaned_raw_transcript') return 'raw transcript';
       if (key === 'keyboard_orphaned_raw_transcript_job_id') return '100-job';
@@ -441,10 +645,12 @@ describe('useKeyboardHandoff — orphaned keyboard transcript', () => {
     mountWithInitialUrl('openwhispr://ignored');
 
     await waitFor(() =>
-      expect(storage.removeItem).toHaveBeenCalledWith('keyboard_orphaned_raw_transcript_job_id'),
+      expect(storage.getItem).toHaveBeenCalledWith('keyboard_orphaned_raw_transcript_job_id'),
     );
     expect(mockCleanupTranscript).not.toHaveBeenCalled();
-    expect(clearKeyboardProviderRecovery).toHaveBeenCalledWith('100-job');
+    expect(storage.removeItem).not.toHaveBeenCalledWith('keyboard_orphaned_raw_transcript');
+    expect(storage.removeItem).not.toHaveBeenCalledWith('keyboard_orphaned_raw_transcript_job_id');
+    expect(clearKeyboardProviderRecovery).not.toHaveBeenCalledWith('100-job');
   });
 });
 
@@ -475,6 +681,20 @@ describe('useKeyboardHandoff — cancelled keyboard transcription', () => {
 });
 
 describe('provider upload recovery', () => {
+  it('does not restore an interrupted provider recording after Clear', async () => {
+    storage.takeAuthority.listBlocked.mockReturnValueOnce(['recovered-job']);
+    storage.getItem.mockImplementation((key: string) => {
+      if (key === 'keyboard_recording_job_id') return 'recovered-job';
+      if (key === 'keyboard_upload_audio.recovered-job') return 'file://saved.m4a';
+      return null;
+    });
+    mountWithInitialUrl('openwhispr://ignored');
+    await waitFor(() =>
+      expect(storage.takeAuthority.listBlocked).toHaveBeenCalledWith(['recovered-job']),
+    );
+    expect(mockAddFailedTranscript).not.toHaveBeenCalled();
+    expect(clearKeyboardProviderRecovery).not.toHaveBeenCalledWith('recovered-job');
+  });
   it('saves native raw text and original provider route before clearing durable recovery', async () => {
     const route = {
       provider: 'byok',
@@ -508,6 +728,7 @@ describe('provider upload recovery', () => {
         inferenceRoute: route.inferenceRoute,
         audioUrl: 'file://saved.m4a',
       }),
+      expect.any(Function),
     );
     expect(mockCleanupTranscript).toHaveBeenCalledWith(
       'provider raw words',
@@ -547,6 +768,7 @@ describe('provider upload recovery', () => {
     await waitFor(() => expect(mockAddFailedTranscript).toHaveBeenCalled());
     expect(mockAddFailedTranscript).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'interrupted-job', audioUrl: 'file://original.m4a', ...route }),
+      expect.objectContaining({ mayWrite: expect.any(Function) }),
     );
     expect(mockTranscribeAndCleanup).not.toHaveBeenCalled();
   });
@@ -737,6 +959,44 @@ describe('provider job lifecycle', () => {
     expect(storage.startNativeRecording).not.toHaveBeenCalled();
   });
 
+  it('binds one capture snapshot for a warm-mic take even if its start event repeats', async () => {
+    storage.getItem.mockImplementation((key: string) =>
+      key === 'keyboard_recording_job_id' ? '300-job' : null,
+    );
+    mountWithInitialUrl('openwhispr://ignored');
+    await waitFor(() => expect(mockBackgroundStartedListener).toBeDefined());
+    act(() => {
+      mockBackgroundStartedListener?.();
+      mockBackgroundStartedListener?.();
+    });
+    expect(storage.takeAuthority.bindContext).toHaveBeenCalledTimes(1);
+    const [id, context] = storage.takeAuthority.bindContext.mock.calls[0];
+    expect(id).toBe('300-job');
+    expect(JSON.parse(context)).toMatchObject({
+      version: 1,
+      source: 'keyboard',
+      route: { provider: 'cloud' },
+    });
+    expect(storage.stopNativeRecording).not.toHaveBeenCalled();
+  });
+
+  it('stops a warm-mic recording when its native capture context is refused', async () => {
+    storage.takeAuthority.bindContext.mockImplementationOnce(() => {
+      throw new Error('storage unavailable');
+    });
+    storage.getItem.mockImplementation((key: string) =>
+      key === 'keyboard_recording_job_id' ? '300-job' : null,
+    );
+    mountWithInitialUrl('openwhispr://ignored');
+    await waitFor(() => expect(mockBackgroundStartedListener).toBeDefined());
+    act(() => mockBackgroundStartedListener?.());
+    expect(storage.takeAuthority.cancel).toHaveBeenCalledWith('300-job');
+    expect(storage.stopNativeRecording).toHaveBeenCalled();
+    storage.takeAuthority.listBlocked.mockReturnValueOnce(['300-job']);
+    await act(async () => mockRecordingStoppedListener?.(stopEvent('300-job')));
+    expect(mockTranscribeAndCleanup).not.toHaveBeenCalled();
+  });
+
   it('stops a warm-mic recording whose route cannot be set up', async () => {
     (readKeyboardInferenceRoute as jest.Mock).mockReturnValue(undefined);
     (snapshotKeyboardInferenceRoute as jest.Mock).mockImplementationOnce(() => {
@@ -891,6 +1151,325 @@ describe('useKeyboardHandoff — hotkey readiness', () => {
   });
 });
 
+describe('native keyboard capture context', () => {
+  it('uses the take settings after the running settings have changed', async () => {
+    storage.getItem.mockImplementation((key: string) =>
+      key === 'keyboard_recording_job_id' ? '100-job' : null,
+    );
+    storage.takeAuthority.readContext.mockReturnValue(
+      JSON.stringify({
+        version: 1,
+        source: 'keyboard',
+        route: { provider: 'cloud' },
+        tone: 'raw',
+        translationTarget: 'es',
+        language: 'fr',
+        localModel: null,
+        cleanupEnabled: false,
+        usageIdentity: null,
+      }),
+    );
+    (readKeyboardInferenceRoute as jest.Mock).mockReturnValue({ provider: 'local' });
+    (readKeyboardTranslationSnapshot as jest.Mock).mockReturnValue(null);
+    mountWithInitialUrl('openwhispr://ignored');
+    await act(async () => mockRecordingStoppedListener?.(stopEvent('100-job')));
+    expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: 'cloud',
+        keyboardTone: 'raw',
+        language: 'fr',
+        translationTarget: 'es',
+        localModel: null,
+        cleanupEnabled: false,
+      }),
+      expect.anything(),
+    );
+  });
+
+  it('settles a guarded winner before staging the keyboard delivery', async () => {
+    storage.getItem.mockImplementation((key: string) =>
+      key === 'keyboard_recording_job_id' ? '100-job' : null,
+    );
+    mountWithInitialUrl('openwhispr://ignored');
+    await act(async () => {
+      mockBackgroundStartedListener?.();
+      await mockRecordingStoppedListener?.(stopEvent('100-job'));
+    });
+    expect(storage.takeAuthority.bindProvider).toHaveBeenCalledWith('100-job', 0, 'cloud');
+    expect(storage.takeAuthority.retainAudio).toHaveBeenCalledWith(
+      '100-job',
+      'file://recording.m4a',
+      'm4a',
+    );
+    expect(storage.takeAuthority.retainAudio.mock.invocationCallOrder[0]).toBeLessThan(
+      mockTranscribeAndCleanup.mock.invocationCallOrder[0],
+    );
+    expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
+      expect.objectContaining({
+        guardedTake: {
+          takeId: '100-job',
+          attempt: 0,
+          usageIdentity: { userId: 'capture-account', isAnonymous: false },
+        },
+      }),
+      expect.anything(),
+    );
+    expect(storage.takeAuthority.recordRecoveredSuccess).toHaveBeenCalledWith(
+      '100-job',
+      0,
+      ['transfer-1'],
+      expect.any(String),
+    );
+    expect(mockSaveTakeWinner).toHaveBeenCalledWith('100-job');
+    expect(storage.takeAuthority.stageKeyboardDelivery).toHaveBeenCalledWith('100-job', 'winner-1');
+    expect(storage.setItem).not.toHaveBeenCalledWith(
+      'keyboard_pending_transcript',
+      expect.anything(),
+    );
+  });
+
+  it('does not upload a guarded take when native audio retention is refused', async () => {
+    storage.getItem.mockImplementation((key: string) =>
+      key === 'keyboard_recording_job_id' ? '100-job' : null,
+    );
+    storage.takeAuthority.retainAudio.mockRejectedValueOnce(new Error('Take was cleared'));
+    mountWithInitialUrl('openwhispr://ignored');
+    await act(async () => {
+      mockBackgroundStartedListener?.();
+      await mockRecordingStoppedListener?.(stopEvent('100-job'));
+    });
+    expect(mockTranscribeAndCleanup).not.toHaveBeenCalled();
+    expect(storage.takeAuthority.recordVerdict).not.toHaveBeenCalled();
+  });
+
+  it('settles only natively confirmed whole-provider silence', async () => {
+    storage.getItem.mockImplementation((key: string) =>
+      key === 'keyboard_recording_job_id' ? '100-job' : null,
+    );
+    (readKeyboardInferenceRoute as jest.Mock).mockReturnValue({ provider: 'byok' });
+    storage.takeAuthority.classifyProvider.mockReturnValue('silence');
+    storage.takeAuthority.readWinner.mockReturnValue({
+      ordinal: 0,
+      version: 'winner-1',
+      silent: true,
+    });
+    mockTranscribeAndCleanup.mockRejectedValueOnce(
+      Object.assign(new Error('silence'), { code: 'GUARDED_PROVIDER_COMPLETION' }),
+    );
+    mountWithInitialUrl('openwhispr://ignored');
+    jest.useFakeTimers();
+    try {
+      await act(async () => {
+        mockBackgroundStartedListener?.();
+        await mockRecordingStoppedListener?.(stopEvent('100-job'));
+      });
+      expect(storage.takeAuthority.recordVerdict).toHaveBeenCalledWith('100-job', 0, {
+        kind: 'silence',
+      });
+      expect(storage.takeAuthority.stageKeyboardDelivery).not.toHaveBeenCalled();
+      expect(mockReleaseWinnerAudio).toHaveBeenCalledWith(
+        storage.takeAuthority,
+        '100-job',
+        'winner-1',
+      );
+      act(() => jest.runOnlyPendingTimers());
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not let a local VAD guess settle a guarded Cloud take', async () => {
+    storage.getItem.mockImplementation((key: string) =>
+      key === 'keyboard_recording_job_id' ? '100-job' : null,
+    );
+    mockAnalyzeSpeechActivity.mockResolvedValueOnce({
+      noSpeechLikely: true,
+      reason: 'quiet',
+      durationMs: 1000,
+      analyzedMs: 1000,
+      speechActivityMs: 0,
+      speechRatio: 0,
+      peakDb: -60,
+      averageDb: -72,
+      noiseFloorDb: -75,
+      thresholdDb: -45,
+      confidence: 0.98,
+    });
+    mountWithInitialUrl('openwhispr://ignored');
+    await act(async () => {
+      mockBackgroundStartedListener?.();
+      await mockRecordingStoppedListener?.(stopEvent('100-job'));
+    });
+    expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
+      expect.objectContaining({
+        guardedTake: {
+          takeId: '100-job',
+          attempt: 0,
+          usageIdentity: { userId: 'capture-account', isAnonymous: false },
+        },
+      }),
+      expect.anything(),
+    );
+    expect(storage.takeAuthority.recordRecoveredSuccess).toHaveBeenCalledWith(
+      '100-job',
+      0,
+      ['transfer-1'],
+      expect.any(String),
+    );
+  });
+
+  it('settles an on-device VAD silence without starting a provider transfer', async () => {
+    storage.getItem.mockImplementation((key: string) =>
+      key === 'keyboard_recording_job_id' ? '100-job' : null,
+    );
+    (readKeyboardInferenceRoute as jest.Mock).mockReturnValue({ provider: 'local' });
+    mockAnalyzeSpeechActivity.mockResolvedValueOnce({
+      noSpeechLikely: true,
+      reason: 'quiet',
+      durationMs: 1000,
+      analyzedMs: 1000,
+      speechActivityMs: 0,
+      speechRatio: 0,
+      peakDb: -60,
+      averageDb: -72,
+      noiseFloorDb: -75,
+      thresholdDb: -45,
+      confidence: 0.98,
+    });
+    storage.takeAuthority.readWinner.mockReturnValue({
+      ordinal: 0,
+      version: 'winner-1',
+      silent: true,
+    });
+    mountWithInitialUrl('openwhispr://ignored');
+    jest.useFakeTimers();
+    try {
+      await act(async () => {
+        mockBackgroundStartedListener?.();
+        await mockRecordingStoppedListener?.(stopEvent('100-job'));
+      });
+      expect(storage.takeAuthority.bindProvider).toHaveBeenCalledWith('100-job', 0, 'local');
+      expect(storage.takeAuthority.retainAudio).toHaveBeenCalledWith(
+        '100-job',
+        'file://recording.m4a',
+        'm4a',
+      );
+      expect(mockReleaseWinnerAudio).toHaveBeenCalledWith(
+        storage.takeAuthority,
+        '100-job',
+        'winner-1',
+      );
+      expect(storage.takeAuthority.recordVerdict).toHaveBeenCalledWith('100-job', 0, {
+        kind: 'silence',
+      });
+      expect(mockTranscribeAndCleanup).not.toHaveBeenCalled();
+      act(() => jest.runOnlyPendingTimers());
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('holds a provider result that has not established whole-file silence', async () => {
+    storage.getItem.mockImplementation((key: string) =>
+      key === 'keyboard_recording_job_id' ? '100-job' : null,
+    );
+    (readKeyboardInferenceRoute as jest.Mock).mockReturnValue({ provider: 'byok' });
+    storage.takeAuthority.classifyProvider.mockReturnValue('pending');
+    mockTranscribeAndCleanup.mockRejectedValueOnce(
+      Object.assign(new Error('provider completion pending'), {
+        code: 'GUARDED_PROVIDER_COMPLETION',
+      }),
+    );
+    mountWithInitialUrl('openwhispr://ignored');
+    await act(async () => {
+      mockBackgroundStartedListener?.();
+      await mockRecordingStoppedListener?.(stopEvent('100-job'));
+    });
+    expect(storage.takeAuthority.recordVerdict).not.toHaveBeenCalled();
+    expect(storage.takeAuthority.stageKeyboardDelivery).not.toHaveBeenCalled();
+    expect(mockAddFailedTranscript).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: '100-job',
+        takeTracked: true,
+        audioUrl: 'file://retained.m4a',
+      }),
+      expect.objectContaining({ mayWrite: expect.any(Function) }),
+    );
+    const mayWrite = mockAddFailedTranscript.mock.calls[0][1].mayWrite;
+    expect(mayWrite()).toBe(true);
+    storage.takeAuthority.readContext.mockImplementationOnce(() => {
+      throw new Error('covered');
+    });
+    expect(mayWrite()).toBe(false);
+  });
+
+  it('records a native confirmed provider failure before offering History Retry', async () => {
+    storage.getItem.mockImplementation((key: string) =>
+      key === 'keyboard_recording_job_id' ? '100-job' : null,
+    );
+    storage.takeAuthority.classifyCloud.mockReturnValue('failure');
+    storage.takeAuthority.readWinner.mockReturnValue(null);
+    mockTranscribeAndCleanup.mockRejectedValueOnce(new Error('Service unavailable'));
+    mountWithInitialUrl('openwhispr://ignored');
+    await act(async () => {
+      mockBackgroundStartedListener?.();
+      await mockRecordingStoppedListener?.(stopEvent('100-job'));
+    });
+    expect(storage.takeAuthority.recordVerdict).toHaveBeenCalledWith('100-job', 0, {
+      kind: 'failure',
+    });
+    expect(mockAddFailedTranscript).toHaveBeenCalledWith(
+      expect.objectContaining({ takeTracked: true }),
+      expect.anything(),
+    );
+  });
+
+  it('records a failed on-device take before offering History Retry', async () => {
+    storage.getItem.mockImplementation((key: string) =>
+      key === 'keyboard_recording_job_id' ? '100-job' : null,
+    );
+    storage.takeAuthority.readContext.mockReturnValue(
+      JSON.stringify({
+        version: 1,
+        source: 'keyboard',
+        route: { provider: 'local' },
+        tone: 'raw',
+        translationTarget: null,
+        language: 'en',
+        localModel: null,
+        cleanupEnabled: false,
+        usageIdentity: null,
+      }),
+    );
+    storage.takeAuthority.readWinner.mockReturnValue(null);
+    mockTranscribeAndCleanup.mockRejectedValueOnce(new Error('Local model failed'));
+    mountWithInitialUrl('openwhispr://ignored');
+    await act(async () => {
+      mockBackgroundStartedListener?.();
+      await mockRecordingStoppedListener?.(stopEvent('100-job'));
+    });
+    expect(storage.takeAuthority.recordVerdict).toHaveBeenCalledWith('100-job', 0, {
+      kind: 'failure',
+    });
+    expect(mockAddFailedTranscript).toHaveBeenCalledWith(
+      expect.objectContaining({ takeTracked: true }),
+      expect.anything(),
+    );
+  });
+
+  it('holds a stopped take when its saved settings cannot be read', async () => {
+    storage.getItem.mockImplementation((key: string) =>
+      key === 'keyboard_recording_job_id' ? '100-job' : null,
+    );
+    storage.takeAuthority.readContext.mockImplementation(() => {
+      throw new Error('journal unavailable');
+    });
+    mountWithInitialUrl('openwhispr://ignored');
+    await act(async () => mockRecordingStoppedListener?.(stopEvent('100-job')));
+    expect(mockTranscribeAndCleanup).not.toHaveBeenCalled();
+  });
+});
+
 describe('useKeyboardHandoff — dictation fact', () => {
   const recordDictation = jest.mocked(recordDictationCompleted);
 
@@ -909,7 +1488,12 @@ describe('useKeyboardHandoff — dictation fact', () => {
     mockTranscribeAndCleanup.mockResolvedValueOnce({
       text: 'Raw transcript, cleaned and much longer than it was spoken.',
       originalText: 'raw transcript',
-      transcription: { text: 'raw transcript', duration: 1, provider: 'byok' },
+      transcription: {
+        text: 'raw transcript',
+        duration: 1,
+        provider: 'byok',
+        guardedTransferIds: ['transfer-1'],
+      },
     });
     await finishJob();
 
@@ -925,7 +1509,9 @@ describe('useKeyboardHandoff — dictation fact', () => {
   });
 
   it('reports nothing the keyboard never received', async () => {
-    storage.setItem.mockImplementation((key: string) => key !== 'keyboard_pending_transcript');
+    storage.takeAuthority.stageKeyboardDelivery.mockImplementationOnce(() => {
+      throw new Error('owner changed');
+    });
     await finishJob();
 
     expect(recordDictation).not.toHaveBeenCalled();
@@ -938,7 +1524,12 @@ describe('useKeyboardHandoff — dictation fact', () => {
       return {
         text: 'clean transcript',
         originalText: 'raw transcript',
-        transcription: { text: 'raw transcript', duration: 1, provider: 'cloud' },
+        transcription: {
+          text: 'raw transcript',
+          duration: 1,
+          provider: 'cloud',
+          guardedTransferIds: ['transfer-1'],
+        },
       };
     });
     storage.getItem.mockImplementation((key: string) =>
@@ -1001,7 +1592,12 @@ describe('keyboard capture identity through the real product-event queue', () =>
       const transcription = deferred<{
         text: string;
         originalText: string;
-        transcription: { text: string; duration: number; provider: string };
+        transcription: {
+          text: string;
+          duration: number;
+          provider: string;
+          guardedTransferIds: string[];
+        };
       }>();
       mockTranscribeAndCleanup.mockReturnValueOnce(transcription.promise);
       let stopped!: Promise<void>;
@@ -1013,13 +1609,18 @@ describe('keyboard capture identity through the real product-event queue', () =>
         transcription.resolve({
           text: 'Delivered.',
           originalText: 'spoken before signup',
-          transcription: { text: 'spoken before signup', duration: 1, provider: 'cloud' },
+          transcription: {
+            text: 'spoken before signup',
+            duration: 1,
+            provider: 'cloud',
+            guardedTransferIds: ['transfer-1'],
+          },
         });
         await stopped;
       });
       await mockProductEvents.settle();
 
-      expect(storage.getItem('keyboard_pending_transcript')).toBe('Delivered.');
+      expect(JSON.parse(storage.getItem('keyboard_guarded_delivery')).text).toBe('Delivered.');
       expect(mockProductEvents.dictations()).toEqual([]);
       expect(mockProductEvents.countedWords()).toEqual({});
     },
@@ -1035,7 +1636,9 @@ describe('keyboard capture identity through the real product-event queue', () =>
       });
       await mockProductEvents.settle();
 
-      expect(storage.getItem('keyboard_pending_transcript')).toBe('clean transcript');
+      expect(JSON.parse(storage.getItem('keyboard_guarded_delivery')).text).toBe(
+        'clean transcript',
+      );
       expect(mockProductEvents.dictations()).toEqual([]);
       expect(mockProductEvents.queuedDictations()).toEqual([
         expect.objectContaining({ owner_user_id: 'capture-account' }),
@@ -1177,6 +1780,7 @@ describe('keyboard translation', () => {
           originalText: 'raw transcript',
           translatedTo: 'es',
         }),
+        expect.any(Function),
       ),
     );
     expect(translateTranscript).toHaveBeenCalledWith(
@@ -1210,6 +1814,7 @@ describe('keyboard translation', () => {
     await waitFor(() =>
       expect(mockAddTranscript).toHaveBeenCalledWith(
         expect.objectContaining({ text: 'Hola.', translatedTo: 'es' }),
+        expect.any(Function),
       ),
     );
     expect(mockCleanupTranscript).not.toHaveBeenCalled();
@@ -1238,6 +1843,7 @@ describe('keyboard translation', () => {
     await waitFor(() =>
       expect(mockAddTranscript).toHaveBeenCalledWith(
         expect.objectContaining({ text: 'clean transcript' }),
+        expect.any(Function),
       ),
     );
     expect(mockCleanupTranscript).toHaveBeenCalled();

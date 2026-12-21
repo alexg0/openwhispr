@@ -10,16 +10,26 @@ public enum ProviderRecoveryStore {
   }
 
   // Scanning also migrates legacy per-job entries and repairs interrupted index writes.
-  static func pendingJobIds(in storage: UserDefaults) -> [String] {
+  static func pendingJobIds(in storage: UserDefaults) throws -> [String] {
+    guard storage.synchronize() else {
+      throw NSError(domain: "ProviderRecovery", code: 6, userInfo: [NSLocalizedDescriptionKey: "The recovery inventory is unreadable."])
+    }
     var ids = Set<String>()
-    if let raw = storage.string(forKey: indexKey), let data = raw.data(using: .utf8),
-       let index = try? JSONDecoder().decode(PendingIndex.self, from: data), index.version == 1 {
-      ids.formUnion(index.jobIds.filter { !$0.isEmpty && $0.count <= 128 })
+    if let value = storage.object(forKey: indexKey) {
+      guard let raw = value as? String, let data = raw.data(using: .utf8),
+            let index = try? JSONDecoder().decode(PendingIndex.self, from: data), index.version == 1,
+            index.jobIds.allSatisfy({ !$0.isEmpty && $0.count <= 128 }) else {
+        throw NSError(domain: "ProviderRecovery", code: 6, userInfo: [NSLocalizedDescriptionKey: "The recovery inventory is unreadable."])
+      }
+      ids.formUnion(index.jobIds)
     }
     for key in storage.dictionaryRepresentation().keys {
       for prefix in jobPrefixes where key.hasPrefix(prefix) {
         let jobId = String(key.dropFirst(prefix.count))
-        if !jobId.isEmpty && jobId.count <= 128 { ids.insert(jobId) }
+        guard !jobId.isEmpty && jobId.count <= 128 else {
+          throw NSError(domain: "ProviderRecovery", code: 6, userInfo: [NSLocalizedDescriptionKey: "The recovery inventory is unreadable."])
+        }
+        ids.insert(jobId)
       }
     }
     return ids.sorted()
@@ -33,22 +43,27 @@ public enum ProviderRecoveryStore {
   public static func listPendingJobIds() throws -> [String] {
     lock.lock(); defer { lock.unlock() }
     let storage = try defaults()
-    let ids = pendingJobIds(in: storage)
+    let ids = try pendingJobIds(in: storage)
     writeIndex(ids, in: storage)
     storage.synchronize()
     return ids
   }
 
-  static func clear(jobId: String, in storage: UserDefaults) {
-    let remaining = pendingJobIds(in: storage).filter { $0 != jobId }
+  static func clear(jobId: String, in storage: UserDefaults) throws {
+    let remaining = try pendingJobIds(in: storage).filter { $0 != jobId }
     for prefix in jobPrefixes { storage.removeObject(forKey: prefix + jobId) }
     writeIndex(remaining, in: storage)
-    storage.synchronize()
+    guard storage.synchronize(), jobPrefixes.allSatisfy({ storage.object(forKey: $0 + jobId) == nil }),
+          let raw = storage.string(forKey: indexKey), let data = raw.data(using: .utf8),
+          let index = try? JSONDecoder().decode(PendingIndex.self, from: data),
+          index.version == 1, index.jobIds == remaining else {
+      throw NSError(domain: "ProviderRecovery", code: 7, userInfo: [NSLocalizedDescriptionKey: "The recovery data could not be erased."])
+    }
   }
 
   public static func clear(jobId: String) throws {
     lock.lock(); defer { lock.unlock() }
-    clear(jobId: jobId, in: try defaults())
+    try clear(jobId: jobId, in: defaults())
   }
 
   private static func validated(_ snapshotJSON: String) throws -> ProviderJobMetadata {
@@ -68,17 +83,35 @@ public enum ProviderRecoveryStore {
   }
 
   public static func savePending(snapshotJSON: String, audioUri: String) throws {
+    lock.lock(); defer { lock.unlock() }
+    try savePending(snapshotJSON: snapshotJSON, audioUri: audioUri, in: defaults())
+  }
+
+  static func savePending(snapshotJSON: String, audioUri: String, in storage: UserDefaults) throws {
+    _ = try pendingJobIds(in: storage)
     let metadata = try validated(snapshotJSON)
     guard let audioURL = audioUri.hasPrefix("file://") ? URL(string: audioUri) : (audioUri.hasPrefix("/") ? URL(fileURLWithPath: audioUri) : nil),
           audioURL.isFileURL, FileManager.default.fileExists(atPath: audioURL.path) else {
       throw NSError(domain: "ProviderRecovery", code: 3, userInfo: [NSLocalizedDescriptionKey: "The original recording is unavailable."])
     }
-    lock.lock(); defer { lock.unlock() }
-    let storage = try defaults()
-    storage.set(metadata.encoded, forKey: "keyboard_upload_route.\(metadata.jobId)")
-    storage.set(audioUri, forKey: "keyboard_upload_audio.\(metadata.jobId)")
-    writeIndex(pendingJobIds(in: storage), in: storage)
-    storage.synchronize()
+    let routeKey = "keyboard_upload_route.\(metadata.jobId)"
+    let audioKey = "keyboard_upload_audio.\(metadata.jobId)"
+    guard let encodedRoute = metadata.encoded else {
+      throw NSError(domain: "ProviderRecovery", code: 5, userInfo: [NSLocalizedDescriptionKey: "The original recording could not be preserved."])
+    }
+    storage.set(encodedRoute, forKey: routeKey)
+    storage.set(audioUri, forKey: audioKey)
+    writeIndex(try pendingJobIds(in: storage), in: storage)
+    let synchronized = storage.synchronize()
+    let routeMatches = storage.string(forKey: routeKey) == encodedRoute
+    let audioMatches = storage.string(forKey: audioKey) == audioUri
+    guard synchronized, routeMatches,
+          audioMatches,
+          let rawIndex = storage.string(forKey: indexKey), let indexData = rawIndex.data(using: .utf8),
+          let index = try? JSONDecoder().decode(PendingIndex.self, from: indexData),
+          index.version == 1, index.jobIds.contains(metadata.jobId) else {
+      throw NSError(domain: "ProviderRecovery", code: 5, userInfo: [NSLocalizedDescriptionKey: "The original recording could not be preserved."])
+    }
   }
 
   public static func saveResult(snapshotJSON: String, text: String) throws {
@@ -89,8 +122,9 @@ public enum ProviderRecoveryStore {
     }
     lock.lock(); defer { lock.unlock() }
     let storage = try defaults()
+    _ = try pendingJobIds(in: storage)
     storage.set(result, forKey: "keyboard_provider_result.\(metadata.jobId)")
-    writeIndex(pendingJobIds(in: storage), in: storage)
+    writeIndex(try pendingJobIds(in: storage), in: storage)
     storage.synchronize()
   }
 }
