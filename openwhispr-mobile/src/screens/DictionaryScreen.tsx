@@ -14,13 +14,19 @@ import { isMovedToSharedList, sharedWordKey } from '@/lib/sharedDictionaryHints'
 import { iosColor } from '@/config/colors';
 import { readableColumn } from '@/components/ui/readableColumn';
 
-type Filter = 'all' | 'manual' | 'learned';
+type Filter = 'all' | 'manual' | 'learned' | 'autoAdded';
 
 const PURPLE = iosColor('systemPurple');
 const LINK = iosColor('link');
+const AUTO = iosColor('systemOrange');
 const RECENT_LIMIT = 5;
 
 function sourceLabel(entry: DictionaryEntry): string {
+  if (entry.autoAdded) {
+    const why = entry.autoReason === 'cleanup' ? 'cleanup changed it' : 'speech misheard it';
+    const base = `From a fix in the keyboard: ${why}`;
+    return entry.addedAt ? `${base} · ${formatRelativeTime(entry.addedAt, 'long')}` : base;
+  }
   const name = entry.source === 'manual' ? 'Manual' : 'Learned';
   if (!entry.addedAt) return name;
   return `${name} · ${formatRelativeTime(entry.addedAt, 'long')}`;
@@ -40,8 +46,16 @@ function alphabetize(entries: DictionaryEntry[]): { title: string; data: Diction
   return Array.from(groups.entries()).map(([title, data]) => ({ title, data }));
 }
 
-function DictionaryRow({ entry, onDelete }: { entry: DictionaryEntry; onDelete: () => void }) {
-  const dotColor = entry.source === 'manual' ? LINK : PURPLE;
+function DictionaryRow({
+  entry,
+  onDelete,
+  onKeep,
+}: {
+  entry: DictionaryEntry;
+  onDelete: () => void;
+  onKeep: () => void;
+}) {
+  const dotColor = entry.autoAdded ? AUTO : entry.source === 'manual' ? LINK : PURPLE;
   // A word moved into a shared list whose only copy the member hid: it shows here, but doesn't
   // apply (dictationHints leaves it out), so say so.
   const hiddenForYou = useSharedDictionaryStore(
@@ -59,6 +73,26 @@ function DictionaryRow({ entry, onDelete }: { entry: DictionaryEntry; onDelete: 
             {hiddenForYou ? `${sourceLabel(entry)} · Hidden for you` : sourceLabel(entry)}
           </Text>
         </View>
+        {entry.autoAdded && (
+          <View className="flex-row items-center gap-2">
+            <Pressable
+              onPress={onKeep}
+              accessibilityRole="button"
+              accessibilityLabel={`Keep ${entry.word}`}
+              hitSlop={6}
+            >
+              <Text className="text-[14px] font-semibold text-link">Keep</Text>
+            </Pressable>
+            <Pressable
+              onPress={onDelete}
+              accessibilityRole="button"
+              accessibilityLabel={`Remove ${entry.word}`}
+              hitSlop={6}
+            >
+              <Text className="text-[14px] font-semibold text-secondaryLabel">Remove</Text>
+            </Pressable>
+          </View>
+        )}
       </View>
     </SwipeableCard>
   );
@@ -136,16 +170,22 @@ function RowDivider() {
 function EntryList({
   entries,
   onDelete,
+  onKeep,
 }: {
   entries: DictionaryEntry[];
   onDelete: (word: string) => void;
+  onKeep: (word: string) => void;
 }) {
   return (
     <>
       {entries.map((entry, i) => (
         <View key={entry.word}>
           {i > 0 && <RowDivider />}
-          <DictionaryRow entry={entry} onDelete={() => onDelete(entry.word)} />
+          <DictionaryRow
+            entry={entry}
+            onDelete={() => onDelete(entry.word)}
+            onKeep={() => onKeep(entry.word)}
+          />
         </View>
       ))}
     </>
@@ -225,6 +265,7 @@ export default function DictionaryScreen() {
   const load = useDictionaryStore((s) => s.load);
   const addWords = useDictionaryStore((s) => s.addWords);
   const removeWord = useDictionaryStore((s) => s.removeWord);
+  const keepWord = useDictionaryStore((s) => s.keepWord);
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
@@ -250,18 +291,21 @@ export default function DictionaryScreen() {
   const counts = useMemo(() => {
     let manual = 0;
     let learned = 0;
+    let autoAdded = 0;
     for (const e of entries) {
-      if (e.source === 'manual') manual++;
+      if (e.autoAdded) autoAdded++;
+      else if (e.source === 'manual') manual++;
       else learned++;
     }
-    return { all: entries.length, manual, learned };
+    return { all: entries.length, manual, learned, autoAdded };
   }, [entries]);
 
   const filteredEntries = useMemo(() => {
     const term = query.trim().toLowerCase();
     return entries.filter((e) => {
-      if (filter === 'manual' && e.source !== 'manual') return false;
-      if (filter === 'learned' && e.source !== 'learned') return false;
+      if (filter === 'manual' && (e.autoAdded || e.source !== 'manual')) return false;
+      if (filter === 'learned' && (e.autoAdded || e.source !== 'learned')) return false;
+      if (filter === 'autoAdded' && !e.autoAdded) return false;
       if (term && !e.word.toLowerCase().includes(term)) return false;
       return true;
     });
@@ -349,6 +393,14 @@ export default function DictionaryScreen() {
               active={filter === 'learned'}
               onPress={() => setFilter('learned')}
             />
+            {counts.autoAdded > 0 && (
+              <FilterChip
+                label="Auto-added"
+                count={counts.autoAdded}
+                active={filter === 'autoAdded'}
+                onPress={() => setFilter('autoAdded')}
+              />
+            )}
           </ScrollView>
 
           {hasNoResults ? (
@@ -360,7 +412,7 @@ export default function DictionaryScreen() {
           ) : query ? (
             <View className="mt-2">
               <SectionCard>
-                <EntryList entries={filteredEntries} onDelete={handleDelete} />
+                <EntryList entries={filteredEntries} onDelete={handleDelete} onKeep={keepWord} />
               </SectionCard>
             </View>
           ) : (
@@ -369,7 +421,7 @@ export default function DictionaryScreen() {
                 <>
                   <SectionHeader title="Recently Added" count={recentEntries.length} />
                   <SectionCard>
-                    <EntryList entries={recentEntries} onDelete={handleDelete} />
+                    <EntryList entries={recentEntries} onDelete={handleDelete} onKeep={keepWord} />
                   </SectionCard>
                 </>
               )}
@@ -377,7 +429,7 @@ export default function DictionaryScreen() {
                 <View key={section.title}>
                   <SectionHeader title={section.title} count={section.data.length} />
                   <SectionCard>
-                    <EntryList entries={section.data} onDelete={handleDelete} />
+                    <EntryList entries={section.data} onDelete={handleDelete} onKeep={keepWord} />
                   </SectionCard>
                 </View>
               ))}

@@ -74,6 +74,7 @@ interface AppGroupStorageModule {
   ): number | null;
   readTakeWinner?(id: string): TakeWinner | null;
   acknowledgeTakeHistory?(id: string, version: string): void;
+  drainDictionaryCandidates?(): string;
   setItem(key: string, value: string): boolean;
   getItem(key: string): string | null;
   removeItem(key: string): boolean;
@@ -420,6 +421,12 @@ export const AppGroupStorage = {
   supportsKeyboardAppleCleanup: Boolean(NativeModule?.supportsKeyboardAppleCleanup),
   /** False on a build whose recorder and keyboard don't read the mic time and audio settings. */
   supportsWarmMicSettings: typeof NativeModule?.refreshWarmMicTimer === 'function',
+
+  /** Takes the words the keyboard judged were fixed (JSON array); '[]' when none or unavailable. */
+  drainDictionaryCandidates(): string {
+    if (!NativeModule?.drainDictionaryCandidates) return '[]';
+    return NativeModule.drainDictionaryCandidates();
+  },
 
   setItem(key: string, value: string): boolean {
     if (!NativeModule) return false;

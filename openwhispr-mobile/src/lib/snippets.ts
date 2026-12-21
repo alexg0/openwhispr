@@ -143,10 +143,14 @@ export function getDictionaryHintTiers(
   snippets: Snippet[],
   shared: { space: string[]; workspace: string[] },
   includeSnippetTriggers: boolean,
+  autoAddedWords: string[] = [],
 ): string[][] {
-  const personal = includeSnippetTriggers
+  // Words the keyboard added on its own go last among the user's words, so a short speech
+  // prompt drops them first.
+  const own = includeSnippetTriggers
     ? [...customDictionary, ...snippets.map((s) => s.trigger)]
     : customDictionary;
+  const personal = autoAddedWords.length ? [...own, ...autoAddedWords] : own;
   const seen = new Set(personal.map(sharedWordKey));
   const space = dedupeBelow(shared.space, seen);
   const workspace = dedupeBelow(shared.workspace, seen);
