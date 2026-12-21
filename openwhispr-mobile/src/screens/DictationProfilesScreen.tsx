@@ -44,12 +44,38 @@ const TEXT_CHOICES: { label: string; choice: TextChoice }[] = [
     label: 'OpenAI gpt-6-luna',
     choice: { kind: 'provider', providerId: 'openai', modelId: 'gpt-6-luna' },
   },
+  {
+    label: 'Anthropic claude-haiku-5-5',
+    choice: { kind: 'provider', providerId: 'anthropic', modelId: 'claude-haiku-5-5' },
+  },
+  {
+    label: 'OpenRouter (model id)',
+    choice: { kind: 'provider', providerId: 'openrouter', modelId: '' },
+  },
   { label: 'Apple Intelligence', choice: { kind: 'apple' } },
   { label: 'No cleanup', choice: { kind: 'none' } },
 ];
 
 function sameChoice(a: SpeechChoice | TextChoice, b: SpeechChoice | TextChoice): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
+}
+
+// OpenRouter names its model in a field, so its chip matches on the provider alone.
+function sameTextChoice(a: TextChoice, b: TextChoice): boolean {
+  if (a.kind === 'provider' && b.kind === 'provider' && a.providerId === 'openrouter') {
+    return b.providerId === 'openrouter';
+  }
+  return sameChoice(a, b);
+}
+
+// The request carries a temperature only where the model takes one, so a temperature typed into
+// the custom JSON of any other model would reach the provider by a side door.
+function customJsonTemperatureProblem(text: string | undefined, takesTemperature: boolean) {
+  if (takesTemperature) return undefined;
+  const parsed = validateCustomJson(text);
+  return parsed.ok && 'temperature' in parsed.value
+    ? 'This model takes no temperature, so "temperature" can not be set here.'
+    : undefined;
 }
 
 function describeChoice(profile: DictationProfile): string {
@@ -73,6 +99,7 @@ function describeChoice(profile: DictationProfile): string {
 export default function DictationProfilesScreen(): React.JSX.Element {
   const stored = useConfigStore((state) => state.config?.dictationProfiles);
   const cleanupSetting = useConfigStore((state) => state.config?.inference?.cleanup);
+  const speechSetting = useConfigStore((state) => state.config?.inference?.dictation);
   const updateConfig = useConfigStore((state) => state.updateConfig);
   const keyboardHeight = useKeyboardHeight();
   const profiles = listDictationProfiles(stored);
@@ -113,15 +140,27 @@ export default function DictationProfilesScreen(): React.JSX.Element {
   const settingsCleanupIsCloud =
     textChoice.kind === 'settings' && (cleanupSetting?.mode ?? 'openwhispr') === 'openwhispr';
   const hostedCleanup = textChoice.kind === 'provider';
+  // The Anthropic Messages request carries neither a reasoning effort nor a temperature.
+  const anthropicCleanup = textChoice.kind === 'provider' && textChoice.providerId === 'anthropic';
   const modelTakesTemperature =
     textChoice.kind !== 'provider' ||
-    catalogModelConfig(textChoice.providerId, textChoice.modelId).supportsTemperature;
+    (!anthropicCleanup &&
+      catalogModelConfig(textChoice.providerId, textChoice.modelId).supportsTemperature);
+  const modelIdMissing = textChoice.kind === 'provider' && textChoice.modelId.trim() === '';
+  const jsonTemperatureProblem = customJsonTemperatureProblem(
+    customJson.trim() === '' ? undefined : customJson,
+    modelTakesTemperature,
+  );
   const editableCleanup =
     editing !== undefined && textChoice.kind !== 'none' && !settingsCleanupIsCloud;
-  // Request options only reach a hosted provider; a local speech model takes none.
-  const hostedSpeech = speechChoice.kind !== 'local';
+  // Request options only reach a hosted provider: a local model takes none, and the saved speech
+  // setting passes them on only while it names a provider (OpenWhispr Cloud drops them).
+  const hostedSpeech =
+    speechChoice.kind === 'provider' ||
+    (speechChoice.kind === 'settings' && speechSetting?.mode === 'providers');
   const invalid =
-    (hostedCleanup && !jsonCheck.ok) ||
+    (hostedCleanup && (!jsonCheck.ok || jsonTemperatureProblem !== undefined)) ||
+    (hostedCleanup && modelIdMissing) ||
     (hostedSpeech && (!speechJsonCheck.ok || speechFieldProblem !== undefined)) ||
     (hostedCleanup && modelTakesTemperature && temperatureBad) ||
     (editableCleanup && promptBad);
@@ -165,7 +204,7 @@ export default function DictationProfilesScreen(): React.JSX.Element {
       ...(hostedSpeech && speechJson.trim() ? { speechOptions: { customJson: speechJson } } : {}),
       cleanup: {
         ...(editableCleanup && prompt.trim() ? { prompt } : {}),
-        ...(hostedCleanup && effort ? { reasoningEffort: effort } : {}),
+        ...(hostedCleanup && !anthropicCleanup && effort ? { reasoningEffort: effort } : {}),
         ...(hostedCleanup && modelTakesTemperature && temperatureValue !== undefined
           ? { temperature: temperatureValue }
           : {}),
@@ -287,21 +326,38 @@ export default function DictationProfilesScreen(): React.JSX.Element {
                   key={option.label}
                   accessibilityRole="button"
                   accessibilityLabel={`Cleanup model ${option.label}`}
-                  accessibilityState={{ selected: sameChoice(textChoice, option.choice) }}
+                  accessibilityState={{ selected: sameTextChoice(textChoice, option.choice) }}
                   onPress={() => setTextChoice(option.choice)}
                   className={
                     'rounded-full px-3 py-1 ' +
-                    (sameChoice(textChoice, option.choice) ? 'bg-brand' : 'bg-tertiarySystemFill')
+                    (sameTextChoice(textChoice, option.choice)
+                      ? 'bg-brand'
+                      : 'bg-tertiarySystemFill')
                   }
                 >
                   <Text
-                    className={sameChoice(textChoice, option.choice) ? 'text-white' : 'text-label'}
+                    className={
+                      sameTextChoice(textChoice, option.choice) ? 'text-white' : 'text-label'
+                    }
                   >
                     {option.label}
                   </Text>
                 </Pressable>
               ))}
             </View>
+            {textChoice.kind === 'provider' && textChoice.providerId === 'openrouter' ? (
+              <TextInput
+                accessibilityLabel="OpenRouter model id"
+                placeholder="Model id, e.g. vendor/model-name"
+                value={textChoice.modelId}
+                onChangeText={(modelId) =>
+                  setTextChoice({ kind: 'provider', providerId: 'openrouter', modelId })
+                }
+                autoCapitalize="none"
+                autoCorrect={false}
+                className="text-[15px] text-label"
+              />
+            ) : null}
             {textChoice.kind === 'none' ? (
               <Text className="text-[13px] text-secondaryLabel">
                 This profile runs no cleanup, so there is nothing to edit.
@@ -335,24 +391,31 @@ export default function DictationProfilesScreen(): React.JSX.Element {
                 ) : null}
                 {hostedCleanup ? (
                   <>
-                    <View className="flex-row flex-wrap gap-2">
-                      {REASONING_EFFORTS.map((level) => (
-                        <Pressable
-                          key={level}
-                          accessibilityRole="button"
-                          accessibilityState={{ selected: effort === level }}
-                          onPress={() => setEffort(effort === level ? undefined : level)}
-                          className={
-                            'rounded-full px-3 py-1 ' +
-                            (effort === level ? 'bg-brand' : 'bg-tertiarySystemFill')
-                          }
-                        >
-                          <Text className={effort === level ? 'text-white' : 'text-label'}>
-                            {level}
-                          </Text>
-                        </Pressable>
-                      ))}
-                    </View>
+                    {anthropicCleanup ? (
+                      <Text className="text-[13px] text-secondaryLabel">
+                        Anthropic takes no reasoning effort or temperature here.
+                      </Text>
+                    ) : null}
+                    {!anthropicCleanup ? (
+                      <View className="flex-row flex-wrap gap-2">
+                        {REASONING_EFFORTS.map((level) => (
+                          <Pressable
+                            key={level}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: effort === level }}
+                            onPress={() => setEffort(effort === level ? undefined : level)}
+                            className={
+                              'rounded-full px-3 py-1 ' +
+                              (effort === level ? 'bg-brand' : 'bg-tertiarySystemFill')
+                            }
+                          >
+                            <Text className={effort === level ? 'text-white' : 'text-label'}>
+                              {level}
+                            </Text>
+                          </Pressable>
+                        ))}
+                      </View>
+                    ) : null}
                     {modelTakesTemperature ? (
                       <>
                         <TextInput
@@ -389,6 +452,8 @@ export default function DictationProfilesScreen(): React.JSX.Element {
                       <Text className="text-[13px] text-systemRed">
                         That JSON can't be used here.
                       </Text>
+                    ) : jsonTemperatureProblem ? (
+                      <Text className="text-[13px] text-systemRed">{jsonTemperatureProblem}</Text>
                     ) : null}
                   </>
                 ) : null}

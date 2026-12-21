@@ -136,6 +136,66 @@ describe('DictationProfilesScreen — options a route can carry', () => {
   });
 });
 
+describe('DictationProfilesScreen — providers and what they carry', () => {
+  it('offers Anthropic and OpenRouter for cleanup and saves an OpenRouter model id', async () => {
+    render(<DictationProfilesScreen />);
+    fireEvent.press(screen.getByLabelText('Edit Online'));
+    expect(screen.getByLabelText('Cleanup model Anthropic claude-haiku-5-5')).toBeTruthy();
+    fireEvent.press(screen.getByLabelText('Cleanup model OpenRouter (model id)'));
+    await act(async () => {
+      fireEvent.press(screen.getByText('Save Profile'));
+    });
+    expect(mockUpdateConfig).not.toHaveBeenCalled();
+    fireEvent.changeText(screen.getByLabelText('OpenRouter model id'), 'vendor/model-a');
+    await act(async () => {
+      fireEvent.press(screen.getByText('Save Profile'));
+    });
+    expect(savedProfile()).toMatchObject({
+      text: { kind: 'provider', providerId: 'openrouter', modelId: 'vendor/model-a' },
+    });
+  });
+
+  it('offers Anthropic neither a reasoning effort nor a temperature', () => {
+    render(<DictationProfilesScreen />);
+    fireEvent.press(screen.getByLabelText('Edit Online'));
+    fireEvent.press(screen.getByLabelText('Cleanup model Anthropic claude-haiku-5-5'));
+    expect(screen.queryByLabelText('Temperature')).toBeNull();
+    expect(screen.queryByText('none')).toBeNull();
+    expect(screen.getByText(/Anthropic takes no reasoning effort or temperature/)).toBeTruthy();
+  });
+
+  it('refuses a temperature typed into the cleanup JSON of a model that takes none', async () => {
+    render(<DictationProfilesScreen />);
+    fireEvent.press(screen.getByLabelText('Edit Online'));
+    fireEvent.changeText(screen.getByLabelText('Custom JSON'), '{"temperature": 0.7}');
+    expect(screen.getByText(/takes no temperature, so "temperature" can not be set/)).toBeTruthy();
+    await act(async () => {
+      fireEvent.press(screen.getByText('Save Profile'));
+    });
+    expect(mockUpdateConfig).not.toHaveBeenCalled();
+  });
+
+  it('shows no speech JSON for Your setting while the speech setting is OpenWhispr Cloud', () => {
+    render(<DictationProfilesScreen />);
+    fireEvent.press(screen.getByLabelText('Edit Online'));
+    fireEvent.press(screen.getByLabelText('Speech model Your setting'));
+    expect(screen.queryByLabelText('Speech custom JSON')).toBeNull();
+  });
+
+  it('shows speech JSON for Your setting once the speech setting names a provider', () => {
+    mockConfig = {
+      dictationProfiles: { activeId: 'online', profiles: [] },
+      inference: {
+        dictation: { mode: 'providers', providerId: 'openai', modelId: 'gpt-transcribe' },
+      },
+    };
+    render(<DictationProfilesScreen />);
+    fireEvent.press(screen.getByLabelText('Edit Online'));
+    fireEvent.press(screen.getByLabelText('Speech model Your setting'));
+    expect(screen.getByLabelText('Speech custom JSON')).toBeTruthy();
+  });
+});
+
 describe('DictationProfilesScreen — scope', () => {
   it('tells the user the profile applies to the app and the keyboard', () => {
     render(<DictationProfilesScreen />);

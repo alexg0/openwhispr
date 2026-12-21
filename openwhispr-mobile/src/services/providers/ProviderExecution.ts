@@ -378,6 +378,13 @@ function nonEmptyText(value: unknown): string | null {
 // refuses these when it is saved, and this drops them again so a stored value can't get through.
 const OWNED_BODY_FIELDS = new Set(['model', 'messages', 'input', 'file', 'stream', 'system']);
 
+// A temperature in custom JSON would bypass the model catalog's own rule for who takes one.
+function withoutTemperature(fields: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(fields).filter(([key]) => key.toLowerCase() !== 'temperature'),
+  );
+}
+
 export function customBodyFields(
   extra: Record<string, unknown> | undefined,
 ): Record<string, unknown> {
@@ -486,7 +493,7 @@ async function requestMessages(
       ...(apiKey ? { 'x-api-key': apiKey } : {}),
     },
     body: JSON.stringify({
-      ...customBodyFields(input.extraBody),
+      ...withoutTemperature(customBodyFields(input.extraBody)),
       model: route.modelId,
       max_tokens: input.maxTokens ?? ANTHROPIC_MAX_TOKENS,
       ...(input.userOnly ? {} : { system: input.systemPrompt }),
@@ -583,7 +590,9 @@ async function requestChat(
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders(apiKey, endpoint) },
     body: JSON.stringify({
-      ...customBodyFields(input.extraBody),
+      ...(modelConfig.supportsTemperature
+        ? customBodyFields(input.extraBody)
+        : withoutTemperature(customBodyFields(input.extraBody))),
       model: route.modelId,
       messages: input.userOnly
         ? conversation
