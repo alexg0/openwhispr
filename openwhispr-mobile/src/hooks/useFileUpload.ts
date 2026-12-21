@@ -18,6 +18,7 @@ import { encodeNativeUploadContext, decodeNativeTakeContext } from '../lib/nativ
 import { processNativeAppTake } from '../lib/processNativeAppTake';
 import { retryNativeKeyboardTake } from '../lib/retryNativeKeyboardTake';
 import { withActiveProviderJob } from '../lib/providerJobActivity';
+import { erasePendingVerifiedAudio } from '../lib/erasePendingVerifiedAudio';
 import { captureDictationContext } from '../lib/productEvents';
 import { useConfigStore } from '../store/useConfigStore';
 import { useAuthStore } from '../store/useAuthStore';
@@ -234,17 +235,44 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
             return false;
           }
         };
+        // A file no retry can read (corrupt, wrong codec, empty) leaves no failed History row:
+        // the take and its retained audio are released instead.
+        let unreadable = false;
         const process = async (request: import('../types').TranscriptionRequest) => {
           const temporary: string[] = [];
           try {
             let audioUri = request.audioUri;
+            let fileName = request.fileName;
+            let mimeType = request.mimeType;
             if (request.provider === 'local' && AudioTools.isAvailable()) {
+              const { LocalTranscriptionService } =
+                require('../services/transcription/LocalTranscriptionService') as typeof import('../services/transcription/LocalTranscriptionService');
+              if (
+                !LocalTranscriptionService.isAvailable() ||
+                !(await LocalTranscriptionService.isReadyForLanguage(getPickedLocalModel('upload')))
+              ) {
+                throw new Error(
+                  'Local speech model is not available. Please download it first from Settings.',
+                );
+              }
               const converted = await AudioTools.transcodeToWav(audioUri);
+              temporary.push(converted.uri);
+              if (!Number.isFinite(converted.durationMs) || converted.durationMs <= 0) {
+                throw Object.assign(
+                  new Error("This audio file doesn't contain any playable audio."),
+                  { code: 'EMPTY_AUDIO' },
+                );
+              }
               audioUri = converted.uri;
-              temporary.push(audioUri);
+              fileName = fileName
+                ? fileName.includes('.')
+                  ? fileName.replace(/\.[^.]*$/, '.wav')
+                  : `${fileName}.wav`
+                : 'upload.wav';
+              mimeType = 'audio/wav';
             }
             return await transcribeAndCleanup(
-              { ...request, audioUri },
+              { ...request, audioUri, fileName, mimeType },
               {
                 onRawTranscript: (text) => {
                   if (mounted.current && currentTake.current === transcriptId && mayWrite())
@@ -253,6 +281,9 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
                 shouldCancel: () => !mayWrite(),
               },
             );
+          } catch (error) {
+            if (isNonRetryableLocalAudioError(error)) unreadable = true;
+            throw error;
           } finally {
             await AudioTools.cleanup(temporary);
           }
@@ -306,7 +337,9 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
               analyze: async () => null,
               process,
               saveWinner: (id) => useTranscriptStore.getState().saveTakeWinner(id),
-              onFailed: (row, guard) => addFailedTranscript(row, { mayWrite: guard }),
+              onFailed: async (row, guard) => {
+                if (!unreadable) await addFailedTranscript(row, { mayWrite: guard });
+              },
               isCurrent: () =>
                 mounted.current && currentTake.current === transcriptId && mayWrite(),
               mayWrite,
@@ -329,6 +362,16 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
             }
           }
         } catch (error) {
+          if (unreadable) {
+            try {
+              authority.cancel(transcriptId);
+              await erasePendingVerifiedAudio();
+            } catch (cleanupError) {
+              if (__DEV__)
+                console.warn('[upload] could not release unreadable audio:', cleanupError);
+            }
+            throw toFriendlyUploadError(error);
+          }
           if (
             context.route.provider === 'local' &&
             isLocalModelMissingError(error) &&

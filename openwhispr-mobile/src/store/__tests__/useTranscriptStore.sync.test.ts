@@ -1,5 +1,16 @@
 jest.mock('../../../modules/app-group-storage/src', () => ({
-  AppGroupStorage: { getItem: jest.fn(() => null), setItem: jest.fn(), removeItem: jest.fn() },
+  AppGroupStorage: {
+    getItem: jest.fn(() => null),
+    setItem: jest.fn(),
+    removeItem: jest.fn(),
+    takeAuthority: {
+      clear: jest.fn(),
+      cancel: jest.fn(),
+      erasePendingAudio: jest.fn(async () => []),
+      listLive: () => [],
+      listBlocked: () => [],
+    },
+  },
   APP_GROUP_KEYS: {
     KEYBOARD_RECORDING_JOB_ID: 'keyboard_recording_job_id',
     KEYBOARD_RECORDING_ACTIVE: 'keyboard_recording_active',
@@ -37,6 +48,8 @@ jest.mock('@/store/useHandoffStore', () => ({
 jest.mock('@/store/useProcessingModeStore', () => ({
   useProcessingModeStore: { getState: () => ({ activeMode: 'cloud' }) },
 }));
+
+import { Platform } from 'react-native';
 
 const mockRequestSync = jest.fn();
 jest.mock('@/sync/syncEngine', () => ({
@@ -202,9 +215,17 @@ describe('useTranscriptStore sync actions', () => {
         AppGroupStorage: { removeItem: jest.Mock };
         APP_GROUP_KEYS: Record<string, string>;
       };
-    expect(AppGroupStorage.removeItem).toHaveBeenCalledWith(
-      APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT,
-    );
+    // On iOS the orphaned raw transcript belongs to native take authority, which Clear fences;
+    // elsewhere the store drops it itself.
+    if (Platform.OS === 'ios') {
+      expect(AppGroupStorage.removeItem).not.toHaveBeenCalledWith(
+        APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT,
+      );
+    } else {
+      expect(AppGroupStorage.removeItem).toHaveBeenCalledWith(
+        APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT,
+      );
+    }
   });
 
   it('skips pending cloud deletes during pull, preserves desktop metadata, and discards stale epoch pages', async () => {

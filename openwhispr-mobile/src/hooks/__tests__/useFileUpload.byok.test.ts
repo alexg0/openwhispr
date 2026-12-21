@@ -50,7 +50,12 @@ const mockAuthority = {
   readWinner: jest.fn(() => mockWinner),
   copyAppInitial: jest.fn(async () => true),
   claimAppDelivery: jest.fn(),
+  cancel: jest.fn(),
 };
+const mockErasePendingVerifiedAudio = jest.fn(async () => []);
+jest.mock('../../lib/erasePendingVerifiedAudio', () => ({
+  erasePendingVerifiedAudio: () => mockErasePendingVerifiedAudio(),
+}));
 jest.mock('../../../modules/background-uploader/src', () => ({ BackgroundUploader: {} }));
 jest.mock('../../../modules/app-group-storage/src', () => ({
   AppGroupStorage: {
@@ -178,6 +183,8 @@ async function upload(): Promise<{ error?: Error; onError: jest.Mock }> {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockAuthority.retainAudio.mockResolvedValue('file://docs/transcript-audio/upload-1.m4a');
+  mockAuthority.readAudio.mockReturnValue('file://docs/transcript-audio/upload-1.m4a');
   mockAudioToolsAvailable.mockReturnValue(false);
   mockIsOggOpus.mockReturnValue(false);
   mockLocalServiceAvailable.mockReturnValue(true);
@@ -426,7 +433,7 @@ describe('local Ogg-Opus uploads across iOS and Android/non-iOS', () => {
     mockSnapshotTranscriptionJob.mockReturnValue({ provider: 'local' });
     mockAudioToolsAvailable.mockReturnValue(true);
     mockIsOggOpus.mockReturnValue(true);
-    mockRetainTranscriptAudio.mockResolvedValue('file://docs/transcript-audio/upload-1.opus');
+    mockAuthority.retainAudio.mockResolvedValue('file://docs/transcript-audio/upload-1.opus');
     pick({ name: 'AUDIO-2026-12-14-14-30-00.opus', mimeType: 'audio/opus', size: 1 * MB });
 
     const { error } = await upload();
@@ -461,7 +468,7 @@ describe('local Ogg-Opus uploads across iOS and Android/non-iOS', () => {
     mockSnapshotTranscriptionJob.mockReturnValue({ provider: 'local' });
     mockAudioToolsAvailable.mockReturnValue(true);
     mockIsOggOpus.mockReturnValue(true);
-    mockRetainTranscriptAudio.mockResolvedValue('file://docs/transcript-audio/upload-1.ogg');
+    mockAuthority.retainAudio.mockResolvedValue('file://docs/transcript-audio/upload-1.ogg');
     mockTranscodeToWav.mockRejectedValue(
       Object.assign(new Error('Only Opus audio inside Ogg containers is supported'), {
         code: 'AUDIO_UNSUPPORTED_OGG_CODEC',
@@ -472,16 +479,15 @@ describe('local Ogg-Opus uploads across iOS and Android/non-iOS', () => {
     const { error } = await upload();
     expect(error?.message).toMatch(/isn't Opus-encoded.*OpenWhispr Cloud/i);
     expect(mockAddFailedTranscript).not.toHaveBeenCalled();
-    expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledWith(
-      'file://docs/transcript-audio/upload-1.ogg',
-    );
+    expect(mockAuthority.cancel).toHaveBeenCalledWith('upload-1');
+    expect(mockErasePendingVerifiedAudio).toHaveBeenCalledTimes(1);
   });
 
   it('surfaces unreadable-audio error (not non-Opus Ogg) for corrupt .opus files', async () => {
     mockSnapshotTranscriptionJob.mockReturnValue({ provider: 'local' });
     mockAudioToolsAvailable.mockReturnValue(true);
     mockIsOggOpus.mockReturnValue(true);
-    mockRetainTranscriptAudio.mockResolvedValue('file://docs/transcript-audio/upload-1.ogg');
+    mockAuthority.retainAudio.mockResolvedValue('file://docs/transcript-audio/upload-1.ogg');
     mockTranscodeToWav.mockRejectedValue(
       Object.assign(new Error('Invalid Ogg-Opus stream: Ogg page CRC mismatch'), {
         code: 'AUDIO_TRANSCODE_ERROR',
@@ -493,31 +499,29 @@ describe('local Ogg-Opus uploads across iOS and Android/non-iOS', () => {
     expect(error?.message).toMatch(/Couldn't read this audio file/i);
     expect(error?.message).not.toMatch(/isn't Opus-encoded/i);
     expect(mockAddFailedTranscript).not.toHaveBeenCalled();
-    expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledWith(
-      'file://docs/transcript-audio/upload-1.ogg',
-    );
+    expect(mockAuthority.cancel).toHaveBeenCalledWith('upload-1');
+    expect(mockErasePendingVerifiedAudio).toHaveBeenCalledTimes(1);
   });
 
   it('cleans up temp and retained files without saving a failed row on zero-duration audio', async () => {
     mockSnapshotTranscriptionJob.mockReturnValue({ provider: 'local' });
     mockAudioToolsAvailable.mockReturnValue(true);
-    mockRetainTranscriptAudio.mockResolvedValue('file://docs/transcript-audio/upload-1.ogg');
+    mockAuthority.retainAudio.mockResolvedValue('file://docs/transcript-audio/upload-1.ogg');
     mockTranscodeToWav.mockResolvedValue({ uri: 'file://tmp/empty.wav', durationMs: 0 });
     pick({ name: 'empty.opus', mimeType: 'audio/opus', size: 128 });
 
     const { error } = await upload();
     expect(error?.message).toMatch(/playable audio/i);
     expect(mockAudioToolsCleanup).toHaveBeenCalledWith(['file://tmp/empty.wav']);
-    expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledWith(
-      'file://docs/transcript-audio/upload-1.ogg',
-    );
+    expect(mockAuthority.cancel).toHaveBeenCalledWith('upload-1');
+    expect(mockErasePendingVerifiedAudio).toHaveBeenCalledTimes(1);
     expect(mockAddFailedTranscript).not.toHaveBeenCalled();
   });
 
   it('preserves retryable failed row with friendly copy on AUDIO_DISK_FULL_ERROR', async () => {
     mockSnapshotTranscriptionJob.mockReturnValue({ provider: 'local' });
     mockAudioToolsAvailable.mockReturnValue(true);
-    mockRetainTranscriptAudio.mockResolvedValue('file://docs/transcript-audio/upload-1.ogg');
+    mockAuthority.retainAudio.mockResolvedValue('file://docs/transcript-audio/upload-1.ogg');
     mockTranscodeToWav.mockRejectedValue(
       Object.assign(new Error('No space left on device'), { code: 'AUDIO_DISK_FULL_ERROR' }),
     );
@@ -526,7 +530,7 @@ describe('local Ogg-Opus uploads across iOS and Android/non-iOS', () => {
     const { error } = await upload();
     expect(error?.message).toMatch(/storage space/i);
     expect(mockAddFailedTranscript).toHaveBeenCalledTimes(1);
-    expect(mockDeleteManagedTranscriptAudio).not.toHaveBeenCalled();
+    expect(mockAuthority.cancel).not.toHaveBeenCalled();
   });
 
   it('triggers onLocalModelMissing before transcoding and supports retryWithCloud', async () => {
@@ -534,7 +538,8 @@ describe('local Ogg-Opus uploads across iOS and Android/non-iOS', () => {
     mockAudioToolsAvailable.mockReturnValue(true);
     mockLocalServiceReady.mockResolvedValue(false);
     mockIsOggOpus.mockReturnValue(true);
-    mockRetainTranscriptAudio.mockResolvedValue('file://docs/transcript-audio/upload-1.ogg');
+    mockAuthority.retainAudio.mockResolvedValue('file://docs/transcript-audio/upload-1.ogg');
+    mockAuthority.readAudio.mockReturnValue('file://docs/transcript-audio/upload-1.ogg');
     pick({ name: 'voice.opus', mimeType: 'audio/opus', size: 1 * MB });
 
     let retryWithCloud: (() => void) | undefined;
@@ -560,6 +565,13 @@ describe('local Ogg-Opus uploads across iOS and Android/non-iOS', () => {
       }),
       expect.anything(),
     );
-    expect(mockAddTranscript).toHaveBeenCalledWith(expect.objectContaining({ id: 'upload-1' }));
+    // The Cloud retry settles as the take's next attempt, never as a second History row.
+    expect(mockAuthority.recordRecoveredSuccess).toHaveBeenCalledWith(
+      'upload-1',
+      expect.any(Number),
+      expect.anything(),
+      expect.stringContaining('"text"'),
+    );
+    expect(mockAddTranscript).not.toHaveBeenCalled();
   });
 });
