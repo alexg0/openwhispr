@@ -354,6 +354,33 @@ function finishCleaned(
 // A profile's cleanup stage. Automatic runs the online model first; a failure Offline can answer
 // runs this stage again on Apple Intelligence with the Offline prompt. Every reason, including a
 // language check that kept the raw text, goes in the run record.
+// Tone is configured apart from the profile's cleanup prompt, so a non-default keyboard tone is
+// its own pass over the cleaned text; the profile's message is never extended with it. A pass that
+// is skipped or fails keeps the profile's text.
+async function applyKeyboardToneAfterProfile(
+  cleaned: { text: string; warning?: string },
+  request: TranscriptionRequest,
+  lifecycle: DictationProcessingLifecycle,
+): Promise<{ text: string; warning?: string }> {
+  const tone = cleanupToneForRequest(request);
+  if (!tone || cleaned.text === '' || lifecycle.shouldCancel?.()) return cleaned;
+  let toneWarning: string | undefined;
+  const toned = await cleanupTranscript(cleaned.text, {
+    inferenceRoute: request.cleanupRoute,
+    cleanupUnavailable: request.cleanupUnavailable,
+    requireProvider: request.cleanupRoute?.mode === 'providers',
+    cleanupEnabled: request.cleanupEnabled,
+    shouldCancel: lifecycle.shouldCancel,
+    onSkipped: (message) => {
+      toneWarning = message;
+    },
+    tone,
+    includeSnippetTriggers: false,
+    context: cleanupContextForRequest(request.requestContext),
+  });
+  return toneWarning ? cleaned : { ...cleaned, text: toned };
+}
+
 async function cleanWithProfile(
   originalText: string,
   request: TranscriptionRequest,
@@ -463,7 +490,12 @@ async function finishSerialTranscription(
       lifecycle,
       run,
     );
-    return finishCleaned(transcription, originalText, finalText, lifecycle);
+    return finishCleaned(
+      transcription,
+      originalText,
+      await applyKeyboardToneAfterProfile(finalText, request, lifecycle),
+      lifecycle,
+    );
   }
   // Tone applies only to keyboard dictation; snippet triggers to dictation
   // contexts (recording/keyboard) — never to file uploads.

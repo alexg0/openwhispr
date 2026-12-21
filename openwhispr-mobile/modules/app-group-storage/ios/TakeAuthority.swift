@@ -45,6 +45,7 @@ public final class TakeAuthority {
     var expectedUnits: [String]? = nil
     var previousManifests: [[String]]? = nil
     var previousFallbackTransfers: [String]? = nil
+    var automaticContinuation: Bool? = nil
   }
 
   struct Take: Codable, Equatable {
@@ -139,17 +140,17 @@ public final class TakeAuthority {
               (take.winnerOrdinal != nil) == (take.winnerVersion?.isEmpty == false),
               !take.historyAcknowledged || take.winnerOrdinal != nil else { throw AuthorityError.invalidState }
         if take.initialDeliveryClaimed == true {
-          guard take.legacyMigrated != true, take.winnerOrdinal.map({ take.attempts[$0].state == .success }) == true
+          guard take.legacyMigrated != true, take.winnerOrdinal.map({ take.attempts[$0].state == .success && TakeAuthority.mayDeliverInitially(take, $0) }) == true
           else { throw AuthorityError.invalidState }
         }
         if take.initialCopyClaimed == true {
           guard take.legacyMigrated != true, take.deferredCopy == nil,
-                take.winnerOrdinal.map({ take.attempts[$0].state == .success }) == true else { throw AuthorityError.invalidState }
+                take.winnerOrdinal.map({ take.attempts[$0].state == .success && TakeAuthority.mayDeliverInitially(take, $0) }) == true else { throw AuthorityError.invalidState }
         }
         if let copy = take.deferredCopy {
           guard take.legacyMigrated != true, copy.winnerVersion == take.winnerVersion, copy.changeCount >= 0,
                 !copy.continuity.isEmpty,
-                take.winnerOrdinal.map({ take.attempts[$0].state == .success }) == true else { throw AuthorityError.invalidState }
+                take.winnerOrdinal.map({ take.attempts[$0].state == .success && TakeAuthority.mayDeliverInitially(take, $0) }) == true else { throw AuthorityError.invalidState }
         }
         for (index, attempt) in take.attempts.enumerated() {
           guard attempt.ordinal == index, attempt.context?.isEmpty != true,
@@ -777,7 +778,13 @@ public final class TakeAuthority {
     }
   }
 
-  public func registerRetry(takeID: String, context: Data? = nil) throws -> Int {
+  // Only the first attempt, or the one Automatic registered as the live capture's own local
+  // continuation, may be the take's initial insertion or copy; an ordinary Retry is History-only.
+  private static func mayDeliverInitially(_ take: Take, _ ordinal: Int) -> Bool {
+    ordinal == 0 || take.attempts[ordinal].automaticContinuation == true
+  }
+
+  public func registerRetry(takeID: String, context: Data? = nil, continuation: Bool = false) throws -> Int {
     guard context?.isEmpty != true else { throw AuthorityError.invalidState }
     return try change { state in
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
@@ -786,7 +793,8 @@ public final class TakeAuthority {
         throw AuthorityError.blocked
       }
       let ordinal = state.takes[index].attempts.count
-      state.takes[index].attempts.append(Attempt(ordinal: ordinal, state: .pending, transfers: [], context: context))
+      state.takes[index].attempts.append(Attempt(ordinal: ordinal, state: .pending, transfers: [], context: context,
+                                                      automaticContinuation: continuation ? true : nil))
       return ordinal
     }
   }
@@ -1344,8 +1352,8 @@ public final class TakeAuthority {
     let take = state.takes[index]
     guard !take.cancelled, !state.covers(take), state.ownsLatestCopy(take),
           take.winnerVersion == version, let winner = take.winnerOrdinal,
-          take.attempts[winner].state == .success, let payload = take.attempts[winner].verdictPayload,
-          take.initialDeliveryClaimed != true, take.initialCopyClaimed != true, take.deferredCopy == nil,
+          take.attempts[winner].state == .success, TakeAuthority.mayDeliverInitially(take, winner), let payload = take.attempts[winner].verdictPayload,
+          take.initialDeliveryClaimed != true,
           try ownerIsCurrent() else { throw AuthorityError.blocked }
     return (index, payload)
   }
@@ -1377,8 +1385,8 @@ public final class TakeAuthority {
       let take = state.takes[index]
       guard !take.cancelled, !state.covers(take), state.ownsLatestCopy(take),
             take.winnerVersion == version, let winner = take.winnerOrdinal,
-            take.attempts[winner].state == .success, let payload = take.attempts[winner].verdictPayload,
-            take.initialCopyClaimed != true, take.initialDeliveryClaimed != true, take.deferredCopy == nil,
+            take.attempts[winner].state == .success, TakeAuthority.mayDeliverInitially(take, winner), let payload = take.attempts[winner].verdictPayload,
+            take.initialCopyClaimed != true, take.deferredCopy == nil,
             try ownerIsCurrent() else { throw AuthorityError.blocked }
       state.takes[index].initialCopyClaimed = true
       return payload
@@ -1393,7 +1401,7 @@ public final class TakeAuthority {
       let take = state.takes[index]
       guard !take.cancelled, !state.covers(take), state.ownsLatestCopy(take),
             take.winnerVersion == version, let winner = take.winnerOrdinal,
-            take.attempts[winner].state == .success, take.initialCopyClaimed != true,
+            take.attempts[winner].state == .success, TakeAuthority.mayDeliverInitially(take, winner), take.initialCopyClaimed != true,
             take.deferredCopy == nil, try ownerIsCurrent() else { throw AuthorityError.blocked }
       state.takes[index].deferredCopy = DeferredCopy(winnerVersion: version, changeCount: baseline.changeCount,
                                                     continuity: baseline.continuity, claimed: false)
@@ -1413,7 +1421,8 @@ public final class TakeAuthority {
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
       let take = state.takes[index]
       guard !take.cancelled, !state.covers(take), state.ownsLatestCopy(take),
-            take.winnerVersion == version, take.winnerOrdinal != nil, var copy = take.deferredCopy,
+            take.winnerVersion == version, let winner = take.winnerOrdinal, TakeAuthority.mayDeliverInitially(take, winner),
+            var copy = take.deferredCopy,
             copy.winnerVersion == version, !copy.claimed else { throw AuthorityError.blocked }
       copy.claimed = true
       state.takes[index].deferredCopy = copy

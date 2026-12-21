@@ -74,14 +74,7 @@ struct InitialDeliveryTests {
     let retry = try authority.registerRetry(takeID: "keyboard-take-3")
     _ = try authority.recordVerdict(takeID: "keyboard-take-3", ordinal: retry, verdict: .success(payload))
     _ = try authority.recordVerdict(takeID: "keyboard-take-3", ordinal: 0, verdict: .failure)
-    // Automatic fallback: the attempt that won is the one delivered, once.
-    let fallbackVersion = try authority.winner(takeID: "keyboard-take-3")!.version
-    var fallbackDelivered = false
-    try authority.claimInitialDelivery(takeID: "keyboard-take-3", version: fallbackVersion, ownerIsCurrent: { true }) { _ in
-      fallbackDelivered = true
-    }
-    precondition(fallbackDelivered, "A fallback winner must be delivered through the claim")
-    try blocked("keyboard-take-3", fallbackVersion)
+    try blocked("keyboard-take-3", try authority.winner(takeID: "keyboard-take-3")!.version)
 
     _ = try authority.createTake(id: "keyboard-take-4")
     _ = try authority.recordVerdict(takeID: "keyboard-take-4", ordinal: 0, verdict: .success(payload))

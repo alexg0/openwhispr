@@ -335,7 +335,6 @@ it('commits Cancel for the active owner without transcribing the stopped file', 
   expect(mockComplete).not.toHaveBeenCalled();
 });
 
-// Source: OPEN-67 re-review. An Offline take must stay on this iPhone: no analytics, no Cloud offer.
 const OFFLINE_JOB = {
   provider: 'local',
   profile: {

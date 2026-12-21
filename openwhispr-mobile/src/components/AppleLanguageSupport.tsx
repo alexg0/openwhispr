@@ -9,6 +9,7 @@ const OUTCOME_TEXT: Record<LanguageTestResult['outcome'], string> = {
   unchanged: 'Unchanged',
   other_language: 'Replied in another language',
   refused: 'Refused',
+  not_cleaned: 'Not cleaned: the language could not be confirmed',
   no_sample: 'No sample text for this language',
 };
 

@@ -23,7 +23,7 @@ function setup() {
   let winner: TakeWinner | null = null;
   const authority = {
     retainAudio: jest.fn(async () => 'file:///cache/retained.m4a'),
-    registerRetry: jest.fn(() => 1),
+    registerContinuation: jest.fn(() => 1),
     bindProvider: jest.fn(),
     classifyCloud: jest.fn(() => 'pending'),
     classifyProvider: jest.fn(() => 'pending'),
@@ -250,7 +250,7 @@ describe('Automatic speech fallback under the take authority', () => {
     expect(input.authority.recordVerdict).toHaveBeenNthCalledWith(1, input.id, 0, {
       kind: 'failure',
     });
-    expect(input.authority.registerRetry).toHaveBeenCalledTimes(1);
+    expect(input.authority.registerContinuation).toHaveBeenCalledTimes(1);
   });
 
   it('never falls back on an ambiguous failure the authority leaves unclassified', async () => {
@@ -262,7 +262,7 @@ describe('Automatic speech fallback under the take authority', () => {
     await expect(
       processNativeAppTake({ ...input, context: byokContext, analyze: jest.fn(async () => null) }),
     ).rejects.toThrow('lost connection');
-    expect(input.authority.registerRetry).not.toHaveBeenCalled();
+    expect(input.authority.registerContinuation).not.toHaveBeenCalled();
     expect(input.process).toHaveBeenCalledTimes(1);
   });
 
@@ -278,7 +278,7 @@ describe('Automatic speech fallback under the take authority', () => {
     await expect(
       processNativeAppTake({ ...input, context: byokContext, analyze: jest.fn(async () => null) }),
     ).rejects.toThrow('offline');
-    expect(input.authority.registerRetry).not.toHaveBeenCalled();
+    expect(input.authority.registerContinuation).not.toHaveBeenCalled();
     expect(input.process).toHaveBeenCalledTimes(1);
   });
 
@@ -289,6 +289,6 @@ describe('Automatic speech fallback under the take authority', () => {
     await expect(
       processNativeAppTake({ ...input, context: byokContext, analyze: jest.fn(async () => null) }),
     ).rejects.toThrow('bad');
-    expect(input.authority.registerRetry).not.toHaveBeenCalled();
+    expect(input.authority.registerContinuation).not.toHaveBeenCalled();
   });
 });

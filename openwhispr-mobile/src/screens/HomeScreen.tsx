@@ -1,4 +1,4 @@
-import { getTranscriptionProvider } from '@/lib/inferenceRouting';
+import { getTranscriptionProvider, snapshotProfileJob } from '@/lib/inferenceRouting';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
@@ -848,7 +848,9 @@ function InAppDictation({
       Alert.alert('Error', MEETING_RECORDING_REFUSAL);
       return;
     }
-    const recordingProvider = getTranscriptionProvider('dictation');
+    // The route the take will run with, so an Offline profile never meets the Cloud sign-in or paywall.
+    const recordingProvider =
+      snapshotProfileJob(true)?.provider ?? getTranscriptionProvider('dictation');
     if (!isRecording && recordingProvider === 'cloud' && accountRequiredForCloud(user)) {
       showAccountRequiredAlert('recording');
       return;

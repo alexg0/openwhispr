@@ -12,10 +12,13 @@ import { isLocalCleanupOptionKey } from './localCleanupCatalog';
 
 const STORAGE_KEY = 'keyboard_inference_route';
 
-export function snapshotKeyboardInferenceRoute(jobId: string): TranscriptionJobRoute {
-  // The active profile owns the speech and cleanup stages; the voice assistant's route stays with
-  // AI Models since a profile has no assistant stage.
-  const profileRoute = snapshotProfileJob(true);
+export function snapshotKeyboardInferenceRoute(
+  jobId: string,
+  options: { assistant?: boolean } = {},
+): TranscriptionJobRoute {
+  // The active profile owns dictation's speech and cleanup stages. A wand (assistant) recording
+  // keeps the stock routes whole, since a profile has no assistant stage.
+  const profileRoute = options.assistant ? null : snapshotProfileJob(true);
   const route: TranscriptionJobRoute = profileRoute
     ? {
         ...profileRoute,

@@ -3,8 +3,6 @@ import type { ResolvedProfile } from '../dictationProfiles';
 import type { DictationProcessingResult } from '../transcribeAndCleanup';
 import type { TranscriptionRequest } from '@/types';
 
-// Automatic fallback is shared by app and keyboard takes (OPEN-6 review: guarded keyboard dictation
-// must fall back before admission, and an unclear failure must never resend).
 const profile = {
   profileId: 'automatic',
   cleanupOptions: {},
@@ -21,7 +19,7 @@ const offline = Object.assign(new Error('offline'), { code: 'PROVIDER_NETWORK_ER
 function rig(disposition: string) {
   return {
     recordVerdict: jest.fn(),
-    registerRetry: jest.fn(() => 1),
+    registerContinuation: jest.fn(() => 1),
     bindProvider: jest.fn(),
     classifyCloud: jest.fn(() => disposition),
     classifyProvider: jest.fn(() => disposition),
@@ -68,5 +66,5 @@ it('never resends an upload the authority cannot classify as failed', async () =
     }),
   ).rejects.toBe(offline);
   expect(process).toHaveBeenCalledTimes(1);
-  expect(authority.registerRetry).not.toHaveBeenCalled();
+  expect(authority.registerContinuation).not.toHaveBeenCalled();
 });

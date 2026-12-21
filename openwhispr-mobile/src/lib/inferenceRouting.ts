@@ -222,7 +222,14 @@ export function snapshotNamedProfileJob(
   const resolved = resolveDictationProfile(profile, (id) =>
     findDictationProfile(useConfigStore.getState().config?.dictationProfiles, id),
   );
-  if (!resolved.dictation && !resolved.cleanup && !resolved.cleanupOptions.prompt) return undefined;
+  if (
+    !resolved.dictation &&
+    !resolved.cleanup &&
+    !resolved.cleanupOptions.prompt &&
+    resolved.cleanupEnabled !== false
+  ) {
+    return undefined;
+  }
   const speech = resolved.dictation;
   // Only a stage the profile leaves to settings reads AI Models, so a profile that names its own
   // speech never fails on an unrelated dictation selection.

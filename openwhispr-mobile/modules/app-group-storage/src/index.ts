@@ -41,6 +41,7 @@ interface AppGroupStorageModule {
   cancelTake?(id: string): void;
   registerTakeRetry?(id: string): number;
   registerTakeRetryWithContext?(id: string, context: string): number;
+  registerTakeContinuation?(id: string): number;
   bindTakeProvider?(id: string, ordinal: number, provider: TakeAttemptProvider): void;
   declareTakeUnits?(id: string, ordinal: number, units: string[]): void;
   replaceTakeManifestAfterFallback?(
@@ -315,6 +316,11 @@ export const AppGroupStorage = {
     registerRetry(id: string): number {
       if (!NativeModule?.registerTakeRetry) throw new Error('Take authority is unavailable.');
       return NativeModule.registerTakeRetry(id);
+    },
+    registerContinuation(id: string): number {
+      if (!NativeModule?.registerTakeContinuation)
+        throw new Error('Take authority is unavailable.');
+      return NativeModule.registerTakeContinuation(id);
     },
     registerRetryWithContext(id: string, context: string): number {
       if (!NativeModule?.registerTakeRetryWithContext)

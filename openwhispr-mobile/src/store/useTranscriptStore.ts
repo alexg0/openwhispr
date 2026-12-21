@@ -1112,6 +1112,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           ...(keepsOriginal ? { createdAt: Date.now() } : {}),
           updatedAt: Date.now(),
         };
+        let persisted = false;
         await exclusive(async () => {
           const existing = get().transcripts;
           if (!existing.some((t) => t.id === id)) {
@@ -1123,7 +1124,14 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             : existing.map((t) => (t.id === id ? updated : t));
           await StorageService.saveTranscripts(transcripts);
           set({ transcripts, isLoading: false });
+          persisted = true;
         });
+        // Clear removed the source mid-run: nothing was saved, so nothing is reported or synced, and
+        // the audio Clear spared for the in-flight read is erased now.
+        if (!persisted) {
+          await deleteAudioBestEffort(current.audioUrl, 'failed to release cleared retry audio');
+          return updated;
+        }
         if (updated.text.trim() && !updated.localOnly) {
           logTranscriptionCompleted({
             source: updated.requestContext ?? 'recording',

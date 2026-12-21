@@ -6,7 +6,7 @@ import type { TranscriptionRequest } from '@/types';
 
 interface FallbackAuthority {
   recordVerdict(id: string, ordinal: number, verdict: { kind: 'failure' }): unknown;
-  registerRetry(id: string): number;
+  registerContinuation(id: string): number;
   bindProvider(id: string, ordinal: number, provider: TakeAttemptProvider): void;
   classifyCloud(id: string, ordinal: number): string;
   classifyProvider(id: string, ordinal: number): string;
@@ -38,15 +38,15 @@ export async function runWithProfileFallback(input: {
       throw error;
     const disposition =
       provider === 'cloud' ? authority.classifyCloud(id, 0) : authority.classifyProvider(id, 0);
-    // 'pending' is an attempt that admitted nothing (a policy or network check failed first); the
-    // authority accepts its failure only while no transfer exists, so a started upload stays put.
+    // 'pending' is an attempt that admitted nothing; the authority accepts its failure only while no
+    // transfer exists, so a started upload stays put.
     if (disposition !== 'failure' && disposition !== 'pending') throw error;
     try {
       authority.recordVerdict(id, 0, { kind: 'failure' });
     } catch {
       throw error;
     }
-    const ordinal = authority.registerRetry(id);
+    const ordinal = authority.registerContinuation(id);
     authority.bindProvider(id, ordinal, 'local');
     input.onFallbackAttempt?.(ordinal);
     const result = await input.process({

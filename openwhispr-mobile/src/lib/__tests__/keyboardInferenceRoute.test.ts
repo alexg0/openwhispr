@@ -109,6 +109,27 @@ it.each([
   );
 });
 
+it('ignores the active profile for a voice assistant recording', () => {
+  const inferenceRouting = jest.requireMock<{
+    snapshotProfileJob: jest.Mock;
+    snapshotTranscriptionJob: jest.Mock;
+  }>('../inferenceRouting');
+  inferenceRouting.snapshotProfileJob.mockClear();
+  inferenceRouting.snapshotProfileJob.mockReturnValue({
+    provider: 'local',
+    localModel: 'parakeet-v3',
+    profile: { profileId: 'offline', cleanupOptions: {} },
+  });
+  try {
+    const route = snapshotKeyboardInferenceRoute('wand', { assistant: true });
+    expect(inferenceRouting.snapshotProfileJob).not.toHaveBeenCalled();
+    expect(route).toEqual(expect.objectContaining({ provider: 'byok' }));
+    expect(route.profile).toBeUndefined();
+  } finally {
+    inferenceRouting.snapshotProfileJob.mockReturnValue(undefined);
+  }
+});
+
 it('still refuses a keyboard recording whose cleanup route no longer resolves', () => {
   mockStorage.set(
     'keyboard_inference_route',

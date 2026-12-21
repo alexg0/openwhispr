@@ -194,6 +194,19 @@ export function validateCustomJson(text: string | undefined): CustomJsonResult {
   return key ? { ok: false, reason: 'reserved_key', key } : { ok: true, value: record };
 }
 
+/**
+ * Speech request fields travel as form fields, so only plain values reach the provider; an object,
+ * array or null would be dropped without a word.
+ */
+export function speechJsonProblem(text: string | undefined): string | undefined {
+  const parsed = validateCustomJson(text);
+  if (!parsed.ok) return undefined;
+  const bad = Object.entries(parsed.value).find(
+    ([, value]) => !['string', 'number', 'boolean'].includes(typeof value),
+  );
+  return bad ? `"${bad[0]}" must be a text, number or true/false value.` : undefined;
+}
+
 /** Substitutes the transcript for `${output}` once, however many times the prompt names it. */
 export function renderCleanupPrompt(template: string, transcript: string): string {
   return template.split(OUTPUT_PLACEHOLDER).join(transcript);

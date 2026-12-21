@@ -792,7 +792,7 @@ export function useKeyboardHandoff(
       const keyboardTone = snapshotKeyboardTone(jobId);
       const translationTarget = snapshotKeyboardTranslation(jobId, accountForJob());
       try {
-        const route = snapshotKeyboardInferenceRoute(jobId);
+        const route = snapshotKeyboardInferenceRoute(jobId, { assistant: !!agentJob });
         captureDictationForJob(jobId);
         bindKeyboardTakeContext(jobId, route, keyboardTone, translationTarget);
       } catch {
@@ -1143,6 +1143,7 @@ export function useKeyboardHandoff(
             const failed = {
               id: transcriptId,
               ...(nativeContext ? { takeTracked: true } : {}),
+              ...(isOfflineProfile(nativeContext?.profile) ? { localOnly: true } : {}),
               audioUrl: retainedAudioUrl,
               audioFileName: fileName,
               audioMimeType: mimeType,
@@ -1605,7 +1606,8 @@ export function useKeyboardHandoff(
             const translationTarget = snapshotKeyboardTranslation(bgJobId, accountForJob());
             bgAgentJob = snapshotKeyboardAgentRequest(bgJobId);
             const route =
-              readKeyboardInferenceRoute(bgJobId) ?? snapshotKeyboardInferenceRoute(bgJobId);
+              readKeyboardInferenceRoute(bgJobId) ??
+              snapshotKeyboardInferenceRoute(bgJobId, { assistant: !!bgAgentJob });
             bindKeyboardTakeContext(bgJobId, route, tone, translationTarget);
           }
         } catch {

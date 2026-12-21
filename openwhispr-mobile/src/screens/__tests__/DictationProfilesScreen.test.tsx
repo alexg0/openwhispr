@@ -1,8 +1,6 @@
 import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 
-// Source: the captain asked for profile pairing of transcribe and cleanup models, with
-// per-profile request options, and OPEN-67's re-review found the settings incomplete.
 const mockUpdateConfig = jest.fn(async () => undefined);
 let mockConfig: Record<string, unknown> | null = null;
 
@@ -91,6 +89,50 @@ describe('DictationProfilesScreen — models', () => {
     render(<DictationProfilesScreen />);
     fireEvent.press(screen.getByLabelText('Edit Offline'));
     expect(screen.queryByLabelText('Speech custom JSON')).toBeNull();
+  });
+});
+
+describe('DictationProfilesScreen — options a route can carry', () => {
+  it('offers no temperature for a model that takes none', () => {
+    render(<DictationProfilesScreen />);
+    fireEvent.press(screen.getByLabelText('Edit Online'));
+    expect(screen.getByLabelText('Cleanup model OpenAI gpt-6-luna')).toBeTruthy();
+    expect(screen.queryByLabelText('Temperature')).toBeNull();
+  });
+
+  it('refuses speech JSON the form upload would drop', async () => {
+    render(<DictationProfilesScreen />);
+    fireEvent.press(screen.getByLabelText('Edit Online'));
+    fireEvent.changeText(
+      screen.getByLabelText('Speech custom JSON'),
+      '{"timestamp_granularities": ["word"]}',
+    );
+    expect(
+      screen.getByText(/"timestamp_granularities" must be a text, number or true\/false value/),
+    ).toBeTruthy();
+    await act(async () => {
+      fireEvent.press(screen.getByText('Save Profile'));
+    });
+    expect(mockUpdateConfig).not.toHaveBeenCalled();
+  });
+
+  it('leaves the prompt alone while the cleanup setting is OpenWhispr Cloud', () => {
+    render(<DictationProfilesScreen />);
+    fireEvent.press(screen.getByLabelText('Edit Online'));
+    fireEvent.press(screen.getByLabelText('Cleanup model Your setting'));
+    expect(screen.queryByLabelText('Cleanup prompt')).toBeNull();
+    expect(screen.getByText(/keeps its own prompt/)).toBeTruthy();
+  });
+
+  it('shows the prompt once the cleanup setting is a model the request can carry', () => {
+    mockConfig = {
+      dictationProfiles: { activeId: 'online', profiles: [] },
+      inference: { cleanup: { mode: 'providers', providerId: 'openai', modelId: 'gpt-6-luna' } },
+    };
+    render(<DictationProfilesScreen />);
+    fireEvent.press(screen.getByLabelText('Edit Online'));
+    fireEvent.press(screen.getByLabelText('Cleanup model Your setting'));
+    expect(screen.getByLabelText('Cleanup prompt')).toBeTruthy();
   });
 });
 

@@ -299,8 +299,8 @@ export interface TranscriptionRequest extends CleanupInferenceSnapshot {
   // Only set for keyboard dictation.
   translationTarget?: string;
   timeoutSeconds?: number;
-  // The dictation profile this app take runs with, fixed at record start like its route. Absent for
-  // uploads, notes, chat and the keyboard, which keep their own settings.
+  // The dictation profile this take runs with, fixed at record start like its route. Absent for
+  // uploads, notes, chat and the keyboard assistant, which keep their own settings.
   profile?: ResolvedProfile;
 }
 

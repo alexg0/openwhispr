@@ -9,6 +9,7 @@ import { ReasoningService } from '@/services/reasoning/ReasoningService';
 import { snapshotProfileJob } from '@/lib/inferenceRouting';
 import { ProviderExecutionError } from '@/services/providers/ProviderExecution';
 import { getLocalReasoningReadiness } from '@/lib/localReasoning';
+import { AppleLLM } from '@/lib/appleLLM';
 
 let mockConfig: Record<string, unknown> = {};
 
@@ -65,6 +66,7 @@ function providerFailure(code: string, status?: number): ProviderExecutionError 
 async function dictate(
   profileId: string,
   guarded = false,
+  keyboardTone?: 'default' | 'formal' | 'raw',
 ): ReturnType<typeof transcribeAndCleanup> {
   mockConfig = {
     cleanupEnabled: true,
@@ -76,7 +78,8 @@ async function dictate(
   const pending = transcribeAndCleanup({
     ...job,
     audioUri: 'file://take.wav',
-    requestContext: 'recording',
+    requestContext: keyboardTone ? 'keyboard' : 'recording',
+    ...(keyboardTone ? { keyboardTone } : {}),
     ...(guarded ? { guardedTake: { takeId: 't1', attempt: 0, usageIdentity: null } } : {}),
   });
   const settled = pending.catch(() => undefined);
@@ -89,6 +92,8 @@ beforeEach(() => {
   jest.useFakeTimers();
   jest.clearAllMocks();
   mockReadiness.mockResolvedValue({ status: 'ready', tokenCounting: true });
+  jest.spyOn(AppleLLM, 'detectLanguageCodes').mockResolvedValue(['en']);
+  jest.spyOn(AppleLLM, 'supportsLocale').mockResolvedValue(true);
   mockTranscribe.mockResolvedValue({ text: RAW, provider: 'byok', duration: 1 });
 });
 
@@ -154,6 +159,49 @@ describe('Automatic cleanup stage', () => {
     const result = await dictate('automatic');
 
     expect(mockReason).toHaveBeenCalledTimes(1);
+    expect(result.text).toBe(RAW);
+  });
+});
+
+describe('Keyboard tone beside a profile', () => {
+  const PROFILE_OUTPUT = 'We should meet Tuesday at noon.';
+  const TONED = 'We shall meet on Tuesday at noon.';
+
+  it('runs a non-default tone as its own pass and keeps it out of the profile message', async () => {
+    mockReason
+      .mockResolvedValueOnce({ text: PROFILE_OUTPUT, model: 'gpt-6-luna' })
+      .mockResolvedValueOnce({ text: TONED, model: 'gpt-6-luna' });
+
+    const result = await dictate('online', false, 'formal');
+
+    expect(mockReason).toHaveBeenCalledTimes(2);
+    const first = mockReason.mock.calls[0][0] as { profile?: unknown; tone?: string };
+    expect(first.profile).toBeDefined();
+    expect(first.tone).toBeUndefined();
+    const second = mockReason.mock.calls[1][0] as {
+      profile?: unknown;
+      tone?: string;
+      text: string;
+    };
+    expect(second.profile).toBeUndefined();
+    expect(second.tone).toBe('formal');
+    expect(second.text).toBe(PROFILE_OUTPUT);
+    expect(result.text).toBe(TONED);
+  });
+
+  it('keeps the profile text when the default tone is picked', async () => {
+    mockReason.mockResolvedValue({ text: PROFILE_OUTPUT, model: 'gpt-6-luna' });
+
+    const result = await dictate('online', false, 'default');
+
+    expect(mockReason).toHaveBeenCalledTimes(1);
+    expect(result.text).toBe(PROFILE_OUTPUT);
+  });
+
+  it('skips cleanup entirely under the Raw tone', async () => {
+    const result = await dictate('online', false, 'raw');
+
+    expect(mockReason).not.toHaveBeenCalled();
     expect(result.text).toBe(RAW);
   });
 });
@@ -235,5 +283,31 @@ describe('A profile that names its own stages', () => {
     const job = snapshotProfileJob(true);
 
     expect(job).toMatchObject({ provider: 'local', localModel: 'parakeet-v3' });
+  });
+
+  it('runs no cleanup for a profile that keeps the speech setting and turns cleanup off', async () => {
+    mockConfig = {
+      cleanupEnabled: true,
+      inference: { dictation: { mode: 'openwhispr' }, cleanup: { mode: 'openwhispr' } },
+      dictationProfiles: {
+        activeId: 'quiet',
+        profiles: [
+          {
+            id: 'quiet',
+            name: 'Quiet',
+            speech: { kind: 'settings' },
+            text: { kind: 'none' },
+            cleanup: {},
+          },
+        ],
+      },
+    };
+
+    const job = snapshotProfileJob(true);
+    expect(job).toMatchObject({ cleanupEnabled: false });
+    const pending = transcribeAndCleanup({ ...job!, audioUri: 'file://take.wav' });
+    await jest.runAllTimersAsync();
+    expect((await pending).text).toBe(RAW);
+    expect(mockReason).not.toHaveBeenCalled();
   });
 });

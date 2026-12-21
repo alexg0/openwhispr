@@ -411,25 +411,48 @@ struct TakeAuthorityTests {
     try authority.acknowledgeHistory(takeID: "keyboard-take-44", version: savedWinner.version)
     let acknowledged = try TakeAuthority(journal: TakeJournal(directory: directory)).winner(takeID: "keyboard-take-44")!
     precondition(acknowledged.version == savedWinner.version && acknowledged.payload == corrected && acknowledged.historyAcknowledged)
-    // An Offline fallback attempt that wins is still one take: its result is claimed once, by delivery or copy.
-    _ = try authority.createTake(id: "app-fallback-winner")
-    try authority.bindAttemptProvider(takeID: "app-fallback-winner", ordinal: 0, provider: .cloud)
-    _ = try authority.recordVerdict(takeID: "app-fallback-winner", ordinal: 0, verdict: .failure)
-    let fallbackWin = try authority.registerRetry(takeID: "app-fallback-winner")
-    _ = try authority.recordVerdict(takeID: "app-fallback-winner", ordinal: fallbackWin, verdict: .success(corrected))
-    let fallbackWinner = try authority.winner(takeID: "app-fallback-winner")!
-    precondition(fallbackWinner.ordinal == 1, "The fallback attempt must win")
-    var claimedPayload: Data?
-    try authority.claimInitialDelivery(takeID: "app-fallback-winner", version: fallbackWinner.version, ownerIsCurrent: { true }) { claimedPayload = $0 }
-    precondition(claimedPayload == corrected, "The fallback winner was not delivered through the claim")
-    do {
-      try authority.claimInitialCopy(takeID: "app-fallback-winner", version: fallbackWinner.version, ownerIsCurrent: { true }, write: { _ in })
-      preconditionFailure("A delivered fallback winner was copied too")
-    } catch TakeAuthority.AuthorityError.blocked {}
-    do {
-      try authority.claimInitialDelivery(takeID: "app-fallback-winner", version: fallbackWinner.version, ownerIsCurrent: { true }, deliver: { _ in })
-      preconditionFailure("A fallback winner was delivered twice")
-    } catch TakeAuthority.AuthorityError.blocked {}
+    // Only Automatic's own continuation of the live capture may be inserted or copied; an ordinary Retry is History-only.
+    for (id, continuation) in [("app-retry-winner", false), ("app-fallback-winner", true)] {
+      _ = try authority.createTake(id: id)
+      try authority.bindAttemptProvider(takeID: id, ordinal: 0, provider: .cloud)
+      _ = try authority.recordVerdict(takeID: id, ordinal: 0, verdict: .failure)
+      let second = try authority.registerRetry(takeID: id, continuation: continuation)
+      _ = try authority.recordVerdict(takeID: id, ordinal: second, verdict: .success(corrected))
+      let won = try authority.winner(takeID: id)!
+      precondition(won.ordinal == 1, "The later attempt must win")
+      var delivered: Data?
+      do {
+        try authority.claimInitialDelivery(takeID: id, version: won.version, ownerIsCurrent: { true }) { delivered = $0 }
+        precondition(continuation && delivered == corrected, "An ordinary Retry winner was delivered")
+      } catch TakeAuthority.AuthorityError.blocked {
+        precondition(!continuation, "The automatic continuation was refused delivery")
+      }
+      var copied: Data?
+      do {
+        try authority.claimInitialCopy(takeID: id, version: won.version, ownerIsCurrent: { true }) { copied = $0 }
+        precondition(continuation && copied == corrected, "An ordinary Retry winner was copied")
+      } catch TakeAuthority.AuthorityError.blocked {
+        precondition(!continuation, "The automatic continuation was refused its copy")
+      }
+    }
+
+    // Insertion and copy are two guarded effects: the copy winning the race must not block insertion, nor the reverse.
+    for (id, copyFirst) in [("effects-copy-first", true), ("effects-insert-first", false)] {
+      _ = try authority.createTake(id: id)
+      _ = try authority.recordVerdict(takeID: id, ordinal: 0, verdict: .success(corrected))
+      let won = try authority.winner(takeID: id)!
+      try authority.stageInitialDelivery(takeID: id, version: won.version, ownerIsCurrent: { true }) { _ in }
+      var effects = [String]()
+      for effect in copyFirst ? ["copy", "deliver"] : ["deliver", "copy"] {
+        if effect == "copy" {
+          try authority.claimInitialCopy(takeID: id, version: won.version, ownerIsCurrent: { true }) { _ in effects.append(effect) }
+        } else {
+          try authority.claimInitialDelivery(takeID: id, version: won.version, ownerIsCurrent: { true }) { _ in effects.append(effect) }
+        }
+      }
+      precondition(effects.count == 2, "\(id) lost an effect to the other claim")
+    }
+
     _ = try authority.createTake(id: "active-capture")
     try authority.clear(verifiedActiveTakeID: "active-capture")
     let relaunched = TakeAuthority(journal: TakeJournal(directory: directory))

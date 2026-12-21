@@ -1,4 +1,5 @@
 import React from 'react';
+import { accountRequiredForCloud, showAccountRequiredAlert } from '@/lib/accountAccess';
 import { Alert, Platform } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import type { Transcript } from '@/types';
@@ -75,7 +76,12 @@ jest.mock('react-native-reanimated', () => {
     cancelAnimation: jest.fn(),
   };
 });
-jest.mock('@/lib/inferenceRouting', () => ({ getTranscriptionProvider: () => 'private' }));
+let mockStockProvider = 'private';
+const mockSnapshotProfileJob = jest.fn((): { provider: string } | null => null);
+jest.mock('@/lib/inferenceRouting', () => ({
+  getTranscriptionProvider: () => mockStockProvider,
+  snapshotProfileJob: () => mockSnapshotProfileJob(),
+}));
 type RecordingOptions = { onComplete: (text: string) => void; onError: (error: Error) => void };
 const mockRecording = {
   isRecording: false,
@@ -566,6 +572,24 @@ describe('HomeScreen without the OpenWhispr keyboard', () => {
     });
     expect(mockSafeHaptics).toHaveBeenCalledWith('heavy');
     expect(mockRecording.startRecording).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets an Offline profile record without the Cloud account or paywall the stock route needs', async () => {
+    mockStockProvider = 'cloud';
+    mockSnapshotProfileJob.mockReturnValue({ provider: 'local' });
+    (accountRequiredForCloud as jest.Mock).mockReturnValue(true);
+    render(<HomeScreen />);
+
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('home-record-button'));
+    });
+
+    expect(showAccountRequiredAlert).not.toHaveBeenCalled();
+    expect(mockRegisterSuperwallGate).not.toHaveBeenCalled();
+    expect(mockRecording.startRecording).toHaveBeenCalledTimes(1);
+    mockStockProvider = 'private';
+    mockSnapshotProfileJob.mockReturnValue(null);
+    (accountRequiredForCloud as jest.Mock).mockReturnValue(false);
   });
 
   it('refuses the record button during a meeting, before the haptic or the paywall', async () => {

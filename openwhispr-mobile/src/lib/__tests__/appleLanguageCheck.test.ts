@@ -41,11 +41,26 @@ describe('before cleaning', () => {
     });
   });
 
-  it('judges by script alone when detection is unsure', async () => {
+  it('keeps the raw take when detection hears no language', async () => {
     mockDetect.mockResolvedValue([]);
 
-    expect(await gateAppleCleanup('ok')).toEqual({ ok: true, languages: [] });
+    expect(await gateAppleCleanup('ok')).toEqual({
+      ok: false,
+      reason: 'unverified_language',
+      detail: 'unknown',
+    });
     expect(mockSupports).not.toHaveBeenCalled();
+  });
+
+  it('keeps the raw take when support for a heard language cannot be read', async () => {
+    mockDetect.mockResolvedValue(['ru']);
+    mockSupports.mockResolvedValue(undefined);
+
+    expect(await gateAppleCleanup('привет как дела')).toEqual({
+      ok: false,
+      reason: 'unverified_language',
+      detail: 'ru',
+    });
   });
 });
 
@@ -83,11 +98,11 @@ describe('after cleaning', () => {
     ).toEqual({ ok: false, reason: 'unverified', detail: 'unverified' });
   });
 
-  it('accepts a Spanish take cleaned in Spanish when detection is unsure', () => {
+  it('accepts an unchanged take when detection is unsure', () => {
     expect(
       replyKeepsLanguage({
-        raw: 'eh nos vemos mañana a las diez en la oficina',
-        reply: 'Nos vemos mañana a las diez en la oficina.',
+        raw: 'nos vemos mañana a las diez',
+        reply: 'nos vemos mañana a las diez ',
         rawLanguages: [],
         replyLanguages: [],
       }),

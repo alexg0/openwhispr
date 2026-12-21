@@ -424,6 +424,10 @@ public class AppGroupStorageModule: Module {
       try self.takeAuthority().registerRetry(takeID: id)
     }
 
+    Function("registerTakeContinuation") { (id: String) throws -> Int in
+      try self.takeAuthority().registerRetry(takeID: id, continuation: true)
+    }
+
     Function("registerTakeRetryWithContext") { (id: String, context: String) throws -> Int in
       try self.takeAuthority().registerRetry(takeID: id, context: Data(context.utf8))
     }

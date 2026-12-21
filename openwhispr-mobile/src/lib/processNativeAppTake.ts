@@ -15,7 +15,7 @@ interface Authority extends NativeSuccessAuthority {
     extension: string,
     preserveSource?: boolean,
   ): Promise<string>;
-  registerRetry(id: string): number;
+  registerContinuation(id: string): number;
   bindProvider(id: string, ordinal: number, provider: TakeAttemptProvider): void;
   classifyCloud(id: string, ordinal: number): string;
   classifyProvider(id: string, ordinal: number): string;

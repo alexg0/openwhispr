@@ -38,27 +38,6 @@ export function baseLanguage(code: string): string {
   return code.toLowerCase().split(/[-_]/)[0];
 }
 
-function letterBigrams(text: string): Set<string> {
-  const letters = (text.toLowerCase().match(/\p{L}/gu) ?? []).join('');
-  const pairs = new Set<string>();
-  for (let index = 0; index + 1 < letters.length; index += 1)
-    pairs.add(letters.slice(index, index + 2));
-  return pairs;
-}
-
-// With no detected language the reply is trusted only when it still holds most of what was said,
-// since a same-script translation (Spanish to English) keeps every script and shares few letters.
-const MIN_PRESERVED_LETTER_PAIRS = 0.6;
-
-function preservesWording(raw: string, reply: string): boolean {
-  const rawPairs = letterBigrams(raw);
-  if (rawPairs.size === 0) return true;
-  const replyPairs = letterBigrams(reply);
-  let kept = 0;
-  for (const pair of rawPairs) if (replyPairs.has(pair)) kept += 1;
-  return kept / rawPairs.size >= MIN_PRESERVED_LETTER_PAIRS;
-}
-
 export type LanguageVerdict =
   | { ok: true }
   | { ok: false; reason: 'script_missing' | 'language_changed' | 'unverified'; detail: string };
@@ -79,26 +58,31 @@ export function replyKeepsLanguage(input: {
     if (lost) return { ok: false, reason: 'language_changed', detail: lost };
     return { ok: true };
   }
-  // Detection was unsure (or an older native build has none): preservation must be shown instead.
-  return preservesWording(input.raw, input.reply)
+  // Without a detected language on both sides nothing shows the reply kept the language, since a
+  // same-script translation keeps every script. Only an unchanged reply is safe.
+  return input.reply.trim() === input.raw.trim()
     ? { ok: true }
     : { ok: false, reason: 'unverified', detail: 'unverified' };
 }
 
 export type LanguageGate =
   | { ok: true; languages: string[] }
-  | { ok: false; reason: 'unsupported_language'; detail: string };
+  | { ok: false; reason: 'unsupported_language' | 'unverified_language'; detail: string };
 
 /**
  * Before Apple Intelligence cleans a take: every language heard in it must be one the model runs
- * in. No language is special: the answer comes from supportsLocale alone. When detection is unsure,
- * the take is judged by its scripts afterwards, since there is no language to ask about.
+ * in. No language is special: the answer comes from supportsLocale alone. A take whose language
+ * can't be detected, or whose support can't be read, is not cleaned, since nothing could later
+ * show the reply kept its language.
  */
 export async function gateAppleCleanup(raw: string): Promise<LanguageGate> {
   const languages = await AppleLLM.detectLanguageCodes(raw);
+  if (languages.length === 0)
+    return { ok: false, reason: 'unverified_language', detail: 'unknown' };
   for (const code of languages) {
     const supported = await AppleLLM.supportsLocale(code);
     if (supported === false) return { ok: false, reason: 'unsupported_language', detail: code };
+    if (supported !== true) return { ok: false, reason: 'unverified_language', detail: code };
   }
   return { ok: true, languages };
 }
@@ -118,6 +102,12 @@ export async function verifyAppleReply(
 
 export function unsupportedLanguageMessage(code: string): string {
   return `Apple Intelligence doesn't support this take's language (${code}).`;
+}
+
+export function languageGateMessage(gate: Extract<LanguageGate, { ok: false }>): string {
+  return gate.reason === 'unsupported_language'
+    ? unsupportedLanguageMessage(gate.detail)
+    : "Apple Intelligence couldn't confirm this take's language.";
 }
 
 export function languageCheckMessage(verdict: Extract<LanguageVerdict, { ok: false }>): string {

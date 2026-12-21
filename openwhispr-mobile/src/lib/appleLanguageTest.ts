@@ -3,7 +3,8 @@ import { OFFLINE_CLEANUP_PROMPT, renderCleanupPrompt } from '@/lib/dictationProf
 import {
   baseLanguage,
   classifySampleResult,
-  replyKeepsLanguage,
+  gateAppleCleanup,
+  verifyAppleReply,
   type SampleOutcome,
 } from '@/lib/appleLanguageCheck';
 
@@ -18,27 +19,33 @@ export const SAMPLE_TAKES: Record<string, string> = {
   ja: 'えーと それで 会議を木曜日の午後に移したほうがいいと思います みなさんが大丈夫なら',
   zh: '呃 所以我觉得我们应该把会议改到星期四下午 如果大家都方便的话',
   ko: '음 그래서 회의를 목요일 오후로 옮기는 게 좋을 것 같아요 다들 괜찮으시면',
+  ru: 'ну в общем я думаю нам стоит перенести встречу на четверг после обеда если всех это устраивает',
+  uk: 'ну в загальному я думаю нам варто перенести зустріч на четвер після обіду якщо всіх це влаштовує',
+  pl: 'no więc myślę że powinniśmy przenieść spotkanie na czwartek po południu jeśli wszystkim to pasuje',
+  nl: 'eh dus ik denk dat we de vergadering naar donderdagmiddag moeten verplaatsen als dat iedereen past',
+  tr: 'şey yani bence toplantıyı perşembe öğleden sonraya almalıyız herkese uygunsa',
+  ar: 'يعني أعتقد أنه يجب علينا نقل الاجتماع إلى بعد ظهر الخميس إذا كان ذلك مناسبا للجميع',
 };
 
 export type LanguageTestResult =
   | { outcome: SampleOutcome; sample: string; reply?: string }
+  | { outcome: 'not_cleaned'; sample: string }
   | { outcome: 'no_sample' };
 
 export async function runAppleLanguageTest(code: string): Promise<LanguageTestResult> {
   const sample = SAMPLE_TAKES[baseLanguage(code)];
   if (!sample) return { outcome: 'no_sample' };
   try {
+    const gate = await gateAppleCleanup(sample);
+    if (!gate.ok) {
+      return { outcome: 'not_cleaned', sample };
+    }
     const result = await AppleLLM.generateText({
       instructions: '',
       prompt: renderCleanupPrompt(OFFLINE_CLEANUP_PROMPT, sample),
     });
     const reply = result.text.trim();
-    const verdict = replyKeepsLanguage({
-      raw: sample,
-      reply,
-      rawLanguages: await AppleLLM.detectLanguageCodes(sample),
-      replyLanguages: await AppleLLM.detectLanguageCodes(reply),
-    });
+    const verdict = await verifyAppleReply(sample, reply, gate.languages);
     return { outcome: classifySampleResult({ sample, reply, verdict }), sample, reply };
   } catch {
     return { outcome: 'refused', sample };

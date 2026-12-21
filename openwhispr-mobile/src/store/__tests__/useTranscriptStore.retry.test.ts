@@ -1738,6 +1738,30 @@ describe('Try with another profile', () => {
     expect(mockLogTranscriptionCompleted).not.toHaveBeenCalled();
   });
 
+  it('saves, reports and syncs nothing when Clear removed the source mid-rerun, and erases its audio', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(Platform, 'OS')!;
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+    useTranscriptStore.setState({ transcripts: [appRecording()] });
+    mockTranscribeAndCleanup.mockImplementationOnce(async () => {
+      useTranscriptStore.setState({ transcripts: [] });
+      return {
+        text: 'We met Monday.',
+        originalText: 'we met monday',
+        cleanupApplied: true,
+        fusedCleanup: false,
+        transcription: { text: 'We met Monday.', provider: 'cloud', duration: 2 },
+      };
+    });
+    try {
+      await useTranscriptStore.getState().retryTranscript('t1', { profileId: 'online' });
+    } finally {
+      Object.defineProperty(Platform, 'OS', descriptor);
+    }
+    expect(useTranscriptStore.getState().transcripts).toEqual([]);
+    expect(mockLogTranscriptionCompleted).not.toHaveBeenCalled();
+    expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledTimes(1);
+  });
+
   it('adds the rerun as its own row and leaves the recording row and its audio for Retry', async () => {
     const original = { ...appRecording(), clientTranscriptionId: 'recording-t1', retryCount: 2 };
     useTranscriptStore.setState({ transcripts: [original] });

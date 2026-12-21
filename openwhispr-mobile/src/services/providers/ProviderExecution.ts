@@ -402,7 +402,7 @@ interface CatalogModelConfig {
   thinkingOff?: { type: string };
 }
 
-function catalogModelConfig(providerId: string, modelId: string): CatalogModelConfig {
+export function catalogModelConfig(providerId: string, modelId: string): CatalogModelConfig {
   const providers = modelCatalog.cloudProviders as Array<{
     id: string;
     models: Array<{ id: string } & Partial<CatalogModelConfig>>;

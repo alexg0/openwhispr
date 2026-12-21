@@ -194,9 +194,53 @@ jobs:
       - name: Typecheck Share Extension Swift source
         run: xcrun --sdk iphoneos swiftc -typecheck -target arm64-apple-ios17.0 -application-extension -strict-concurrency=complete openwhispr-mobile/plugins/share-extension/ios/ShareViewController.swift
 
+  ios-build:
+    name: Mobile unsigned iOS build
+    needs: changes
+    if: needs.changes.outputs.mobile == 'true'
+    # Compiles the generated app and its keyboard, share and activity extensions against the real
+    # ExpoModulesCore and Apple SDK, which the macOS stand-in typecheck cannot reach.
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: openwhispr-mobile
+    env:
+      OPENWHISPR_APP_ENV: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: openwhispr-mobile/.nvmrc
+          cache: npm
+          cache-dependency-path: openwhispr-mobile/package-lock.json
+      - name: Install locked dependencies without lifecycle scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Apply reviewed dependency patches
+        run: node_modules/.bin/patch-package --error-on-fail
+      - name: Install CocoaPods with the Swift package plugin
+        run: |
+          bundle config set --local path vendor/bundle
+          bundle install --jobs 4
+      - name: Generate the iOS project
+        run: node_modules/.bin/expo prebuild --platform ios --no-install
+      - name: Install pods
+        working-directory: openwhispr-mobile/ios
+        run: bundle exec pod install
+      - name: Build the app and every extension for the simulator without signing
+        working-directory: openwhispr-mobile/ios
+        run: |
+          WORKSPACE="$(ls -d *.xcworkspace | head -n 1)"
+          SCHEME="${WORKSPACE%.xcworkspace}"
+          xcodebuild build -workspace "$WORKSPACE" -scheme "$SCHEME" -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" -quiet
+
   mobile-status:
     name: Mobile CI
-    needs: [changes, lockfile, checks, native-transport]
+    needs: [changes, lockfile, checks, native-transport, ios-build]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -209,10 +253,12 @@ jobs:
           LOCKFILE_RESULT: ${{ needs.lockfile.result }}
           CHECKS_RESULT: ${{ needs.checks.result }}
           NATIVE_TRANSPORT_RESULT: ${{ needs.native-transport.result }}
+          IOS_BUILD_RESULT: ${{ needs.ios-build.result }}
         run: |
           test "$CHANGES_RESULT" = success
           if [ "$MOBILE" = true ]; then
             test "$LOCKFILE_RESULT" = success
             test "$CHECKS_RESULT" = success
             test "$NATIVE_TRANSPORT_RESULT" = success
+            test "$IOS_BUILD_RESULT" = success
           fi

@@ -45,7 +45,7 @@ import { withRetry, createApiRetryStrategy } from './retry';
 import {
   gateAppleCleanup,
   languageCheckMessage,
-  unsupportedLanguageMessage,
+  languageGateMessage,
   verifyAppleReply,
 } from './appleLanguageCheck';
 import { classifyFailure, retriesBeforeFallback } from './profileFallback';
@@ -65,7 +65,7 @@ interface CleanupOptions
   includeSnippetTriggers?: boolean;
   context?: CleanupContext;
   shouldCancel?: () => boolean;
-  // A dictation profile's cleanup stage. It replaces the tone and custom prompt, and the failure is
+  // A dictation profile's cleanup stage. It replaces the custom prompt (tone is a separate pass), and the failure is
   // handed to onError so Automatic can decide on a fallback instead of keeping the raw text.
   profile?: ProfileCleanupOptions;
   onError?: (error: unknown) => void;
@@ -339,9 +339,7 @@ export async function cleanupTranscript(
       if (options.profile) {
         const gate = await gateAppleCleanup(rawText);
         if (!gate.ok) {
-          options.onSkipped?.(
-            `${unsupportedLanguageMessage(gate.detail)} Your raw transcript is saved.`,
-          );
+          options.onSkipped?.(`${languageGateMessage(gate)} Your raw transcript is saved.`);
           return rawText;
         }
         appleLanguages = gate.languages;

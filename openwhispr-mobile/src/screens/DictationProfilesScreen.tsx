@@ -8,6 +8,7 @@ import { useConfigStore } from '@/store/useConfigStore';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import { AppFont } from '@/lib/fonts';
 import { safeHaptics } from '@/lib/utils';
+import { catalogModelConfig } from '@/services/providers/ProviderExecution';
 import { LOCAL_MODEL_TITLES, type LocalModelKey } from '@/lib/localModelCatalog';
 import {
   CUSTOM_PROFILE_ID,
@@ -16,6 +17,7 @@ import {
   getActiveDictationProfile,
   listDictationProfiles,
   validateCustomJson,
+  speechJsonProblem,
   type DictationProfile,
   type SpeechChoice,
   type TextChoice,
@@ -70,6 +72,7 @@ function describeChoice(profile: DictationProfile): string {
 
 export default function DictationProfilesScreen(): React.JSX.Element {
   const stored = useConfigStore((state) => state.config?.dictationProfiles);
+  const cleanupSetting = useConfigStore((state) => state.config?.inference?.cleanup);
   const updateConfig = useConfigStore((state) => state.updateConfig);
   const keyboardHeight = useKeyboardHeight();
   const profiles = listDictationProfiles(stored);
@@ -96,6 +99,7 @@ export default function DictationProfilesScreen(): React.JSX.Element {
     : TEXT_CHOICES;
   const jsonCheck = validateCustomJson(customJson.trim() === '' ? undefined : customJson);
   const speechJsonCheck = validateCustomJson(speechJson.trim() === '' ? undefined : speechJson);
+  const speechFieldProblem = speechJsonProblem(speechJson.trim() === '' ? undefined : speechJson);
   const temperatureValue = temperature.trim() === '' ? undefined : Number(temperature);
   const temperatureBad =
     temperatureValue !== undefined &&
@@ -104,14 +108,22 @@ export default function DictationProfilesScreen(): React.JSX.Element {
   // A prompt without ${output} would send the model no transcript, and an empty one is ignored.
   const promptBad = !prompt.trim() || !prompt.includes(OUTPUT_PLACEHOLDER);
   // Apple Intelligence takes none of the request options, and a profile without cleanup no prompt.
-  const hostedCleanup = textChoice.kind !== 'apple' && textChoice.kind !== 'none';
-  const editableCleanup = editing !== undefined && textChoice.kind !== 'none';
+  // Cloud cleanup uses its own prompt and takes none of the profile's, so the editor stays out of
+  // the way rather than saving values no request would carry.
+  const settingsCleanupIsCloud =
+    textChoice.kind === 'settings' && (cleanupSetting?.mode ?? 'openwhispr') === 'openwhispr';
+  const hostedCleanup = textChoice.kind === 'provider';
+  const modelTakesTemperature =
+    textChoice.kind !== 'provider' ||
+    catalogModelConfig(textChoice.providerId, textChoice.modelId).supportsTemperature;
+  const editableCleanup =
+    editing !== undefined && textChoice.kind !== 'none' && !settingsCleanupIsCloud;
   // Request options only reach a hosted provider; a local speech model takes none.
   const hostedSpeech = speechChoice.kind !== 'local';
   const invalid =
-    !jsonCheck.ok ||
-    (hostedSpeech && !speechJsonCheck.ok) ||
-    temperatureBad ||
+    (hostedCleanup && !jsonCheck.ok) ||
+    (hostedSpeech && (!speechJsonCheck.ok || speechFieldProblem !== undefined)) ||
+    (hostedCleanup && modelTakesTemperature && temperatureBad) ||
     (editableCleanup && promptBad);
 
   const persist = useCallback(
@@ -152,10 +164,12 @@ export default function DictationProfilesScreen(): React.JSX.Element {
       text: textChoice,
       ...(hostedSpeech && speechJson.trim() ? { speechOptions: { customJson: speechJson } } : {}),
       cleanup: {
-        ...(prompt.trim() ? { prompt } : {}),
-        ...(effort ? { reasoningEffort: effort } : {}),
-        ...(temperatureValue !== undefined ? { temperature: temperatureValue } : {}),
-        ...(customJson.trim() ? { customJson } : {}),
+        ...(editableCleanup && prompt.trim() ? { prompt } : {}),
+        ...(hostedCleanup && effort ? { reasoningEffort: effort } : {}),
+        ...(hostedCleanup && modelTakesTemperature && temperatureValue !== undefined
+          ? { temperature: temperatureValue }
+          : {}),
+        ...(hostedCleanup && customJson.trim() ? { customJson } : {}),
       },
     };
     const others = (stored?.profiles ?? []).filter((profile) => profile.id !== updated.id);
@@ -261,6 +275,8 @@ export default function DictationProfilesScreen(): React.JSX.Element {
                 />
                 {!speechJsonCheck.ok ? (
                   <Text className="text-[13px] text-systemRed">That JSON can't be used here.</Text>
+                ) : speechFieldProblem ? (
+                  <Text className="text-[13px] text-systemRed">{speechFieldProblem}</Text>
                 ) : null}
               </>
             ) : null}
@@ -286,9 +302,14 @@ export default function DictationProfilesScreen(): React.JSX.Element {
                 </Pressable>
               ))}
             </View>
-            {!editableCleanup ? (
+            {textChoice.kind === 'none' ? (
               <Text className="text-[13px] text-secondaryLabel">
                 This profile runs no cleanup, so there is nothing to edit.
+              </Text>
+            ) : settingsCleanupIsCloud ? (
+              <Text className="text-[13px] text-secondaryLabel">
+                Your AI Models setting uses OpenWhispr Cloud cleanup, which keeps its own prompt.
+                Pick a model above to edit the prompt.
               </Text>
             ) : null}
             {editableCleanup ? (
@@ -332,17 +353,27 @@ export default function DictationProfilesScreen(): React.JSX.Element {
                         </Pressable>
                       ))}
                     </View>
-                    <TextInput
-                      accessibilityLabel="Temperature"
-                      placeholder="Temperature (0–2, optional)"
-                      value={temperature}
-                      onChangeText={setTemperature}
-                      keyboardType="numbers-and-punctuation"
-                      className="text-[15px] text-label"
-                    />
-                    {temperatureBad ? (
-                      <Text className="text-[13px] text-systemRed">Use a number from 0 to 2.</Text>
-                    ) : null}
+                    {modelTakesTemperature ? (
+                      <>
+                        <TextInput
+                          accessibilityLabel="Temperature"
+                          placeholder="Temperature (0–2, optional)"
+                          value={temperature}
+                          onChangeText={setTemperature}
+                          keyboardType="numbers-and-punctuation"
+                          className="text-[15px] text-label"
+                        />
+                        {temperatureBad ? (
+                          <Text className="text-[13px] text-systemRed">
+                            Use a number from 0 to 2.
+                          </Text>
+                        ) : null}
+                      </>
+                    ) : (
+                      <Text className="text-[13px] text-secondaryLabel">
+                        This model takes no temperature.
+                      </Text>
+                    )}
                     <TextInput
                       accessibilityLabel="Custom JSON"
                       placeholder='Custom JSON, e.g. {"top_p": 0.9}'
