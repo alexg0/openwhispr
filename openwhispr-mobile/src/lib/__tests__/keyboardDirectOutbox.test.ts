@@ -596,6 +596,23 @@ describe('drainKeyboardDirectOutbox', () => {
     expect(h.disk['job-1.json']).toBeDefined();
   });
 
+  // OPEN-58: History lists a one-step cleanup fallback only when the keyboard asked for one.
+  it.each([
+    ['asked and not applied', { oneStepCleanupRequested: true, cleanupApplied: false }, true],
+    ['asked and applied', { oneStepCleanupRequested: true, cleanupApplied: true }, false],
+    [
+      'not asked (custom prompt pass)',
+      { oneStepCleanupRequested: false, cleanupApplied: false },
+      false,
+    ],
+    ['record from before the flag', { cleanupApplied: false }, false],
+  ])('%s: run fallback is %s', async (_name, fields, expected) => {
+    const h = harness({ 'job-1.json': JSON.stringify(record(fields)) });
+    await drainKeyboardDirectOutbox(h.deps);
+    const run = (h.added[0] as { run?: { fallbacks?: unknown[] } }).run;
+    expect(run?.fallbacks?.length ?? 0).toBe(expected ? 1 : 0);
+  });
+
   it('imports a completed Parakeet take as a local transcript', async () => {
     const h = harness({
       'job-1.json': JSON.stringify(

@@ -2882,6 +2882,7 @@ extension DirectDictationTests {
     h.transport.sends.first?.complete(200, #"{"text":"Clean words."}"#)
     expect(h.texts, ["Clean words."], "cleanup retry: cleaned text inserted")
     expect(h.store.record(jobId: "job-1")?.cleanupApplied, true, "cleanup retry: record says cleaned")
+    expect(h.store.record(jobId: "job-1")?.oneStepCleanupRequested, true, "cleanup retry: record says one-step cleanup was asked for")
     expect(h.store.record(jobId: "job-1")?.originalText, "raw words", "cleanup retry: original kept")
   }
 
