@@ -5915,8 +5915,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         )
         cancelledProcessingJobId = activeJobId
         provider.clearBackgroundSessionReady()
-        provider.requestCancel()
-        provider.forceClearActiveFlag()
+        // Cancellation goes through take authority, which also ends the recording flag.
+        if let activeJobId { _ = provider.requestCancel(jobID: activeJobId) }
         return
       }
       isRemoteRecordingActive = true
