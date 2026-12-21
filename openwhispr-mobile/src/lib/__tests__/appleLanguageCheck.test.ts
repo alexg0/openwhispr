@@ -133,6 +133,20 @@ describe('the language screen test', () => {
         verdict: { ok: false as const, reason: 'language_changed' as const, detail: 'pl' },
       },
     ],
+    [
+      'unverified_reply',
+      {
+        reply: 'Good day.',
+        verdict: { ok: false as const, reason: 'unverified' as const, detail: 'unknown' },
+      },
+    ],
+    [
+      'script_missing',
+      {
+        reply: 'Good day.',
+        verdict: { ok: false as const, reason: 'script_missing' as const, detail: 'Cyrillic' },
+      },
+    ],
     ['refused', { reply: undefined, verdict: undefined }],
   ])('reports %s', (outcome, input) => {
     expect(classifySampleResult({ sample, ...input })).toBe(outcome);

@@ -9,7 +9,10 @@ const OUTCOME_TEXT: Record<LanguageTestResult['outcome'], string> = {
   unchanged: 'Unchanged',
   other_language: 'Replied in another language',
   refused: 'Refused',
-  not_cleaned: 'Not cleaned: the language could not be confirmed',
+  script_missing: 'Dropped some of the text',
+  unverified_reply: "The reply couldn't be checked against the language",
+  unsupported_language: "Not cleaned: Apple Intelligence doesn't support this language",
+  unverified_language: 'Not cleaned: the language could not be confirmed',
   no_sample: 'No sample text for this language',
 };
 

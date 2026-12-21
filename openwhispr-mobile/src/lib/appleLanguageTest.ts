@@ -29,7 +29,7 @@ export const SAMPLE_TAKES: Record<string, string> = {
 
 export type LanguageTestResult =
   | { outcome: SampleOutcome; sample: string; reply?: string }
-  | { outcome: 'not_cleaned'; sample: string }
+  | { outcome: 'unsupported_language' | 'unverified_language'; sample: string; language?: string }
   | { outcome: 'no_sample' };
 
 export async function runAppleLanguageTest(code: string): Promise<LanguageTestResult> {
@@ -38,7 +38,9 @@ export async function runAppleLanguageTest(code: string): Promise<LanguageTestRe
   try {
     const gate = await gateAppleCleanup(sample);
     if (!gate.ok) {
-      return { outcome: 'not_cleaned', sample };
+      return gate.reason === 'unsupported_language'
+        ? { outcome: 'unsupported_language', sample, language: gate.detail }
+        : { outcome: 'unverified_language', sample };
     }
     const result = await AppleLLM.generateText({
       instructions: '',

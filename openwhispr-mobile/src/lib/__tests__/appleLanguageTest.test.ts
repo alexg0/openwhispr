@@ -31,7 +31,7 @@ it('does not clean when the language cannot be confirmed', async () => {
   mock.detectLanguageCodes.mockResolvedValue([]);
 
   expect(await runAppleLanguageTest('ru')).toEqual({
-    outcome: 'not_cleaned',
+    outcome: 'unverified_language',
     sample: SAMPLE_TAKES.ru,
   });
   expect(mock.generateText).not.toHaveBeenCalled();
@@ -47,10 +47,38 @@ it('reports a Russian sample cleaned in Russian', async () => {
   expect((await runAppleLanguageTest('ru')).outcome).toBe('cleaned');
 });
 
-it('reports a Russian sample answered in English as another language', async () => {
+it('reports a Russian sample answered in English as dropped text', async () => {
   mock.detectLanguageCodes.mockResolvedValueOnce(['ru']).mockResolvedValueOnce(['en']);
   mock.supportsLocale.mockResolvedValue(true);
   mock.generateText.mockResolvedValue({ text: 'I think we should move the meeting to Thursday.' });
 
-  expect((await runAppleLanguageTest('ru')).outcome).toBe('other_language');
+  expect((await runAppleLanguageTest('ru')).outcome).toBe('script_missing');
+});
+
+it('reports a Polish sample answered in English as another language', async () => {
+  mock.detectLanguageCodes.mockResolvedValueOnce(['pl']).mockResolvedValueOnce(['en']);
+  mock.supportsLocale.mockResolvedValue(true);
+  mock.generateText.mockResolvedValue({ text: 'I think we should move the meeting to Thursday.' });
+
+  expect((await runAppleLanguageTest('pl')).outcome).toBe('other_language');
+});
+
+it('reports an unsupported language as unsupported, not as unconfirmed', async () => {
+  mock.detectLanguageCodes.mockResolvedValue(['ru']);
+  mock.supportsLocale.mockResolvedValue(false);
+
+  expect(await runAppleLanguageTest('ru')).toEqual({
+    outcome: 'unsupported_language',
+    sample: SAMPLE_TAKES.ru,
+    language: 'ru',
+  });
+  expect(mock.generateText).not.toHaveBeenCalled();
+});
+
+it('reports a reply that cannot be checked as unverified, not as another language', async () => {
+  mock.detectLanguageCodes.mockResolvedValueOnce(['ru']).mockResolvedValueOnce([]);
+  mock.supportsLocale.mockResolvedValue(true);
+  mock.generateText.mockResolvedValue({ text: 'Я думаю, нам стоит перенести встречу.' });
+
+  expect((await runAppleLanguageTest('ru')).outcome).toBe('unverified_reply');
 });

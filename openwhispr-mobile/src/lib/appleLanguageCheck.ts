@@ -118,7 +118,13 @@ export function languageCheckMessage(verdict: Extract<LanguageVerdict, { ok: fal
   return `Apple Intelligence changed this take's language (${verdict.detail}).`;
 }
 
-export type SampleOutcome = 'cleaned' | 'unchanged' | 'other_language' | 'refused';
+export type SampleOutcome =
+  | 'cleaned'
+  | 'unchanged'
+  | 'other_language'
+  | 'script_missing'
+  | 'unverified_reply'
+  | 'refused';
 
 /** The language screen's Test: classifies one cleanup of a short sample in a picked language. */
 export function classifySampleResult(input: {
@@ -127,6 +133,9 @@ export function classifySampleResult(input: {
   verdict: LanguageVerdict | undefined;
 }): SampleOutcome {
   if (input.reply === undefined || input.reply.trim() === '') return 'refused';
-  if (input.verdict && !input.verdict.ok) return 'other_language';
+  if (input.verdict && !input.verdict.ok) {
+    if (input.verdict.reason === 'script_missing') return 'script_missing';
+    return input.verdict.reason === 'unverified' ? 'unverified_reply' : 'other_language';
+  }
   return input.reply.trim() === input.sample.trim() ? 'unchanged' : 'cleaned';
 }
