@@ -1461,8 +1461,9 @@ public class AppGroupStorageModule: Module {
     }
     startMeteringTimer()
     startKeepAliveHeartbeat()
-    updateKeepAliveHeartbeat()
-    resetWarmMicIdleTimer()
+    refreshKeepAliveHeartbeat()
+    // The idle time counts from the end of the take, as in startAdmittedRecording.
+    stopWarmMicIdleTimer()
     return true
   }
 
@@ -1720,8 +1721,22 @@ public class AppGroupStorageModule: Module {
         sendEvent("onAppRecordingStopped", ["takeId": jobId ?? "", "reason": "missingFile"])
         logMarker("stopRecording.missingFileUrl", extra: "reason=\(reason)")
       }
-      if !isDictationModeEnabled() {
+      // The mic is settled as a keyboard take's is: closed, handed back or left warm for the idle time.
+      let appClosesMic = warmMicIdleSeconds() == 0
+      let appEngineRunning = isAudioEngineRunning() && isInputFlowing()
+      if teardownFollows {
+        logMarker("stopRecording.leftToTeardown", extra: "reason=\(reason)")
+      } else if !isDictationModeEnabled() {
         shutdownAudioPipeline(reason: "appRecordingStopped")
+      } else if appClosesMic || !appEngineRunning {
+        releaseWarmMic(reason: "takeEnded", notifyOthers: true)
+      } else if takePausedOtherAudio {
+        resumeOtherAudioKeepingMicWarm()
+      } else {
+        setWarmMicState(isWarm: true)
+        startKeepAliveHeartbeat()
+        refreshKeepAliveHeartbeat()
+        resetWarmMicIdleTimer()
       }
       return
     }
