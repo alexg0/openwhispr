@@ -5829,7 +5829,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let fixes = judge.fixes(raw: watch.raw, cleaned: watch.cleaned, edited: edited)
     guard !fixes.isEmpty else { return }
     let account = DirectDictationConfig.decode(
-      UserDefaults(suiteName: appGroupId)?.string(forKey: "keyboard_direct_config"))?.userId
+      KeyboardHandoffProvider.shared.sharedDefaults()?.string(forKey: "keyboard_direct_config"))?.userId
     let now = Int64(Date().timeIntervalSince1970 * 1000)
     DictionaryCandidateStore.append(
       fixes.map {
