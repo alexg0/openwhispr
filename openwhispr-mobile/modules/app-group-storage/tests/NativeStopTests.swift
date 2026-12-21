@@ -14,7 +14,13 @@ final class UIApplication {
   }
 }
 
+enum CaptureOwner { case app, keyboard }
+
 class StopHost {
+  // Keyboard-owned: these tests cover the take a keyboard started; an app take leaves through its own branch.
+  var currentCaptureOwner: CaptureOwner? = .keyboard
+  func isDictationModeEnabled() -> Bool { true }
+  func shutdownAudioPipeline(reason: String) { calls.append("shutdown") }
   var calls: [String] {
     get { Events.log }
     set { Events.log = newValue }
