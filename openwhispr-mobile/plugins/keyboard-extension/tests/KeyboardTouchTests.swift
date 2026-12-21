@@ -1952,6 +1952,7 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
     checks.check("direct: poll cancels late remote recording during active direct take",
       defaults.string(forKey: "keyboard_cancel_requested") == "1"
         && defaults.string(forKey: "keyboard_recording_active") == "0"
+        && defaults.string(forKey: "keyboard_transcription_status") != "transcribing"
         && keyboard.touchTestCanvasShown)
     direct.push(.idle)
 

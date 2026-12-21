@@ -91,7 +91,8 @@ struct KeyboardCapturePublisherTests {
       precondition(defaults.string(forKey: "keyboard_cancel_requested") == "1" &&
         defaults.string(forKey: "keyboard_stop_requested") == "1" &&
         defaults.string(forKey: "keyboard_stop_requested_at_ms") == "1700000000004" &&
-        defaults.string(forKey: "keyboard_recording_active") == "0", "Cancel notified before its handshake")
+        defaults.string(forKey: "keyboard_recording_active") == "0" &&
+        defaults.string(forKey: "keyboard_transcription_status") != "transcribing", "Cancel notified before its handshake or left Transcribing")
       do {
         _ = try TakeAuthority(journal: TakeJournal(directory: directory)).registerRetry(takeID: "keyboard-45")
         preconditionFailure("Cancel notification ran outside the authority lock")

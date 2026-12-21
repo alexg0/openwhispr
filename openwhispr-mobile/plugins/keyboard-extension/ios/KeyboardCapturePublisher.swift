@@ -34,8 +34,6 @@ enum KeyboardCapturePublisher {
       defaults.set("1", forKey: "keyboard_cancel_requested")
       defaults.set("1", forKey: "keyboard_stop_requested")
       defaults.set(timestamp, forKey: "keyboard_stop_requested_at_ms")
-      defaults.set("transcribing", forKey: "keyboard_transcription_status")
-      defaults.set(timestamp, forKey: "keyboard_transcription_status_updated_at_ms")
       defaults.set("0", forKey: "keyboard_recording_active")
       guard defaults.synchronize(), defaults.string(forKey: "keyboard_cancel_requested") == "1",
             defaults.string(forKey: "keyboard_stop_requested") == "1",
