@@ -32,6 +32,7 @@ import {
   requestProviderNative,
 } from './NativeProviderTransport';
 import type { GuardedUploadIdentity } from '../../../modules/background-uploader/src';
+import { randomUUID } from '../../lib/uuid';
 
 type ProviderRoute = Extract<InferenceRoute, { mode: 'providers' }>;
 
@@ -84,11 +85,16 @@ export interface ProviderExecutionDependencies {
   requestFile(input: ProviderFileRequest): Promise<Response>;
 }
 
+export interface ProviderTranscriptionResult {
+  text: string;
+  duration: number;
+  /** The guarded transfer that produced the text, when a prompt-less retry replaced the first. */
+  guardedTransferId?: string;
+}
+
 export interface ProviderExecution {
   processProviderText(input: ProviderTextInput): Promise<{ text: string; model: string }>;
-  transcribeWithProvider(
-    input: ProviderTranscriptionInput,
-  ): Promise<{ text: string; duration: number }>;
+  transcribeWithProvider(input: ProviderTranscriptionInput): Promise<ProviderTranscriptionResult>;
   discoverProviderModels(input: ProviderSetupInput): Promise<ProviderModelDiscovery>;
   testProviderConnection(input: ProviderSetupInput): Promise<ProviderConnectionResult>;
 }
@@ -565,7 +571,7 @@ async function transcribe(
   dependencies: ProviderExecutionDependencies,
   input: ProviderTranscriptionInput,
   promptUnsupportedRoutes: Set<string>,
-): Promise<{ text: string; duration: number }> {
+): Promise<ProviderTranscriptionResult> {
   const { route } = input;
   const { endpoint, apiKey } = await prepareRoute(route, dependencies.getCredential);
   const size = await dependencies.fileSize(input.audioUri);
@@ -596,7 +602,10 @@ async function transcribe(
     '_',
   );
   const headers = authHeaders(apiKey, endpoint);
-  const upload = async (requestParameters: Record<string, string>): Promise<Response> => {
+  const upload = async (
+    requestParameters: Record<string, string>,
+    guardedTake: GuardedUploadIdentity | undefined,
+  ): Promise<Response> => {
     input.verifyIdentity?.();
     try {
       return await dependencies.requestFile({
@@ -610,7 +619,7 @@ async function transcribe(
         headers,
         routeSnapshot: input.routeSnapshot,
         recoveryAudioUri: input.audioUri,
-        ...(input.guardedTake !== undefined ? { guardedTake: input.guardedTake } : {}),
+        ...(guardedTake !== undefined ? { guardedTake } : {}),
         signal: input.signal,
       });
     } catch (error) {
@@ -618,20 +627,32 @@ async function transcribe(
     }
   };
 
-  let response = await upload(parameters);
+  let response = await upload(parameters, input.guardedTake);
   let retriedWithoutPrompt = false;
+  let finalGuardedTake = input.guardedTake;
   if (
-    input.guardedTake === undefined &&
     route.providerId === 'custom' &&
     promptToSend &&
     !isRedirectedResponse(url, response) &&
     (response.status === 400 || response.status === 422)
   ) {
-    const promptRejected =
-      isPromptUnsupportedResponse(response) ||
-      isUnsupportedPromptError(response.status, await response.text().catch(() => ''));
+    // A guarded transfer is admitted once, so its retry is accepted only when native code kept the
+    // refusal as one it classified, and it goes out as a new transfer.
+    const promptRejected = input.guardedTake
+      ? isPromptUnsupportedResponse(response)
+      : isPromptUnsupportedResponse(response) ||
+        isUnsupportedPromptError(response.status, await response.text().catch(() => ''));
     if (promptRejected) {
-      response = await upload(baseParameters);
+      if (input.guardedTake) {
+        const transferId = randomUUID();
+        if (!transferId)
+          throw new ProviderExecutionError(
+            'PROVIDER_ADMISSION_DENIED',
+            'Guarded transfer identity is unavailable.',
+          );
+        finalGuardedTake = { ...input.guardedTake, transferId };
+      }
+      response = await upload(baseParameters, finalGuardedTake);
       retriedWithoutPrompt = true;
     }
   }
@@ -647,6 +668,9 @@ async function transcribe(
   return {
     text: requireText(nonEmptyText(text), route.providerId),
     duration: transcriptionDuration(payload),
+    ...(retriedWithoutPrompt && finalGuardedTake
+      ? { guardedTransferId: finalGuardedTake.transferId }
+      : {}),
   };
 }
 

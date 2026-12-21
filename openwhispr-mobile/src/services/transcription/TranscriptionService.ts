@@ -1389,7 +1389,7 @@ export class TranscriptionService {
             throw new Error('Sign in with the account that recorded this take to retry it.');
         };
         verifyIdentity();
-        const result = await transcribeWithProvider({
+        const { guardedTransferId: retriedTransferId, ...result } = await transcribeWithProvider({
           route,
           verifyIdentity,
           audioUri,
@@ -1422,7 +1422,9 @@ export class TranscriptionService {
           provider: 'byok',
           inferenceRoute: route,
           endpoint: route.providerId,
-          ...(guardedTransfer ? { guardedTransferIds: [guardedTransfer.transferId] } : {}),
+          ...(guardedTransfer
+            ? { guardedTransferIds: [retriedTransferId ?? guardedTransfer.transferId] }
+            : {}),
         };
       }
 

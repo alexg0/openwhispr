@@ -194,6 +194,37 @@ struct ProviderAdmissionTests {
       try authority.admit(takeID: "provider-server-error", ordinal: 0, transferID: "provider-after-501", unit: "whole") {}
       preconditionFailure("A provider 501 was retried")
     } catch TakeAuthority.AuthorityError.duplicateTransfer {}
+    // A custom server that refuses the dictionary prompt answers with a classified 422; that unit's first
+    // transfer is answered once with a prompt-less transfer, and nothing after it is.
+    _ = try authority.createTake(id: "provider-prompt")
+    try authority.bindAttemptProvider(takeID: "provider-prompt", ordinal: 0, provider: .byok)
+    try authority.declareUnits(takeID: "provider-prompt", ordinal: 0, units: ["whole"])
+    try authority.admit(takeID: "provider-prompt", ordinal: 0, transferID: "provider-prompt-1", unit: "whole") {}
+    let promptRefusal = ProviderTransportResponse(status: 422, body: "", url: "https://provider.example", headers: [:], promptUnsupported: true)
+    try GuardedProviderCompletion.retain(.success(promptRefusal), authority: authority, takeID: "provider-prompt", ordinal: 0, transferID: "provider-prompt-1")
+    let promptData = try reopened.completion(takeID: "provider-prompt", ordinal: 0, transferID: "provider-prompt-1")!
+    let promptRetained = try JSONDecoder().decode(GuardedProviderCompletion.self, from: promptData)
+    precondition(promptRetained.promptUnsupported == true, "The classified prompt refusal was not retained")
+    do {
+      try authority.admit(takeID: "provider-prompt", ordinal: 0, transferID: "provider-prompt-2", unit: "whole") {}
+    } catch {
+      preconditionFailure("A classified prompt refusal could not retry without the prompt")
+    }
+    try GuardedProviderCompletion.retain(.success(promptRefusal), authority: authority, takeID: "provider-prompt", ordinal: 0, transferID: "provider-prompt-2")
+    do {
+      try authority.admit(takeID: "provider-prompt", ordinal: 0, transferID: "provider-prompt-3", unit: "whole") {}
+      preconditionFailure("A second prompt refusal was retried")
+    } catch TakeAuthority.AuthorityError.duplicateTransfer {}
+    _ = try authority.createTake(id: "provider-plain-422")
+    try authority.bindAttemptProvider(takeID: "provider-plain-422", ordinal: 0, provider: .byok)
+    try authority.declareUnits(takeID: "provider-plain-422", ordinal: 0, units: ["whole"])
+    try authority.admit(takeID: "provider-plain-422", ordinal: 0, transferID: "provider-plain-1", unit: "whole") {}
+    let plainRefusal = ProviderTransportResponse(status: 422, body: "", url: "https://provider.example", headers: [:], promptUnsupported: false)
+    try GuardedProviderCompletion.retain(.success(plainRefusal), authority: authority, takeID: "provider-plain-422", ordinal: 0, transferID: "provider-plain-1")
+    do {
+      try authority.admit(takeID: "provider-plain-422", ordinal: 0, transferID: "provider-plain-2", unit: "whole") {}
+      preconditionFailure("An unclassified 422 was retried")
+    } catch TakeAuthority.AuthorityError.duplicateTransfer {}
     _ = try authority.createTake(id: "provider-cancelled")
     try authority.bindAttemptProvider(takeID: "provider-cancelled", ordinal: 0, provider: .byok)
     try authority.declareUnits(takeID: "provider-cancelled", ordinal: 0, units: ["whole"])

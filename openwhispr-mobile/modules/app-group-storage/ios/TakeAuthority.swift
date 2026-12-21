@@ -166,16 +166,19 @@ public final class TakeAuthority {
             throw AuthorityError.invalidState
           }
           var latestByManifest: [Int: [String: Transfer]] = [:]
+          var transfersByManifestUnit: [Int: [String: Int]] = [:]
           for transfer in attempt.transfers {
             let manifest = transfer.manifest ?? 0
             guard manifests.indices.contains(manifest), manifests[manifest].contains(transfer.unit),
                   !transfer.id.isEmpty, !transfer.unit.isEmpty, transfer.completion?.isEmpty != true,
                   transferIDs.insert(transfer.id).inserted else { throw AuthorityError.invalidState }
             if let previous = latestByManifest[manifest]?[transfer.unit],
-               !TakeAuthority.canRetryCompletion(previous.completion, provider: attempt.provider) {
+               !TakeAuthority.canRetryCompletion(previous.completion, provider: attempt.provider,
+                                                 firstOfUnit: transfersByManifestUnit[manifest, default: [:]][transfer.unit] == 1) {
               throw AuthorityError.invalidState
             }
             latestByManifest[manifest, default: [:]][transfer.unit] = transfer
+            transfersByManifestUnit[manifest, default: [:]][transfer.unit, default: 0] += 1
           }
           for manifest in previousManifests.indices {
             let source = attempt.previousFallbackTransfers?[manifest] ?? latestByManifest[manifest]?["whole"]?.id
@@ -887,8 +890,9 @@ public final class TakeAuthority {
         throw AuthorityError.duplicateTransfer
       }
       let generation = take.attempts[ordinal].previousManifests?.count ?? 0
-      if let previous = take.attempts[ordinal].transfers.last(where: { ($0.manifest ?? 0) == generation && $0.unit == unit }),
-         !Self.canRetryCompletion(previous.completion, provider: take.attempts[ordinal].provider) {
+      let sameUnit = take.attempts[ordinal].transfers.filter { ($0.manifest ?? 0) == generation && $0.unit == unit }
+      if let previous = sameUnit.last,
+         !Self.canRetryCompletion(previous.completion, provider: take.attempts[ordinal].provider, firstOfUnit: sameUnit.count == 1) {
         throw AuthorityError.duplicateTransfer
       }
       state.takes[index].attempts[ordinal].transfers.append(Transfer(id: transferID, unit: unit, manifest: generation == 0 ? nil : generation, purpose: purpose))
@@ -931,6 +935,7 @@ public final class TakeAuthority {
     let status: Int?
     let body: String?
     let errorCode: String?
+    let promptUnsupported: Bool?
   }
 
   private struct ProviderTranscript: Decodable { let text: String }
@@ -968,12 +973,15 @@ public final class TakeAuthority {
     "\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200A}" +
     "\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}\u{FEFF}")
 
-  private static func canRetryCompletion(_ data: Data?, provider: AttemptProvider?) -> Bool {
+  // A custom server that refuses the dictionary prompt (a 400 or 422 the transport classified) gets one
+  // prompt-less transfer; only the unit's first transfer can be answered that way.
+  private static func canRetryCompletion(_ data: Data?, provider: AttemptProvider?, firstOfUnit: Bool) -> Bool {
     guard let data else { return false }
     if provider == .byok {
       guard let response = try? JSONDecoder().decode(ProviderCompletion.self, from: data), response.version == 1,
             (response.status == nil) != (response.errorCode == nil) else { return false }
       guard let status = response.status else { return false }
+      if response.promptUnsupported == true { return firstOfUnit && (status == 400 || status == 422) }
       return status >= 500 && status != 501
     }
     guard let response = try? JSONDecoder().decode(CloudCompletion.self, from: data),

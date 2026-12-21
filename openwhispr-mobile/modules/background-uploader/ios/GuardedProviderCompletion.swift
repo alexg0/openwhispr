@@ -30,6 +30,8 @@ struct GuardedProviderCompletion: Codable {
   let body: String?
   let headers: [String: String]?
   let errorCode: String?
+  // Set only when the transport classified a 400 or 422 as the server refusing the prompt field.
+  let promptUnsupported: Bool?
 
   static func retain(_ result: Result<ProviderTransportResponse, ProviderTransportError>,
                      authority: TakeAuthority, takeID: String, ordinal: Int, transferID: String) throws {
@@ -37,9 +39,10 @@ struct GuardedProviderCompletion: Codable {
     switch result {
     case .success(let response):
       completion = GuardedProviderCompletion(version: 1, status: response.status, body: response.body,
-                                             headers: response.headers, errorCode: nil)
+                                             headers: response.headers, errorCode: nil,
+                                             promptUnsupported: response.promptUnsupported ? true : nil)
     case .failure(let error):
-      completion = GuardedProviderCompletion(version: 1, status: nil, body: nil, headers: nil, errorCode: error.code)
+      completion = GuardedProviderCompletion(version: 1, status: nil, body: nil, headers: nil, errorCode: error.code, promptUnsupported: nil)
     }
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]

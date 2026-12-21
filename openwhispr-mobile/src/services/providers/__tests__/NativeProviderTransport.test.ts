@@ -191,3 +191,73 @@ it('retries and caches custom transcriptions when native transport flags a redac
     undefined,
   ]);
 });
+
+describe('guarded custom provider that refuses the dictionary prompt', () => {
+  // Intent, from the review of the rebase: a guarded iOS take keeps main's one prompt-less retry,
+  // sent as a new transfer, and reports that transfer as the one that produced the text.
+  const customRoute = async () => ({
+    mode: 'providers' as const,
+    scope: 'dictation' as const,
+    providerId: 'custom' as const,
+    modelId: 'local-stt',
+    endpoint: 'https://lan.example/v1',
+    credentialRef: await getProviderCredentialReference('custom', 'https://lan.example/v1'),
+  });
+  const guardedTake = { takeId: 'take-42', attempt: 1, transferId: 'transfer-1', unit: 'whole' };
+  const refusal = (promptUnsupported: boolean) => ({
+    status: 422,
+    body: '',
+    url: 'https://lan.example/v1/audio/transcriptions',
+    headers: {},
+    promptUnsupported,
+  });
+  const execution = () =>
+    createProviderExecution({
+      getCredential: async () => ({ apiKey: 'fixture-key' }),
+      fileSize: async () => 1024,
+      request: requestProviderNative,
+      requestFile: requestProviderFileNative,
+    });
+
+  it('retries once without the prompt as a fresh transfer and names it', async () => {
+    mockRequest.mockResolvedValueOnce(refusal(true)).mockResolvedValueOnce({
+      status: 200,
+      body: '{"text":"hello"}',
+      url: 'https://lan.example/v1/audio/transcriptions',
+      headers: {},
+    });
+    const result = await execution().transcribeWithProvider({
+      route: await customRoute(),
+      audioUri: 'file:///audio.m4a',
+      prompt: 'OpenWhispr',
+      guardedTake,
+    });
+    expect(mockRequest).toHaveBeenCalledTimes(2);
+    const [first, second] = mockRequest.mock.calls.map(([request]) => request);
+    expect(first.parameters.prompt).toBe('OpenWhispr');
+    expect(first.guardedTake).toEqual(guardedTake);
+    expect(second.parameters.prompt).toBeUndefined();
+    expect(second.guardedTake.transferId).not.toBe('transfer-1');
+    expect(second.guardedTake).toEqual({
+      ...guardedTake,
+      transferId: second.guardedTake.transferId,
+    });
+    expect(result).toMatchObject({
+      text: 'hello',
+      guardedTransferId: second.guardedTake.transferId,
+    });
+  });
+
+  it('does not retry a refusal the native transport did not classify', async () => {
+    mockRequest.mockResolvedValueOnce(refusal(false));
+    await expect(
+      execution().transcribeWithProvider({
+        route: await customRoute(),
+        audioUri: 'file:///audio.m4a',
+        prompt: 'OpenWhispr',
+        guardedTake,
+      }),
+    ).rejects.toBeDefined();
+    expect(mockRequest).toHaveBeenCalledTimes(1);
+  });
+});
