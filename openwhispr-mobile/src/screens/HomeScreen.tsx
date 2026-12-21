@@ -848,10 +848,26 @@ function InAppDictation({
       Alert.alert('Error', MEETING_RECORDING_REFUSAL);
       return;
     }
+    // Stop never reads the profile: the take already holds the route it started with, and a profile
+    // edited into something unusable meanwhile must not leave the recording running.
+    if (isRecording) {
+      try {
+        await stopRecording();
+      } catch {
+        // The hook's onError already surfaced this to the user.
+      }
+      return;
+    }
     // The route the take will run with, so an Offline profile never meets the Cloud sign-in or paywall.
-    const recordingProvider =
-      snapshotProfileJob(true)?.provider ?? getTranscriptionProvider('dictation');
-    if (!isRecording && recordingProvider === 'cloud' && accountRequiredForCloud(user)) {
+    let recordingProvider: ReturnType<typeof getTranscriptionProvider>;
+    try {
+      recordingProvider =
+        snapshotProfileJob(true)?.provider ?? getTranscriptionProvider('dictation');
+    } catch (error) {
+      Alert.alert('Error', error instanceof Error ? error.message : 'This profile is unusable.');
+      return;
+    }
+    if (recordingProvider === 'cloud' && accountRequiredForCloud(user)) {
       showAccountRequiredAlert('recording');
       return;
     }
@@ -865,10 +881,6 @@ function InAppDictation({
     }
 
     try {
-      if (isRecording) {
-        await stopRecording();
-        return;
-      }
       const beginRecording = async () => {
         safeHaptics('heavy');
         await startRecording();

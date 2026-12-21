@@ -592,6 +592,39 @@ describe('HomeScreen without the OpenWhispr keyboard', () => {
     (accountRequiredForCloud as jest.Mock).mockReturnValue(false);
   });
 
+  it('stops an active take even when the selected profile has become unusable', async () => {
+    mockRecording.isRecording = true;
+    mockSnapshotProfileJob.mockImplementation(() => {
+      throw new Error('Complete provider setup in AI Models.');
+    });
+    render(<HomeScreen />);
+
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('home-record-button'));
+    });
+
+    expect(mockRecording.stopRecording).toHaveBeenCalledTimes(1);
+    expect(Alert.alert).not.toHaveBeenCalled();
+    mockSnapshotProfileJob.mockReset();
+    mockSnapshotProfileJob.mockReturnValue(null);
+  });
+
+  it('tells the user why a start is refused when the selected profile is unusable', async () => {
+    mockSnapshotProfileJob.mockImplementation(() => {
+      throw new Error('Complete provider setup in AI Models.');
+    });
+    render(<HomeScreen />);
+
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('home-record-button'));
+    });
+
+    expect(Alert.alert).toHaveBeenCalledWith('Error', 'Complete provider setup in AI Models.');
+    expect(mockRecording.startRecording).not.toHaveBeenCalled();
+    mockSnapshotProfileJob.mockReset();
+    mockSnapshotProfileJob.mockReturnValue(null);
+  });
+
   it('refuses the record button during a meeting, before the haptic or the paywall', async () => {
     mockLeaseHeld = true;
     render(<HomeScreen />);
