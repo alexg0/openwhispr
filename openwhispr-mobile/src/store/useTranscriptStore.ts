@@ -1,8 +1,6 @@
 import { isProviderJobActive, withActiveProviderJob } from '@/lib/providerJobActivity';
 import {
   eraseKeptTakeAudio,
-  keepsSuccessfulAudio,
-  keepTakeAudio,
   listKeptTakeAudio,
   sweepKeptTakeAudio,
 } from '../lib/keptTakeAudio';
@@ -11,6 +9,7 @@ import { create } from 'zustand';
 import { Platform } from 'react-native';
 import { erasePendingVerifiedAudio } from '@/lib/erasePendingVerifiedAudio';
 import { eraseVerifiedDirectOutbox } from '@/lib/eraseVerifiedDirectOutbox';
+import { keepWinnerAudio } from '@/lib/keepWinnerAudio';
 import { releaseWinnerAudio as releaseVerifiedWinnerAudio } from '@/lib/releaseWinnerAudio';
 import {
   listPendingProviderRecoveryJobs,
@@ -357,28 +356,16 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
     if (!get().isLoaded) throw new Error('Transcript history is unavailable. Try again.');
   };
 
-  // A confirmed dictation keeps a copy only when its take asked for one: app Home and keyboard
-  // takes carry the flag in their context, and a keyboard winner from before the flag existed has
-  // no context and follows the setting.
-  const keepWinnerAudio = async (id: string): Promise<void> => {
-    try {
-      const raw = AppGroupStorage.takeAuthority.readContext(id);
-      const wanted = raw ? decodeNativeTakeContext(raw).keepAudio === true : keepsSuccessfulAudio();
-      if (!wanted) return;
-      const sourceUri = await AppGroupStorage.takeAuthority.readAudio(id);
-      if (!sourceUri) return;
-      const accountKey = currentAccountKey();
-      await keepTakeAudio({ id, sourceUri, mayKeep: () => mayReadTake(id, accountKey) });
-    } catch {
-      // A copy that can't be made never holds up the winner's own release.
-    }
+  const keepSettledWinnerAudio = (id: string): Promise<void> => {
+    const accountKey = currentAccountKey();
+    return keepWinnerAudio(id, { mayKeep: () => mayReadTake(id, accountKey) });
   };
 
   const releaseWinnerAudio = async (id: string): Promise<void> => {
     try {
       const winner = AppGroupStorage.takeAuthority.readWinner(id);
       if (!winner || (!winner.historyAcknowledged && !winner.silent)) return;
-      if (!winner.silent) await keepWinnerAudio(id);
+      if (!winner.silent) await keepSettledWinnerAudio(id);
       await releaseVerifiedWinnerAudio(AppGroupStorage.takeAuthority, id, winner.version);
     } catch (error) {
       if (__DEV__) console.warn('[transcripts] could not release retained take audio:', error);
