@@ -389,6 +389,7 @@ describe('useTranscriptStore sync actions', () => {
     expect(retried.clientTranscriptionId).toBe('kb-job-uuid-42');
     expect(transcribeAndCleanup).toHaveBeenCalledWith(
       expect.objectContaining({ clientTranscriptionId: 'kb-job-uuid-42' }),
+      expect.anything(),
     );
   });
 });
