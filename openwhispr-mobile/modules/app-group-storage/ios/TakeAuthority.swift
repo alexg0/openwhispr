@@ -365,6 +365,22 @@ public final class TakeAuthority {
     if !allowed { throw AuthorityError.blocked }
   }
 
+  /// Admission for a legacy upload, which has no take of its own: it starts only while its owner's
+  /// History row has not been removed (`dropLegacy`) and no marker has dropped it.
+  public func admitLegacyUpload(takeID: String, start: () throws -> Void) throws {
+    let allowed = try change(afterCommit: { allowed in
+      if allowed { try start() }
+    }) { state in
+      var markers = state.legacyMarkers ?? TakeJournal.LegacyMarkers(cutoff: nil, exemption: nil, dropped: [])
+      try markers.merge(journal.legacyMarkers())
+      state.legacyMarkers = markers
+      guard try markers.allows(takeID) else { return false }
+      let owner = takeID.replacingOccurrences(of: "-retry-[0-9]+$", with: "", options: .regularExpression)
+      return !state.takes.contains { ($0.id == takeID || $0.id == owner) && $0.cancelled }
+    }
+    if !allowed { throw AuthorityError.blocked }
+  }
+
   public func admitCapture(takeID: String, ownerIsCurrent: () throws -> Bool, start: () throws -> Void) throws {
     try change(afterCommit: { _ in try start() }) { state in
       guard let index = state.takes.firstIndex(where: { $0.id == takeID }) else { throw AuthorityError.unknownTake }
@@ -572,6 +588,32 @@ public final class TakeAuthority {
         guard state.nextBirth < Int64.max else { throw AuthorityError.invalidState }
         state.takes.append(Take(id: id, birth: state.nextBirth, cancelled: true,
                                 captureAdmitted: true, legacyMigrated: true, erasurePending: true,
+                                attempts: [Attempt(ordinal: 0, state: .pending, transfers: [])]))
+        state.nextBirth += 1
+      }
+    }
+  }
+
+  /// A removed History row that has no native take of its own. The ids join the dropped markers
+  /// that legacy admission and recovery already read (a retry job id resolves to its owner), and
+  /// each becomes a cancelled record, so the row's removal outlives the row and `blockedTakeIDs`
+  /// reports it.
+  public func dropLegacy(takeIDs: [String]) throws {
+    guard takeIDs.allSatisfy({ !$0.isEmpty }) else { throw AuthorityError.invalidState }
+    try change { state in
+      var markers = state.legacyMarkers ?? TakeJournal.LegacyMarkers(cutoff: nil, exemption: nil, dropped: [])
+      try markers.merge(journal.legacyMarkers())
+      markers.dropped = Array(Set(markers.dropped + takeIDs)).sorted()
+      state.legacyMarkers = markers
+      for id in Set(takeIDs) {
+        if let index = state.takes.firstIndex(where: { $0.id == id }) {
+          guard state.takes[index].legacyMigrated == true else { continue }
+          state.takes[index].cancelled = true
+          continue
+        }
+        guard state.nextBirth < Int64.max else { throw AuthorityError.invalidState }
+        state.takes.append(Take(id: id, birth: state.nextBirth, cancelled: true,
+                                captureAdmitted: true, legacyMigrated: true,
                                 attempts: [Attempt(ordinal: 0, state: .pending, transfers: [])]))
         state.nextBirth += 1
       }

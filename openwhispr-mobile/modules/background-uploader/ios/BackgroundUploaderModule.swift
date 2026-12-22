@@ -654,6 +654,20 @@ public class BackgroundUploaderModule: Module {
       }
       return
     }
+    if let jobID = request.parameters["jobId"], !jobID.isEmpty,
+       let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: BackgroundUploaderConstants.appGroupId) {
+      do {
+        try TakeAuthority(journal: TakeJournal(directory: container)).admitLegacyUpload(takeID: jobID) {
+          UploadDelegate.shared.track(taskIdentifier: task.taskIdentifier, upload: pending)
+          task.resume()
+        }
+      } catch {
+        task.cancel()
+        try? FileManager.default.removeItem(at: bodyFileUrl)
+        promise.reject("BG_UPLOAD_GUARD_UNAVAILABLE", "The upload could not be safely admitted.")
+      }
+      return
+    }
     UploadDelegate.shared.track(taskIdentifier: task.taskIdentifier, upload: pending)
     #if DEBUG
     NSLog(

@@ -76,19 +76,6 @@ export class StorageService {
     return json ? JSON.parse(json) : [];
   }
 
-  // Take ids whose native cancel was refused after their History row was removed. They outlive a
-  // restart so recovery cannot bring a deleted recording back.
-  static loadPendingTakeRemovals(): string[] {
-    const json = localStorage.getItem(STORAGE_KEYS.PENDING_TAKE_REMOVALS);
-    const parsed: unknown = json ? JSON.parse(json) : [];
-    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
-  }
-
-  static savePendingTakeRemovals(ids: string[]): void {
-    if (ids.length === 0) localStorage.removeItem(STORAGE_KEYS.PENDING_TAKE_REMOVALS);
-    else localStorage.setItem(STORAGE_KEYS.PENDING_TAKE_REMOVALS, JSON.stringify(ids));
-  }
-
   static saveKeptTakeAudio(entries: unknown[]): void {
     localStorage.setItem(STORAGE_KEYS.KEPT_TAKE_AUDIO, JSON.stringify(entries));
   }

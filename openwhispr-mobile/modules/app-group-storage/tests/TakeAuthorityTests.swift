@@ -943,6 +943,28 @@ struct TakeAuthorityTests {
       preconditionFailure("A removed recording declared new transfer units")
     } catch TakeAuthority.AuthorityError.blocked {}
     precondition(removedSends == 0, "A removed recording started a send")
+    // A legacy History row has no take of its own: removing it drops its ids at the owner, and
+    // after a relaunch neither its legacy Retry upload nor its recovery write is admitted, while an
+    // unrelated legacy job still is.
+    try relaunched.dropLegacy(takeIDs: ["legacy-removed", "legacy-removed-job"])
+    let afterLegacyRemoval = TakeAuthority(journal: TakeJournal(directory: directory))
+    var legacySends = 0
+    for job in ["legacy-removed-retry-1700000000000", "legacy-removed-job-retry-1700000000001", "legacy-removed"] {
+      do {
+        try afterLegacyRemoval.admitLegacyUpload(takeID: job) { legacySends += 1 }
+        preconditionFailure("A removed legacy recording admitted an upload: \(job)")
+      } catch TakeAuthority.AuthorityError.blocked {}
+      do {
+        try afterLegacyRemoval.writeLegacyRecovery(takeID: job) { legacySends += 1 }
+        preconditionFailure("A removed legacy recording admitted a recovery write: \(job)")
+      } catch TakeAuthority.AuthorityError.blocked {}
+    }
+    precondition(legacySends == 0, "A removed legacy recording started work")
+    let legacyBlocked = try afterLegacyRemoval.blockedTakeIDs()
+    precondition(legacyBlocked.contains("legacy-removed"), "A removed legacy row is not reported blocked")
+    var keptLegacySends = 0
+    try afterLegacyRemoval.admitLegacyUpload(takeID: "legacy-kept-retry-1700000000002") { keptLegacySends += 1 }
+    precondition(keptLegacySends == 1, "An unrelated legacy upload was refused")
     let clearedDirectory = directory.appendingPathComponent("provider-clear")
     try FileManager.default.createDirectory(at: clearedDirectory, withIntermediateDirectories: true)
     let clearedAuthority = TakeAuthority(journal: TakeJournal(directory: clearedDirectory))

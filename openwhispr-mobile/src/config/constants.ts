@@ -19,7 +19,6 @@ export const STORAGE_KEYS = {
   AUTH_TOKEN: '@openwhispr:auth_token',
   AGENT_SESSIONS: '@openwhispr:agent_sessions',
   KEPT_TAKE_AUDIO: '@openwhispr:kept_take_audio',
-  PENDING_TAKE_REMOVALS: '@openwhispr:pending_take_removals',
 };
 
 export const MAX_FILE_SIZE = 25 * 1024 * 1024; // 25MB

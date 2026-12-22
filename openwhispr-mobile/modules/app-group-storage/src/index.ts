@@ -22,6 +22,7 @@ interface AppGroupStorageModule {
   listLegacyRecoveryIDs?(): string[];
   listLiveTakes?(): string[];
   listBlockedTakes?(historyIds: string[]): string[];
+  dropLegacyTakes?(ids: string[]): void;
   retainTakeAudio?(
     id: string,
     source: string,
@@ -284,6 +285,10 @@ export const AppGroupStorage = {
       if (!NativeModule?.migrateLegacyDirectWinner)
         throw new Error('Take authority is unavailable.');
       return NativeModule.migrateLegacyDirectWinner(id, userId);
+    },
+    dropLegacy(ids: string[]): void {
+      if (!NativeModule?.dropLegacyTakes) throw new Error('Take authority is unavailable.');
+      NativeModule.dropLegacyTakes(ids);
     },
     listBlocked(historyIds: string[] = []): string[] {
       if (!NativeModule?.listBlockedTakes) throw new Error('Take authority is unavailable.');

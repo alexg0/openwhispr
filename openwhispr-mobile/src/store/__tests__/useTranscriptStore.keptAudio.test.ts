@@ -53,6 +53,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
       readAudio: () => mockTake.audio,
       isLegacyUnattributed: () => false,
       cancel: jest.fn(),
+      dropLegacy: jest.fn(),
       erasePendingAudio: jest.fn(async () => []),
       listLive: () => [],
       listBlocked: () => [],

@@ -146,42 +146,28 @@ const RECORDING_ERASURE_NOTICE =
 // may remain. The result is kept so the notice stays until a later pass confirms, and every pass
 // (History load, delete, clear, account switch) retries it.
 let recordingErasureOpen = false;
-// A cancel the native take authority refused leaves the take able to write its audio again, so the
-// erasure cannot be proven until the cancel lands. Every erase pass retries these first and the
-// notice stays up while any is outstanding, whatever the erase itself then confirms.
-// The set is also saved (StorageService), so a restart finds it: History's recovery treats these
-// takes as removed, and the next erase pass retries their cancel.
-const unresolvedCancels = new Set<string>(readPendingRemovals());
-function readPendingRemovals(): string[] {
+// Removal is owned by the native take authority, not by a record of this store: a row is dropped
+// only after the owner has cancelled its take (or, for a legacy row with no take of its own, dropped
+// its ids), so admission, retry and recovery refuse the removed take whatever this process does next.
+// A refusal keeps the row, and a later delete, sync or History load tries again.
+function removeTakeOwner(row: { id: string; jobId?: string; takeTracked?: boolean }): boolean {
+  const authority = AppGroupStorage.takeAuthority;
   try {
-    return StorageService.loadPendingTakeRemovals();
-  } catch {
-    return [];
-  }
-}
-function savePendingRemovals(): void {
-  try {
-    StorageService.savePendingTakeRemovals([...unresolvedCancels]);
-  } catch (error) {
-    if (__DEV__) console.warn('[transcripts] could not save pending removals:', error);
-  }
-}
-function cancelTakeOrRemember(takeId: string, tracked: boolean): boolean {
-  try {
-    AppGroupStorage.takeAuthority.cancel(takeId);
-    if (unresolvedCancels.delete(takeId)) savePendingRemovals();
+    try {
+      authority.cancel(row.id);
+    } catch (error) {
+      if (row.takeTracked && authority.listLive().includes(row.id)) throw error;
+    }
+    if (!row.takeTracked) {
+      authority.dropLegacy([row.id, row.jobId].filter((id): id is string => !!id));
+    }
     return true;
   } catch (error) {
-    if (tracked && !unresolvedCancels.has(takeId)) {
-      unresolvedCancels.add(takeId);
-      savePendingRemovals();
-    }
-    if (__DEV__) console.warn('[transcripts] could not cancel take:', error);
-    return !tracked;
+    if (__DEV__) console.warn('[transcripts] could not remove the take:', error);
+    return false;
   }
 }
 async function eraseRecordingsConfirmed(): Promise<boolean> {
-  for (const takeId of [...unresolvedCancels]) cancelTakeOrRemember(takeId, true);
   let confirmed: boolean;
   try {
     confirmed = (await erasePendingVerifiedAudio()).length === 0;
@@ -189,7 +175,6 @@ async function eraseRecordingsConfirmed(): Promise<boolean> {
     if (__DEV__) console.warn('[transcripts] could not erase covered audio:', error);
     confirmed = false;
   }
-  confirmed = confirmed && unresolvedCancels.size === 0;
   recordingErasureOpen = !confirmed;
   return confirmed;
 }
@@ -491,11 +476,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           if (stored.length || pendingJobs.length) throw error;
         }
       }
-      // Takes whose rows were removed but whose cancel is still refused stay removed across restarts.
-      for (const takeId of [...unresolvedCancels]) cancelTakeOrRemember(takeId, true);
       const covered = new Set([
         ...blocked,
-        ...unresolvedCancels,
         ...guarded
           .filter((row) => !live?.has(row.id))
           .flatMap((row) => [row.id, row.jobId].filter((id): id is string => !!id)),
@@ -513,10 +495,6 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       let removedSilentTake = false;
       const activeKeyboardJobId = AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_RECORDING_JOB_ID);
       for (const id of live ?? []) {
-        if (unresolvedCancels.has(id)) {
-          hasUnsettledTake = true;
-          continue;
-        }
         try {
           if (!mayReadTake(id, accountKey)) {
             hasUnsettledTake = true;
@@ -1299,11 +1277,13 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           deletedCloudId = target?.cloudId;
           audioUrlToDelete = target?.audioUrl;
           const transcripts = get().transcripts.filter((t) => t.id !== id);
-          // The native take is stopped before the row goes, so no admission can start from a
-          // recording the user already deleted; a refused cancel is saved before the row is removed.
-          // A legacy recording has no native take of its own, so its cancel may refuse.
-          if (Platform.OS === 'ios' && target)
-            cancelTakeOrRemember(target.id, !!target.takeTracked);
+          // The native owner stops the take before the row goes, so nothing can admit, retry or
+          // publish from a recording the user deleted; if it refuses, the row stays.
+          if (Platform.OS === 'ios' && target && !removeTakeOwner(target)) {
+            recordingErasureOpen = true;
+            set({ erasureNotice: RECORDING_ERASURE_NOTICE, isLoading: false });
+            throw new Error('The recording could not be removed yet; it is tried again.');
+          }
           await StorageService.saveTranscripts(transcripts);
           if (deletedCloudId) {
             queueCloudTranscriptionDelete(deletedCloudId);
@@ -1479,7 +1459,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       await ensureLoaded();
       const audioToDelete: string[] = [];
       const tombstonedIds: string[] = [];
-      const tombstonedTracked = new Set<string>();
+      let removalRefused = false;
       await exclusive(async () => {
         if (expectedEpoch !== undefined && expectedEpoch !== historyEpoch) return;
         const pendingDeletes = getPendingDeleteCloudIds();
@@ -1534,9 +1514,13 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           if (remote.deleted_at) {
             for (const idx of findMatchingIndices(remote)) {
               const row = rows[idx];
+              // A row stays until its take's owner has accepted the removal; the next pass retries.
+              if (Platform.OS === 'ios' && !removeTakeOwner(row)) {
+                removalRefused = true;
+                continue;
+              }
               removedIndices.add(idx);
               tombstonedIds.push(row.id);
-              if (row.takeTracked) tombstonedTracked.add(row.id);
               mutated = true;
               if (row.id === currentId) removedCurrent = true;
               if (row.audioUrl && !activeRetryAudioUris.has(row.audioUrl)) {
@@ -1618,12 +1602,6 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         if (mutated) {
           const next =
             removedIndices.size > 0 ? rows.filter((_, idx) => !removedIndices.has(idx)) : rows;
-          // A deletion made on another device stops this iPhone's native take before the row goes.
-          if (Platform.OS === 'ios') {
-            for (const takeId of tombstonedIds) {
-              cancelTakeOrRemember(takeId, tombstonedTracked.has(takeId));
-            }
-          }
           await StorageService.saveTranscripts(next);
           set({
             transcripts: next,
@@ -1641,9 +1619,12 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           erasureNotice: KEPT_COPY_NOTICE,
         });
       }
+      if (removalRefused) {
+        recordingErasureOpen = true;
+        set({ erasureNotice: RECORDING_ERASURE_NOTICE });
+      }
       if (tombstonedIds.length > 0 && Platform.OS === 'ios') {
-        // The takes were cancelled before their rows went; this pass retries any refused cancel and
-        // proves the erasure.
+        // The takes were removed at their owner before their rows went; this pass proves the erasure.
         const erased = await eraseRecordingsConfirmed();
         if (!erased && !get().erasureNotice) set({ erasureNotice: RECORDING_ERASURE_NOTICE });
       }

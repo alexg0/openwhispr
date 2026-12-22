@@ -45,6 +45,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
       readWinner: mockTakeReadWinner,
       clear: mockTakeClear,
       cancel: mockTakeCancel,
+      dropLegacy: jest.fn(),
       erasePendingAudio: mockErasePendingAudio,
       eraseCoveredDirectOutbox: mockEraseCoveredDirectOutbox,
     },
