@@ -4,7 +4,10 @@ import type { ResolvedProfile } from '@/lib/dictationProfiles';
 import { decodeNativeTakeContext, encodeNativeAppContext } from '@/lib/nativeKeyboardContext';
 import { processNativeAppTake } from '@/lib/processNativeAppTake';
 import type { Transcript, TranscriptionRequest } from '@/types';
-import type { DictationProcessingResult } from '@/lib/transcribeAndCleanup';
+import type {
+  DictationProcessingLifecycle,
+  DictationProcessingResult,
+} from '@/lib/transcribeAndCleanup';
 
 export const COMPARISON_JOB_SEPARATOR = '-compare-';
 
@@ -49,7 +52,11 @@ export async function compareWithProfileTake(input: {
   };
   /** True while the compared recording is still in History for the account that compares it. */
   sourceIsPresent: () => boolean;
-  process: (request: TranscriptionRequest) => Promise<DictationProcessingResult>;
+  /** `lifecycle.shouldCancel` turns true once the recording is deleted: cleanup must then not send. */
+  process: (
+    request: TranscriptionRequest,
+    lifecycle: DictationProcessingLifecycle,
+  ) => Promise<DictationProcessingResult>;
   saveWinner: Processed['saveWinner'];
   onFailed: Processed['onFailed'];
   now?: number;
@@ -98,7 +105,7 @@ export async function compareWithProfileTake(input: {
     // The recording can be deleted while its copy is made, so the first send checks again.
     process: async (request) => {
       if (!mayWrite()) abandon();
-      return input.process(request);
+      return input.process(request, { shouldCancel: () => !mayWrite() });
     },
     saveWinner: input.saveWinner,
     onFailed: input.onFailed,

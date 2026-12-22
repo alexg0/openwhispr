@@ -1962,6 +1962,7 @@ describe('Try with another profile', () => {
           cleanupOptions: expect.objectContaining({ prompt: expect.stringContaining('${output}') }),
         }),
       }),
+      expect.anything(),
     );
   });
 
@@ -2017,6 +2018,24 @@ describe('Try with another profile', () => {
     const sent = mockTranscribeAndCleanup.mock.calls.at(-1)![0] as { jobId: string };
     expect(sent.jobId).toMatch(/-compare-\d+$/);
     expect(sent.jobId).not.toMatch(/-retry-/);
+  });
+
+  it('tells the cleanup pass to stop once the compared recording is gone, so no unfinished comparison sends', async () => {
+    useTranscriptStore.setState({ transcripts: [appRecording()] });
+    let seen: boolean[] = [];
+    mockTranscribeAndCleanup.mockImplementationOnce(
+      async (_request: unknown, lifecycle?: { shouldCancel?: () => boolean }) => {
+        seen.push(lifecycle?.shouldCancel?.() === true);
+        useTranscriptStore.setState({ transcripts: [] });
+        seen.push(lifecycle?.shouldCancel?.() === true);
+        throw new Error('stopped');
+      },
+    );
+    await useTranscriptStore
+      .getState()
+      .retryTranscript('t1', { profileId: 'online' })
+      .catch(() => undefined);
+    expect(seen).toEqual([false, true]);
   });
 
   it('saves, reports and syncs nothing when Clear removed the source mid-rerun, and leaves its kept copy to the index', async () => {
@@ -2523,6 +2542,7 @@ describe('Try with another profile', () => {
       expect(mockTranscodeToWav).toHaveBeenCalledWith(KEPT_URI);
       expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
         expect.objectContaining({ provider: 'local' }),
+        expect.anything(),
       );
       const rows = useTranscriptStore.getState().transcripts;
       expect(rows).toHaveLength(2);

@@ -850,7 +850,25 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
                   },
                   finish: finishRecoveredTranscription,
                   saveWinner: get().saveTakeWinner,
+                  mayFinish: () => {
+                    const comparedKey = COMPARISON_JOB_ID.exec(candidate.id)?.[1];
+                    return (
+                      !comparedKey ||
+                      get().transcripts.some(
+                        (item) => item.id === comparedKey || item.jobId === comparedKey,
+                      )
+                    );
+                  },
                 });
+                // A comparison whose recording is gone sends nothing; the winner step cancels it.
+                const comparedKey = COMPARISON_JOB_ID.exec(candidate.id)?.[1];
+                if (
+                  comparedKey &&
+                  !get().transcripts.some(
+                    (item) => item.id === comparedKey || item.jobId === comparedKey,
+                  )
+                )
+                  await get().saveTakeWinner(candidate.id);
               } catch (error) {
                 if (__DEV__) console.warn('[transcripts] could not settle recovered take:', error);
               } finally {
@@ -1212,7 +1230,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
               keptAudioEpoch() === epoch &&
               get().transcripts.some((t) => t.id === id) &&
               useAuthStore.getState().user?.id === identity?.userId,
-            process: async (request) => {
+            process: async (request, lifecycle) => {
               const temporary: string[] = [];
               try {
                 if (
@@ -1222,14 +1240,17 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
                 ) {
                   const converted = await AudioTools.transcodeToWav(request.audioUri);
                   temporary.push(converted.uri);
-                  return await transcribeAndCleanup({
-                    ...request,
-                    audioUri: converted.uri,
-                    fileName: `${id}-retry.wav`,
-                    mimeType: 'audio/wav',
-                  });
+                  return await transcribeAndCleanup(
+                    {
+                      ...request,
+                      audioUri: converted.uri,
+                      fileName: `${id}-retry.wav`,
+                      mimeType: 'audio/wav',
+                    },
+                    lifecycle,
+                  );
                 }
-                return await transcribeAndCleanup(request);
+                return await transcribeAndCleanup(request, lifecycle);
               } finally {
                 await AudioTools.cleanup(temporary).catch(() => undefined);
               }
@@ -1467,8 +1488,15 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           }
           if (Platform.OS === 'ios') {
             try {
-              if (target) AppGroupStorage.takeAuthority.cancel(target.id);
-              for (const takeId of abandoned.takeIds) AppGroupStorage.takeAuthority.cancel(takeId);
+              // A legacy recording has no native take of its own, so its cancel may refuse; that
+              // must not leave its comparisons able to send.
+              for (const takeId of [...(target ? [target.id] : []), ...abandoned.takeIds]) {
+                try {
+                  AppGroupStorage.takeAuthority.cancel(takeId);
+                } catch (cancelError) {
+                  if (__DEV__) console.warn('[transcripts] could not cancel take:', cancelError);
+                }
+              }
               await erasePendingVerifiedAudio();
             } catch (cleanupError) {
               if (__DEV__)
