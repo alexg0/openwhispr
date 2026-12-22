@@ -1991,7 +1991,7 @@ final class DirectDictation {
   }
 
   private func eligibleContext(forCapture: Bool = true) -> (DirectDictationConfig, EligibleEngine)? {
-    guard let config = currentConfig(forCapture: forCapture) else {
+    guard let config = currentConfig(forCapture: forCapture), !config.dictationHandoff else {
       // Keep a loaded Local model across a transient capture cooldown; only drop it when
       // the snapshot itself no longer names a Local model or a non-capture refusal applies.
       if currentConfig(forCapture: false) == nil {

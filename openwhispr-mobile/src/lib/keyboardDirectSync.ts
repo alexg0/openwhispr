@@ -43,6 +43,11 @@ export interface KeyboardDirectConfig {
   version: 3;
   enabled: boolean;
   disabledReason: KeyboardDirectDisabledReason | null;
+  /**
+   * The active profile's options run only in the app, so the keyboard hands every dictation over.
+   * The voice assistant's wand keeps its own route and stays in place.
+   */
+  dictationHandoff?: true;
   engine: 'cloud' | 'local';
   /** Set only when the keyboard transcribes on this iPhone, so null whenever the path is off. */
   local: { model: KeyboardLocalModel; languageHint: string | null } | null;
@@ -243,7 +248,12 @@ function disabledReason(inputs: KeyboardDirectInputs): KeyboardDirectDisabledRea
 
 /** Pure: the first failing condition, in the spec's order, sets `disabledReason`. */
 export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): KeyboardDirectConfig {
-  const reason = disabledReason(inputs);
+  // The profile hands dictation to the app, but it says nothing about the wand, whose route the
+  // other conditions alone decide.
+  const profileOnly =
+    inputs.profileNeedsApp === true &&
+    disabledReason({ ...inputs, profileNeedsApp: false }) === null;
+  const reason = profileOnly ? null : disabledReason(inputs);
   const enabled = reason === null;
   const local = isLocal(inputs);
   const engine = inputs.localEngine;
@@ -271,6 +281,7 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
     version: 3,
     enabled,
     disabledReason: reason,
+    ...(profileOnly ? { dictationHandoff: true as const } : {}),
     engine: local ? 'local' : 'cloud',
     local:
       enabled && local && engine?.engine === 'parakeet'

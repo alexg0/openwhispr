@@ -83,6 +83,9 @@ struct DirectDictationConfig: Equatable {
   /// nil for snapshots written before the keyboard could run the assistant, and whenever the app
   /// keeps the assistant for itself.
   var assistant: Assistant? = nil
+  /// True when the app keeps every dictation (the active profile's options run only there) and the
+  /// keyboard may run just the voice assistant.
+  var dictationHandoff: Bool = false
   /// The user chose to dictate here while other audio plays: the take pauses it, and the
   /// keyboard asks iOS to resume it afterwards. False keeps the handoff, which mixes with it.
   var pausesOtherAudio = false
@@ -126,6 +129,7 @@ struct DirectDictationConfig: Equatable {
         prompt: raw.translation?.prompt ?? ""
       ),
       assistant: decodeAssistant(raw, engine: engine),
+      dictationHandoff: raw.dictationHandoff ?? false,
       pausesOtherAudio: raw.pauseOtherAudio ?? false,
       speechPrompt: raw.speechPrompt ?? ""
     )
@@ -253,5 +257,6 @@ struct DirectDictationConfig: Equatable {
     let assistant: RawAssistant?
     let pauseOtherAudio: Bool?
     let speechPrompt: String?
+    let dictationHandoff: Bool?
   }
 }

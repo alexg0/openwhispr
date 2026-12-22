@@ -51,6 +51,12 @@ function inputs(overrides: Partial<KeyboardDirectInputs> = {}): KeyboardDirectIn
   };
 }
 
+const onCloud = {
+  onCloud: true,
+  dictionary: { personal: ['Kubernetes'], shared: ['Gizmo'] },
+  language: 'en',
+};
+
 describe('buildKeyboardDirectConfig', () => {
   it('carries the pause-audio choice only while the path is on', () => {
     expect(buildKeyboardDirectConfig(inputs({ pauseOtherAudio: true })).pauseOtherAudio).toBe(true);
@@ -107,12 +113,6 @@ describe('buildKeyboardDirectConfig', () => {
   });
 
   describe('assistant', () => {
-    const onCloud = {
-      onCloud: true,
-      dictionary: { personal: ['Kubernetes'], shared: ['Gizmo'] },
-      language: 'en',
-    };
-
     // The keyboard joins the parts as DirectAssistant.swift does; the result must be the prompt
     // the app's composer would send for the same field.
     function assemble(
@@ -299,10 +299,26 @@ describe('buildKeyboardDirectConfig', () => {
   });
 
   // A profile's own prompt, effort, temperature or request JSON travel only through the app.
-  it('hands a take to the app when the active profile carries settings the keyboard cannot send', () => {
-    const config = buildKeyboardDirectConfig(inputs({ profileNeedsApp: true }));
-    expect(config).toMatchObject({ enabled: false, disabledReason: 'custom_prompt' });
-    expect(buildKeyboardDirectConfig(inputs({ profileNeedsApp: false })).enabled).toBe(true);
+  it('hands dictation to the app for a profile the keyboard cannot send, and keeps the wand in place', () => {
+    const base = { assistant: onCloud } as const;
+    const config = buildKeyboardDirectConfig(inputs({ ...base, profileNeedsApp: true }));
+    expect(config).toMatchObject({ enabled: true, dictationHandoff: true });
+    expect(config.assistant).not.toBeNull();
+    const plain = buildKeyboardDirectConfig(inputs({ ...base, profileNeedsApp: false }));
+    expect(plain.enabled).toBe(true);
+    expect(plain).not.toHaveProperty('dictationHandoff');
+  });
+
+  it('keeps a profile handoff from enabling a path another condition has turned off', () => {
+    const config = buildKeyboardDirectConfig(
+      inputs({ settingEnabled: false, assistant: onCloud, profileNeedsApp: true }),
+    );
+    expect(config).toMatchObject({
+      enabled: false,
+      disabledReason: 'setting_off',
+      assistant: null,
+    });
+    expect(config).not.toHaveProperty('dictationHandoff');
   });
 
   // Dictate in place takes a Cloud dictation that has a custom cleanup prompt.

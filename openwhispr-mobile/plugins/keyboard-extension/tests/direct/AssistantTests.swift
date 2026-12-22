@@ -40,6 +40,7 @@ extension DirectDictationTests {
     assistantReviewRecovery()
     assistantDeadline()
     assistantNeedsItsBlock()
+    profileHandoffKeepsTheWand()
     assistantPauseAudio()
     assistantEdgeCases()
   }
@@ -559,6 +560,19 @@ extension DirectDictationTests {
       expect(a.h.transport.uploads.count, 0, "assistant killed: not resumed")
       expect(a.h.texts, [], "assistant killed: nothing typed")
     }
+  }
+
+  /// A profile whose options run only in the app hands every dictation over, and leaves the wand alone.
+  static func profileHandoffKeepsTheWand() {
+    let handoff = assistantConfig.replacingOccurrences(
+      of: #","futureField":1"#, with: #","dictationHandoff":true,"futureField":1"#)
+    expect(handoff != assistantConfig, true, "fixture carries the handoff flag")
+    let h = AssistantHarness(config: handoff)
+    defer { h.h.cleanup() }
+    expect(DirectDictationConfig.decode(handoff)?.dictationHandoff, true, "handoff flag decoded")
+    expect(DirectDictationConfig.decode(assistantConfig)?.dictationHandoff, false, "no flag: dictation stays in place")
+    expect(h.h.dictation.isEligible, false, "profile handoff: dictation goes to the app")
+    expect(h.h.dictation.canAssist, true, "profile handoff: the wand still runs in place")
   }
 
   static func assistantNeedsItsBlock() {
