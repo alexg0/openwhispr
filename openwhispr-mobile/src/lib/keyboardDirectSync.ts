@@ -268,9 +268,10 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
     cleanupEnabled: inputs.baseCleanupEnabled ?? inputs.cleanupEnabled,
     route: inputs.baseRoute !== undefined ? inputs.baseRoute : inputs.route,
   };
-  // An Offline profile dictates in place on the device and the wand keeps asking OpenWhispr Cloud
-  // (the snapshot carries both). Only a profile the keyboard cannot dictate under hands dictation
-  // to the app; an Offline profile never does.
+  // An Offline profile dictates in place only while the keyboard can run it: a signed-in account, a
+  // Parakeet model the app downloaded, and no custom cleanup prompt the keyboard cannot run. Any
+  // other state hands dictation to the app, as `localDisabledReason` says. The wand keeps asking
+  // OpenWhispr Cloud either way (the snapshot carries both).
   const wandRunsOnBase =
     inputs.assistant.onCloud && !isLocal(baseInputs) && disabledReason(baseInputs) === null;
   const profileHandsOff =

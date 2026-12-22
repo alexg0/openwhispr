@@ -13,7 +13,8 @@ import type { Transcript } from '@/types';
 type Row = Pick<Transcript, 'id' | 'requestContext' | 'localOnly' | 'takeTracked' | 'audioUrl'>;
 
 /**
- * The recording a "Try with…" reads: the seven-day copy the kept-audio index holds. Only a Home
+ * The recording a "Try with…" reads: the unexpired copy the kept-audio index holds, which exists
+ * only when Keep recent recordings kept it (for 7 days from the dictation). Only a Home
  * dictation is ever kept there, so the index entry is what says a row is one; a legacy row with
  * just its own audioUrl may equally be a note or meeting dictation, which this never offers.
  */

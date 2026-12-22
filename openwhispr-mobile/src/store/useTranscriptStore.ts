@@ -1126,8 +1126,9 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           set({ isLoading: false });
         }
       }
-      // A take the native owner settled has no file of its own: "Try with…" reads the seven-day copy
-      // the kept-audio index holds, and the result is its own row, never the take's.
+      // "Try with…" reads the copy the kept-audio index holds, which exists only while Keep recent
+      // recordings kept it and until the expiry it was given (7 days from the dictation); a take
+      // the native owner settled has no file of its own. The result is its own row, never the take's.
       const keptSource = keptTakeAudioFor(id)?.uri;
       // Only the index says a row is a Home dictation, so "Try with…" never falls back to a file of
       // the row's own, which a note or meeting dictation has too.
