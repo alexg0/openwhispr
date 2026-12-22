@@ -6,7 +6,7 @@
 import { TranscriptionService } from '@/services/transcription/TranscriptionService';
 import { transcribeAndCleanup } from '@/lib/transcribeAndCleanup';
 import { ReasoningService } from '@/services/reasoning/ReasoningService';
-import { snapshotProfileJob } from '@/lib/inferenceRouting';
+import { snapshotNamedProfileJob, snapshotProfileJob } from '@/lib/inferenceRouting';
 import { ProviderExecutionError } from '@/services/providers/ProviderExecution';
 import { getLocalReasoningReadiness } from '@/lib/localReasoning';
 import type { ReasoningRequest } from '@/types';
@@ -67,18 +67,15 @@ function providerFailure(code: string, status?: number): ProviderExecutionError 
   return new ProviderExecutionError(code as never, 'failed', { status });
 }
 
-// Automatic is withheld from the profile lists until its retries are safe, so its fallback engine
-// is exercised through a saved profile that carries the same fields.
-function engineProfiles(profileId: string) {
-  if (profileId !== 'automatic') return { activeId: profileId, profiles: [] };
+// Automatic is withheld from the profile lists, so its fallback engine is exercised by handing the
+// built-in profile straight to the job snapshot, the seam Try with uses.
+function engineJob(profileId: string) {
+  if (profileId !== 'automatic') return snapshotProfileJob(true);
   const { DEFAULT_DICTATION_PROFILES } = jest.requireActual('../dictationProfiles');
   const automatic = DEFAULT_DICTATION_PROFILES.find(
     (profile: { id: string }) => profile.id === 'automatic',
   );
-  return {
-    activeId: 'engine-automatic',
-    profiles: [{ ...automatic, id: 'engine-automatic', builtIn: false }],
-  };
+  return snapshotNamedProfileJob(automatic, true);
 }
 
 async function dictate(
@@ -89,9 +86,9 @@ async function dictate(
   mockConfig = {
     cleanupEnabled: true,
     inference: { dictation: { mode: 'openwhispr' }, cleanup: { mode: 'openwhispr' } },
-    dictationProfiles: engineProfiles(profileId),
+    dictationProfiles: { activeId: profileId, profiles: [] },
   };
-  const job = snapshotProfileJob(true);
+  const job = engineJob(profileId);
   if (!job) throw new Error('profile job was not created');
   const pending = transcribeAndCleanup({
     ...job,

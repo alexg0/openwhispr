@@ -14,7 +14,8 @@ type Row = Pick<Transcript, 'id' | 'requestContext' | 'localOnly' | 'takeTracked
 
 /** The recording a "Try with…" reads: the row's own file, or a settled take's seven-day copy. */
 export function tryWithSourceAudio(row: Row): string | undefined {
-  return row.takeTracked ? keptTakeAudioFor(row.id)?.uri : row.audioUrl;
+  // A legacy Home row keeps a copy in the index too, while its own audioUrl is cleared.
+  return keptTakeAudioFor(row.id)?.uri ?? (row.takeTracked ? undefined : row.audioUrl);
 }
 
 /**

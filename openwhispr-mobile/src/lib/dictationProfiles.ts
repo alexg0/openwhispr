@@ -142,14 +142,21 @@ export interface StoredDictationProfiles {
 export function listDictationProfiles(
   stored: StoredDictationProfiles | undefined,
 ): DictationProfile[] {
+  // An edit never adds a fallback to a built-in, and an added entry that names one is Automatic
+  // under another name, which stays withheld.
   const edited = new Map(
-    (stored?.profiles ?? []).map((profile) => [profile.id, pinOfflineProfile(profile)]),
+    (stored?.profiles ?? []).map((profile) => {
+      const { fallbackTo: _dropped, ...rest } = profile;
+      return [profile.id, pinOfflineProfile(rest)] as const;
+    }),
   );
   const defaults = DEFAULT_DICTATION_PROFILES.filter(
     (profile) => !WITHHELD_PROFILE_IDS.includes(profile.id),
   ).map((profile) => edited.get(profile.id) ?? profile);
   const added = (stored?.profiles ?? []).filter(
-    (profile) => !DEFAULT_DICTATION_PROFILES.some((candidate) => candidate.id === profile.id),
+    (profile) =>
+      !profile.fallbackTo &&
+      !DEFAULT_DICTATION_PROFILES.some((candidate) => candidate.id === profile.id),
   );
   return [...defaults, ...added];
 }

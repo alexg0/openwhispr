@@ -193,3 +193,14 @@ describe('Automatic is withheld', () => {
     expect(getActiveDictationProfile(stored)).toBeUndefined();
   });
 });
+
+describe('a saved profile that names a fallback', () => {
+  it('is never listed or selectable, whatever its id', () => {
+    const automatic = DEFAULT_DICTATION_PROFILES.find((profile) => profile.id === 'automatic')!;
+    const renamed = { ...automatic, id: 'my-auto', name: 'My auto', builtIn: false };
+    const stored = { activeId: 'my-auto', profiles: [renamed] };
+
+    expect(listDictationProfiles(stored).some((profile) => profile.id === 'my-auto')).toBe(false);
+    expect(getActiveDictationProfile(stored)).toBeUndefined();
+  });
+});

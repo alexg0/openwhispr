@@ -976,8 +976,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       }
       // A take the native owner settled has no file of its own: "Try with…" reads the seven-day copy
       // the kept-audio index holds, and the result is its own row, never the take's.
-      const keptSource = current.takeTracked ? keptTakeAudioFor(id)?.uri : undefined;
-      const sourceAudio = current.takeTracked ? keptSource : current.audioUrl;
+      const keptSource = keptTakeAudioFor(id)?.uri;
+      const sourceAudio = keptSource ?? (current.takeTracked ? undefined : current.audioUrl);
       if (!sourceAudio) {
         throw new Error(
           current.takeTracked
@@ -986,7 +986,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         );
       }
       // The kept copy belongs to the index, which alone erases it.
-      const ownsSource = !current.takeTracked;
+      const ownsSource = !current.takeTracked && !keptSource;
 
       if (!(await transcriptAudioExists(sourceAudio))) {
         const message = 'Audio file not found';
@@ -1549,7 +1549,12 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         }
       });
 
-      if (tombstonedIds.length > 0) await eraseKeptTakeAudio(tombstonedIds).catch(() => false);
+      if (
+        tombstonedIds.length > 0 &&
+        !(await eraseKeptTakeAudio(tombstonedIds).catch(() => false))
+      ) {
+        set({ error: 'A deleted recording could not be erased yet; it will be tried again.' });
+      }
       if (audioToDelete.length > 0) {
         await Promise.all(
           audioToDelete.map((uri) =>

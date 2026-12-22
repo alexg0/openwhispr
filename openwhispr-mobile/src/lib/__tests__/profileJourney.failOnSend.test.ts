@@ -6,7 +6,7 @@
  * network error; the workspace policy read answers a fixed unmanaged account so Automatic reaches
  * its providers.
  */
-import { snapshotProfileJob } from '@/lib/inferenceRouting';
+import { snapshotNamedProfileJob, snapshotProfileJob } from '@/lib/inferenceRouting';
 import { transcribeAndCleanup } from '@/lib/transcribeAndCleanup';
 import { getLocalReasoningReadiness } from '@/lib/localReasoning';
 import { AppleLLM } from '@/lib/appleLLM';
@@ -119,27 +119,24 @@ jest.mock('@/store/useCustomPromptsStore', () => ({
   getActiveCustomCleanupPrompt: () => undefined,
 }));
 
-// Automatic is withheld from the profile lists until its retries are safe, so its fallback engine
-// is exercised through a saved profile that carries the same fields.
-function engineProfiles(profileId: string) {
-  if (profileId !== 'automatic') return { activeId: profileId, profiles: [] };
+// Automatic is withheld from the profile lists, so its fallback engine is exercised by handing the
+// built-in profile straight to the job snapshot, the seam Try with uses.
+function engineJob(profileId: string) {
+  if (profileId !== 'automatic') return snapshotProfileJob(true);
   const { DEFAULT_DICTATION_PROFILES } = jest.requireActual('../dictationProfiles');
   const automatic = DEFAULT_DICTATION_PROFILES.find(
     (profile: { id: string }) => profile.id === 'automatic',
   );
-  return {
-    activeId: 'engine-automatic',
-    profiles: [{ ...automatic, id: 'engine-automatic', builtIn: false }],
-  };
+  return snapshotNamedProfileJob(automatic, true);
 }
 
 function job(profileId: string) {
   mockConfig = {
     cleanupEnabled: true,
     inference: { dictation: { mode: 'openwhispr' }, cleanup: { mode: 'openwhispr' } },
-    dictationProfiles: engineProfiles(profileId),
+    dictationProfiles: { activeId: profileId, profiles: [] },
   };
-  const snapshot = snapshotProfileJob(true);
+  const snapshot = engineJob(profileId);
   if (!snapshot) throw new Error('profile job was not created');
   return { ...snapshot, audioUri: 'file://take.wav', requestContext: 'recording' as const };
 }
