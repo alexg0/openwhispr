@@ -44,10 +44,31 @@ enum SpokenLanguage {
 
     var codes: [String] = []
     for part in parts {
-      guard let code = code(of: part) else { return [] }
-      if !codes.contains(code) { codes.append(code) }
+      guard let whole = code(of: part) else { return [] }
+      if !codes.contains(whole) { codes.append(whole) }
+      // The recognizer names only the dominant language of a part, so a sentence of another
+      // language in the same script is looked at on its own.
+      for sentence in sentences(of: part) {
+        if let other = code(of: sentence), !codes.contains(other) { codes.append(other) }
+      }
     }
     return codes
+  }
+
+  // Sentences long enough to name a language; shorter ones are borrowed words or fragments.
+  private static let minimumWordsPerSentence = 4
+
+  private static func sentences(of text: String) -> [String] {
+    let tokenizer = NLTokenizer(unit: .sentence)
+    tokenizer.string = text
+    var found: [String] = []
+    tokenizer.enumerateTokens(in: text.startIndex..<text.endIndex) { range, _ in
+      let sentence = String(text[range])
+      let words = sentence.split(whereSeparator: { !$0.isLetter && $0 != "'" && $0 != "’" })
+      if words.count >= minimumWordsPerSentence { found.append(sentence) }
+      return true
+    }
+    return found
   }
 
   private static func code(of text: String) -> String? {

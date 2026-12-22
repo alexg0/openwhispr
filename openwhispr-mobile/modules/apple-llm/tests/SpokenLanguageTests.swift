@@ -22,6 +22,10 @@ struct SpokenLanguageTests {
       ["English", "Russian"])
     // One borrowed term in another script is not mixed speech.
     expect("мы обсудили это вчера и решили обновить Kubernetes на следующей неделе", ["Russian"])
+    // Two languages in one script: the recognizer alone names only the dominant one (Spanish here).
+    expect(
+      "I will be at the office tomorrow morning with everyone from the team. Mañana por la tarde voy a estar en la oficina con todos los compañeros del equipo.",
+      ["Spanish", "English"])
     expect("ok", [])
     expect("", [])
     if failures > 0 { exit(1) }

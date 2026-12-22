@@ -76,6 +76,17 @@ describe('after cleaning', () => {
     ).toEqual({ ok: false, reason: 'language_changed', detail: 'de' });
   });
 
+  it('flags a reply that introduces a language the take never had', () => {
+    expect(
+      replyKeepsLanguage({
+        raw: 'we meet tomorrow at ten and then we go to lunch together',
+        reply: 'We meet tomorrow at ten. Dann gehen wir zusammen essen.',
+        rawLanguages: ['en'],
+        replyLanguages: ['en', 'de'],
+      }),
+    ).toEqual({ ok: false, reason: 'language_changed', detail: 'de' });
+  });
+
   it('flags a mixed Russian and English take that lost its Cyrillic', () => {
     expect(
       replyKeepsLanguage({

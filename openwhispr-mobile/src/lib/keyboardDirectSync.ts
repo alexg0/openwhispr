@@ -252,23 +252,28 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
   // other conditions alone decide.
   const profileOnly =
     inputs.profileNeedsApp === true &&
+    !isLocal(inputs) &&
+    inputs.assistant.onCloud &&
     disabledReason({ ...inputs, profileNeedsApp: false }) === null;
   const reason = profileOnly ? null : disabledReason(inputs);
   const enabled = reason === null;
+  // Nothing of a dictation the app runs is written: the wand needs the account and its own prompt.
+  const dictates = enabled && !profileOnly;
   const local = isLocal(inputs);
   const engine = inputs.localEngine;
-  const appleCleanup = enabled ? buildAppleCleanupConfig(inputs, local) : null;
+  const appleCleanup = dictates ? buildAppleCleanupConfig(inputs, local) : null;
   // The keyboard translates through /api/reason only, so a route whose AI runs on the device or
   // with the user's own provider (eligible here with cleanup off) never sends its text there. A
   // Local snapshot never translates either, whatever the cleanup route: the keyboard sends nothing
   // for a Local take (Local Mode with Cloud cleanup included), so a selected target hands the take
   // to the app.
   const translates =
-    enabled && !local && inputs.translationApplies && inputs.route?.cleanupMode === 'openwhispr';
+    dictates && !local && inputs.translationApplies && inputs.route?.cleanupMode === 'openwhispr';
   // The assistant rides on the Cloud path's session and audio upload: a Local take never reaches
   // the network, and a provider or on-device assistant route is the app's to run.
   const assists = enabled && !local && inputs.assistant.onCloud;
   const serverCleanupEnabled =
+    dictates &&
     !local &&
     inputs.cleanupEnabled &&
     inputs.route?.cleanupMode === 'openwhispr' &&
@@ -284,7 +289,7 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
     ...(profileOnly ? { dictationHandoff: true as const } : {}),
     engine: local ? 'local' : 'cloud',
     local:
-      enabled && local && engine?.engine === 'parakeet'
+      dictates && local && engine?.engine === 'parakeet'
         ? {
             model: localModelKeyForParakeetVersion(engine.version),
             languageHint: inputs.localLanguageHint,
@@ -305,9 +310,9 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
       agentName: customPrompt === null ? null : (inputs.cleanupAgentName ?? null),
     },
     appleCleanup,
-    dictionary: enabled ? inputs.dictionary : { personal: [], shared: [], prompt: '' },
-    speechPrompt: enabled ? inputs.speechPrompt : '',
-    snippets: enabled ? inputs.snippets : [],
+    dictionary: dictates ? inputs.dictionary : { personal: [], shared: [], prompt: '' },
+    speechPrompt: dictates ? inputs.speechPrompt : '',
+    snippets: dictates ? inputs.snippets : [],
     translation: { enabled: translates, prompt: translates ? DEFAULT_TRANSLATE_PROMPT : '' },
     assistant: assists
       ? {
@@ -318,7 +323,7 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
           }),
         }
       : null,
-    pauseOtherAudio: enabled && inputs.pauseOtherAudio,
+    pauseOtherAudio: dictates && inputs.pauseOtherAudio,
   };
 }
 

@@ -56,6 +56,10 @@ export function replyKeepsLanguage(input: {
     const kept = new Set(input.replyLanguages.map(baseLanguage));
     const lost = input.rawLanguages.find((code) => !kept.has(baseLanguage(code)));
     if (lost) return { ok: false, reason: 'language_changed', detail: lost };
+    // A language the take never had means part of it was translated, even when the rest stayed.
+    const had = new Set(input.rawLanguages.map(baseLanguage));
+    const introduced = input.replyLanguages.find((code) => !had.has(baseLanguage(code)));
+    if (introduced) return { ok: false, reason: 'language_changed', detail: introduced };
     return { ok: true };
   }
   // Without a detected language on both sides nothing shows the reply kept the language, since a

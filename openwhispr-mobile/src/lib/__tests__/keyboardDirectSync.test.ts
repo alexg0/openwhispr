@@ -304,9 +304,25 @@ describe('buildKeyboardDirectConfig', () => {
     const config = buildKeyboardDirectConfig(inputs({ ...base, profileNeedsApp: true }));
     expect(config).toMatchObject({ enabled: true, dictationHandoff: true });
     expect(config.assistant).not.toBeNull();
+    // Only the wand's own data is written: nothing the app's dictation would use.
+    expect(config.dictionary).toEqual({ personal: [], shared: [], prompt: '' });
+    expect(config).toMatchObject({
+      speechPrompt: '',
+      snippets: [],
+      cleanup: { enabled: false },
+      appleCleanup: null,
+      translation: { enabled: false },
+      pauseOtherAudio: false,
+    });
     const plain = buildKeyboardDirectConfig(inputs({ ...base, profileNeedsApp: false }));
     expect(plain.enabled).toBe(true);
     expect(plain).not.toHaveProperty('dictationHandoff');
+  });
+
+  it('turns the path off for a profile that needs the app when there is no wand to keep', () => {
+    const config = buildKeyboardDirectConfig(inputs({ profileNeedsApp: true }));
+    expect(config).toMatchObject({ enabled: false, disabledReason: 'custom_prompt', userId: null });
+    expect(config).not.toHaveProperty('dictationHandoff');
   });
 
   it('keeps a profile handoff from enabling a path another condition has turned off', () => {
