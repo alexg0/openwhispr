@@ -152,6 +152,23 @@ const RETRY_JOB_ID = /^(.+)-retry-\d+$/;
 // restart, and under the Retry identity that response would replace the row it was compared against.
 const COMPARISON_JOB_ID = /^(.+)-compare-\d+$/;
 
+// A comparison whose recording is gone is cancelled and its unfinished row leaves persisted
+// History first, since the verified erasure refuses a copy that a History row still names.
+function comparisonsOf(
+  keys: readonly string[],
+  rows: readonly Transcript[],
+  liveIds: readonly string[],
+): { takeIds: string[]; rows: Transcript[] } {
+  const belongs = (id: string | undefined): boolean =>
+    !!id && keys.some((key) => id.startsWith(`${key}-compare-`) && COMPARISON_JOB_ID.test(id));
+  return {
+    takeIds: liveIds.filter(belongs),
+    rows: rows.filter(
+      (row) => row.status !== 'completed' && (belongs(row.id) || belongs(row.jobId)),
+    ),
+  };
+}
+
 // The target a keyboard job was recorded with. Lazy: keyboardTranslationSync reaches back into the
 // stores this one is loaded beside.
 function keyboardTranslationTargetFor(jobId: string): string | undefined {
@@ -476,6 +493,12 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             // take's copy to the owner's erasure. A failed comparison row is not a result, so it
             // cannot carry a recovery past the source's deletion; a completed one stays.
             AppGroupStorage.takeAuthority.cancel(id);
+            for (let at = loaded.length - 1; at >= 0; at -= 1) {
+              if (loaded[at].id === id || loaded[at].jobId === id) {
+                loaded.splice(at, 1);
+                removedSilentTake = true;
+              }
+            }
             continue;
           }
           if (!mayReadTake(id, accountKey)) {
@@ -850,8 +873,15 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           // A recovery that began before the recording was deleted must not publish after it: the
           // comparison is cancelled unless it already is a completed row of its own.
           if (!sourceKept && own?.status !== 'completed') {
-            if (mayReadTake(takeId, accountKey)) AppGroupStorage.takeAuthority.cancel(takeId);
-            if (own) set({ transcripts: rows.filter((row) => row !== own) });
+            if (own) {
+              const kept = rows.filter((row) => row !== own);
+              await StorageService.saveTranscripts(kept);
+              set({ transcripts: kept });
+            }
+            if (mayReadTake(takeId, accountKey)) {
+              AppGroupStorage.takeAuthority.cancel(takeId);
+              await erasePendingVerifiedAudio().catch(() => []);
+            }
             return false;
           }
         }
@@ -989,6 +1019,15 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       await ensureLoaded();
       const current = get().transcripts.find((t) => t.id === id);
       if (!current) throw new Error('Transcript not found');
+      // A comparison's Retry never sends once the recording it compared is gone.
+      const comparedOf = COMPARISON_JOB_ID.exec(current.jobId ?? current.id)?.[1];
+      if (
+        comparedOf &&
+        current.status !== 'completed' &&
+        !get().transcripts.some((row) => row.id === comparedOf || row.jobId === comparedOf)
+      ) {
+        throw new Error('The recording this compared was deleted.');
+      }
       // "Try with…": the saved take reruns through the chosen profile only; a keyboard take or a
       // Local one keeps its own route, since its audio may not leave this iPhone.
       let profileJob: ReturnType<typeof snapshotNamedProfileJob>;
@@ -1401,7 +1440,21 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           const target = get().transcripts.find((t) => t.id === id);
           deletedCloudId = target?.cloudId;
           audioUrlToDelete = target?.audioUrl;
-          const transcripts = get().transcripts.filter((t) => t.id !== id);
+          let abandoned: { takeIds: string[]; rows: Transcript[] } = { takeIds: [], rows: [] };
+          if (target && Platform.OS === 'ios') {
+            try {
+              abandoned = comparisonsOf(
+                [target.id, ...(target.jobId ? [target.jobId] : [])],
+                get().transcripts,
+                AppGroupStorage.takeAuthority.listLive(),
+              );
+            } catch {
+              // An unreadable owner cancels nothing here; the next load cancels what it finds.
+            }
+          }
+          const transcripts = get().transcripts.filter(
+            (t) => t.id !== id && !abandoned.rows.includes(t),
+          );
           await StorageService.saveTranscripts(transcripts);
           if (deletedCloudId) {
             queueCloudTranscriptionDelete(deletedCloudId);
@@ -1409,6 +1462,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           if (Platform.OS === 'ios') {
             try {
               if (target) AppGroupStorage.takeAuthority.cancel(target.id);
+              for (const takeId of abandoned.takeIds) AppGroupStorage.takeAuthority.cancel(takeId);
               await erasePendingVerifiedAudio();
             } catch (cleanupError) {
               if (__DEV__)
