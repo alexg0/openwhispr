@@ -1301,13 +1301,11 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         // same way a first-pass success does.
         if (!keepsOriginal && ownsSource) {
           // A successful retry of a legacy row releases its last source file; a dictation with the
-          // keep setting on is copied aside first, so Try with still has audio to read. Only a row
-          // that says it was a keyboard or Home dictation is kept: an unknown recording or an
-          // upload never was.
-          if (
-            (current.requestContext === 'keyboard' || current.requestContext === 'recording') &&
-            keepsSuccessfulAudio()
-          ) {
+          // keep setting on is copied aside first, so Try with still has audio to read. Only a
+          // keyboard row is known to be a dictation: an older 'recording' row is the same tag for
+          // a Home dictation, a note's dictation and a meeting, and nothing on it says which, so
+          // it keeps nothing.
+          if (current.requestContext === 'keyboard' && keepsSuccessfulAudio()) {
             const epoch = keptAudioEpoch();
             await keepTakeAudio({
               id,

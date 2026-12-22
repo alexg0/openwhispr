@@ -1758,8 +1758,9 @@ describe('clearing history', () => {
 
 // OPEN-6: "Try with…" reruns a saved take through another dictation profile.
 describe('a legacy History retry that releases its last source', () => {
-  // OPEN-72: a Home dictation ('recording') and a keyboard dictation are both known dictations.
-  it.each(['keyboard', 'recording'] as const)(
+  // OPEN-72: a keyboard row is a known dictation. A legacy 'recording' row is not: note dictations
+  // carry the same tag, so it keeps nothing below.
+  it.each(['keyboard'] as const)(
     'keeps a known %s dictation for seven days before the source is erased',
     async (requestContext) => {
       const order: string[] = [];
@@ -1789,7 +1790,7 @@ describe('a legacy History retry that releases its last source', () => {
   );
 
   // OPEN-72: an upload never is a dictation, so its audio is not kept.
-  it.each(['file'] as const)(
+  it.each(['file', 'recording'] as const)(
     'keeps no copy of a legacy %s row after a successful Retry',
     async (requestContext) => {
       const row = failedTranscript({ requestContext, jobId: undefined });
