@@ -42,7 +42,7 @@ enum SpokenLanguage {
     Script(ranges: [0x0F00...0x0FFF], unspaced: true),  // Tibetan
     Script(ranges: [0x1000...0x109F], unspaced: true),  // Myanmar
     Script(ranges: [0x1780...0x17FF], unspaced: true),  // Khmer
-    Script(ranges: [0x3040...0x30FF, 0x31F0...0x31FF, 0x3400...0x4DBF, 0x4E00...0x9FFF], unspaced: true),  // Japanese and Chinese
+    Script(ranges: [0x3040...0x30FF, 0x31F0...0x31FF, 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xFF66...0xFF9F], unspaced: true),  // Japanese and Chinese, halfwidth kana included
   ]
 
   private static func scriptIndex(of scalar: Unicode.Scalar) -> Int? {
@@ -57,12 +57,14 @@ enum SpokenLanguage {
   // sound mark belongs to no script of its own, and the app's check skips it the same way.
   private static let kanaAndHan: [(id: Int, ranges: [ClosedRange<UInt32>])] = [
     (1000, [0x3040...0x309F]),
-    (1001, [0x30A0...0x30FB, 0x30FD...0x30FF, 0x31F0...0x31FF]),
+    (1001, [0x30A0...0x30FB, 0x30FD...0x30FF, 0x31F0...0x31FF, 0xFF66...0xFF9F]),
     (1002, [0x3400...0x4DBF, 0x4E00...0x9FFF]),
   ]
+  // The prolonged sound mark and the halfwidth voicing marks, which the app's check skips as well.
+  private static let markOfNoScript: Set<UInt32> = [0x30FC, 0xFF70, 0xFF9E, 0xFF9F]
   static func scripts(in text: String) -> Set<Int> {
     Set(text.unicodeScalars.compactMap { scalar -> Int? in
-      guard scalar.properties.isAlphabetic, scalar.value != 0x30FC else { return nil }
+      guard scalar.properties.isAlphabetic, !markOfNoScript.contains(scalar.value) else { return nil }
       if let fine = kanaAndHan.first(where: { $0.ranges.contains { $0.contains(scalar.value) } }) {
         return fine.id
       }

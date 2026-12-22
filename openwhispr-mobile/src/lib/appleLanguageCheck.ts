@@ -38,9 +38,10 @@ const SCRIPT_TESTS = SCRIPT_NAMES.map(
   (name) => [name, new RegExp(`\\p{Script=${name}}`, 'u')] as const,
 );
 
-// The prolonged sound mark (ー) is a letter of no script, which kana words use constantly; counting it
-// unlisted would leave every Japanese take with one unchecked. SpokenLanguage.swift skips it too.
-const PROLONGED_SOUND_MARKS = /[\u30FC\uFF70]/gu;
+// The prolonged sound mark (ー) and the halfwidth voicing marks are letters of no script, which kana
+// words use constantly; counting them unlisted would leave every Japanese take with one unchecked.
+// SpokenLanguage.swift skips the same four scalars, and takes halfwidth kana (U+FF66-FF9F) as kana.
+const PROLONGED_SOUND_MARKS = /[\u30FC\uFF70\uFF9E\uFF9F]/gu;
 const lettersOf = (text: string): string[] =>
   text.replace(PROLONGED_SOUND_MARKS, '').match(/\p{L}/gu) ?? [];
 
@@ -57,6 +58,48 @@ export function scriptsIn(text: string): Set<string> {
 /** Whether `text` has a letter in none of the scripts above, which no check here can follow. */
 export function hasUnlistedScript(text: string): boolean {
   return lettersOf(text).some((letter) => !SCRIPT_TESTS.some(([, test]) => test.test(letter)));
+}
+
+// Hiragana, Katakana and Han are one writing system to a language detector: it names Japanese or
+// Chinese once for all three.
+const UNSPACED = new Set([
+  'Han',
+  'Hiragana',
+  'Katakana',
+  'Thai',
+  'Lao',
+  'Tibetan',
+  'Myanmar',
+  'Khmer',
+]);
+const CJK = new Set(['Han', 'Hiragana', 'Katakana']);
+const MIN_WORDS_PER_SPACED_SCRIPT = 2;
+const MIN_LETTERS_PER_UNSPACED_SCRIPT = 4;
+
+/**
+ * How many writing systems the text really speaks in, by the measure the detector uses: a spaced
+ * script needs two words, an unspaced one four letters, so one borrowed name doesn't count.
+ */
+function spokenGroups(text: string): number {
+  const letters = new Map<string, number>();
+  const words = new Map<string, number>();
+  let inWord: string | undefined;
+  for (const char of text.replace(PROLONGED_SOUND_MARKS, '')) {
+    const script = SCRIPT_TESTS.find(([, test]) => test.test(char))?.[0];
+    if (!script) {
+      if (!/\p{L}|'|\u2019/u.test(char)) inWord = undefined;
+      continue;
+    }
+    const group = CJK.has(script) ? 'cjk' : script;
+    letters.set(group, (letters.get(group) ?? 0) + 1);
+    if (inWord !== group) words.set(group, (words.get(group) ?? 0) + 1);
+    inWord = group;
+  }
+  return [...letters.keys()].filter((group) =>
+    group === 'cjk' || UNSPACED.has(group)
+      ? (letters.get(group) ?? 0) >= MIN_LETTERS_PER_UNSPACED_SCRIPT
+      : (words.get(group) ?? 0) >= MIN_WORDS_PER_SPACED_SCRIPT,
+  ).length;
 }
 
 export function baseLanguage(code: string): string {
@@ -92,6 +135,13 @@ export function replyKeepsLanguage(input: {
     const had = new Set(input.rawLanguages.map(baseLanguage));
     const introduced = input.replyLanguages.find((code) => !had.has(baseLanguage(code)));
     if (introduced) return { ok: false, reason: 'language_changed', detail: introduced };
+    // A list that names fewer languages than the text has writing systems is partial: it missed a
+    // language, so equal lists on both sides don't show the reply kept it. Only an unchanged reply
+    // is safe then.
+    const partial = spokenGroups(input.raw) > had.size || spokenGroups(input.reply) > kept.size;
+    if (partial && input.reply.trim() !== input.raw.trim()) {
+      return { ok: false, reason: 'unverified', detail: 'partial_languages' };
+    }
     return { ok: true };
   }
   // Without a detected language on both sides nothing shows the reply kept the language, since a

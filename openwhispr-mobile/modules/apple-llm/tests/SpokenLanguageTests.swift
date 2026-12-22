@@ -63,6 +63,8 @@ struct SpokenLanguageTests {
     checkScripts(SpokenLanguage.scripts(in: "漢字").count == 1, "han is one script")
     checkScripts(SpokenLanguage.scripts(in: "ひらがなカタカナ漢字").count == 3, "the three stay apart")
     checkScripts(SpokenLanguage.scripts(in: "ー").isEmpty, "the prolonged sound mark names no script")
+    checkScripts(SpokenLanguage.scripts(in: "ｺﾝﾋﾟｭｰﾀｰ") == SpokenLanguage.scripts(in: "コンピュータ"), "halfwidth kana are Katakana")
+    checkScripts(SpokenLanguage.scripts(in: "ﾞﾟｰ").isEmpty, "the halfwidth marks name no script")
     if failures > 0 { exit(1) }
     print("spoken language tests passed")
   }

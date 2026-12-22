@@ -7,6 +7,8 @@ import {
   gateAppleCleanup,
   classifySampleResult,
   replyKeepsLanguage,
+  scriptsIn,
+  hasUnlistedScript,
 } from '@/lib/appleLanguageCheck';
 import { AppleLLM } from '@/lib/appleLLM';
 
@@ -117,6 +119,52 @@ describe('after cleaning', () => {
         reply: 'コーヒーを飲みながら、明日の会議の資料を読みました。',
         rawLanguages: ['ja'],
         replyLanguages: ['ja'],
+      }),
+    ).toEqual({ ok: true });
+  });
+
+  // Intent (OPEN-72): halfwidth kana are Katakana to both checks; their voicing marks name no script.
+  it('treats halfwidth kana as Katakana and leaves their voicing marks unchecked', () => {
+    expect(scriptsIn('ｺﾝﾋﾟｭｰﾀｰ')).toEqual(new Set(['Katakana']));
+    expect(hasUnlistedScript('ｶﾞｷﾞｸﾞ')).toBe(false);
+    expect(
+      replyKeepsLanguage({
+        raw: 'ｺﾝﾋﾟｭｰﾀｰで会議の資料を読みました',
+        reply: '计算机 会议 资料',
+        rawLanguages: ['ja'],
+        replyLanguages: ['ja'],
+      }),
+    ).toEqual({ ok: false, reason: 'script_missing', detail: 'Katakana' });
+  });
+
+  // Intent (OPEN-72): equal language lists that name fewer languages than the text has writing
+  // systems are partial, so a changed reply is not shown to have kept its language.
+  it('rejects changed text when equal language lists miss a writing system, and passes unchanged text', () => {
+    const raw =
+      'Мы встретились в понедельник и обсудили the quarterly budget with the finance team';
+    const partial = { rawLanguages: ['ru'], replyLanguages: ['ru'] };
+    expect(
+      replyKeepsLanguage({
+        raw,
+        reply: 'Мы встретились в понедельник и обсудили квартальный бюджет с финансовой командой',
+        ...partial,
+      }),
+    ).toEqual({ ok: false, reason: 'script_missing', detail: 'Latin' });
+    expect(
+      replyKeepsLanguage({
+        raw,
+        reply:
+          'Мы встретились в понедельник, и обсудили the quarterly budget with the finance team.',
+        ...partial,
+      }),
+    ).toEqual({ ok: false, reason: 'unverified', detail: 'partial_languages' });
+    expect(replyKeepsLanguage({ raw, reply: raw, ...partial })).toEqual({ ok: true });
+    expect(
+      replyKeepsLanguage({
+        raw,
+        reply: `${raw}.`,
+        rawLanguages: ['ru', 'en'],
+        replyLanguages: ['ru', 'en'],
       }),
     ).toEqual({ ok: true });
   });
