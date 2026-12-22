@@ -156,8 +156,11 @@ jest.mock('@/store/useUsageStore', () => ({
   ),
 }));
 jest.mock('@/store/useConfigStore', () => ({
-  useConfigStore: (selector: (state: { updateConfig: jest.Mock }) => unknown) =>
-    selector({ updateConfig: jest.fn() }),
+  useConfigStore: Object.assign(
+    (selector: (state: { updateConfig: jest.Mock }) => unknown) =>
+      selector({ updateConfig: jest.fn() }),
+    { getState: () => ({ config: {} }) },
+  ),
 }));
 jest.mock('@/store/useAuthStore', () => ({
   useAuthStore: (selector: (state: { user: null }) => unknown) => selector({ user: null }),

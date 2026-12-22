@@ -4,6 +4,8 @@ import { acquireCaptureLease, releaseCaptureLease } from '@/lib/captureLease';
 
 // The recording path pulls in expo-sqlite-backed stores and the whole transcription pipeline;
 // mock it away so these tests stay on the capture lease.
+jest.mock('../../../modules/app-group-storage/src', () => ({ AppGroupStorage: {} }));
+jest.mock('../../../modules/background-uploader/src', () => ({ BackgroundUploader: {} }));
 jest.mock('expo-file-system/legacy', () => ({
   getInfoAsync: jest.fn(),
   deleteAsync: jest.fn(async () => undefined),
