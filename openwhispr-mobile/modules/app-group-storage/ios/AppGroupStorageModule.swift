@@ -44,6 +44,7 @@ public class AppGroupStorageModule: Module {
   private let clipboardDelivery = NativeClipboardDelivery()
   private let stopRequestedKey = "keyboard_stop_requested"
   private let stopRequestedAtMsKey = "keyboard_stop_requested_at_ms"
+  private let stopRequestedTakeKey = "keyboard_stop_requested_take"
   private let cancelRequestedKey = "keyboard_cancel_requested"
   // Stamped by the keyboard (requestStart) and the hotkey (startWarm) before
   // they post startRecording; the start observer consumes it (DarwinStartRequest).
@@ -892,6 +893,7 @@ public class AppGroupStorageModule: Module {
     defaults.set("0", forKey: "background_session_warm_mic")
     defaults.removeObject(forKey: stopRequestedKey)
     defaults.removeObject(forKey: stopRequestedAtMsKey)
+    defaults.removeObject(forKey: stopRequestedTakeKey)
     defaults.removeObject(forKey: startRequestedAtMsKey)
     defaults.removeObject(forKey: cancelRequestedKey)
     defaults.removeObject(forKey: "keyboard_audio_level")
@@ -968,6 +970,7 @@ public class AppGroupStorageModule: Module {
     if clearStopRequested {
       defaults.removeObject(forKey: stopRequestedKey)
       defaults.removeObject(forKey: stopRequestedAtMsKey)
+      defaults.removeObject(forKey: stopRequestedTakeKey)
     }
     if clearAudioLevel {
       defaults.removeObject(forKey: "keyboard_audio_level")
@@ -1931,6 +1934,7 @@ public class AppGroupStorageModule: Module {
     let active = isClipRecording
     let level = latestAudioLevel
     let startedAtMs = clipStartedAtMs
+    let takeID = currentRecordingJobId
     audioStateLock.unlock()
 
     guard active else { return }
@@ -1940,16 +1944,18 @@ public class AppGroupStorageModule: Module {
     let levelString = String(format: "%.3f", max(0, min(1, level)))
     defaults.set(levelString, forKey: "keyboard_audio_level")
 
-    checkStopRequest(defaults: defaults, startedAtMs: startedAtMs, source: "metering")
+    checkStopRequest(defaults: defaults, startedAtMs: startedAtMs, takeID: takeID, source: "metering")
   }
 
-  private func checkStopRequest(defaults: UserDefaults, startedAtMs: Int64, source: String) {
+  private func checkStopRequest(defaults: UserDefaults, startedAtMs: Int64, takeID: String?, source: String) {
     let stopRequested = defaults.string(forKey: stopRequestedKey)
     let stopRequestedAtMsRaw = defaults.string(forKey: stopRequestedAtMsKey)
     switch DarwinStopRequest.evaluate(
       stopRequested: stopRequested,
       stopRequestedAtMs: stopRequestedAtMsRaw,
-      clipStartedAtMs: startedAtMs
+      clipStartedAtMs: startedAtMs,
+      stopRequestedTake: defaults.string(forKey: stopRequestedTakeKey),
+      clipTakeID: takeID
     ) {
     case .none, .waitingForStamp:
       return
@@ -1962,6 +1968,7 @@ public class AppGroupStorageModule: Module {
     case .stale:
       defaults.removeObject(forKey: stopRequestedKey)
       defaults.removeObject(forKey: stopRequestedAtMsKey)
+      defaults.removeObject(forKey: stopRequestedTakeKey)
       logMarker(
         "\(source).ignoredStaleStopRequest",
         extra: "stopAtMs=\(stopRequestedAtMsRaw ?? "") clipStartMs=\(startedAtMs)"
@@ -2508,14 +2515,15 @@ public class AppGroupStorageModule: Module {
           module.logMarker("darwinStopObserver.received")
           // Any app can post this name, so it only prompts a check: the clip
           // stops when the App Group holds a stop request stamped at or after
-          // the clip began.
+          // the clip began that names no other take.
           module.audioStateLock.lock()
           let active = module.isClipRecording
           let startedAtMs = module.clipStartedAtMs
+          let takeID = module.currentRecordingJobId
           module.audioStateLock.unlock()
           guard active, let defaults = UserDefaults(suiteName: module.appGroupId) else { return }
           defaults.synchronize()
-          module.checkStopRequest(defaults: defaults, startedAtMs: startedAtMs, source: "darwin")
+          module.checkStopRequest(defaults: defaults, startedAtMs: startedAtMs, takeID: takeID, source: "darwin")
         }
       },
       AppGroupStorageModule.darwinStopNotificationName as CFString,
