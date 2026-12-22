@@ -1769,7 +1769,7 @@ describe('a legacy History retry that releases its last source', () => {
     mockDeleteManagedTranscriptAudio.mockImplementation(async () => {
       order.push('erase');
     });
-    const row = failedTranscript({ requestContext: undefined, jobId: undefined });
+    const row = failedTranscript({ requestContext: 'recording', jobId: undefined });
     useTranscriptStore.setState({ transcripts: [row] });
     const descriptor = Object.getOwnPropertyDescriptor(Platform, 'OS')!;
     Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
@@ -1781,6 +1781,25 @@ describe('a legacy History retry that releases its last source', () => {
     expect(order).toEqual(['copy:kept-t1', 'erase']);
     expect(mockSaveKeptTakeAudio).toHaveBeenCalledWith(
       expect.arrayContaining([expect.objectContaining({ id: 't1' })]),
+    );
+  });
+
+  // OPEN-72: a row that never recorded where it came from may be a file or keyboard take.
+  it('keeps no copy of a row whose source is unknown, and offers it no Try with', async () => {
+    const row = failedTranscript({ requestContext: undefined, jobId: undefined });
+    useTranscriptStore.setState({ transcripts: [row] });
+    const descriptor = Object.getOwnPropertyDescriptor(Platform, 'OS')!;
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+    try {
+      await useTranscriptStore.getState().retryTranscript('t1');
+    } finally {
+      Object.defineProperty(Platform, 'OS', descriptor);
+    }
+    expect(mockSaveKeptTakeAudio).not.toHaveBeenCalled();
+    const { tryWithProfileIssue } =
+      jest.requireActual<typeof import('@/lib/tryWithProfiles')>('@/lib/tryWithProfiles');
+    expect(tryWithProfileIssue({ ...row, requestContext: undefined }, undefined)).toBe(
+      'Try with another profile is available for app dictations only.',
     );
   });
 });

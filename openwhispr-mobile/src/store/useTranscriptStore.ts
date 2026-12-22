@@ -1261,7 +1261,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         if (!keepsOriginal && ownsSource) {
           // A successful retry of a legacy row releases its last source file; a dictation with the
           // keep setting on is copied aside first, so Try with still has audio to read.
-          if (scope === 'dictation' && keepsSuccessfulAudio()) {
+          if (current.requestContext === 'recording' && keepsSuccessfulAudio()) {
             const epoch = keptAudioEpoch();
             await keepTakeAudio({
               id,

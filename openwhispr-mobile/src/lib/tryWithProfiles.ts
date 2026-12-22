@@ -26,7 +26,9 @@ export function tryWithProfileIssue(
   row: Row,
   profile: DictationProfile | undefined,
 ): string | undefined {
-  if (row.requestContext === 'file' || row.requestContext === 'keyboard')
+  // Only a row that says it is an app recording is one; a row of unknown source is never offered,
+  // since it may be a file or keyboard take whose audio was never meant to be kept.
+  if (row.requestContext !== 'recording')
     return 'Try with another profile is available for app dictations only.';
   // Local Mode keeps every stage on this iPhone, and a profile's stages are remote or hybrid.
   if (useProcessingModeStore.getState().activeMode === 'private')
