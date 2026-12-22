@@ -6,7 +6,11 @@ import { cloudAccessFor, workflowSelection, workflowSwitchedOff } from '@/lib/ai
 import { getClientVersionHeader } from '@/lib/apiClient';
 import { getDictationAgentName } from '@/lib/dictationAgent';
 import { buildDictationHintTiers, buildLlmDictionary } from '@/lib/dictationHints';
-import { snapshotProfileJob, snapshotTranscriptionJob } from '@/lib/inferenceRouting';
+import {
+  activeProfileNeedsApp,
+  snapshotProfileJob,
+  snapshotTranscriptionJob,
+} from '@/lib/inferenceRouting';
 import { isAppleLocalIntelligenceEnabled } from '@/lib/localReasoning';
 import {
   readKeyboardLocalEngine,
@@ -104,6 +108,7 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
     hasSessionCookie: Boolean(sessionCookie?.trim()),
     route,
     cleanupEnabled,
+    profileNeedsApp: activeProfileNeedsApp(),
     customCleanupPrompt: customCleanupPromptText !== undefined,
     customCleanupPromptText: isIos ? customCleanupPromptText : undefined,
     cleanupLanguage: isIos ? cleanupLanguage : undefined,

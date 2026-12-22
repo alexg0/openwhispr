@@ -298,6 +298,13 @@ describe('buildKeyboardDirectConfig', () => {
     ).toBe('policy');
   });
 
+  // A profile's own prompt, effort, temperature or request JSON travel only through the app.
+  it('hands a take to the app when the active profile carries settings the keyboard cannot send', () => {
+    const config = buildKeyboardDirectConfig(inputs({ profileNeedsApp: true }));
+    expect(config).toMatchObject({ enabled: false, disabledReason: 'custom_prompt' });
+    expect(buildKeyboardDirectConfig(inputs({ profileNeedsApp: false })).enabled).toBe(true);
+  });
+
   // Dictate in place takes a Cloud dictation that has a custom cleanup prompt.
   it('carries a custom cleanup prompt, and the name that fills it, for Cloud', () => {
     const config = buildKeyboardDirectConfig(

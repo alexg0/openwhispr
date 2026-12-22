@@ -77,6 +77,7 @@ jest.mock('@/store/useUsageStore', () => {
 
 jest.mock('@/lib/inferenceRouting', () => ({
   snapshotProfileJob: jest.fn(() => undefined),
+  activeProfileNeedsApp: jest.fn(() => false),
   snapshotTranscriptionJob: jest.fn(() => ({
     provider: 'cloud',
     cleanupRoute: { mode: 'openwhispr' },
@@ -295,6 +296,15 @@ describe('gatherKeyboardDirectInputs', () => {
       '@/lib/inferenceRouting',
     );
     afterEach(() => snapshotProfileJob.mockReset().mockReturnValue(undefined));
+
+    it("passes the profile's need for the app to the keyboard's eligibility", () => {
+      const { activeProfileNeedsApp } = jest.requireMock<{ activeProfileNeedsApp: jest.Mock }>(
+        '@/lib/inferenceRouting',
+      );
+      activeProfileNeedsApp.mockReturnValueOnce(true);
+      expect(gatherKeyboardDirectInputs().profileNeedsApp).toBe(true);
+      expect(gatherKeyboardDirectInputs().profileNeedsApp).toBe(false);
+    });
 
     // Offline must stay unable to reach a server: AI Models says Cloud here, the profile says this iPhone.
     it('reports the profile route, so Offline is never a server route for the keyboard', () => {

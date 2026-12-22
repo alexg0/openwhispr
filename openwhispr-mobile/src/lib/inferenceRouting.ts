@@ -33,6 +33,41 @@ export function getPickedLocalModel(scope: 'dictation' | 'upload'): LocalModelKe
     : undefined;
 }
 
+/**
+ * The on-device speech model a dictation runs on: the active profile's own choice when it names
+ * one, else the AI Models pick. Local Mode ignores profiles, as `snapshotProfileJob` does.
+ */
+export function getDictationLocalModel(): LocalModelKey | undefined {
+  const profile = getActiveDictationProfile(useConfigStore.getState().config?.dictationProfiles);
+  if (profile && useProcessingModeStore.getState().activeMode !== 'private') {
+    const resolved = resolveDictationProfile(profile, (id) =>
+      findDictationProfile(useConfigStore.getState().config?.dictationProfiles, id),
+    );
+    if (resolved.localModel) return resolved.localModel;
+  }
+  return getPickedLocalModel('dictation');
+}
+
+/**
+ * True when the active profile asks for something only the app can send: its own cleanup prompt,
+ * effort or temperature, or request JSON for the speech model. The keyboard's direct path carries
+ * none of these, so it hands such a take to the app, where the profile runs as saved.
+ */
+export function activeProfileNeedsApp(): boolean {
+  const profile = getActiveDictationProfile(useConfigStore.getState().config?.dictationProfiles);
+  if (!profile || useProcessingModeStore.getState().activeMode === 'private') return false;
+  const { cleanupOptions, speechOptions } = resolveDictationProfile(profile, (id) =>
+    findDictationProfile(useConfigStore.getState().config?.dictationProfiles, id),
+  );
+  return Boolean(
+    cleanupOptions.prompt?.trim() ||
+      cleanupOptions.reasoningEffort ||
+      cleanupOptions.temperature !== undefined ||
+      cleanupOptions.customJson ||
+      speechOptions?.customJson,
+  );
+}
+
 // Required lazily: the auth store loads the auth client, which routing doesn't otherwise need.
 function currentCloudAccess(): CloudAccess {
   const { useAuthStore } = require('@/store/useAuthStore') as typeof import('@/store/useAuthStore');

@@ -3,14 +3,14 @@ import {
   refreshKeyboardLocalEngine,
   subscribeKeyboardLocalEngine,
 } from '@/lib/keyboardLocalEngine';
-import { getPickedLocalModel } from '@/lib/inferenceRouting';
+import { getDictationLocalModel } from '@/lib/inferenceRouting';
 import { getPreferredTranscriptionLanguages } from '@/lib/transcriptionLanguage';
 import { LocalTranscriptionService } from '@/services/transcription/LocalTranscriptionService';
 
 jest.mock('@/services/transcription/LocalTranscriptionService', () => ({
   LocalTranscriptionService: { getAvailability: jest.fn() },
 }));
-jest.mock('@/lib/inferenceRouting', () => ({ getPickedLocalModel: jest.fn(() => 'parakeet-v2') }));
+jest.mock('@/lib/inferenceRouting', () => ({ getDictationLocalModel: jest.fn(() => 'parakeet-v2') }));
 jest.mock('@/lib/transcriptionLanguage', () => ({
   getPreferredTranscriptionLanguages: jest.fn(() => ['en']),
 }));
@@ -37,7 +37,7 @@ describe('keyboardLocalEngine', () => {
 
   // Whisper is a handoff to the app, so this pick must reach the keyboard as Parakeet.
   it('keeps a picked Parakeet v3 on auto-detect with Whisper base downloaded', async () => {
-    (getPickedLocalModel as jest.Mock).mockReturnValueOnce('parakeet-v3');
+    (getDictationLocalModel as jest.Mock).mockReturnValueOnce('parakeet-v3');
     (getPreferredTranscriptionLanguages as jest.Mock).mockReturnValueOnce([]);
     mockGetAvailability.mockResolvedValueOnce({
       parakeetSupported: true,

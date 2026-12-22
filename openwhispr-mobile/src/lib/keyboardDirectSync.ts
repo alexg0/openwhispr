@@ -98,6 +98,11 @@ export interface KeyboardDirectInputs {
     cleanupUnavailable: boolean;
   } | null;
   cleanupEnabled: boolean;
+  /**
+   * The active profile sets a cleanup prompt, effort, temperature or request JSON. The keyboard
+   * sends none of them, so such a take goes to the app, which runs it under the profile.
+   */
+  profileNeedsApp?: boolean;
   customCleanupPrompt: boolean;
   /** Active custom cleanup prompt text, used when building Apple Intelligence instructions. */
   customCleanupPromptText?: string;
@@ -227,6 +232,7 @@ function localDisabledReason(inputs: KeyboardDirectInputs): KeyboardDirectDisabl
 
 function disabledReason(inputs: KeyboardDirectInputs): KeyboardDirectDisabledReason | null {
   if (!inputs.settingEnabled) return 'setting_off';
+  if (inputs.profileNeedsApp) return 'custom_prompt';
   if (isLocal(inputs)) return localDisabledReason(inputs);
   if (!inputs.userId || !inputs.hasSessionCookie) return 'signed_out';
   if (!sendsLikeTheApp(inputs)) return 'not_cloud';

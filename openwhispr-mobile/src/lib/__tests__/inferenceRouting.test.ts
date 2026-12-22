@@ -7,6 +7,8 @@ import {
   getTranscriptionProvider,
   snapshotTranscriptionJob,
   snapshotProfileJob,
+  getDictationLocalModel,
+  activeProfileNeedsApp,
   resolveMobileProviderRoute,
 } from '../inferenceRouting';
 const mockState = { config: { defaultMode: 'cloud', inference: {} } as Record<string, unknown> };
@@ -83,6 +85,45 @@ describe('mobile inference routing', () => {
     expect(job?.inferenceRoute).toMatchObject({ providerId: 'groq', scope: 'dictation' });
     expect(job?.cleanupRoute).toMatchObject({ mode: 'openwhispr', scope: 'cleanup' });
     expect(job?.profile?.speechOptions).toEqual({ customJson: '{"temperature": 0.2}' });
+  });
+
+  it("runs dictation on the active profile's on-device model, not the AI Models pick, unless Local Mode", () => {
+    mockState.config = {
+      defaultMode: 'cloud',
+      inference: { dictation: { mode: 'local', modelId: 'whisper-base' } },
+      dictationProfiles: { activeId: 'offline', profiles: [] },
+    };
+    expect(getDictationLocalModel()).toBe('parakeet-v3');
+    mockProcessing.activeMode = 'private';
+    expect(getDictationLocalModel()).toBe('whisper-base');
+  });
+
+  it('reports a profile with its own prompt or request JSON as needing the app, never a plain one', () => {
+    const profiles = (extra: Record<string, unknown>): Record<string, unknown> => ({
+      defaultMode: 'cloud',
+      inference: {},
+      dictationProfiles: {
+        activeId: 'mine',
+        profiles: [
+          {
+            id: 'mine',
+            name: 'Mine',
+            speech: { kind: 'settings' },
+            text: { kind: 'settings' },
+            cleanup: {},
+            ...extra,
+          },
+        ],
+      },
+    });
+    mockState.config = profiles({});
+    expect(activeProfileNeedsApp()).toBe(false);
+    mockState.config = profiles({ cleanup: { prompt: 'Be terse: ${output}' } });
+    expect(activeProfileNeedsApp()).toBe(true);
+    mockState.config = profiles({ speechOptions: { customJson: '{"temperature": 0.2}' } });
+    expect(activeProfileNeedsApp()).toBe(true);
+    mockProcessing.activeMode = 'private';
+    expect(activeProfileNeedsApp()).toBe(false);
   });
 
   it('does not opt existing configuration into providers', () => {

@@ -1,4 +1,4 @@
-import { getPickedLocalModel } from '@/lib/inferenceRouting';
+import { getDictationLocalModel } from '@/lib/inferenceRouting';
 import { getPreferredTranscriptionLanguages } from '@/lib/transcriptionLanguage';
 import { LocalTranscriptionService } from '@/services/transcription/LocalTranscriptionService';
 import { selectLocalEngine, type LocalEngineChoice } from '@/services/transcription/localEngine';
@@ -27,7 +27,7 @@ export async function refreshKeyboardLocalEngine(): Promise<void> {
     next = selectLocalEngine(
       getPreferredTranscriptionLanguages(),
       availability,
-      getPickedLocalModel('dictation'),
+      getDictationLocalModel(),
     );
   } catch {
     next = null;

@@ -99,8 +99,8 @@ export interface UseAudioRecordingOptions {
   // word count, never its words, toward the dashboard's first 200 words. A question to the chat,
   // a meeting or a voice sample is not dictation.
   recordsDictation?: boolean;
-  // Only the Home dictation follows the active dictation profile; a note's dictation, the wand,
-  // uploads and chat keep the routes of their own AI Models workflow.
+  // Home dictation and the keyboard's dictation (both paths) follow the active dictation profile;
+  // a note's dictation, the wand, uploads and chat keep the routes of their own AI Models workflow.
   followsDictationProfile?: boolean;
 }
 
