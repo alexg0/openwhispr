@@ -881,9 +881,10 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     checks.check("URL field: no emoji key", url.uiTestEmojiKey?.isHidden == true)
   }
 
-  // The German rows (eleven keys) and English on QWERTZ pass the same routing checks as
-  // QWERTY at the smallest and largest phones, in both orientations: no tap is dropped and
-  // every key takes the touches nearest to it.
+  // The German rows (eleven keys), the Russian rows (eleven, with nine beside shift and
+  // delete) and English on QWERTZ pass the same routing checks as QWERTY at the smallest and
+  // largest phones, in both orientations: no tap is dropped and every key takes the touches
+  // nearest to it.
   // On the Mac runner, like the QWERTY sweeps: a view with no screen has whole-point pixels,
   // which the sweep's edge sampling assumes.
   #if !targetEnvironment(simulator)
@@ -894,6 +895,7 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     ("Spanish QWERTY", .spanish, .qwerty),
     ("French AZERTY", .french, .azerty),
     ("English AZERTY", .english, .azerty),
+    ("Russian ЙЦУКЕН", .russian, .qwerty),
   ] {
     let defaults = KeyboardTypingTestDefaults()
     TypingSettings.store(language: language, in: defaults)
