@@ -78,6 +78,7 @@ jest.mock('@/store/useUsageStore', () => {
 jest.mock('@/lib/inferenceRouting', () => ({
   snapshotProfileJob: jest.fn(() => undefined),
   activeProfileNeedsApp: jest.fn(() => false),
+  activeOfflineCleanupPrompt: jest.fn((): string | undefined => undefined),
   snapshotTranscriptionJob: jest.fn(() => ({
     provider: 'cloud',
     cleanupRoute: { mode: 'openwhispr' },
@@ -178,6 +179,20 @@ describe('gatherKeyboardDirectInputs', () => {
       customCleanupPromptText: 'Use British spelling.',
       cleanupAgentName: 'Jarvis',
     });
+  });
+
+  // OPEN-72 finding 3: with the Offline profile's prompt in effect the global custom prompt must
+  // neither route nor word the keyboard's cleanup.
+  it("carries the Offline profile's prompt and sets the global custom prompt aside", () => {
+    const { activeOfflineCleanupPrompt } = jest.requireMock<{
+      activeOfflineCleanupPrompt: jest.Mock;
+    }>('@/lib/inferenceRouting');
+    activeOfflineCleanupPrompt.mockReturnValueOnce('Offline prompt ${output}');
+    jest.mocked(getActiveCustomCleanupPrompt).mockReturnValueOnce('Use British spelling.');
+    const gathered = gatherKeyboardDirectInputs();
+    expect(gathered.profileCleanupPrompt).toBe('Offline prompt ${output}');
+    expect(gathered.customCleanupPrompt).toBe(false);
+    expect(gathered.customCleanupPromptText).toBeUndefined();
   });
 
   it('passes language only when exactly one language is configured', () => {

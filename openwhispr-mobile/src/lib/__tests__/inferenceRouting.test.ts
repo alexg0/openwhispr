@@ -11,6 +11,7 @@ import {
   getDictationLocalModel,
   activeProfileNeedsApp,
   resolveMobileProviderRoute,
+  activeOfflineCleanupPrompt,
 } from '../inferenceRouting';
 const mockState = { config: { defaultMode: 'cloud', inference: {} } as Record<string, unknown> };
 const mockProcessing = { activeMode: 'cloud' };
@@ -519,4 +520,38 @@ it('preserves local cleanup modelId across Cloud, BYOK, and On-Device transcript
       });
     }
   }
+});
+
+// OPEN-72 finding 3: the keyboard cleans with exactly the prompt the app sends for the Offline profile.
+describe('activeOfflineCleanupPrompt', () => {
+  beforeEach(() => {
+    mockState.config = {
+      defaultMode: 'cloud',
+      inference: {},
+      dictationProfiles: { activeId: 'offline', profiles: [] },
+    };
+    mockProcessing.activeMode = 'cloud';
+  });
+
+  it('is the built-in Offline prompt while the Offline profile is active', () => {
+    expect(activeOfflineCleanupPrompt()).toBe(OFFLINE_CLEANUP_PROMPT);
+  });
+
+  it('is nothing when global cleanup is off', () => {
+    mockState.config = { ...mockState.config, cleanupEnabled: false };
+    expect(activeOfflineCleanupPrompt()).toBeUndefined();
+  });
+
+  it('is nothing in Local Mode, where the keyboard keeps its own prompt', () => {
+    mockProcessing.activeMode = 'private';
+    expect(activeOfflineCleanupPrompt()).toBeUndefined();
+  });
+
+  it('is nothing for a profile that is not Offline', () => {
+    mockState.config = {
+      ...mockState.config,
+      dictationProfiles: { activeId: 'none', profiles: [] },
+    };
+    expect(activeOfflineCleanupPrompt()).toBeUndefined();
+  });
 });

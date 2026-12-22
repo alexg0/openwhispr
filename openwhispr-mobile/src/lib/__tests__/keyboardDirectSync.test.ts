@@ -365,6 +365,23 @@ describe('buildKeyboardDirectConfig', () => {
       expect(config.cleanup.enabled).toBe(false);
     });
 
+    // OPEN-72 finding 6: the wand reads the base cleanup setting, not the profile's. With the base
+    // cleanup on and its route unable to clean, the same take has no wand; with it off, the wand stays.
+    it('reads the base cleanup setting to decide the wand, whatever the profile says', () => {
+      const unableToClean = { ...cloud, cleanupMode: 'providers' } as const;
+      const handedOff = (baseCleanupEnabled: boolean) =>
+        buildKeyboardDirectConfig(
+          profileOff({
+            profileNeedsApp: true,
+            baseRoute: unableToClean,
+            baseCleanupEnabled,
+          }),
+        );
+      expect(handedOff(true).enabled).toBe(false);
+      expect(handedOff(false)).toMatchObject({ enabled: true });
+      expect(handedOff(false).assistant).not.toBeNull();
+    });
+
     it('keeps the wand eligible from its own cleanup setting', () => {
       expect(buildKeyboardDirectConfig(profileOff()).assistant).not.toBeNull();
       expect(
@@ -1059,5 +1076,39 @@ describe('startKeyboardDirectSync', () => {
     sync.stop();
     sync.change({ settingEnabled: false });
     expect(sync.written).toHaveLength(1);
+  });
+});
+
+describe('the Offline profile prompt in the keyboard cleanup', () => {
+  const localRoute: KeyboardDirectInputs['route'] = {
+    provider: 'local',
+    cleanupMode: 'local',
+    cleanupUnavailable: false,
+  };
+  const OFFLINE =
+    'Clean this dictation. Keep every name.\n\n<transcript>\n${output}\n</transcript>';
+  const base = {
+    route: localRoute,
+    localEngine: { engine: 'parakeet', version: 'ribbon-1' } as KeyboardDirectInputs['localEngine'],
+    appleIntelligenceEnabled: true,
+    supportsAppleCleanup: true,
+    toneApplies: false,
+  };
+
+  it('carries the Offline profile prompt, not the global custom prompt, and keeps the language check', () => {
+    const config = buildKeyboardDirectConfig(
+      inputs({ ...base, profileCleanupPrompt: OFFLINE, customCleanupPrompt: false }),
+    );
+    const text = config.appleCleanup?.instructions ?? '';
+    expect(text).toContain('Clean this dictation. Keep every name.');
+    expect(text).toContain('The transcript is in the next message.');
+    expect(text).not.toContain('${output}');
+    expect(text).toContain('Kubernetes');
+    expect(config.appleCleanup).not.toHaveProperty('customPrompt');
+  });
+
+  it('without a profile prompt keeps the generic cleanup instructions', () => {
+    const config = buildKeyboardDirectConfig(inputs({ ...base }));
+    expect(config.appleCleanup?.instructions).not.toContain('Keep every name.');
   });
 });

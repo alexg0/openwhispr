@@ -32,6 +32,7 @@ export async function retryNativeKeyboardTake(input: {
   cloudFallback?: NativeTakeContext;
   process: (request: TranscriptionRequest) => Promise<DictationProcessingResult>;
   saveWinner: (id: string) => Promise<boolean>;
+  stillWanted?: () => boolean;
 }): Promise<'saved' | 'waiting' | 'silent'> {
   const { row, authority } = input;
   const rawContext = authority.readContext(row.id);
@@ -67,6 +68,9 @@ export async function retryNativeKeyboardTake(input: {
   if (!audioUri || (row.audioUrl && audioUri !== row.audioUrl))
     throw new Error('The original recording is unavailable.');
 
+  // A deleted row must not register an attempt: the authority would let it send.
+  const deleted = (): Error => new Error('This recording was deleted.');
+  if (input.stillWanted && !input.stillWanted()) throw deleted();
   let ordinal: number | undefined;
   try {
     ordinal = input.cloudFallback
@@ -80,6 +84,7 @@ export async function retryNativeKeyboardTake(input: {
   }
   if (ordinal === undefined) throw new Error('The retry settings could not be saved.');
   authority.bindProvider(row.id, ordinal, provider);
+  if (input.stillWanted && !input.stillWanted()) throw deleted();
   let processed: DictationProcessingResult;
   try {
     processed = await input.process({

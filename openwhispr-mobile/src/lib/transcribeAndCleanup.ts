@@ -53,6 +53,9 @@ export interface DictationProcessingLifecycle {
   // returned — the caller discards it. Lets a keyboard cancel avoid paying for
   // cleanup of a result the user already abandoned.
   shouldCancel?: () => boolean;
+  // Read before the first speech request: a take whose source row was deleted sends nothing.
+  // Apart from shouldCancel, which keeps the raw transcript of a dictation cancelled mid-run.
+  sourceGone?: () => boolean;
 }
 
 export interface DictationProcessingResult {
@@ -313,6 +316,7 @@ async function runSerialTranscribeAndCleanup(
   lifecycle: DictationProcessingLifecycle,
   run: RunRecord,
 ): Promise<DictationProcessingResult> {
+  if (lifecycle.sourceGone?.()) throw abortedBeforeSend();
   lifecycle.onStage?.('transcribing', { fusedCleanup: false });
   const startedAt = Date.now();
   const { transcription, request: usedRequest } = await transcribeWithProfileFallback(
@@ -563,13 +567,23 @@ async function finishSerialTranscription(
   );
 }
 
+function abortedBeforeSend(): Error {
+  const error = new Error('The recording was deleted before it was sent.');
+  error.name = 'AbortError';
+  return error;
+}
+
 async function runTranscribeAndCleanup(
   request: TranscriptionRequest,
   lifecycle: DictationProcessingLifecycle,
   run: RunRecord,
 ): Promise<DictationProcessingResult> {
+  // First admission: a row deleted while the request was being prepared must send nothing.
+  if (lifecycle.sourceGone?.()) throw abortedBeforeSend();
   let serialRequest = request;
   if (await shouldAttemptFusedCloudCleanup(request)) {
+    // The fused check can await the network, so the fence is read again before the upload.
+    if (lifecycle.sourceGone?.()) throw abortedBeforeSend();
     lifecycle.onStage?.('transcribing', { fusedCleanup: true });
     try {
       const transcription = await withRetry(

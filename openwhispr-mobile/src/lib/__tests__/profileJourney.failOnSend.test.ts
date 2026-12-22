@@ -15,6 +15,7 @@ import { processNativeAppTake } from '@/lib/processNativeAppTake';
 let mockConfig: Record<string, unknown> = {};
 const sends: string[] = [];
 const policyReads: string[] = [];
+let speechSucceeds = false;
 const providerRequests: Array<{ url: string; parameters?: Record<string, string> }> = [];
 const send = (name: string) => () => {
   sends.push(name);
@@ -70,7 +71,17 @@ const mockFetch = (name: string, args: unknown[]): unknown => {
     return { data: { managed: false, policy: null, policyUpdatedAt: null } };
   }
   if (name.startsWith('requestProvider')) {
-    providerRequests.push(args[0] as { url: string; parameters?: Record<string, string> });
+    const request = args[0] as { url: string; parameters?: Record<string, string> };
+    providerRequests.push(request);
+    // A BYOK speech request can succeed so the take reaches its Cloud cleanup request.
+    if (speechSucceeds && new URL(request.url).pathname.endsWith('/transcriptions')) {
+      return Promise.resolve({
+        status: 200,
+        body: '{"text":"um so we meet on tuesday"}',
+        url: request.url,
+        headers: {},
+      });
+    }
   }
   return send(name)();
 };
@@ -167,6 +178,7 @@ beforeEach(() => {
   sends.length = 0;
   policyReads.length = 0;
   providerRequests.length = 0;
+  speechSucceeds = false;
   (getLocalReasoningReadiness as jest.Mock).mockResolvedValue({
     status: 'ready',
     tokenCounting: true,
@@ -231,6 +243,7 @@ describe('fail-on-send journey', () => {
         ],
       },
     };
+    speechSucceeds = true;
     const snapshot = snapshotProfileJob(true);
     expect(snapshot?.provider).toBe('byok');
     expect(snapshot?.cleanupRoute).toMatchObject({ mode: 'openwhispr', scope: 'cleanup' });
@@ -241,12 +254,18 @@ describe('fail-on-send journey', () => {
       requestContext: 'recording' as const,
     });
     const outcome = pending.then(
-      () => 'resolved',
+      (result) => result,
       (error: Error) => error.message,
     );
     await jest.runAllTimersAsync();
-    // The failed send surfaces to the owner; a swallowed failure would read as a finished take.
-    await expect(outcome).resolves.toBe('Unable to reach Groq.');
+    // The speech request succeeded, so the take reaches OpenWhispr Cloud cleanup, whose failed
+    // send is the only other thing sent; the person keeps the raw transcript.
+    await expect(outcome).resolves.toMatchObject({
+      text: 'um so we meet on tuesday',
+      cleanupApplied: false,
+    });
+    expect(sends.length).toBeGreaterThan(0);
+    expect(new Set(sends)).toEqual(new Set(['api.post']));
 
     const speech = providerRequests.find((r) =>
       new URL(r.url).pathname.endsWith('/transcriptions'),

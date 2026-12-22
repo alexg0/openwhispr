@@ -468,6 +468,23 @@ extension DirectDictationTests {
     expect(
       DirectAppleCleanup.keepsLanguage(rawText: japanese, cleaned: "喝咖啡 明日 会议 资料 读"),
       false, "apple cleanup: Japanese rendered with Han only is rejected")
+    // Intent (OPEN-72): equal language lists that name fewer languages than the text has writing
+    // systems are partial, so only an unchanged reply passes, as in the app's check.
+    let mixedEnRu = "we should check the server logs tomorrow morning но нам ещё нужно проверить логи на сервере"
+    expect(
+      DirectAppleCleanup.keepsLanguage(
+        rawText: mixedEnRu, cleaned: "We should check the server logs tomorrow morning, но нам ещё нужно проверить логи на сервере.",
+        rawCodes: ["en"], cleanedCodes: ["en"]),
+      false, "apple cleanup: a partial language list does not vouch for changed text")
+    expect(
+      DirectAppleCleanup.keepsLanguage(
+        rawText: mixedEnRu, cleaned: mixedEnRu, rawCodes: ["en"], cleanedCodes: ["en"]),
+      true, "apple cleanup: a partial language list keeps unchanged text")
+    expect(
+      DirectAppleCleanup.keepsLanguage(
+        rawText: mixedEnRu, cleaned: "We should check the server logs tomorrow morning, но нам ещё нужно проверить логи на сервере.",
+        rawCodes: ["en", "ru"], cleanedCodes: ["en", "ru"]),
+      true, "apple cleanup: a complete list for both languages keeps cleaned text")
     // Intent (reviewer): the keyboard checks recognized scripts as the app does; one Cyrillic word
     // is too few for a language, but dropping it still loses text of the take.
     let oneForeignWord = "we should finish the quarterly report before the end of the week сервер"

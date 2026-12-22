@@ -131,14 +131,33 @@ enum DirectAppleCleanup {
   /// The reply must also keep every script the take had, however few words it held: the app's
   /// check (`replyKeepsLanguage`) drops a reply that loses a script before it reads any language.
   static func keepsLanguage(rawText: String, cleaned: String) -> Bool {
+    keepsLanguage(
+      rawText: rawText, cleaned: cleaned,
+      rawCodes: SpokenLanguage.codes(in: rawText), cleanedCodes: SpokenLanguage.codes(in: cleaned))
+  }
+
+  /// The decision on languages already named, so a partial list can be tested without a detector.
+  static func keepsLanguage(
+    rawText: String, cleaned: String, rawCodes: [String], cleanedCodes: [String]
+  ) -> Bool {
     guard SpokenLanguage.scripts(in: rawText).isSubset(of: SpokenLanguage.scripts(in: cleaned)) else {
       return false
     }
-    let spoken = baseLanguages(SpokenLanguage.codes(in: rawText))
-    let replied = baseLanguages(SpokenLanguage.codes(in: cleaned))
-    if !spoken.isEmpty && !replied.isEmpty { return replied == spoken }
-    return cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+    let spoken = baseLanguages(rawCodes)
+    let replied = baseLanguages(cleanedCodes)
+    let unchanged = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
       == rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !spoken.isEmpty && !replied.isEmpty {
+      guard replied == spoken else { return false }
+      // A list that names fewer languages than the text has writing systems is partial: the
+      // detector missed one, so equal lists do not show the reply kept it. Only an unchanged reply
+      // is safe then, as in the app's `replyKeepsLanguage`.
+      let partial =
+        (SpokenLanguage.spokenGroupCount(in: rawText) ?? 0) > spoken.count
+        || (SpokenLanguage.spokenGroupCount(in: cleaned) ?? 0) > replied.count
+      return !partial || unchanged
+    }
+    return unchanged
   }
 
   private static func baseLanguages(_ codes: [String]) -> Set<String> {

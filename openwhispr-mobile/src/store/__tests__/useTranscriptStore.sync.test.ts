@@ -50,6 +50,14 @@ jest.mock('@/store/useProcessingModeStore', () => ({
 }));
 
 import { Platform } from 'react-native';
+// Real erasure by default; a test overrides one call to say what native code confirmed.
+const mockErasePending = jest.fn();
+jest.mock('@/lib/erasePendingVerifiedAudio', () => ({
+  erasePendingVerifiedAudio: (...args: unknown[]) => {
+    const actual = jest.requireActual('@/lib/erasePendingVerifiedAudio');
+    return mockErasePending(...args) ?? actual.erasePendingVerifiedAudio();
+  },
+}));
 
 const mockRequestSync = jest.fn();
 jest.mock('@/sync/syncEngine', () => ({
@@ -173,6 +181,68 @@ describe('useTranscriptStore sync actions', () => {
     ]);
 
     expect(useTranscriptStore.getState().transcripts).toHaveLength(0);
+  });
+
+  // OPEN-72 finding 2: a deletion from another device stops the native take, and a refused cancel is
+  // never counted as erased.
+  it('cancels the native take of a tombstoned tracked row and keeps the notice when the cancel is refused', async () => {
+    if (Platform.OS !== 'ios') return;
+    const { AppGroupStorage: group } = require('../../../modules/app-group-storage/src') as {
+      AppGroupStorage: { takeAuthority: { cancel: jest.Mock } };
+    };
+    await useTranscriptStore
+      .getState()
+      .applySyncedTranscriptions([
+        remoteRow({ id: 'cloud-9', client_transcription_id: 'take-9', text: 'Hello' }),
+      ]);
+    useTranscriptStore.setState({
+      transcripts: useTranscriptStore
+        .getState()
+        .transcripts.map((row) => ({ ...row, takeTracked: true })),
+    });
+    group.takeAuthority.cancel.mockImplementationOnce(() => {
+      throw new Error('native cancel refused');
+    });
+    // Erasure itself confirms, so only the refused cancel can keep the notice.
+    mockErasePending.mockResolvedValueOnce([]);
+
+    await useTranscriptStore.getState().applySyncedTranscriptions([
+      remoteRow({
+        id: 'cloud-9',
+        client_transcription_id: 'take-9',
+        text: '',
+        deleted_at: '2026-12-06T00:00:00.000Z',
+      }),
+    ]);
+
+    expect(group.takeAuthority.cancel).toHaveBeenCalledTimes(1);
+    expect(useTranscriptStore.getState().transcripts).toHaveLength(0);
+    expect(useTranscriptStore.getState().erasureNotice).toMatch(/recording/i);
+  });
+
+  it('cancels the native take of a tombstoned tracked row and raises no notice when it is erased', async () => {
+    if (Platform.OS !== 'ios') return;
+    const { AppGroupStorage: group } = require('../../../modules/app-group-storage/src') as {
+      AppGroupStorage: { takeAuthority: { cancel: jest.Mock } };
+    };
+    mockErasePending.mockResolvedValueOnce([]);
+    useTranscriptStore.setState({ erasureNotice: null });
+    await useTranscriptStore
+      .getState()
+      .applySyncedTranscriptions([
+        remoteRow({ id: 'cloud-8', client_transcription_id: 'take-8', text: 'Hello' }),
+      ]);
+    await useTranscriptStore.getState().applySyncedTranscriptions([
+      remoteRow({
+        id: 'cloud-8',
+        client_transcription_id: 'take-8',
+        text: '',
+        deleted_at: '2026-12-06T00:00:00.000Z',
+      }),
+    ]);
+
+    expect(group.takeAuthority.cancel).toHaveBeenCalledWith('take-8');
+    expect(useTranscriptStore.getState().erasureNotice).toBeNull();
   });
 
   it('queues cloud delete and triggers sync when deleting a synced transcript', async () => {

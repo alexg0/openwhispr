@@ -85,6 +85,25 @@ export function activeProfileNeedsApp(): boolean {
   );
 }
 
+/**
+ * The built-in Offline profile's cleanup prompt while that profile is in effect and cleanup runs.
+ * The app cleans with this prompt, never the global custom one, so the keyboard's in-place cleanup
+ * must carry the same text.
+ */
+export function activeOfflineCleanupPrompt(): string | undefined {
+  const profiles = useConfigStore.getState().config?.dictationProfiles;
+  const profile = getActiveDictationProfile(profiles);
+  if (!profile || useProcessingModeStore.getState().activeMode === 'private') return undefined;
+  const resolved = resolveDictationProfile(profile, (id) => findDictationProfile(profiles, id));
+  const sends =
+    resolved.cleanupEnabled !== false && useConfigStore.getState().config?.cleanupEnabled !== false;
+  return sends &&
+    isOfflineProfile(resolved) &&
+    resolved.cleanupOptions.prompt === OFFLINE_CLEANUP_PROMPT
+    ? OFFLINE_CLEANUP_PROMPT
+    : undefined;
+}
+
 // Required lazily: the auth store loads the auth client, which routing doesn't otherwise need.
 function currentCloudAccess(): CloudAccess {
   const { useAuthStore } = require('@/store/useAuthStore') as typeof import('@/store/useAuthStore');

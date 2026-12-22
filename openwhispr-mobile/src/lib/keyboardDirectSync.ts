@@ -123,6 +123,8 @@ export interface KeyboardDirectInputs {
   customCleanupPrompt: boolean;
   /** Active custom cleanup prompt text, used when building Apple Intelligence instructions. */
   customCleanupPromptText?: string;
+  /** The built-in Offline profile's prompt, which the app runs instead of any global prompt. */
+  profileCleanupPrompt?: string;
   /**
    * Raw preferred cleanup language (preserving regional variants like `en-GB` or `zh-TW`),
    * matching `cleanupTranscript.ts`. Falls back to `language` when omitted.
@@ -169,6 +171,8 @@ function resolveCustomCleanupPrompt(inputs: KeyboardDirectInputs): string | unde
   return expanded ? raw : undefined;
 }
 
+const TRANSCRIPT_FOLLOWS = 'The transcript is in the next message.';
+
 function canUseKeyboardAppleCleanup(inputs: KeyboardDirectInputs): boolean {
   if (!inputs.cleanupEnabled || !inputs.appleIntelligenceEnabled) return false;
   if (inputs.route?.cleanupMode !== 'local' || inputs.route.cleanupUnavailable) return false;
@@ -191,6 +195,18 @@ function buildAppleCleanupConfig(
   const { personal, shared } = capDictionaryForLocalGguf(inputs.dictionary);
   const cleanupLanguage =
     inputs.cleanupLanguage !== undefined ? inputs.cleanupLanguage : inputs.language;
+  if (inputs.profileCleanupPrompt) {
+    // The app sends this prompt whole as the message, with the dictionary after it and no language
+    // line or tone. The keyboard's cleaner takes the transcript as its own message, so the prompt's
+    // transcript block names it instead of repeating it.
+    const { text } = buildProviderPrompt({
+      text: TRANSCRIPT_FOLLOWS,
+      profile: { prompt: inputs.profileCleanupPrompt },
+      customDictionary: personal.length > 0 ? personal : undefined,
+      sharedDictionary: shared.length > 0 ? shared : undefined,
+    });
+    return { instructions: text.trim(), required };
+  }
   const { systemPrompt } = buildProviderPrompt({
     text: '',
     language: cleanupLanguage ?? undefined,

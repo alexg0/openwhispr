@@ -787,6 +787,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
                   },
                   finish: finishRecoveredTranscription,
                   saveWinner: get().saveTakeWinner,
+                  mayFinish: () => get().transcripts.some((item) => item.id === candidate.id),
                 });
               } catch (error) {
                 if (__DEV__) console.warn('[transcripts] could not settle recovered take:', error);
@@ -956,7 +957,12 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             identity,
             initialized: auth.isInitialized,
             localOnlyMode: useProcessingModeStore.getState().activeMode === 'private',
-            process: transcribeAndCleanup,
+            process: (request) =>
+              transcribeAndCleanup(request, {
+                shouldCancel: () => !get().transcripts.some((row) => row.id === id),
+                sourceGone: () => !get().transcripts.some((row) => row.id === id),
+              }),
+            stillWanted: () => get().transcripts.some((row) => row.id === id),
             saveWinner: get().saveTakeWinner,
           });
           if (outcome === 'waiting') throw new Error('An earlier attempt is still settling.');
@@ -1095,6 +1101,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           {
             // A Retry already underway stops sending once its row has been deleted or tombstoned.
             shouldCancel: () => !get().transcripts.some((row) => row.id === id),
+            sourceGone: () => !get().transcripts.some((row) => row.id === id),
           },
         );
 
@@ -1256,14 +1263,17 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           if (Platform.OS === 'ios') {
             try {
               // A legacy recording has no native take of its own, so its cancel may refuse.
+              let cancelFailed = false;
               if (target) {
                 try {
                   AppGroupStorage.takeAuthority.cancel(target.id);
                 } catch (cancelError) {
+                  cancelFailed = !!target.takeTracked;
                   if (__DEV__) console.warn('[transcripts] could not cancel take:', cancelError);
                 }
               }
-              recordingsErased = await eraseRecordingsConfirmed();
+              recordingsErased = (await eraseRecordingsConfirmed()) && !cancelFailed;
+              if (cancelFailed) recordingErasureOpen = true;
             } catch (cleanupError) {
               recordingsErased = false;
               recordingErasureOpen = true;
@@ -1432,6 +1442,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       await ensureLoaded();
       const audioToDelete: string[] = [];
       const tombstonedIds: string[] = [];
+      const tombstonedTracked = new Set<string>();
       await exclusive(async () => {
         if (expectedEpoch !== undefined && expectedEpoch !== historyEpoch) return;
         const pendingDeletes = getPendingDeleteCloudIds();
@@ -1488,6 +1499,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
               const row = rows[idx];
               removedIndices.add(idx);
               tombstonedIds.push(row.id);
+              if (row.takeTracked) tombstonedTracked.add(row.id);
               mutated = true;
               if (row.id === currentId) removedCurrent = true;
               if (row.audioUrl && !activeRetryAudioUris.has(row.audioUrl)) {
@@ -1585,6 +1597,23 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           error: 'A deleted recording could not be erased yet; it will be tried again.',
           erasureNotice: KEPT_COPY_NOTICE,
         });
+      }
+      if (tombstonedIds.length > 0 && Platform.OS === 'ios') {
+        // A deletion made on another device still has to stop and erase this iPhone's native take.
+        // A legacy row has no take, so only a tracked row's refused cancel leaves a copy unproven.
+        let cancelFailed = false;
+        for (const takeId of tombstonedIds) {
+          try {
+            AppGroupStorage.takeAuthority.cancel(takeId);
+          } catch (cancelError) {
+            if (tombstonedTracked.has(takeId)) cancelFailed = true;
+            if (__DEV__) console.warn('[transcripts] could not cancel take:', cancelError);
+          }
+        }
+        const erased = await eraseRecordingsConfirmed();
+        if (cancelFailed) recordingErasureOpen = true;
+        if ((!erased || cancelFailed) && !get().erasureNotice)
+          set({ erasureNotice: RECORDING_ERASURE_NOTICE });
       }
       if (audioToDelete.length > 0) {
         await Promise.all(

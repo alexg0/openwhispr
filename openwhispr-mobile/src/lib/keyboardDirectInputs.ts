@@ -7,6 +7,7 @@ import { getClientVersionHeader } from '@/lib/apiClient';
 import { getDictationAgentName } from '@/lib/dictationAgent';
 import { buildDictationHintTiers, buildLlmDictionary } from '@/lib/dictationHints';
 import {
+  activeOfflineCleanupPrompt,
   activeProfileNeedsApp,
   snapshotProfileJob,
   snapshotTranscriptionJob,
@@ -128,7 +129,10 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
   const language = getPreferredTranscriptionLanguage() ?? null;
   const route = dictationRoute();
   const guest = requiresRealAccount(user);
-  const customCleanupPromptText = getActiveCustomCleanupPrompt();
+  // With the built-in Offline profile in effect the app cleans with its prompt and never the global
+  // custom one, so the global prompt neither routes nor words the keyboard's cleanup.
+  const profileCleanupPrompt = Platform.OS === 'ios' ? activeOfflineCleanupPrompt() : undefined;
+  const customCleanupPromptText = profileCleanupPrompt ? undefined : getActiveCustomCleanupPrompt();
   const preferredLanguage = config?.preferredLanguage;
   const cleanupLanguage =
     preferredLanguage && preferredLanguage !== 'auto' ? preferredLanguage : null;
@@ -146,6 +150,7 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
     baseRoute: baseDictationRoute(),
     customCleanupPrompt: customCleanupPromptText !== undefined,
     customCleanupPromptText: isIos ? customCleanupPromptText : undefined,
+    profileCleanupPrompt,
     cleanupLanguage: isIos ? cleanupLanguage : undefined,
     cleanupAgentName: isIos
       ? getDictationAgentName(config ?? { defaultMode: activeMode })

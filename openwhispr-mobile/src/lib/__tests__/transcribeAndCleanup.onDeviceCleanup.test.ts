@@ -431,3 +431,14 @@ it('runs OpenWhispr Text Edit cleanup in Local Mode even when Apple Intelligence
     downloadedSpy.mockRestore();
   }
 });
+
+// OPEN-72 finding 1: a take whose source was deleted must not reach speech or cleanup at all.
+it('reaches no speech or cleanup request when the source is gone before the first admission', async () => {
+  const lifecycle = { sourceGone: () => true };
+
+  await expect(transcribeOnDevice(lifecycle)).rejects.toMatchObject({ name: 'AbortError' });
+
+  expect(mockTranscribe).not.toHaveBeenCalled();
+  expect(TranscriptionService.transcribeWithCloudCleanup).not.toHaveBeenCalled();
+  expect(mockReason).not.toHaveBeenCalled();
+});

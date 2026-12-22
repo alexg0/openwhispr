@@ -386,3 +386,24 @@ describe('retrying a saved app take under its pinned profile', () => {
     expect(input.process).toHaveBeenCalledWith(expect.objectContaining({ profile: offline }));
   });
 });
+
+// OPEN-72 finding 1: a row deleted while Retry prepares must never reach the take authority or a send.
+it('registers no attempt and sends nothing when the recording is deleted before Retry starts', async () => {
+  const input = setup();
+  await expect(retryNativeKeyboardTake({ ...input, stillWanted: () => false })).rejects.toThrow(
+    'This recording was deleted.',
+  );
+  expect(input.authority.registerRetry).not.toHaveBeenCalled();
+  expect(input.authority.registerRetryWithContext).not.toHaveBeenCalled();
+  expect(input.process).not.toHaveBeenCalled();
+});
+
+it('sends nothing when the recording is deleted after the attempt registered', async () => {
+  const input = setup();
+  const wanted = jest.fn().mockReturnValueOnce(true).mockReturnValue(false);
+  await expect(retryNativeKeyboardTake({ ...input, stillWanted: wanted })).rejects.toThrow(
+    'This recording was deleted.',
+  );
+  expect(input.authority.registerRetry).toHaveBeenCalledTimes(1);
+  expect(input.process).not.toHaveBeenCalled();
+});

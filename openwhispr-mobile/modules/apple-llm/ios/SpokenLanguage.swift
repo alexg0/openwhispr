@@ -78,15 +78,15 @@ enum SpokenLanguage {
     codes(in: text).map { Locale(identifier: "en").localizedString(forIdentifier: $0) ?? $0 }
   }
 
-  // The same languages as BCP 47 codes, which the model's locale support check takes.
-  static func codes(in text: String) -> [String] {
+  // The scripts the text really speaks in, by the recognizer's measure: a spaced script needs two
+  // words, an unspaced one four letters. Nil when a letter belongs to a script that can't be told.
+  private static func spokenScripts(in text: String) -> [Int]? {
     var letters: [Int: Int] = [:]
     var words: [Int: Int] = [:]
     var order: [Int] = []
     var inWord: Int?
     for scalar in text.unicodeScalars {
-      // A letter in no script listed above can't be checked, so no language is named for the text.
-      if scalar.properties.isAlphabetic && scriptIndex(of: scalar) == nil { return [] }
+      if scalar.properties.isAlphabetic && scriptIndex(of: scalar) == nil { return nil }
       if let script = scriptIndex(of: scalar) {
         if letters[script] == nil { order.append(script) }
         letters[script, default: 0] += 1
@@ -96,12 +96,19 @@ enum SpokenLanguage {
         inWord = nil
       }
     }
-
-    let spoken = order.filter { script in
+    return order.filter { script in
       scripts[script].unspaced
         ? letters[script, default: 0] >= minimumLettersPerUnspacedScript
         : words[script, default: 0] >= minimumWordsPerScript
     }
+  }
+
+  /// How many writing systems the text really speaks in; nil when a letter can't be classified.
+  static func spokenGroupCount(in text: String) -> Int? { spokenScripts(in: text)?.count }
+
+  // The same languages as BCP 47 codes, which the model's locale support check takes.
+  static func codes(in text: String) -> [String] {
+    guard let spoken = spokenScripts(in: text) else { return [] }
     // A slice keeps the text's punctuation and drops other scripts' letters, so its sentences are
     // still found; a word of a script left out is not read as part of another one.
     let parts = spoken.count > 1 ? spoken.map { slice(of: text, script: $0) } : [text]
