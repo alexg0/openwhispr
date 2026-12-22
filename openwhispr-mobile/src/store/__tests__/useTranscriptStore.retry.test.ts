@@ -1758,34 +1758,38 @@ describe('clearing history', () => {
 
 // OPEN-6: "Try with…" reruns a saved take through another dictation profile.
 describe('a legacy History retry that releases its last source', () => {
-  it('keeps a positively identified keyboard dictation for seven days before the source is erased', async () => {
-    const order: string[] = [];
-    mockRetainTranscriptAudio.mockImplementation(
-      (_uri: string, input: { transcriptId: string }) => {
-        order.push(`copy:${input.transcriptId}`);
-        return `file://docs/transcript-audio/${input.transcriptId}.m4a`;
-      },
-    );
-    mockDeleteManagedTranscriptAudio.mockImplementation(async () => {
-      order.push('erase');
-    });
-    const row = failedTranscript({ requestContext: 'keyboard', jobId: undefined });
-    useTranscriptStore.setState({ transcripts: [row] });
-    const descriptor = Object.getOwnPropertyDescriptor(Platform, 'OS')!;
-    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
-    try {
-      await useTranscriptStore.getState().retryTranscript('t1');
-    } finally {
-      Object.defineProperty(Platform, 'OS', descriptor);
-    }
-    expect(order).toEqual(['copy:kept-t1', 'erase']);
-    expect(mockSaveKeptTakeAudio).toHaveBeenCalledWith(
-      expect.arrayContaining([expect.objectContaining({ id: 't1' })]),
-    );
-  });
+  // OPEN-72: a Home dictation ('recording') and a keyboard dictation are both known dictations.
+  it.each(['keyboard', 'recording'] as const)(
+    'keeps a known %s dictation for seven days before the source is erased',
+    async (requestContext) => {
+      const order: string[] = [];
+      mockRetainTranscriptAudio.mockImplementation(
+        (_uri: string, input: { transcriptId: string }) => {
+          order.push(`copy:${input.transcriptId}`);
+          return `file://docs/transcript-audio/${input.transcriptId}.m4a`;
+        },
+      );
+      mockDeleteManagedTranscriptAudio.mockImplementation(async () => {
+        order.push('erase');
+      });
+      const row = failedTranscript({ requestContext, jobId: undefined });
+      useTranscriptStore.setState({ transcripts: [row] });
+      const descriptor = Object.getOwnPropertyDescriptor(Platform, 'OS')!;
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+      try {
+        await useTranscriptStore.getState().retryTranscript('t1');
+      } finally {
+        Object.defineProperty(Platform, 'OS', descriptor);
+      }
+      expect(order).toEqual(['copy:kept-t1', 'erase']);
+      expect(mockSaveKeptTakeAudio).toHaveBeenCalledWith(
+        expect.arrayContaining([expect.objectContaining({ id: 't1' })]),
+      );
+    },
+  );
 
-  // OPEN-72: only a row that says it was a keyboard dictation is kept; an upload never is.
-  it.each(['file', 'recording'] as const)(
+  // OPEN-72: an upload never is a dictation, so its audio is not kept.
+  it.each(['file'] as const)(
     'keeps no copy of a legacy %s row after a successful Retry',
     async (requestContext) => {
       const row = failedTranscript({ requestContext, jobId: undefined });
