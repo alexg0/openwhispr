@@ -52,6 +52,38 @@ describe('mobile inference routing', () => {
     });
   });
 
+  it('sends a profile that follows settings to the saved BYOK speech model with its speech JSON while cleanup stays Cloud', () => {
+    mockState.config = {
+      defaultMode: 'cloud',
+      inference: {
+        dictation: {
+          mode: 'providers',
+          providerId: 'groq',
+          modelId: 'whisper-large-v3-turbo',
+          credentialRef: 'provider.groq',
+        },
+      },
+      dictationProfiles: {
+        activeId: 'mine',
+        profiles: [
+          {
+            id: 'mine',
+            name: 'Mine',
+            speech: { kind: 'settings' },
+            text: { kind: 'settings' },
+            cleanup: {},
+            speechOptions: { customJson: '{"temperature": 0.2}' },
+          },
+        ],
+      },
+    };
+    const job = snapshotProfileJob(true);
+    expect(job?.provider).toBe('byok');
+    expect(job?.inferenceRoute).toMatchObject({ providerId: 'groq', scope: 'dictation' });
+    expect(job?.cleanupRoute).toBeUndefined();
+    expect(job?.profile?.speechOptions).toEqual({ customJson: '{"temperature": 0.2}' });
+  });
+
   it('does not opt existing configuration into providers', () => {
     expect(getInferenceSelection('dictation')).toBeUndefined();
     expect(getTranscriptionProvider('dictation')).toBe('cloud');

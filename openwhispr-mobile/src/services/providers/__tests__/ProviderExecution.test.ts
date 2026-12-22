@@ -133,6 +133,23 @@ describe('ProviderExecution Anthropic adapter', () => {
     });
   });
 
+  test('a saved custom thinking or max_tokens never replaces the request own', async () => {
+    const requests: Array<{ url: string; init: RequestInit }> = [];
+    await createProviderExecution(
+      makeDependencies([reply([{ type: 'text', text: 'Done.' }])], requests),
+    ).processProviderText({
+      route: anthropicRoute(),
+      text: 'um',
+      systemPrompt: 'Clean.',
+      extraBody: { thinking: { type: 'enabled' }, max_tokens: 5, top_k: 3 },
+    });
+    expect(JSON.parse(String(requests[0]?.init.body))).toMatchObject({
+      thinking: { type: 'disabled' },
+      max_tokens: 16000,
+      top_k: 3,
+    });
+  });
+
   test.each([
     ['claude-sonnet-5-5', { type: 'between_tools' }],
     ['claude-opus-5-5', undefined],
@@ -290,6 +307,11 @@ describe('ProviderExecution dictation profile requests', () => {
 
   test('sends the reasoning effort the profile sets', async () => {
     expect((await sent({ reasoningEffort: 'none' })).reasoning_effort).toBe('none');
+  });
+
+  test('a saved custom reasoning_effort never competes with the profile effort', async () => {
+    const body = await sent({ reasoningEffort: 'none', extraBody: { reasoning_effort: 'high' } });
+    expect(body.reasoning_effort).toBe('none');
   });
 
   test('merges custom JSON fields but never lets them replace the model or messages', async () => {

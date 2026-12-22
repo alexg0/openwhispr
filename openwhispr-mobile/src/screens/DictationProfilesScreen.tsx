@@ -13,6 +13,7 @@ import { LOCAL_MODEL_TITLES, type LocalModelKey } from '@/lib/localModelCatalog'
 import {
   CUSTOM_PROFILE_ID,
   OUTPUT_PLACEHOLDER,
+  cleanupOwnedKeys,
   REASONING_EFFORTS,
   getActiveDictationProfile,
   listDictationProfiles,
@@ -159,16 +160,14 @@ export default function DictationProfilesScreen(): React.JSX.Element {
     modelTakesTemperature,
     textChoice.kind !== 'provider'
       ? []
-      : anthropicCleanup
-        ? [
-            'max_tokens',
-            ...(catalogModelConfig(textChoice.providerId, textChoice.modelId).thinkingOff
-              ? ['thinking']
-              : []),
-          ]
-        : effort
-          ? ['reasoning_effort']
-          : [],
+      : cleanupOwnedKeys({
+          anthropic: anthropicCleanup,
+          thinkingSwitch:
+            anthropicCleanup &&
+            catalogModelConfig(textChoice.providerId, textChoice.modelId).thinkingOff !== undefined,
+          reasoningEffort: Boolean(effort),
+          temperature: modelTakesTemperature && temperatureValue !== undefined,
+        }),
   );
   const editableCleanup =
     editing !== undefined && textChoice.kind !== 'none' && !settingsCleanupIsCloud;

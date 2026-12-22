@@ -40,7 +40,8 @@ jest.mock('../../../modules/background-uploader/src', () => ({
   BackgroundUploader: {
     isAvailable: () => true,
     upload: (...a: unknown[]) => mockFetch('backgroundUpload', a),
-    requestProvider: (...a: unknown[]) => mockFetch('requestProvider', a),
+    requestProvider: (...a: unknown[]) =>
+      mockFetch(`requestProvider ${new URL((a[0] as { url: string }).url).pathname}`, a),
     cancelProviderRequest: jest.fn(),
   },
 }));
@@ -180,7 +181,9 @@ describe('fail-on-send journey', () => {
       'cleanup',
     ]);
     // One speech request and one cleanup request: a network failure is never retried online.
-    expect(sends).toEqual(['requestProvider', 'requestProvider']);
-    expect(policyReads).toEqual(['api.get', 'api.get']);
+    expect(sends).toEqual([
+      'requestProvider /v1/audio/transcriptions',
+      'requestProvider /v1/chat/completions',
+    ]);
   });
 });

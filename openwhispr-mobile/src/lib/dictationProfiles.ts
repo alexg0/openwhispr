@@ -185,6 +185,23 @@ export function isSpeechOwnedKey(key: string): boolean {
   return SPEECH_OWNED_KEYS.includes(key.toLowerCase().replace(/\[\]$/, ''));
 }
 
+/**
+ * Cleanup body fields the request writes itself, so a saved custom JSON value for one would be
+ * replaced. The editor refuses them and the adapter drops them from the one list.
+ */
+export function cleanupOwnedKeys(request: {
+  anthropic: boolean;
+  thinkingSwitch: boolean;
+  reasoningEffort: boolean;
+  temperature: boolean;
+}): string[] {
+  if (request.anthropic) return ['max_tokens', ...(request.thinkingSwitch ? ['thinking'] : [])];
+  return [
+    ...(request.reasoningEffort ? ['reasoning_effort'] : []),
+    ...(request.temperature ? ['temperature'] : []),
+  ];
+}
+
 export type CustomJsonResult =
   | { ok: true; value: Record<string, unknown> }
   | { ok: false; reason: 'not_json' | 'not_object' | 'reserved_key'; key?: string };

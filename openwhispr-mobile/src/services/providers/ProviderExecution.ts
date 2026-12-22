@@ -33,7 +33,7 @@ import {
 } from './NativeProviderTransport';
 import type { GuardedUploadIdentity } from '../../../modules/background-uploader/src';
 import { randomUUID } from '../../lib/uuid';
-import { isSpeechOwnedKey } from '../../lib/dictationProfiles';
+import { cleanupOwnedKeys, isSpeechOwnedKey } from '../../lib/dictationProfiles';
 
 type ProviderRoute = Extract<InferenceRoute, { mode: 'providers' }>;
 
@@ -380,6 +380,15 @@ function nonEmptyText(value: unknown): string | null {
 const OWNED_BODY_FIELDS = new Set(['model', 'messages', 'input', 'file', 'stream', 'system']);
 
 // A temperature in custom JSON would bypass the model catalog's own rule for who takes one.
+function withoutKeys(
+  fields: Record<string, unknown>,
+  keys: readonly string[],
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(fields).filter(([key]) => !keys.includes(key.toLowerCase())),
+  );
+}
+
 function withoutTemperature(fields: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(
     Object.entries(fields).filter(([key]) => key.toLowerCase() !== 'temperature'),
@@ -494,7 +503,15 @@ async function requestMessages(
       ...(apiKey ? { 'x-api-key': apiKey } : {}),
     },
     body: JSON.stringify({
-      ...withoutTemperature(customBodyFields(input.extraBody)),
+      ...withoutKeys(
+        withoutTemperature(customBodyFields(input.extraBody)),
+        cleanupOwnedKeys({
+          anthropic: true,
+          thinkingSwitch: thinkingOff !== undefined,
+          reasoningEffort: false,
+          temperature: false,
+        }),
+      ),
       model: route.modelId,
       max_tokens: input.maxTokens ?? ANTHROPIC_MAX_TOKENS,
       ...(input.userOnly ? {} : { system: input.systemPrompt }),
@@ -591,9 +608,17 @@ async function requestChat(
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders(apiKey, endpoint) },
     body: JSON.stringify({
-      ...(modelConfig.supportsTemperature
-        ? customBodyFields(input.extraBody)
-        : withoutTemperature(customBodyFields(input.extraBody))),
+      ...withoutKeys(
+        modelConfig.supportsTemperature
+          ? customBodyFields(input.extraBody)
+          : withoutTemperature(customBodyFields(input.extraBody)),
+        cleanupOwnedKeys({
+          anthropic: false,
+          thinkingSwitch: false,
+          reasoningEffort: Boolean(input.reasoningEffort),
+          temperature: input.temperature !== undefined && modelConfig.supportsTemperature,
+        }),
+      ),
       model: route.modelId,
       messages: input.userOnly
         ? conversation

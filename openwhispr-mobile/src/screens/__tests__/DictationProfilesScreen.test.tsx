@@ -221,6 +221,20 @@ describe('DictationProfilesScreen — fields the request sets itself', () => {
     expect(mockUpdateConfig).not.toHaveBeenCalled();
   });
 
+  it('refuses a JSON temperature while the profile sets its own', async () => {
+    render(<DictationProfilesScreen />);
+    fireEvent.press(screen.getByLabelText('Edit Online'));
+    fireEvent.press(screen.getByLabelText('Cleanup model OpenRouter (model id)'));
+    fireEvent.changeText(screen.getByLabelText('OpenRouter model id'), 'vendor/model-a');
+    fireEvent.changeText(screen.getByLabelText('Temperature'), '0.3');
+    fireEvent.changeText(screen.getByLabelText('Custom JSON'), '{"temperature": 0.9}');
+    expect(screen.getByText(/This request sets "temperature" itself/)).toBeTruthy();
+    await act(async () => {
+      fireEvent.press(screen.getByText('Save Profile'));
+    });
+    expect(mockUpdateConfig).not.toHaveBeenCalled();
+  });
+
   it.each(['language', 'prompt', 'languages[]'])('refuses %s in the speech JSON', async (key) => {
     render(<DictationProfilesScreen />);
     fireEvent.press(screen.getByLabelText('Edit Online'));
