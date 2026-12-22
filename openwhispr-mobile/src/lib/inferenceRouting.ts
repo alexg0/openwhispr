@@ -56,15 +56,21 @@ export function getDictationLocalModel(): LocalModelKey | undefined {
 export function activeProfileNeedsApp(): boolean {
   const profile = getActiveDictationProfile(useConfigStore.getState().config?.dictationProfiles);
   if (!profile || useProcessingModeStore.getState().activeMode === 'private') return false;
-  const { cleanupOptions, speechOptions } = resolveDictationProfile(profile, (id) =>
+  const resolved = resolveDictationProfile(profile, (id) =>
     findDictationProfile(useConfigStore.getState().config?.dictationProfiles, id),
   );
+  const { cleanupOptions, speechOptions } = resolved;
+  // Options of a stage that sends nothing are never sent, so they never take dictation from the
+  // keyboard: cleanup options with cleanup off, and request JSON for an on-device speech model.
+  const cleanupSends = resolved.cleanupEnabled !== false;
+  const speechSends = resolved.dictation?.mode !== 'local';
   return Boolean(
-    cleanupOptions.prompt?.trim() ||
-      cleanupOptions.reasoningEffort ||
-      cleanupOptions.temperature !== undefined ||
-      cleanupOptions.customJson ||
-      speechOptions?.customJson,
+    (cleanupSends &&
+      (cleanupOptions.prompt?.trim() ||
+        cleanupOptions.reasoningEffort ||
+        cleanupOptions.temperature !== undefined ||
+        cleanupOptions.customJson)) ||
+      (speechSends && speechOptions?.customJson),
   );
 }
 

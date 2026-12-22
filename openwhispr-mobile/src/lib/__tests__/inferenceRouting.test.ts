@@ -126,6 +126,38 @@ describe('mobile inference routing', () => {
     expect(activeProfileNeedsApp()).toBe(false);
   });
 
+  it('keeps in-place dictation on the keyboard when the only options belong to a stage that sends nothing', () => {
+    const only = (extra: Record<string, unknown>): Record<string, unknown> => ({
+      defaultMode: 'cloud',
+      inference: {},
+      dictationProfiles: {
+        activeId: 'mine',
+        profiles: [
+          {
+            id: 'mine',
+            name: 'Mine',
+            speech: { kind: 'settings' },
+            text: { kind: 'settings' },
+            cleanup: {},
+            ...extra,
+          },
+        ],
+      },
+    });
+    mockState.config = only({
+      text: { kind: 'none' },
+      cleanup: { prompt: 'Be terse: ${output}', temperature: 0.3 },
+    });
+    expect(activeProfileNeedsApp()).toBe(false);
+    mockState.config = only({
+      speech: { kind: 'local', modelId: 'parakeet-v3' },
+      speechOptions: { customJson: '{"temperature": 0.2}' },
+    });
+    expect(activeProfileNeedsApp()).toBe(false);
+    mockState.config = only({ cleanup: { temperature: 0.3 } });
+    expect(activeProfileNeedsApp()).toBe(true);
+  });
+
   it('does not opt existing configuration into providers', () => {
     expect(getInferenceSelection('dictation')).toBeUndefined();
     expect(getTranscriptionProvider('dictation')).toBe('cloud');
