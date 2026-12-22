@@ -677,6 +677,15 @@ public class AppGroupStorageModule: Module {
       self.writeKeyboardSessionCredential(cookie)
     }
 
+    // Words the keyboard judged were fixed after a take; reading empties the file.
+    Function("drainDictionaryCandidates") { () -> String in
+      guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: self.appGroupId),
+            let drained = DictionaryCandidateStore.drain(at: DictionaryCandidateStore.url(in: container)),
+            let data = try? JSONEncoder().encode(drained),
+            let text = String(data: data, encoding: .utf8) else { return "[]" }
+      return text
+    }
+
     // Where the keyboard leaves the dictations it handled itself (direct-dictations/).
     Function("getAppGroupContainerPath") { () -> String? in
       FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: self.appGroupId)?.path

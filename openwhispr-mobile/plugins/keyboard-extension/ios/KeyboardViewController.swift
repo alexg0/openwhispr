@@ -1549,6 +1549,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     retireTakeOnHostReport()
     noteFieldReport()
     syncTypingSessionWithField()
+    observeTakeWatch()
     syncShiftWithContextIfNeeded()
     refreshFieldAwareKeys()
     if isKeyboardOnScreen, Self.directOwner === self { loadedDirectDictation?.fieldChanged() }
@@ -1567,6 +1568,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   override func selectionDidChange(_ textInput: UITextInput?) {
     super.selectionDidChange(textInput)
     Self.lastTake = nil
+    // A caret move finishes the word being edited.
+    observeTakeWatch(rested: true)
   }
 
   // The field's text and traits may not be known at viewDidLoad, and iOS needn't send
@@ -1657,6 +1660,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     isKeyboardOnScreen = false
     didDisappear = true
     Self.lastTake = nil
+    // The keyboard sees nothing once it is away, so the watch ends and does not resume.
+    observeTakeWatch(rested: true)
+    endTakeWatch()
     logRecordMarker("viewWillDisappear")
     heldLetters.removeAll()
     directKeyboardWillDisappear()
@@ -5769,6 +5775,69 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       .trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
+  // MARK: - Fixes to a take
+
+  /// The dictation just typed and the words around it, while the user edits it. Static like
+  /// `lastTake`: iOS may replace the controller while the same field stays open.
+  private static var takeWatch: TakeWatch?
+  private var takeWatchTimer: Timer?
+
+  private func startTakeWatch(cleaned: String, raw: String) {
+    guard hasFullAccess, loadedTypingEngine() != nil, fieldPolicy.learns else { return }
+    let proxy = textDocumentProxy
+    Self.takeWatch = TakeWatch(
+      documentID: currentDocumentID, cleaned: cleaned, raw: raw,
+      contextBefore: proxy.documentContextBeforeInput, contextAfter: proxy.documentContextAfterInput,
+      now: CACurrentMediaTime())
+  }
+
+  /// Reads the field into the watch. A text the keyboard has rested on, or one whose caret
+  /// follows a finished word, is kept; one taken mid-backspace is not.
+  private func observeTakeWatch(rested: Bool = false) {
+    guard var watch = Self.takeWatch else { return }
+    let proxy = textDocumentProxy
+    // A selected word is in neither context, so reading now would show it as deleted.
+    guard proxy.selectedText?.isEmpty != false else { return }
+    let before = proxy.documentContextBeforeInput
+    let afterWord = !(before?.last.map { $0.isLetter || $0.isNumber } ?? false)
+    let rest = rested || CACurrentMediaTime() - lastKeystrokeAt >= TakeWatch.restDelay
+    let result = watch.observe(
+      documentID: currentDocumentID, before: before, after: proxy.documentContextAfterInput,
+      stable: rest || afterWord, now: CACurrentMediaTime())
+    Self.takeWatch = watch
+    guard result == .following else { return endTakeWatch() }
+    takeWatchTimer?.invalidate()
+    let timer = Timer(timeInterval: TakeWatch.restDelay, repeats: false) { [weak self] _ in
+      self?.observeTakeWatch(rested: true)
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    takeWatchTimer = timer
+  }
+
+  /// Judges the last whole-word version of the take and hands the words it picks to the app.
+  /// Only those words, why, the language and the time are written; the text is dropped.
+  private func endTakeWatch() {
+    takeWatchTimer?.invalidate()
+    takeWatchTimer = nil
+    guard let watch = Self.takeWatch else { return }
+    Self.takeWatch = nil
+    guard let edited = watch.edited, let engine = typingEngine, hasFullAccess,
+      let storage = KeyboardHandoffProvider.shared.containerURL()
+    else { return }
+    let lexicon = engine.lexicon
+    let judge = TakeFixJudge(isCommon: { !lexicon.ids(forKey: lexicon.key(of: $0)).isEmpty })
+    let fixes = judge.fixes(raw: watch.raw, cleaned: watch.cleaned, edited: edited)
+    guard !fixes.isEmpty else { return }
+    let account = DirectDictationConfig.decode(
+      KeyboardHandoffProvider.shared.sharedDefaults()?.string(forKey: "keyboard_direct_config"))?.userId
+    let now = Int64(Date().timeIntervalSince1970 * 1000)
+    DictionaryCandidateStore.append(
+      fixes.map {
+        DictionaryCandidate(word: $0.word, reason: $0.reason, language: engine.language.rawValue, at: now, account: account)
+      },
+      to: DictionaryCandidateStore.url(in: storage))
+  }
+
   private func retireTakeOnHostReport() {
     guard let take = Self.lastTake else { return }
     if CACurrentMediaTime() - Self.takeEditedAt >= Metrics.fieldReportSettleDelay ||
@@ -5791,6 +5860,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     performEdit(TextEdit(deleteCount: swap.deleteCount, insert: swap.insert))
     Self.lastTake = swap.take
     Self.takeEditedAt = CACurrentMediaTime()
+    Self.takeWatch?.restart(with: swap.take.showsRaw ? swap.take.raw : swap.take.corrected)
     typing?.noteInserted(swap.insert)
     syncShiftWithContextIfNeeded()
     refreshAfterEdit()
@@ -5821,7 +5891,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private func insertTake(text: String, originalText: String?, tone: String) {
     let corrected = formatTranscription(text)
     let raw = originalText.map(formatTranscription) ?? ""
+    endTakeWatch()
     let lead = insertSmartText(corrected)
+    startTakeWatch(cleaned: corrected, raw: raw.isEmpty ? corrected : raw)
     if let lead, !raw.isEmpty, raw != corrected, let documentID = currentDocumentID,
        let contextBefore = textDocumentProxy.documentContextBeforeInput {
       Self.lastTake = InsertedTake(documentID: documentID, lead: lead, corrected: corrected,

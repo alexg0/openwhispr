@@ -141,6 +141,10 @@ export const dictionaryEntries = sqliteTable('dictionary_entries', {
   sharedAt: text('shared_at'),
   // 1 while an explicit re-add's clear of shared_at still has to reach the server.
   sharedAtCleared: integer('shared_at_cleared').notNull().default(0),
+  // Local only: 1 while a word the keyboard added from a fix is still unreviewed. The server
+  // takes only manual or learned, so such a word syncs as learned and the flag stays here.
+  autoAdded: integer('auto_added').notNull().default(0),
+  autoReason: text('auto_reason', { enum: ['speech', 'cleanup'] }),
   pendingSync: integer('pending_sync').notNull().default(0),
   createdAt: text('created_at').default(sql`(datetime('now'))`),
   updatedAt: text('updated_at').default(sql`(datetime('now'))`),

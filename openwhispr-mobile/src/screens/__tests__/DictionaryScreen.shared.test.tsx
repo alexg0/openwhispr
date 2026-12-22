@@ -1,9 +1,11 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen } from '@testing-library/react-native';
 import DictionaryScreen from '../DictionaryScreen';
 import type { DictionaryEntry } from '@/store/useDictionaryStore';
 import type { SharedDictionarySummary } from '@/store/useSharedDictionaryStore';
 
+const mockRemoveWord = jest.fn();
+const mockKeepWord = jest.fn();
 let mockEntries: DictionaryEntry[] = [];
 let mockSummary: SharedDictionarySummary | null = null;
 let mockSharedWordsLower = new Set<string>();
@@ -29,7 +31,8 @@ jest.mock('@/store/useDictionaryStore', () => ({
       isLoaded: true,
       load: jest.fn(),
       addWords: jest.fn(),
-      removeWord: jest.fn(),
+      removeWord: mockRemoveWord,
+      keepWord: mockKeepWord,
     }),
 }));
 jest.mock('@/store/useSharedDictionaryStore', () => ({
@@ -46,6 +49,8 @@ const entry = (word: string, sharedAt: number | null = null): DictionaryEntry =>
   source: 'manual',
   addedAt: 1,
   sharedAt,
+  autoAdded: false,
+  autoReason: null,
 });
 
 beforeEach(() => {
@@ -183,4 +188,57 @@ it('never marks a personal word that was not moved', () => {
   mockHiddenOnlyKeys = new Set(['grafana']);
   render(<DictionaryScreen />);
   expect(screen.queryByText(/Hidden for you/)).not.toBeOnTheScreen();
+});
+
+// OPEN-22: auto-added words get their own filter, with why they were added, Keep and Remove.
+describe('auto-added words', () => {
+  const auto = (word: string, reason: 'speech' | 'cleanup'): DictionaryEntry => ({
+    ...entry(word),
+    source: 'learned',
+    autoAdded: true,
+    autoReason: reason,
+  });
+
+  beforeEach(() => {
+    mockKeepWord.mockClear();
+    mockRemoveWord.mockClear();
+    mockEntries = [entry('Kubernetes'), auto('Grafana', 'speech'), auto('kubectl', 'cleanup')];
+  });
+
+  it('counts them in an Auto-added filter that lists only them', () => {
+    render(<DictionaryScreen />);
+
+    fireEvent.press(screen.getByText('Auto-added'));
+
+    expect(screen.getByText('Grafana')).toBeOnTheScreen();
+    expect(screen.getByText('kubectl')).toBeOnTheScreen();
+    expect(screen.queryByText('Kubernetes')).not.toBeOnTheScreen();
+  });
+
+  it('says why each word was added', () => {
+    render(<DictionaryScreen />);
+
+    expect(
+      screen.getAllByText('From a fix in the keyboard: speech misheard it · today'),
+    ).not.toHaveLength(0);
+    expect(
+      screen.getAllByText('From a fix in the keyboard: cleanup changed it · today'),
+    ).not.toHaveLength(0);
+  });
+
+  it('Keep and Remove act on that word', () => {
+    render(<DictionaryScreen />);
+
+    fireEvent.press(screen.getAllByLabelText('Keep Grafana')[0]);
+    fireEvent.press(screen.getAllByLabelText('Remove kubectl')[0]);
+
+    expect(mockKeepWord).toHaveBeenCalledWith('Grafana');
+    expect(mockRemoveWord).toHaveBeenCalledWith('kubectl');
+  });
+
+  it('shows no Keep or Remove on a word the user added', () => {
+    render(<DictionaryScreen />);
+
+    expect(screen.queryByLabelText('Keep Kubernetes')).not.toBeOnTheScreen();
+  });
 });

@@ -1,4 +1,5 @@
 import '../global.css';
+import { importDictionaryCandidates } from '@/lib/dictionaryCandidates';
 import { useEffect, useRef, useState } from 'react';
 import { AppState, useColorScheme, type ColorSchemeName } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -268,6 +269,10 @@ function RootLayout() {
         // tracking prompt) re-reads ATT without the stop and pending window of a
         // full refresh, so a purchase completing right now keeps its link.
         recheckAppsFlyerTrackingAuthorization().catch(reportAttError);
+      }
+      if (state === 'active') {
+        // Words fixed in the keyboard while the app was away; the file is read on every return.
+        importDictionaryCandidates();
       }
       if (state === 'active' && backgrounded) {
         backgrounded = false;

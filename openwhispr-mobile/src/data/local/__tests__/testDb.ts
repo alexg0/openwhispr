@@ -105,6 +105,8 @@ export const createMemoryRepository = (): { repo: LocalNotesRepository; db: Test
       deleted_at TEXT,
       shared_at TEXT,
       shared_at_cleared INTEGER NOT NULL DEFAULT 0,
+      auto_added INTEGER NOT NULL DEFAULT 0,
+      auto_reason TEXT,
       pending_sync INTEGER NOT NULL DEFAULT 0,
       created_at TEXT DEFAULT (datetime('now')),
       updated_at TEXT DEFAULT (datetime('now'))

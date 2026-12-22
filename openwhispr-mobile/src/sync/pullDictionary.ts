@@ -123,6 +123,8 @@ function applyRemote(remote: RemoteDictionaryEntry): void {
     .set({
       word: remote.word,
       source,
+      // The flag is local. A word another device kept (manual) is no longer unreviewed here.
+      ...(source === 'manual' ? { autoAdded: 0, autoReason: null } : {}),
       clientDictId: remote.client_dict_id ?? local.clientDictId,
       remoteId: remote.id,
       deletedAt: null,

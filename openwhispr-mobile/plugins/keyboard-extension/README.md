@@ -47,6 +47,10 @@ Everything here runs on the device. Keystrokes and typing history never leave th
 - **Swipe typing**, **dynamic hit targets** (the touch boundary between letters leans toward the likelier next letter; the inner 60% of a key always types it), **space-bar trackpad**, **long-press accents**, a **number pad** for number fields, **haptics** (a light tap per key; `keyboard_haptics_enabled`), and an **emoji panel** with search, skin tones and Recents.
 - **Benchmarks.** `tests/benchmarks/` holds the frozen datasets (see its README); `sh scripts/test-keyboard-typing.sh autocorrect|tap-sentences|swipe|swipe-sentences|swipe-real|targets …` runs them, and with no arguments runs the engines' unit tests. Tune on `dev`, report on `test`.
 
+## Fixes to a take
+
+With Full Access on and Auto-learn from Corrections on, the keyboard follows each dictated take it types, while OpenWhispr's keyboard is up. `TakeWatch` finds the take in the field by the words around it, since iOS shows a keyboard only the text next to the caret. When the take ends (another field, 10 minutes, or another keyboard taking over) `TakeFixJudge` compares the raw transcript, the cleaned text and the edited text, all on the phone, and keeps up to three words that are probably names or terms: `speech` when the dictation misheard the word, `cleanup` when it heard it and the cleanup changed it. Common words, case-only changes, addresses and rewrites are skipped. The words go to `dictionary-candidates.json` in the App Group; the app takes them on return and before each dictation and adds them to the Dictionary flagged Auto-added. The edited text itself is never stored or sent. Switching to another keyboard ends the watch and it does not resume.
+
 ## Translation
 
 The options button (`slider.horizontal.3`, `optionsButton` in `KeyboardViewController.swift`) shows the language code, for example `ES`, while a target language is selected. Its menu holds Tone, Translate to (Off, recent languages, All languages) and Keyboard Settings…, which opens `<scheme>://keyboard-settings` in the app at Preferences. The same choice is under Preferences → Translate dictation (`src/screens/KeyboardTranslationScreen.tsx`). The menu is rebuilt each time it opens, so it and the badge follow changes the app made while the keyboard was showing. An over-the-air update running on a build from before translation (no `getSupportedLanguages` in `modules/apple-llm`) keeps translation off and hides the Preferences row, since that keyboard can't show or turn off a language.
@@ -87,6 +91,7 @@ npm run ios
 ```bash
 npm run test:keyboard-capitalization # capitalization rule (macOS, needs Xcode's swiftc)
 npm run test:keyboard-options # options menu model (macOS, needs Xcode's swiftc)
+bash plugins/keyboard-extension/tests/run-take-fix-tests.sh # take fix judge and watch (macOS, needs Xcode's swiftc)
 npx jest plugins/keyboard-extension # config plugin
 ```
 

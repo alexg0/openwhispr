@@ -398,6 +398,8 @@ export function runMigrations(): void {
   addColumnIfMissing('notes', 'left_team', 'INTEGER NOT NULL DEFAULT 0');
   addColumnIfMissing('dictionary_entries', 'shared_at', 'TEXT');
   addColumnIfMissing('dictionary_entries', 'shared_at_cleared', 'INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing('dictionary_entries', 'auto_added', 'INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing('dictionary_entries', 'auto_reason', 'TEXT');
   // Coming up leaves out Focus time, Out of office and free blocks. Rows synced before these were
   // kept stay NULL and count as meetings until the next event sync rewrites them.
   // Legacy connections have no trustworthy owner. Only Google reauthorization claims them.

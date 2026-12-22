@@ -346,11 +346,13 @@ const SHARED_AUTHORITY_SOURCES = [
   'NativeKeyboardDelivery.swift',
   'TakeAuthority.swift',
   'TakeJournal.swift',
+  'DictionaryCandidateStore.swift',
 ];
 
 // Sorted, as phaseFiles returns them.
 const KEYBOARD_SOURCES = [
   'Autocorrector.swift',
+  SHARED_AUTHORITY_SOURCES[6],
   'DirectAppleCleanup.swift',
   'DirectAssistant.swift',
   'DirectAudioEncoder.swift',
@@ -385,7 +387,10 @@ const KEYBOARD_SOURCES = [
   'SnippetExpander.swift',
   'SuggestionBarView.swift',
   'SwipeDecoder.swift',
-  ...SHARED_AUTHORITY_SOURCES.slice(4),
+  SHARED_AUTHORITY_SOURCES[4],
+  'TakeFixJudge.swift',
+  SHARED_AUTHORITY_SOURCES[5],
+  'TakeWatch.swift',
   'TrackpadModel.swift',
   'TypingEngine.swift',
   'TypingLexicon.swift',

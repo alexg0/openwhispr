@@ -42,6 +42,14 @@ const EXTENSION_FILES = [
   { name: 'KeyboardViewController.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'KeyboardCapitalization.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'KeyboardOptionsMenu.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
+  { name: 'TakeFixJudge.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
+  { name: 'TakeWatch.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
+  {
+    name: 'DictionaryCandidateStore.swift',
+    source: '../../../modules/app-group-storage/ios/DictionaryCandidateStore.swift',
+    fileType: 'sourcecode.swift',
+    phase: 'Sources',
+  },
   { name: 'KeyboardCapturePublisher.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   {
     name: 'TakeJournal.swift',

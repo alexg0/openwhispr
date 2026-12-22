@@ -183,6 +183,8 @@ jobs:
         run: sh openwhispr-mobile/modules/live-pcm-streaming/tests/run-wav-header-tests.sh
       - name: Run meeting start rejection tests
         run: sh openwhispr-mobile/modules/live-pcm-streaming/tests/run-start-rejection-tests.sh
+      - name: Run keyboard take fix tests
+        run: bash openwhispr-mobile/plugins/keyboard-extension/tests/run-take-fix-tests.sh
       - name: Run local models Swift tests
         run: sh openwhispr-mobile/scripts/test-local-models-swift.sh
       - name: Run Ogg-Opus decoder Swift tests
