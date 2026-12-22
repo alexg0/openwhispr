@@ -15,6 +15,8 @@ import type { CloudAccess } from '@/lib/inferenceModes';
 import {
   findDictationProfile,
   getActiveDictationProfile,
+  isOfflineProfile,
+  OFFLINE_CLEANUP_PROMPT,
   resolveDictationProfile,
   type DictationProfile,
 } from '@/lib/dictationProfiles';
@@ -61,12 +63,21 @@ export function activeProfileNeedsApp(): boolean {
   );
   const { cleanupOptions, speechOptions } = resolved;
   // Options of a stage that sends nothing are never sent, so they never take dictation from the
-  // keyboard: cleanup options with cleanup off, and request JSON for an on-device speech model.
-  const cleanupSends = resolved.cleanupEnabled !== false;
-  const speechSends = resolved.dictation?.mode !== 'local';
+  // keyboard: cleanup options with cleanup off (the profile's None or the global switch), and
+  // request JSON for an on-device speech model, whether the profile names it or inherits it.
+  const cleanupSends =
+    resolved.cleanupEnabled !== false && useConfigStore.getState().config?.cleanupEnabled !== false;
+  const speechSends = resolved.dictation
+    ? resolved.dictation.mode !== 'local'
+    : getTranscriptionProvider('dictation') !== 'local';
+  // The built-in Offline profile dictates in place: the keyboard cleans up with its own default
+  // Apple Intelligence prompt, so only an edited prompt needs the app.
+  const ownPrompt =
+    cleanupOptions.prompt?.trim() &&
+    !(isOfflineProfile(resolved) && cleanupOptions.prompt === OFFLINE_CLEANUP_PROMPT);
   return Boolean(
     (cleanupSends &&
-      (cleanupOptions.prompt?.trim() ||
+      (ownPrompt ||
         cleanupOptions.reasoningEffort ||
         cleanupOptions.temperature !== undefined ||
         cleanupOptions.customJson)) ||

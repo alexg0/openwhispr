@@ -1,3 +1,4 @@
+import { DEFAULT_DICTATION_PROFILES, OFFLINE_CLEANUP_PROMPT } from '@/lib/dictationProfiles';
 const mockGetPolicy = jest.fn();
 jest.mock('@/services/providers/ProviderPolicy', () => ({
   getProviderPolicy: (): Promise<unknown> => mockGetPolicy(),
@@ -155,6 +156,58 @@ describe('mobile inference routing', () => {
     });
     expect(activeProfileNeedsApp()).toBe(false);
     mockState.config = only({ cleanup: { temperature: 0.3 } });
+    expect(activeProfileNeedsApp()).toBe(true);
+  });
+
+  it('keeps dictation on the keyboard when global cleanup is off, the speech model is inherited from AI Models, or the Offline prompt is the built-in one', () => {
+    const mine = (extra: Record<string, unknown>, inference: Record<string, unknown> = {}) => ({
+      defaultMode: 'cloud',
+      inference,
+      dictationProfiles: {
+        activeId: 'mine',
+        profiles: [
+          {
+            id: 'mine',
+            name: 'Mine',
+            speech: { kind: 'settings' },
+            text: { kind: 'settings' },
+            cleanup: {},
+            ...extra,
+          },
+        ],
+      },
+    });
+    mockState.config = { ...mine({ cleanup: { prompt: 'Be terse: ${output}' } }) };
+    expect(activeProfileNeedsApp()).toBe(true);
+    mockState.config = {
+      ...mine({ cleanup: { prompt: 'Be terse: ${output}' } }),
+      cleanupEnabled: false,
+    };
+    expect(activeProfileNeedsApp()).toBe(false);
+    mockState.config = mine({ speechOptions: { customJson: '{"temperature": 0.2}' } });
+    expect(activeProfileNeedsApp()).toBe(true);
+    mockState.config = mine(
+      { speechOptions: { customJson: '{"temperature": 0.2}' } },
+      { dictation: { mode: 'local', modelId: 'parakeet-v3' } },
+    );
+    expect(activeProfileNeedsApp()).toBe(false);
+    mockState.config = {
+      defaultMode: 'cloud',
+      inference: {},
+      dictationProfiles: { activeId: 'offline', profiles: [] },
+    };
+    expect(activeProfileNeedsApp()).toBe(false);
+    const offline = DEFAULT_DICTATION_PROFILES.find((profile) => profile.id === 'offline')!;
+    mockState.config = {
+      defaultMode: 'cloud',
+      inference: {},
+      dictationProfiles: {
+        activeId: 'offline',
+        profiles: [
+          { ...offline, cleanup: { prompt: `${OFFLINE_CLEANUP_PROMPT}\nAlways be brief.` } },
+        ],
+      },
+    };
     expect(activeProfileNeedsApp()).toBe(true);
   });
 
