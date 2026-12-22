@@ -321,7 +321,11 @@ describe('buildKeyboardDirectConfig', () => {
 
   // A Cloud user whose profile picks Bring Your Own Key keeps the wand they had without a profile.
   it('keeps the wand when a profile moves speech to a provider the keyboard cannot send', () => {
-    const cloud = { provider: 'cloud', cleanupMode: 'openwhispr', cleanupUnavailable: false } as const;
+    const cloud = {
+      provider: 'cloud',
+      cleanupMode: 'openwhispr',
+      cleanupUnavailable: false,
+    } as const;
     const config = buildKeyboardDirectConfig(
       inputs({
         assistant: onCloud,
