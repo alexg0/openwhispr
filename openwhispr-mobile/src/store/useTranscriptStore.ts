@@ -1686,9 +1686,15 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         await StorageService.clearTranscripts();
         // A copy that can't be erased stays listed and the next load's sweep retries it.
         const keptErased = await eraseKeptTakeAudio().catch(() => false);
-        if (!keptErased && __DEV__)
-          console.warn('[transcripts] kept audio of the previous account could not be erased yet');
-        set({ transcripts: [], currentTranscript: null, isLoaded: true, error: null });
+        // The next sweep retries it; until then the person is told, as Clear tells them.
+        set({
+          transcripts: [],
+          currentTranscript: null,
+          isLoaded: true,
+          error: keptErased
+            ? null
+            : 'The previous account was cleared, but some recovery data could not be erased yet.',
+        });
         if (Platform.OS === 'ios') {
           // The proof reads History, so it runs once the previous account's rows are gone.
           try {

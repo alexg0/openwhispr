@@ -299,6 +299,19 @@ describe('useTranscriptStore sync actions', () => {
     expect(mockRequestSync).toHaveBeenCalledWith('after-write');
   });
 
+  it("tells the person when the previous account's kept audio could not be erased on a switch", async () => {
+    const kept = require('@/lib/keptTakeAudio') as { eraseKeptTakeAudio: () => Promise<boolean> };
+    const erase = jest.spyOn(kept, 'eraseKeptTakeAudio').mockResolvedValueOnce(false);
+
+    await useTranscriptStore.getState().resetForAccountSwitch();
+
+    expect(erase).toHaveBeenCalledTimes(1);
+    expect(useTranscriptStore.getState().error).toMatch(/some recovery data could not be erased/);
+    await useTranscriptStore.getState().resetForAccountSwitch();
+    expect(useTranscriptStore.getState().error).toBeNull();
+    erase.mockRestore();
+  });
+
   it('ignores stale push acks after resetForAccountSwitch without queueing cloud deletes', async () => {
     await useTranscriptStore.getState().addTranscript({
       id: 'user-a-local',
