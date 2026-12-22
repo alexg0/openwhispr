@@ -91,7 +91,10 @@ describe('a profile read back from a take', () => {
   );
 
   it('survives a round trip through JSON', () => {
-    expect(sanitizeResolvedProfile(JSON.parse(JSON.stringify(automatic)))).toEqual(automatic);
+    const hybrid = resolveDictationProfile(
+      DEFAULT_DICTATION_PROFILES.find((profile) => profile.id === 'hybrid')!,
+    );
+    expect(sanitizeResolvedProfile(JSON.parse(JSON.stringify(hybrid)))).toEqual(hybrid);
   });
 
   it.each([
@@ -111,13 +114,7 @@ describe('a profile read back from a take', () => {
         cleanupOptions: { ...automatic.cleanupOptions, reasoningEffort: 'extreme' },
       },
     ],
-    [
-      'a fallback nested twice',
-      {
-        ...automatic,
-        fallback: { ...automatic.fallback, fallback: automatic.fallback },
-      },
-    ],
+    ['the withheld Automatic fallback', automatic],
   ])('is refused with %s', (_name, value) => {
     expect(sanitizeResolvedProfile(JSON.parse(JSON.stringify(value)))).toBeUndefined();
   });

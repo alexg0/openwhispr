@@ -146,12 +146,15 @@ export async function keepTakeAudio(input: {
         if (!copyFailed) await removeCopy({ id: input.id, uri, expiresAt: 0 });
         return;
       }
-      const others = entries.filter((candidate) => candidate.id !== input.id);
       if (cancelled) {
-        write([...others, ...(await erase([{ ...entry, uri: uri ?? entry.uri }]))]);
+        const stuck = await erase([{ ...entry, uri: uri ?? entry.uri }]);
+        write([...read().filter((candidate) => candidate.id !== input.id), ...stuck]);
         return;
       }
-      write([...others, { id: input.id, uri: uri ?? entry.uri, expiresAt: entry.expiresAt }]);
+      write([
+        ...entries.filter((candidate) => candidate.id !== input.id),
+        { id: input.id, uri: uri ?? entry.uri, expiresAt: entry.expiresAt },
+      ]);
     });
   } finally {
     copying.delete(input.id);
@@ -183,7 +186,9 @@ export async function eraseKeptTakeAudio(ids?: readonly string[]): Promise<boole
     const entries = read();
     const doomed = entries.filter((entry) => !ids || ids.includes(entry.id));
     if (doomed.length === 0) return true;
-    const stuck = await erase(doomed);
+    // A copy still being made has no file to remove yet; dropping its entry makes its writer
+    // delete the file it publishes, so no stuck record is left for a file that never existed.
+    const stuck = await erase(doomed.filter((entry) => !(entry.pending && copying.has(entry.id))));
     write([...read().filter((entry) => !doomed.some((gone) => gone.id === entry.id)), ...stuck]);
     return stuck.length === 0;
   });

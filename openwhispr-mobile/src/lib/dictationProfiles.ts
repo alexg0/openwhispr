@@ -406,9 +406,7 @@ export function sanitizeResolvedProfile(value: unknown, depth = 0): ResolvedProf
     if (!speech) return undefined;
     resolved.speechOptions = { customJson: speech.customJson };
   }
-  if (fields.fallback !== undefined) {
-    resolved.fallback = sanitizeResolvedProfile(fields.fallback, depth + 1);
-    if (!resolved.fallback) return undefined;
-  }
+  // Only Automatic carries a fallback, and it is withheld, so a saved take cannot start it.
+  if (fields.fallback !== undefined) return undefined;
   return resolved;
 }

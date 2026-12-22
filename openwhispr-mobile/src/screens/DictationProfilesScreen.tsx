@@ -257,8 +257,7 @@ export default function DictationProfilesScreen(): React.JSX.Element {
       <View className="mx-4 mb-2 px-4">
         <Text className="text-[13px] text-secondaryLabel">
           A profile pairs a speech model with a cleanup model and its prompt. Custom keeps today's
-          AI Models settings. Automatic uses Online and redoes a stage with Offline when it fails.
-          Profiles apply to dictation in the app and in the keyboard.
+          AI Models settings. Profiles apply to dictation in the app and in the keyboard.
         </Text>
       </View>
       <SettingsSection title="Profile">
