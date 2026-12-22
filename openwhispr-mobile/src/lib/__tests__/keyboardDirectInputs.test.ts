@@ -333,6 +333,23 @@ describe('gatherKeyboardDirectInputs', () => {
       expect(gatherKeyboardDirectInputs().profileActive).toBe(false);
     });
 
+    it('reports cleanup off for a profile whose cleanup is None, and keeps the saved setting beside it', () => {
+      snapshotProfileJob.mockReturnValue({
+        provider: 'cloud',
+        cleanupEnabled: false,
+        cleanupUnavailable: 'Cleanup is off for this recording.',
+      });
+      expect(gatherKeyboardDirectInputs()).toMatchObject({
+        cleanupEnabled: false,
+        baseCleanupEnabled: true,
+      });
+      snapshotProfileJob.mockReturnValue(undefined);
+      expect(gatherKeyboardDirectInputs()).toMatchObject({
+        cleanupEnabled: true,
+        baseCleanupEnabled: true,
+      });
+    });
+
     it("keeps today's route when no profile applies", () => {
       expect(gatherKeyboardDirectInputs().route).toEqual({
         provider: 'cloud',

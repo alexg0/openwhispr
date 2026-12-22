@@ -48,6 +48,15 @@ function profileInEffect(): boolean {
   }
 }
 
+// A profile whose cleanup is None sends nothing to cleanup, whatever AI Models says.
+function profileCleanupOff(): boolean {
+  try {
+    return snapshotProfileJob(true)?.cleanupEnabled === false;
+  } catch {
+    return false;
+  }
+}
+
 export function baseDictationRoute(): KeyboardDirectInputs['route'] {
   try {
     const job = snapshotTranscriptionJob('dictation', ['cleanup']);
@@ -112,7 +121,8 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
   const config = useConfigStore.getState().config;
   const { user, sessionCookie } = useAuthStore.getState();
   const { activeMode } = useProcessingModeStore.getState();
-  const cleanupEnabled = config?.cleanupEnabled ?? true;
+  const baseCleanupEnabled = config?.cleanupEnabled ?? true;
+  const cleanupEnabled = baseCleanupEnabled && !profileCleanupOff();
   const snippetState = useSnippetsStore.getState();
   const llm = buildLlmDictionary(INCLUDE_SNIPPET_TRIGGERS);
   const language = getPreferredTranscriptionLanguage() ?? null;
@@ -130,6 +140,7 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
     hasSessionCookie: Boolean(sessionCookie?.trim()),
     route,
     cleanupEnabled,
+    baseCleanupEnabled,
     profileNeedsApp: activeProfileNeedsApp(),
     profileActive: profileInEffect(),
     baseRoute: baseDictationRoute(),

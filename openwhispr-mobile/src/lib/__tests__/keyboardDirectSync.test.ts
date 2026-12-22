@@ -338,6 +338,41 @@ describe('buildKeyboardDirectConfig', () => {
     expect(config.assistant).not.toBeNull();
   });
 
+  // A profile whose cleanup is None sends no cleanup. The keyboard applies that in place; the wand,
+  // which reads the same take with no profile, keeps its cleanup setting and stays on.
+  describe('a profile with cleanup off', () => {
+    const cloud = {
+      provider: 'cloud',
+      cleanupMode: 'openwhispr',
+      cleanupUnavailable: false,
+    } as const;
+    const cleanupOff = { ...cloud, cleanupUnavailable: true } as const;
+    const profileOff = (overrides: Partial<KeyboardDirectInputs> = {}): KeyboardDirectInputs =>
+      inputs({
+        assistant: onCloud,
+        profileActive: true,
+        route: cleanupOff,
+        baseRoute: cloud,
+        cleanupEnabled: false,
+        baseCleanupEnabled: true,
+        ...overrides,
+      });
+
+    it('dictates in place with no cleanup instead of handing the take to the app', () => {
+      const config = buildKeyboardDirectConfig(profileOff());
+      expect(config).toMatchObject({ enabled: true, disabledReason: null, engine: 'cloud' });
+      expect(config).not.toHaveProperty('dictationHandoff');
+      expect(config.cleanup.enabled).toBe(false);
+    });
+
+    it('keeps the wand eligible from its own cleanup setting', () => {
+      expect(buildKeyboardDirectConfig(profileOff()).assistant).not.toBeNull();
+      expect(
+        buildKeyboardDirectConfig(profileOff({ baseCleanupEnabled: false })).assistant,
+      ).not.toBeNull();
+    });
+  });
+
   // Settled choice 2: a profile never changes the wand or its launch. Offline runs a Local engine,
   // which the keyboard's single-engine config cannot carry beside the wand's Cloud session.
   describe('an Offline profile', () => {

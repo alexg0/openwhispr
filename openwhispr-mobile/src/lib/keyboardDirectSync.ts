@@ -102,7 +102,10 @@ export interface KeyboardDirectInputs {
     cleanupMode: 'openwhispr' | 'local' | 'providers' | null;
     cleanupUnavailable: boolean;
   } | null;
+  /** Cleanup as this take would run it: off when the active profile's cleanup is None. */
   cleanupEnabled: boolean;
+  /** Cleanup with no profile, which the wand's eligibility reads. */
+  baseCleanupEnabled?: boolean;
   /**
    * The active profile sets a cleanup prompt, effort, temperature or request JSON. The keyboard
    * sends none of them, so such a take goes to the app, which runs it under the profile.
@@ -260,6 +263,7 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
   const baseInputs: KeyboardDirectInputs = {
     ...inputs,
     profileNeedsApp: false,
+    cleanupEnabled: inputs.baseCleanupEnabled ?? inputs.cleanupEnabled,
     route: inputs.baseRoute !== undefined ? inputs.baseRoute : inputs.route,
   };
   // An Offline profile dictates in place on the device and the wand keeps asking OpenWhispr Cloud
