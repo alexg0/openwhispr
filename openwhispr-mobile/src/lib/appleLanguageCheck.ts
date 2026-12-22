@@ -18,6 +18,20 @@ const SCRIPT_NAMES = [
   'Tamil',
   'Armenian',
   'Georgian',
+  // Every script SpokenLanguage.swift can name a language for must be listed here too, or a take
+  // the device recognized loses its language in this check and only an unchanged reply passes.
+  'Gurmukhi',
+  'Gujarati',
+  'Oriya',
+  'Telugu',
+  'Kannada',
+  'Malayalam',
+  'Sinhala',
+  'Ethiopic',
+  'Lao',
+  'Tibetan',
+  'Myanmar',
+  'Khmer',
 ] as const;
 
 const SCRIPT_TESTS = SCRIPT_NAMES.map(

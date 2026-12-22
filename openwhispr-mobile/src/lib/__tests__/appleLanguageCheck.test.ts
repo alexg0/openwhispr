@@ -197,3 +197,32 @@ describe('a take in a script nothing here can follow', () => {
     ).toEqual({ ok: true });
   });
 });
+
+describe('a take in a script the device recognizes', () => {
+  it.each([
+    ['Telugu', 'ఇది ఒక పరీక్ష వాక్యం'],
+    ['Gujarati', 'આ એક પરીક્ષણ વાક્ય છે'],
+    ['Khmer', 'នេះគឺជាប្រយោគសាកល្បង'],
+    ['Ethiopic', 'ይህ የሙከራ አረፍተ ነገር ነው'],
+  ])('keeps the language of a %s take whose reply stays in it', (_script, raw) => {
+    expect(
+      replyKeepsLanguage({
+        raw,
+        reply: `${raw}.`,
+        rawLanguages: ['xx'],
+        replyLanguages: ['xx'],
+      }),
+    ).toEqual({ ok: true });
+  });
+
+  it('refuses a Telugu take translated into English', () => {
+    expect(
+      replyKeepsLanguage({
+        raw: 'ఇది ఒక పరీక్ష వాక్యం',
+        reply: 'This is a test sentence.',
+        rawLanguages: ['te'],
+        replyLanguages: ['en'],
+      }),
+    ).toEqual({ ok: false, reason: 'script_missing', detail: 'Telugu' });
+  });
+});
