@@ -37,7 +37,7 @@ export function unfinishedComparisons(
  * "Try with…" on a kept recording as a take of its own under the native owner. The comparison has
  * its own take id, attempt and delivery record, so a restart recovers its answer as a separate row,
  * an unconfirmed upload is never sent twice, and nothing can replace the recording it compares.
- * It never asks the owner to keep audio: the compared recording's own seven days stay as they were.
+ * It never asks the owner to keep audio: the copy it compares keeps the expiry it was kept with, and the comparison itself keeps nothing.
  */
 export async function compareWithProfileTake(input: {
   row: Transcript;
