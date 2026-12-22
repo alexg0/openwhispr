@@ -319,6 +319,29 @@ describe('buildKeyboardDirectConfig', () => {
     expect(plain).not.toHaveProperty('dictationHandoff');
   });
 
+  // A Cloud user whose profile picks Bring Your Own Key keeps the wand they had without a profile.
+  it('keeps the wand when a profile moves speech to a provider the keyboard cannot send', () => {
+    const cloud = { provider: 'cloud', cleanupMode: 'openwhispr', cleanupUnavailable: false } as const;
+    const config = buildKeyboardDirectConfig(
+      inputs({
+        assistant: onCloud,
+        profileActive: true,
+        route: { provider: 'byok', cleanupMode: 'providers', cleanupUnavailable: false },
+        baseRoute: cloud,
+      }),
+    );
+    expect(config).toMatchObject({ enabled: true, dictationHandoff: true });
+    expect(config.assistant).not.toBeNull();
+  });
+
+  it('keeps a user with no wand route without one when a profile is selected', () => {
+    const byok = { provider: 'byok', cleanupMode: 'providers', cleanupUnavailable: false } as const;
+    const config = buildKeyboardDirectConfig(
+      inputs({ assistant: onCloud, profileActive: true, route: byok, baseRoute: byok }),
+    );
+    expect(config).toMatchObject({ enabled: false, disabledReason: 'not_cloud', assistant: null });
+  });
+
   it('turns the path off for a profile that needs the app when there is no wand to keep', () => {
     const config = buildKeyboardDirectConfig(inputs({ profileNeedsApp: true }));
     expect(config).toMatchObject({ enabled: false, disabledReason: 'custom_prompt', userId: null });

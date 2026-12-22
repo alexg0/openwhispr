@@ -108,6 +108,13 @@ export interface KeyboardDirectInputs {
    * sends none of them, so such a take goes to the app, which runs it under the profile.
    */
   profileNeedsApp?: boolean;
+  /** A profile is in effect, so `route` is the profile's rather than the AI Models one. */
+  profileActive?: boolean;
+  /**
+   * The route the same dictation takes with no profile. The wand rides on it, never on a
+   * profile's speech or cleanup choice, so selecting a profile cannot switch the wand off.
+   */
+  baseRoute?: KeyboardDirectInputs['route'];
   customCleanupPrompt: boolean;
   /** Active custom cleanup prompt text, used when building Apple Intelligence instructions. */
   customCleanupPromptText?: string;
@@ -248,13 +255,21 @@ function disabledReason(inputs: KeyboardDirectInputs): KeyboardDirectDisabledRea
 
 /** Pure: the first failing condition, in the spec's order, sets `disabledReason`. */
 export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): KeyboardDirectConfig {
-  // The profile hands dictation to the app, but it says nothing about the wand, whose route the
-  // other conditions alone decide.
+  // A profile that the keyboard cannot dictate under hands dictation to the app, but it says
+  // nothing about the wand: the wand keeps the eligibility the same take has with no profile.
+  const profileHandsOff =
+    inputs.profileNeedsApp === true ||
+    (inputs.profileActive === true && disabledReason(inputs) !== null);
+  const baseInputs: KeyboardDirectInputs = {
+    ...inputs,
+    profileNeedsApp: false,
+    route: inputs.baseRoute !== undefined ? inputs.baseRoute : inputs.route,
+  };
   const profileOnly =
-    inputs.profileNeedsApp === true &&
-    !isLocal(inputs) &&
+    profileHandsOff &&
+    !isLocal(baseInputs) &&
     inputs.assistant.onCloud &&
-    disabledReason({ ...inputs, profileNeedsApp: false }) === null;
+    disabledReason(baseInputs) === null;
   const reason = profileOnly ? null : disabledReason(inputs);
   const enabled = reason === null;
   // Nothing of a dictation the app runs is written: the wand needs the account and its own prompt.

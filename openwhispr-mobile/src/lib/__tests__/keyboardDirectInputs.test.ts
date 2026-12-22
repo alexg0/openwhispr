@@ -319,6 +319,20 @@ describe('gatherKeyboardDirectInputs', () => {
       });
     });
 
+    it('reports a profile in effect with the route the same take has without it', () => {
+      snapshotProfileJob.mockReturnValue({
+        provider: 'byok',
+        cleanupRoute: { mode: 'providers' },
+      });
+      expect(gatherKeyboardDirectInputs()).toMatchObject({
+        profileActive: true,
+        route: { provider: 'byok', cleanupMode: 'providers' },
+        baseRoute: { provider: 'cloud', cleanupMode: 'openwhispr', cleanupUnavailable: false },
+      });
+      snapshotProfileJob.mockReturnValue(undefined);
+      expect(gatherKeyboardDirectInputs().profileActive).toBe(false);
+    });
+
     it("keeps today's route when no profile applies", () => {
       expect(gatherKeyboardDirectInputs().route).toEqual({
         provider: 'cloud',

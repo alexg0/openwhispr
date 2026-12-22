@@ -39,6 +39,28 @@ import { getUsageOwnerKey, useUsageStore } from '@/store/useUsageStore';
 // Keyboard dictations are dictation contexts: snippet triggers ride with personal words.
 const INCLUDE_SNIPPET_TRIGGERS = true;
 
+// A profile whose route cannot be built (a provider not set up) is still the one in effect.
+function profileInEffect(): boolean {
+  try {
+    return snapshotProfileJob(true) !== undefined;
+  } catch {
+    return true;
+  }
+}
+
+export function baseDictationRoute(): KeyboardDirectInputs['route'] {
+  try {
+    const job = snapshotTranscriptionJob('dictation', ['cleanup']);
+    return {
+      provider: job.provider,
+      cleanupMode: job.cleanupRoute?.mode ?? null,
+      cleanupUnavailable: Boolean(job.cleanupUnavailable),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function dictationRoute(): KeyboardDirectInputs['route'] {
   try {
     // The profile decides which provider a keyboard take would use, so Offline never reads as a
@@ -109,6 +131,8 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
     route,
     cleanupEnabled,
     profileNeedsApp: activeProfileNeedsApp(),
+    profileActive: profileInEffect(),
+    baseRoute: baseDictationRoute(),
     customCleanupPrompt: customCleanupPromptText !== undefined,
     customCleanupPromptText: isIos ? customCleanupPromptText : undefined,
     cleanupLanguage: isIos ? cleanupLanguage : undefined,
