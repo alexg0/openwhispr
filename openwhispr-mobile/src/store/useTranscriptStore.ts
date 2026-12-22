@@ -1,6 +1,7 @@
 import { isProviderJobActive, withActiveProviderJob } from '@/lib/providerJobActivity';
 import {
   eraseKeptTakeAudio,
+  keptTakeAudioFor,
   listKeptTakeAudio,
   sweepKeptTakeAudio,
 } from '../lib/keptTakeAudio';
@@ -10,6 +11,7 @@ import { Platform } from 'react-native';
 import { erasePendingVerifiedAudio } from '@/lib/erasePendingVerifiedAudio';
 import { eraseVerifiedDirectOutbox } from '@/lib/eraseVerifiedDirectOutbox';
 import { keepWinnerAudio } from '@/lib/keepWinnerAudio';
+import { tryWithProfileIssue } from '@/lib/tryWithProfiles';
 import { releaseWinnerAudio as releaseVerifiedWinnerAudio } from '@/lib/releaseWinnerAudio';
 import {
   listPendingProviderRecoveryJobs,
@@ -922,23 +924,15 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       // Local one keeps its own route, since its audio may not leave this iPhone.
       let profileJob: ReturnType<typeof snapshotNamedProfileJob>;
       if (options?.profileId) {
-        if (current.requestContext === 'file' || current.requestContext === 'keyboard')
-          throw new Error('Try with another profile is available for app dictations only.');
-        // Local Mode keeps every stage on this iPhone, and a profile's stages are remote or hybrid.
-        if (useProcessingModeStore.getState().activeMode === 'private')
-          throw new Error('Try with another profile is unavailable in Local Mode.');
         const profile = findDictationProfile(
           useConfigStore.getState().config?.dictationProfiles,
           options.profileId,
         );
-        if (!profile) throw new Error('That profile no longer exists.');
-        profileJob = snapshotNamedProfileJob(profile, true);
-        if (!profileJob) throw new Error('That profile uses your current settings; pick another.');
-        // A take that stayed on this iPhone may only be rerun by a profile that stays on it.
-        if (current.localOnly && !isOfflineProfile(profileJob.profile))
-          throw new Error('This recording stays on this iPhone; try it with Offline.');
+        const issue = tryWithProfileIssue(current, profile);
+        if (issue) throw new Error(issue);
+        profileJob = snapshotNamedProfileJob(profile!, true);
       }
-      if (current.takeTracked) {
+      if (current.takeTracked && !options?.profileId) {
         const { useAuthStore } =
           require('@/store/useAuthStore') as typeof import('@/store/useAuthStore');
         const auth = useAuthStore.getState();
@@ -995,10 +989,24 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           set({ isLoading: false });
         }
       }
-      if (!current.audioUrl) throw new Error('Audio file not found');
+      // A take the native owner settled has no file of its own: "Try with…" reads the seven-day copy
+      // the kept-audio index holds, and the result is its own row, never the take's.
+      const keptSource = current.takeTracked ? keptTakeAudioFor(id)?.uri : undefined;
+      const sourceAudio = current.takeTracked ? keptSource : current.audioUrl;
+      if (!sourceAudio) {
+        throw new Error(
+          current.takeTracked
+            ? 'This recording is no longer kept on this iPhone.'
+            : 'Audio file not found',
+        );
+      }
+      // The kept copy belongs to the index, which alone erases it.
+      const ownsSource = !current.takeTracked;
 
-      if (!(await transcriptAudioExists(current.audioUrl))) {
+      if (!(await transcriptAudioExists(sourceAudio))) {
         const message = 'Audio file not found';
+        // A "Try with…" leaves the recording's own row exactly as it was.
+        if (options?.profileId) throw new Error(message);
         await get().updateTranscript(id, {
           status: 'failed',
           errorMessage: message,
@@ -1049,16 +1057,16 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         ? retryJobId
         : (current.clientTranscriptionId ?? current.jobId ?? retryJobId);
       const tempUris: string[] = [];
-      let audioUri = current.audioUrl;
+      let audioUri = sourceAudio;
       let fileName = current.audioFileName;
       let mimeType = current.audioMimeType;
       let transcodedDurationMs: number | undefined;
 
       set({ isLoading: true, error: null });
-      retainActiveRetryAudio(current.audioUrl);
+      retainActiveRetryAudio(sourceAudio);
       try {
         if (provider === 'local' && !isWavAudioFile(current) && AudioTools.isAvailable()) {
-          const transcoded = await AudioTools.transcodeToWav(current.audioUrl);
+          const transcoded = await AudioTools.transcodeToWav(sourceAudio);
           audioUri = transcoded.uri;
           fileName = `${id}-retry.wav`;
           mimeType = 'audio/wav';
@@ -1118,6 +1126,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         const updated: Transcript = {
           ...(keepsOriginal ? unsynced : current),
           ...(keepsOriginal ? { id: createTranscriptId(), jobId: retryJobId } : {}),
+          ...(keepsOriginal ? { takeTracked: undefined, takeWinnerVersion: undefined } : {}),
           text: processed.text,
           originalText: processed.originalText,
           run: processed.transcription.run,
@@ -1157,7 +1166,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         // Clear removed the source mid-run: nothing was saved, so nothing is reported or synced, and
         // the audio Clear spared for the in-flight read is erased once no read still needs it.
         if (!persisted) {
-          eraseWhenUnused(current.audioUrl);
+          if (ownsSource) eraseWhenUnused(sourceAudio);
           return updated;
         }
         if (updated.text.trim() && !updated.localOnly) {
@@ -1169,7 +1178,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         }
         // Release the retained audio once the completed state is persisted, the
         // same way a first-pass success does.
-        if (!keepsOriginal) eraseWhenUnused(current.audioUrl);
+        if (!keepsOriginal && ownsSource) eraseWhenUnused(sourceAudio);
         return updated;
       } catch (error) {
         const updated: Transcript = {
@@ -1203,10 +1212,10 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         });
         // If history was cleared while this retry ran, clearTranscripts() spared our audio
         // so the in-flight read wouldn't break; now that the retry has settled, delete it.
-        if (!rowStillExists) eraseWhenUnused(current.audioUrl);
+        if (!rowStillExists && ownsSource) eraseWhenUnused(sourceAudio);
         throw error;
       } finally {
-        await releaseActiveRetryAudio(current.audioUrl);
+        await releaseActiveRetryAudio(sourceAudio);
         // The row keeps its own audio and result, so the retry's recovery entry is
         // never needed once the retry settles.
         clearKeyboardProviderRecovery(retryJobId);

@@ -58,6 +58,7 @@ const mockGetTranscripts = jest.fn();
 const mockClearTranscripts = jest.fn();
 const mockTranscribeAndCleanup = jest.fn();
 const mockAudioToolsCleanup = jest.fn();
+const mockLoadKeptTakeAudio = jest.fn((): unknown[] => []);
 const mockTranscodeToWav = jest.fn();
 const mockRetainTranscriptAudio = jest.fn();
 const mockTranscriptAudioExists = jest.fn();
@@ -79,6 +80,8 @@ jest.mock('@/services/storage/StorageService', () => ({
     getTranscripts: mockGetTranscripts,
     saveTranscripts: mockSaveTranscripts,
     clearTranscripts: mockClearTranscripts,
+    loadKeptTakeAudio: (): unknown[] => mockLoadKeptTakeAudio(),
+    saveKeptTakeAudio: jest.fn(),
   },
 }));
 
@@ -156,6 +159,7 @@ const failedTranscript = (overrides: Partial<Transcript> = {}): Transcript => ({
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockLoadKeptTakeAudio.mockReturnValue([]);
   mockListPendingProviderRecoveryJobs.mockReturnValue([]);
   mockAppGroupGetItem.mockReturnValue(null);
   mockTranslationSnapshot.mockReturnValue(null);
@@ -1836,5 +1840,77 @@ describe('Try with another profile', () => {
       useTranscriptStore.getState().retryTranscript('t1', { profileId: 'online' }),
     ).rejects.toThrow('stays on this iPhone');
     expect(mockTranscribeAndCleanup).not.toHaveBeenCalled();
+  });
+  // OPEN-71 finding 3: a settled take keeps its row; the rerun is a second, separate result.
+  describe('a settled take whose audio the kept-audio index holds', () => {
+    const KEPT_URI = 'file://kept/t1.m4a';
+    const settledTake = (): Transcript => ({
+      ...appRecording(),
+      status: 'completed',
+      text: 'Original words.',
+      errorMessage: undefined,
+      audioUrl: undefined,
+      takeTracked: true,
+      takeWinnerVersion: 'v1',
+    });
+    const keep = (): void => {
+      mockLoadKeptTakeAudio.mockReturnValue([
+        { id: 't1', uri: KEPT_URI, expiresAt: Date.now() + 60_000 },
+      ]);
+    };
+
+    it('adds its own row from the kept copy and leaves the take row, the owner and the copy alone', async () => {
+      keep();
+      const original = settledTake();
+      useTranscriptStore.setState({ transcripts: [original] });
+      mockTranscriptAudioExists.mockResolvedValue(true);
+      mockTranscribeAndCleanup.mockResolvedValueOnce({
+        text: 'We met Monday.',
+        originalText: 'we met monday',
+        cleanupApplied: true,
+        fusedCleanup: false,
+        transcription: { text: 'We met Monday.', provider: 'local', duration: 2 },
+      });
+      const added = await useTranscriptStore
+        .getState()
+        .retryTranscript('t1', { profileId: 'offline' });
+      expect(mockRetryNativeKeyboardTake).not.toHaveBeenCalled();
+      // An on-device run reads the kept copy, converting it to WAV.
+      expect(mockTranscodeToWav).toHaveBeenCalledWith(KEPT_URI);
+      expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
+        expect.objectContaining({ provider: 'local' }),
+      );
+      const rows = useTranscriptStore.getState().transcripts;
+      expect(rows).toHaveLength(2);
+      expect(rows.find((row) => row.id === 't1')).toEqual(original);
+      expect(added.id).not.toBe('t1');
+      expect(added.takeTracked).toBeUndefined();
+      expect(added.takeWinnerVersion).toBeUndefined();
+      expect(mockDeleteManagedTranscriptAudio).not.toHaveBeenCalled();
+    });
+
+    it('refuses once the kept copy is gone, sending nothing and leaving the row as it was', async () => {
+      const original = settledTake();
+      useTranscriptStore.setState({ transcripts: [original] });
+      await expect(
+        useTranscriptStore.getState().retryTranscript('t1', { profileId: 'offline' }),
+      ).rejects.toThrow('no longer kept');
+      expect(mockTranscribeAndCleanup).not.toHaveBeenCalled();
+      expect(mockRetryNativeKeyboardTake).not.toHaveBeenCalled();
+      expect(useTranscriptStore.getState().transcripts).toEqual([original]);
+    });
+
+    it('lists only the profiles that may run it: none without a copy, Offline only when it stayed local', () => {
+      const { eligibleTryWithProfiles } =
+        jest.requireActual<typeof import('@/lib/tryWithProfiles')>('@/lib/tryWithProfiles');
+      expect(eligibleTryWithProfiles(settledTake())).toEqual([]);
+      keep();
+      const names = (row: Transcript): string[] =>
+        eligibleTryWithProfiles(row).map((profile) => profile.id);
+      expect(names({ ...settledTake(), localOnly: true })).toEqual(['offline']);
+      expect(names(settledTake())).toContain('hybrid');
+      mockProcessingModeState.activeMode = 'private';
+      expect(names(settledTake())).toEqual([]);
+    });
   });
 });
