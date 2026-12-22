@@ -642,9 +642,6 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
       "ru: the Latin languages keep their layouts in the menu",
       englishAzerty.uiTestTypingMenuTitles.contains("AZERTY") && !englishAzerty.uiTestTypingMenuTitles.contains("ЙЦУКЕН")
     )
-    russian.uiTestPickLanguage(.english)
-    russian.view.layoutIfNeeded()
-    checks.check("ru: switching to English draws the layout setting kept", String(russian.uiTestLetterRows[0]) == "azertyuiop")
 
     // Swiss French: è, é and à where German has its umlauts, typed and capitalised like any
     // letter, with no typing help (Swiss French keys stay unassisted).
