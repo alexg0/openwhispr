@@ -51,6 +51,7 @@ import {
 import { useAudioRecorder } from 'expo-audio';
 import type { AppRecordingStoppedEvent } from '../../modules/app-group-storage/src';
 import type { NativeTakeContext } from '../lib/nativeKeyboardContext';
+import { withoutProfile } from '../lib/withoutProfile';
 import { getPickedLocalModel } from '../lib/inferenceRouting';
 import { useConfigStore } from '../store/useConfigStore';
 import { useProcessingModeStore } from '../store/useProcessingModeStore';
@@ -485,7 +486,9 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
         const fallback =
           job.context.route.provider === 'local'
             ? {
-                ...job.context,
+                // The consent covers the Cloud route alone: the pinned profile's own stages and
+                // prompt stay with the Offline attempt and never ride into this one.
+                ...withoutProfile(job.context),
                 route: cleanup
                   ? { provider: 'cloud' as const, ...snapshotTextInference('cloud') }
                   : { provider: 'cloud' as const, cleanupUnavailable: CLEANUP_OFF },

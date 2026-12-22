@@ -55,6 +55,7 @@ export async function settleRecoveredTake(input: {
       original.route.provider !== 'local' ||
       context.source !== original.source ||
       context.route.provider !== 'cloud' ||
+      context.profile !== undefined ||
       context.cloudFallbackConsent !== true ||
       context.usageIdentity?.userId !== original.usageIdentity?.userId ||
       context.usageIdentity?.isAnonymous !== original.usageIdentity?.isAnonymous)

@@ -212,6 +212,20 @@ it('recovers an expressly approved Cloud fallback in On-Device mode without wide
   await expect(settleRecoveredTake({ ...input, ordinal: 1 })).resolves.toBe('waiting');
   expect(input.authority.recordRecoveredSuccess).not.toHaveBeenCalled();
 
+  // The consent is for the Cloud route alone, so a fallback that carries a profile is refused.
+  const withProfile = JSON.stringify({
+    ...JSON.parse(fallback),
+    profile: { profileId: 'hybrid', cleanupOptions: {} },
+  });
+  input.authority.listRecoveryAttempts.mockReturnValue([
+    { ...attempts[0], ordinal: 1, context: withProfile },
+  ]);
+  await expect(settleRecoveredTake({ ...input, ordinal: 1 })).resolves.toBe('waiting');
+  expect(input.authority.recordRecoveredSuccess).not.toHaveBeenCalled();
+  input.authority.listRecoveryAttempts.mockReturnValue([
+    { ...attempts[0], ordinal: 1, context: wrong },
+  ]);
+
   input.currentIdentity
     .mockReturnValueOnce({
       initialized: true,

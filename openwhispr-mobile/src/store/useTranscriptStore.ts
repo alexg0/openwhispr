@@ -948,21 +948,6 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             identity,
             initialized: auth.isInitialized,
             localOnlyMode: useProcessingModeStore.getState().activeMode === 'private',
-            ...(profileJob?.profile
-              ? {
-                  profileRerun: {
-                    route: {
-                      provider: profileJob.provider,
-                      inferenceRoute: profileJob.inferenceRoute,
-                      cleanupRoute: profileJob.cleanupRoute,
-                      cleanupUnavailable: profileJob.cleanupUnavailable,
-                    },
-                    localModel: profileJob.localModel ?? null,
-                    cleanupEnabled: profileJob.cleanupEnabled !== false,
-                    profile: profileJob.profile,
-                  },
-                }
-              : {}),
             process: transcribeAndCleanup,
             saveWinner: get().saveTakeWinner,
           });
