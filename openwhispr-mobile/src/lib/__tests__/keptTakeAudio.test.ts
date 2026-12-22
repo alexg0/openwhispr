@@ -274,3 +274,47 @@ describe('Clear, the History sweep and a copy that publishes late', () => {
     expect(listKeptTakeAudio()).toEqual([]);
   });
 });
+
+describe('a copy is erased by the backend that wrote it', () => {
+  const folder = (id: string) => `${root}native-${id}.m4a`;
+  const nativeAdapter = () => ({
+    available: () => true,
+    keep: jest.fn(async (id: string, source: string) => {
+      writeFileSync(folder(id), readFileSync(fileURLToPath(source)));
+      return `file://${folder(id)}`;
+    }),
+    erase: jest.fn(async (id: string) => {
+      rmSync(folder(id), { force: true });
+      return true;
+    }),
+  });
+
+  test('a cache copy is deleted from the cache after the native folder becomes available', async () => {
+    await keepTakeAudio({ id: 'old-binary', sourceUri: recording('ob.m4a'), now: 0 });
+    const [kept] = listKeptTakeAudio();
+    const native = nativeAdapter();
+    mockNative.adapter = native;
+    await expect(eraseKeptTakeAudio(['old-binary'])).resolves.toBe(true);
+    expect(native.erase).not.toHaveBeenCalled();
+    expect(existsSync(fileURLToPath(kept.uri!))).toBe(false);
+  });
+
+  test('a native copy stays listed as not erased while the native module is gone', async () => {
+    mockNative.adapter = nativeAdapter();
+    await keepTakeAudio({ id: 'native-lost', sourceUri: recording('nl.m4a'), now: 0 });
+    mockNative.adapter = undefined;
+    await expect(eraseKeptTakeAudio(['native-lost'])).resolves.toBe(false);
+    expect(listKeptTakeAudio().map((entry) => entry.id)).toEqual(['native-lost']);
+    expect(existsSync(folder('native-lost'))).toBe(true);
+    mockNative.adapter = nativeAdapter();
+    await sweepKeptTakeAudio(1);
+    expect(existsSync(folder('native-lost'))).toBe(false);
+    expect(listKeptTakeAudio()).toEqual([]);
+  });
+
+  test('an entry that names no copy to delete is never reported erased', async () => {
+    mockKeptStore.entries = [{ id: 'bare', backend: 'cache', expiresAt: 0 }];
+    await expect(eraseKeptTakeAudio(['bare'])).resolves.toBe(false);
+    expect(listKeptTakeAudio().map((entry) => entry.id)).toEqual(['bare']);
+  });
+});

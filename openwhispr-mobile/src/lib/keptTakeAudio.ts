@@ -13,6 +13,8 @@ export interface KeptTakeAudio {
   id: string;
   /** Unset for a native copy, which is addressed by id. */
   uri?: string;
+  /** Which writer made the copy, so erasure uses it whatever backend is available now; entries from before this field name the cache by their uri. */
+  backend?: 'native' | 'cache';
   expiresAt: number;
   /** Written before the copy starts, so a crash leaves a file the index already names. */
   pending?: boolean;
@@ -71,8 +73,13 @@ function nativeFiles() {
 
 async function removeCopy(entry: KeptTakeAudio): Promise<boolean> {
   try {
-    const native = nativeFiles();
-    if (native) return await native.erase(entry.id);
+    const backend = entry.backend ?? (entry.uri ? 'cache' : 'native');
+    if (backend === 'native') {
+      // A missing native module is not an erasure: the file may still exist and the entry stays listed.
+      const native = nativeFiles();
+      return native ? await native.erase(entry.id) : false;
+    }
+    if (!entry.uri) return false;
     await deleteManagedTranscriptAudio(entry.uri);
     return true;
   } catch {
@@ -110,13 +117,20 @@ export async function keepTakeAudio(input: {
     audioMimeType: input.mimeType,
   };
   const native = nativeFiles();
+  const backend = native ? 'native' : 'cache';
   const plannedUri = native ? undefined : plannedTranscriptAudioUri(input.sourceUri, names);
   copying.add(input.id);
   try {
     // Synchronous, so an erasure issued right after this call already sees the entry and cancels.
     write([
       ...read().filter((entry) => entry.id !== input.id),
-      { id: input.id, uri: plannedUri, expiresAt: now + KEPT_AUDIO_MS, pending: true },
+      {
+        id: input.id,
+        uri: plannedUri,
+        backend,
+        expiresAt: now + KEPT_AUDIO_MS,
+        pending: true,
+      },
     ]);
     let uri: string | undefined;
     let copyFailed = false;
@@ -146,11 +160,11 @@ export async function keepTakeAudio(input: {
         copyFailed || cancelledCopies.has(input.id) || (input.mayKeep ? !input.mayKeep() : false);
       if (!entry) {
         // An erasure took the entry while the copy ran; the file it made goes too.
-        if (!copyFailed && !(await removeCopy({ id: input.id, uri, expiresAt: 0 }))) {
+        if (!copyFailed && !(await removeCopy({ id: input.id, uri, backend, expiresAt: 0 }))) {
           // The file outlived its record; list it again so the next sweep retries the unlink.
           write([
             ...read().filter((candidate) => candidate.id !== input.id),
-            { id: input.id, uri, expiresAt: 0 },
+            { id: input.id, uri, backend, expiresAt: 0 },
           ]);
         }
         return;
@@ -162,7 +176,7 @@ export async function keepTakeAudio(input: {
       }
       write([
         ...entries.filter((candidate) => candidate.id !== input.id),
-        { id: input.id, uri: uri ?? entry.uri, expiresAt: entry.expiresAt },
+        { id: input.id, uri: uri ?? entry.uri, backend, expiresAt: entry.expiresAt },
       ]);
     });
   } finally {
