@@ -155,6 +155,7 @@ jest.mock('@/store/useUsageStore', () => ({
     { getState: () => mockUsageStoreState },
   ),
 }));
+jest.mock('@/lib/keptTakeAudio', () => ({ keptTakeAudioFor: () => undefined }));
 jest.mock('@/store/useConfigStore', () => ({
   useConfigStore: Object.assign(
     (selector: (state: { updateConfig: jest.Mock }) => unknown) =>
