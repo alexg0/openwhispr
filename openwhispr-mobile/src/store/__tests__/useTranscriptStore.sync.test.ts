@@ -118,7 +118,17 @@ function remoteRow(overrides: Partial<RemoteTranscription> = {}): RemoteTranscri
 }
 
 describe('useTranscriptStore sync actions', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    // A removal still waiting on a refused cancel is saved, so settle any a previous test left.
+    const { AppGroupStorage: native } = require('../../../modules/app-group-storage/src') as {
+      AppGroupStorage: { takeAuthority: { cancel: jest.Mock } };
+    };
+    native.takeAuthority.cancel.mockReset();
+    mockErasePending.mockReset();
+    useTranscriptStore.setState({ isLoaded: true, isLoading: false });
+    await useTranscriptStore.getState().loadTranscripts();
+    useTranscriptStore.setState({ erasureNotice: null });
     jest.clearAllMocks();
     mockPersistedTranscripts = [];
     mockPendingDeletes = [];
@@ -264,13 +274,72 @@ describe('useTranscriptStore sync actions', () => {
     expect(useTranscriptStore.getState().erasureNotice).toMatch(/recording/i);
 
     await useTranscriptStore.getState().loadTranscripts();
-    expect(group.takeAuthority.cancel).toHaveBeenCalledTimes(3);
+    // Tombstone cancel, its erase retry, then the load's own retry and its erase retry.
+    expect(group.takeAuthority.cancel).toHaveBeenCalledTimes(4);
     expect(useTranscriptStore.getState().erasureNotice).toMatch(/recording/i);
 
     group.takeAuthority.cancel.mockReset();
     await useTranscriptStore.getState().loadTranscripts();
     expect(group.takeAuthority.cancel).toHaveBeenCalledWith('take-7');
     expect(useTranscriptStore.getState().erasureNotice).toBeNull();
+    mockErasePending.mockReset();
+  });
+
+  // Intent (OPEN-72 finding 1): the native take is cancelled before its row leaves History, so a
+  // transfer already queued cannot be admitted for a recording the person removed.
+  it('cancels the native take before the row is removed, for a delete and for a tombstone', async () => {
+    if (Platform.OS !== 'ios') return;
+    const { AppGroupStorage: group } = require('../../../modules/app-group-storage/src') as {
+      AppGroupStorage: { takeAuthority: { cancel: jest.Mock } };
+    };
+    const { StorageService } = require('@/services/storage/StorageService') as {
+      StorageService: { saveTranscripts: jest.Mock };
+    };
+    mockErasePending.mockResolvedValue([]);
+    const seed = async (cloud: string, take: string) => {
+      await useTranscriptStore
+        .getState()
+        .applySyncedTranscriptions([
+          remoteRow({ id: cloud, client_transcription_id: take, text: 'Hello' }),
+        ]);
+      useTranscriptStore.setState({
+        transcripts: useTranscriptStore
+          .getState()
+          .transcripts.map((row) => ({ ...row, takeTracked: true })),
+      });
+      group.takeAuthority.cancel.mockClear();
+      StorageService.saveTranscripts.mockClear();
+    };
+    const savedWithout = (take: string) =>
+      StorageService.saveTranscripts.mock.calls.findIndex(
+        (call: unknown[][]) => !(call[0] as Array<{ id: string }>).some((row) => row.id === take),
+      );
+
+    await seed('cloud-d1', 'take-d1');
+    await useTranscriptStore.getState().deleteTranscript('take-d1');
+    const cancelOrder = group.takeAuthority.cancel.mock.invocationCallOrder[0];
+    expect(group.takeAuthority.cancel).toHaveBeenCalledWith('take-d1');
+    const removalIndex = savedWithout('take-d1');
+    expect(removalIndex).toBeGreaterThanOrEqual(0);
+    expect(cancelOrder).toBeLessThan(
+      StorageService.saveTranscripts.mock.invocationCallOrder[removalIndex],
+    );
+
+    await seed('cloud-d2', 'take-d2');
+    await useTranscriptStore.getState().applySyncedTranscriptions([
+      remoteRow({
+        id: 'cloud-d2',
+        client_transcription_id: 'take-d2',
+        text: '',
+        deleted_at: '2026-12-06T00:00:00.000Z',
+      }),
+    ]);
+    const tombstoneCancel = group.takeAuthority.cancel.mock.invocationCallOrder[0];
+    const tombstoneSave = savedWithout('take-d2');
+    expect(tombstoneSave).toBeGreaterThanOrEqual(0);
+    expect(tombstoneCancel).toBeLessThan(
+      StorageService.saveTranscripts.mock.invocationCallOrder[tombstoneSave],
+    );
     mockErasePending.mockReset();
   });
 
