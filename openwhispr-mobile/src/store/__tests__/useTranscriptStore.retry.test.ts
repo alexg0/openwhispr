@@ -2199,6 +2199,18 @@ describe('Try with another profile', () => {
         retryCount: 0,
       },
     ]);
+    owner.contexts.set(
+      id,
+      jest
+        .requireActual<typeof import('@/lib/nativeKeyboardContext')>('@/lib/nativeKeyboardContext')
+        .encodeNativeAppContext({
+          route: { provider: 'cloud' },
+          language: null,
+          localModel: null,
+          cleanupEnabled: true,
+          usageIdentity: null,
+        }),
+    );
     owner.live.push(id);
     owner.winners.set(id, {
       ordinal: 0,
