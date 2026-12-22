@@ -2230,6 +2230,45 @@ describe('Try with another profile', () => {
     expect(useTranscriptStore.getState().transcripts.map((row) => row.id)).toEqual([id]);
   });
 
+  it('does not let a failed comparison row carry a recovery past its deleted recording at restart', async () => {
+    const id = 'job-1-compare-1731000000000';
+    useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+    mockGetTranscripts.mockResolvedValue([
+      failedTranscript({ id, jobId: id, requestContext: 'recording', takeTracked: true }),
+    ]);
+    owner.contexts.set(
+      id,
+      jest
+        .requireActual<typeof import('@/lib/nativeKeyboardContext')>('@/lib/nativeKeyboardContext')
+        .encodeNativeAppContext({
+          route: { provider: 'cloud' },
+          language: null,
+          localModel: null,
+          cleanupEnabled: true,
+          usageIdentity: null,
+        }),
+    );
+    owner.live.push(id);
+    owner.winners.set(id, {
+      ordinal: 0,
+      version: 'w-1',
+      silent: false,
+      historyAcknowledged: false,
+      payload: '{}',
+    });
+    const cancel = jest.fn();
+    (
+      jest.requireMock('../../../modules/app-group-storage/src') as {
+        AppGroupStorage: { takeAuthority: Record<string, unknown> };
+      }
+    ).AppGroupStorage.takeAuthority.cancel = cancel;
+    await useTranscriptStore.getState().loadTranscripts();
+    expect(cancel).toHaveBeenCalledWith(id);
+    expect(
+      useTranscriptStore.getState().transcripts.filter((row) => row.status === 'completed'),
+    ).toEqual([]);
+  });
+
   it('does not publish a recovery that began before its recording was deleted', async () => {
     const id = 'job-1-compare-1731000000000';
     useTranscriptStore.setState({

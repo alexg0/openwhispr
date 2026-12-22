@@ -469,11 +469,12 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             comparedKey &&
             mayReadTake(id, accountKey) &&
             !loaded.some((row) => row.id === comparedKey || row.jobId === comparedKey) &&
-            !loaded.some((row) => row.id === id || row.jobId === id)
+            !loaded.some((row) => (row.id === id || row.jobId === id) && row.status === 'completed')
           ) {
             // The recording this compared is gone from History and the comparison never became a
-            // row of its own: its answer is not published, and cancelling hands the take's copy to
-            // the owner's erasure. A comparison already in History is its own row and stays.
+            // completed row of its own: its answer is not published, and cancelling hands the
+            // take's copy to the owner's erasure. A failed comparison row is not a result, so it
+            // cannot carry a recovery past the source's deletion; a completed one stays.
             AppGroupStorage.takeAuthority.cancel(id);
             continue;
           }
