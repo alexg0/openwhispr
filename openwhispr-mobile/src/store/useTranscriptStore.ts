@@ -25,6 +25,7 @@ import { transcribeAndCleanup, finishRecoveredTranscription } from '@/lib/transc
 import { settleRecoveredTake } from '@/lib/settleRecoveredTake';
 import { saveHistoryWinner } from '@/lib/historyWinner';
 import { retryNativeKeyboardTake } from '@/lib/retryNativeKeyboardTake';
+import { compareWithProfileTake, unfinishedComparisons } from '@/lib/compareWithProfileTake';
 import { decodeNativeTakeContext } from '@/lib/nativeKeyboardContext';
 import {
   getPreferredTranscriptionLanguage,
@@ -578,8 +579,10 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         if (comparedKey && !covered.has(job.jobId) && job.route && !job.error) {
           // An interrupted comparison leaves the compared row as it was, and its audio is not the
           // job's to adopt; only a returned response becomes a row of its own.
+          // A response whose recording was deleted meanwhile is not published.
           if (
             job.result &&
+            loaded.some((row) => row.id === comparedKey || row.jobId === comparedKey) &&
             !loaded.some((row) => row.id === job.jobId || row.jobId === job.jobId)
           ) {
             loaded.push({
@@ -1088,6 +1091,67 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           mimeType = 'audio/wav';
           transcodedDurationMs = normalizeSpokenDurationMs(transcoded.durationMs);
           tempUris.push(transcoded.uri);
+        }
+
+        if (keepsOriginal && Platform.OS === 'ios' && profileJob) {
+          // The comparison is a take of its own under the native owner, never a request of this row.
+          const { useAuthStore } =
+            require('@/store/useAuthStore') as typeof import('@/store/useAuthStore');
+          const auth = useAuthStore.getState();
+          const identity = auth.user
+            ? { userId: auth.user.id, isAnonymous: auth.user.isAnonymous }
+            : null;
+          const authority = AppGroupStorage.takeAuthority;
+          const earlier = unfinishedComparisons(authority.listLive(), current.jobId ?? id);
+          if (earlier.length > 0) {
+            throw new Error(
+              'An earlier comparison of this recording is still settling. Its result will appear without sending the recording again.',
+            );
+          }
+          const epoch = keptAudioEpoch();
+          const { id: comparedId, outcome } = await compareWithProfileTake({
+            row: current,
+            sourceAudio,
+            job: profileJob,
+            language: getPreferredTranscriptionLanguage() ?? null,
+            keepAudio: keepsSuccessfulAudio(),
+            identity,
+            authority,
+            sourceIsPresent: () =>
+              keptAudioEpoch() === epoch &&
+              get().transcripts.some((t) => t.id === id) &&
+              useAuthStore.getState().user?.id === identity?.userId,
+            process: async (request) => {
+              const temporary: string[] = [];
+              try {
+                if (
+                  request.provider === 'local' &&
+                  !isWavAudioFile(current) &&
+                  AudioTools.isAvailable()
+                ) {
+                  const converted = await AudioTools.transcodeToWav(request.audioUri);
+                  temporary.push(converted.uri);
+                  return await transcribeAndCleanup({
+                    ...request,
+                    audioUri: converted.uri,
+                    fileName: `${id}-retry.wav`,
+                    mimeType: 'audio/wav',
+                  });
+                }
+                return await transcribeAndCleanup(request);
+              } finally {
+                await AudioTools.cleanup(temporary).catch(() => undefined);
+              }
+            },
+            saveWinner: get().saveTakeWinner,
+            onFailed: (row, mayWriteRow) =>
+              get().addFailedTranscript(row, { mayWrite: mayWriteRow }),
+          });
+          if (outcome === 'silent') throw new Error('No speech detected.');
+          const saved = get().transcripts.find((t) => t.id === comparedId);
+          if (!saved || saved.status !== 'completed')
+            throw new Error('The comparison is still settling. Its result will appear on its own.');
+          return saved;
         }
 
         const processed = await transcribeAndCleanup({

@@ -45,11 +45,20 @@ export async function processNativeAppTake(input: {
   mayWrite: () => boolean;
   delivery: 'copy' | 'insert';
   insert: (text: string) => void;
+  /** The file belongs to someone else (a kept recording), so the take copies it. */
+  preserveSource?: boolean;
+  /** Fields of the saved row that differ from a fresh Home recording's, such as its time. */
+  rowOverrides?: Partial<Transcript>;
 }): Promise<'waiting' | 'saved' | 'delivered' | 'silent'> {
   const { id, context, authority } = input;
   if (context.source === 'keyboard') throw new Error('The take is not an app or file upload.');
   const ext = input.fileName?.split('.').pop()?.toLowerCase() || 'm4a';
-  const audioUrl = await authority.retainAudio(id, input.fileUri, ext, context.source === 'upload');
+  const audioUrl = await authority.retainAudio(
+    id,
+    input.fileUri,
+    ext,
+    context.source === 'upload' || input.preserveSource === true,
+  );
   const provider = context.route.provider;
   authority.bindProvider(id, 0, provider);
   const speech = await input.analyze(input.fileUri);
@@ -127,6 +136,7 @@ export async function processNativeAppTake(input: {
       createdAt: timestamp,
       updatedAt: timestamp,
       errorMessage: error instanceof Error ? error.message : 'Transcription failed.',
+      ...input.rowOverrides,
     };
     if (input.mayWrite()) await input.onFailed(failed, input.mayWrite);
     throw error;
@@ -155,6 +165,7 @@ export async function processNativeAppTake(input: {
     createdAt,
     updatedAt: Date.now(),
     status: 'completed',
+    ...input.rowOverrides,
   };
   return settleAppTake({
     authority,

@@ -4,9 +4,13 @@ const mockRetryNativeKeyboardTake = jest.fn();
 jest.mock('@/lib/retryNativeKeyboardTake', () => ({
   retryNativeKeyboardTake: (...args: unknown[]) => mockRetryNativeKeyboardTake(...args),
 }));
+jest.mock('../../../modules/background-uploader/src', () => ({
+  BackgroundUploader: { listProviderRecoveryJobIds: () => [] },
+}));
 const mockListPendingProviderRecoveryJobs = jest.fn((): unknown[] => []);
 const mockClearKeyboardProviderRecovery = jest.fn();
 jest.mock('@/lib/keyboardInferenceRoute', () => ({
+  ...jest.requireActual('@/lib/keyboardInferenceRoute'),
   listPendingProviderRecoveryJobs: mockListPendingProviderRecoveryJobs,
   clearKeyboardProviderRecovery: mockClearKeyboardProviderRecovery,
 }));
@@ -121,7 +125,7 @@ jest.mock('@/store/useProcessingModeStore', () => ({
 }));
 
 jest.mock('@/store/useAuthStore', () => ({
-  useAuthStore: { getState: () => ({ user: null }) },
+  useAuthStore: { getState: () => ({ user: null, isInitialized: true }) },
 }));
 
 jest.mock('@/lib/appsflyer', () => ({
@@ -1272,6 +1276,21 @@ describe('recovering a retry that was killed mid-request', () => {
     expect(mockClearKeyboardProviderRecovery).toHaveBeenCalledWith('job-1-compare-1700000000000');
   });
 
+  it('publishes no comparison response whose recording was deleted before the restart', async () => {
+    mockGetTranscripts.mockResolvedValueOnce([]);
+    mockListPendingProviderRecoveryJobs.mockReturnValue([
+      {
+        jobId: 'job-1-compare-1700000000000',
+        route,
+        requestContext: 'recording',
+        result: { text: 'compared words', route },
+      },
+    ]);
+    await useTranscriptStore.getState().loadTranscripts();
+    expect(useTranscriptStore.getState().transcripts).toEqual([]);
+    expect(mockClearKeyboardProviderRecovery).toHaveBeenCalledWith('job-1-compare-1700000000000');
+  });
+
   it('drops an interrupted comparison without adopting the copy it read', async () => {
     mockGetTranscripts.mockResolvedValueOnce([original()]);
     mockListPendingProviderRecoveryJobs.mockReturnValue([
@@ -1766,7 +1785,119 @@ describe('a legacy History retry that releases its last source', () => {
   });
 });
 
+// An in-memory stand-in for the native take owner, with the shape the comparison drives: a take of
+// its own, its context, one winner, and the acknowledgement History gives it.
+function installFakeTakeAuthority(): {
+  created: string[];
+  contexts: Map<string, string>;
+  winners: Map<
+    string,
+    {
+      ordinal: number;
+      version: string;
+      silent: boolean;
+      historyAcknowledged: boolean;
+      payload?: string;
+    }
+  >;
+  live: string[];
+} {
+  const contexts = new Map<string, string>();
+  const winners = new Map<
+    string,
+    {
+      ordinal: number;
+      version: string;
+      silent: boolean;
+      historyAcknowledged: boolean;
+      payload?: string;
+    }
+  >();
+  const created: string[] = [];
+  const live: string[] = [];
+  const authority = (
+    jest.requireMock('../../../modules/app-group-storage/src') as {
+      AppGroupStorage: { takeAuthority: Record<string, unknown> };
+    }
+  ).AppGroupStorage.takeAuthority;
+  Object.assign(authority, {
+    createWithContext: jest.fn((id: string, raw: string) => {
+      contexts.set(id, raw);
+      created.push(id);
+      live.push(id);
+      return 0;
+    }),
+    readContext: jest.fn((id: string) => contexts.get(id) ?? null),
+    listLive: jest.fn(() => [...live]),
+    retainAudio: jest.fn(async (id: string) => `file://docs/transcript-audio/${id}.m4a`),
+    registerContinuation: jest.fn(() => 1),
+    registerRetry: jest.fn(() => 1),
+    bindProvider: jest.fn(),
+    classifyCloud: jest.fn(() => 'pending'),
+    classifyProvider: jest.fn(() => 'pending'),
+    recordVerdict: jest.fn(
+      (id: string, ordinal: number, verdict: { kind: string; payload?: string }) => {
+        if (verdict.kind === 'success')
+          winners.set(id, {
+            ordinal,
+            version: `w-${id}`,
+            silent: false,
+            historyAcknowledged: false,
+            payload: verdict.payload,
+          });
+        return ordinal;
+      },
+    ),
+    recordRecoveredSuccess: jest.fn(
+      (id: string, ordinal: number, _ids: string[], payload: string) => {
+        winners.set(id, {
+          ordinal,
+          version: `w-${id}`,
+          silent: false,
+          historyAcknowledged: false,
+          payload,
+        });
+        return ordinal;
+      },
+    ),
+    readWinner: jest.fn((id: string) => winners.get(id) ?? null),
+    acknowledgeHistory: jest.fn((id: string) => {
+      const winner = winners.get(id);
+      if (winner) winners.set(id, { ...winner, historyAcknowledged: true });
+    }),
+    beginVerifiedAudioErasure: jest.fn(async () => ({})),
+    finishVerifiedAudioErasure: jest.fn(async () => true),
+    copyAppInitial: jest.fn(async () => true),
+    claimAppDelivery: jest.fn((id: string) => {
+      const index = live.indexOf(id);
+      if (index >= 0) live.splice(index, 1);
+      return 'claimed';
+    }),
+  });
+  // History reads back what it saved, as the real store does.
+  mockSaveTranscripts.mockImplementation(async (rows: Transcript[]) => {
+    mockGetTranscripts.mockResolvedValue(rows);
+  });
+  return { created, contexts, winners, live };
+}
+
 describe('Try with another profile', () => {
+  let owner: ReturnType<typeof installFakeTakeAuthority>;
+  beforeEach(() => {
+    owner = installFakeTakeAuthority();
+    mockTranscribeAndCleanup.mockResolvedValue({
+      text: 'clean transcript',
+      originalText: 'raw transcript',
+      transcription: {
+        text: 'raw transcript',
+        duration: 3,
+        provider: 'cloud',
+        guardedTransferIds: ['transfer-1'],
+      },
+      cleanupApplied: true,
+      fusedCleanup: false,
+    });
+  });
   const appRecording = (): Transcript =>
     failedTranscript({ requestContext: 'recording', keyboardTone: undefined });
 
@@ -1826,7 +1957,12 @@ describe('Try with another profile', () => {
       originalText: 'we met monday',
       cleanupApplied: true,
       fusedCleanup: false,
-      transcription: { text: 'We met Monday.', provider: 'cloud', duration: 2 },
+      transcription: {
+        text: 'We met Monday.',
+        provider: 'cloud',
+        duration: 2,
+        guardedTransferIds: ['transfer-1'],
+      },
     });
     await useTranscriptStore.getState().retryTranscript('t1', { profileId: 'online' });
     const sent = mockTranscribeAndCleanup.mock.calls.at(-1)![0] as { jobId: string };
@@ -1845,7 +1981,12 @@ describe('Try with another profile', () => {
         originalText: 'we met monday',
         cleanupApplied: true,
         fusedCleanup: false,
-        transcription: { text: 'We met Monday.', provider: 'cloud', duration: 2 },
+        transcription: {
+          text: 'We met Monday.',
+          provider: 'cloud',
+          duration: 2,
+          guardedTransferIds: ['transfer-1'],
+        },
       };
     });
     try {
@@ -1869,7 +2010,12 @@ describe('Try with another profile', () => {
       originalText: 'we met monday',
       cleanupApplied: true,
       fusedCleanup: false,
-      transcription: { text: 'We met Monday.', provider: 'cloud', duration: 2 },
+      transcription: {
+        text: 'We met Monday.',
+        provider: 'cloud',
+        duration: 2,
+        guardedTransferIds: ['transfer-1'],
+      },
     };
     mockTranscribeAndCleanup.mockImplementation(
       () => new Promise((resolve) => releases.push(() => resolve(result))),
@@ -1913,6 +2059,52 @@ describe('Try with another profile', () => {
     expect(added.clientTranscriptionId).not.toBe('recording-t1');
     expect(added.status).toBe('completed');
     expect(mockDeleteManagedTranscriptAudio).not.toHaveBeenCalled();
+  });
+
+  it('sends a comparison as a guarded take of its own, for Cloud and for BYOK alike', async () => {
+    useTranscriptStore.setState({ transcripts: [appRecording()] });
+    await useTranscriptStore.getState().retryTranscript('t1', { profileId: 'online' });
+    const sent = mockTranscribeAndCleanup.mock.calls.at(-1)![0] as {
+      jobId: string;
+      guardedTake?: { takeId: string; attempt: number };
+    };
+    expect(owner.created).toEqual([sent.jobId]);
+    expect(sent.guardedTake).toMatchObject({ takeId: sent.jobId, attempt: 0 });
+  });
+
+  it('does not send the recording again while an earlier comparison of it is still unsettled', async () => {
+    useTranscriptStore.setState({ transcripts: [appRecording()] });
+    owner.live.push('job-1-compare-1731000000000');
+    await expect(
+      useTranscriptStore.getState().retryTranscript('t1', { profileId: 'online' }),
+    ).rejects.toThrow('earlier comparison');
+    expect(mockTranscribeAndCleanup).not.toHaveBeenCalled();
+    expect(owner.created).toEqual([]);
+  });
+
+  it('writes no row when Clear removed the recording while the comparison was running', async () => {
+    useTranscriptStore.setState({ transcripts: [appRecording()] });
+    mockTranscribeAndCleanup.mockImplementationOnce(async () => {
+      useTranscriptStore.setState({ transcripts: [] });
+      return {
+        text: 'We met Monday.',
+        originalText: 'we met monday',
+        cleanupApplied: true,
+        fusedCleanup: false,
+        transcription: {
+          text: 'We met Monday.',
+          provider: 'cloud',
+          duration: 2,
+          guardedTransferIds: ['transfer-1'],
+        },
+      };
+    });
+    await useTranscriptStore
+      .getState()
+      .retryTranscript('t1', { profileId: 'online' })
+      .catch(() => undefined);
+    expect(useTranscriptStore.getState().transcripts).toEqual([]);
+    expect(mockLogTranscriptionCompleted).not.toHaveBeenCalled();
   });
 
   it('never sends a Local Mode recording through any profile, hybrid included', async () => {
@@ -1976,8 +2168,10 @@ describe('Try with another profile', () => {
       expect(rows).toHaveLength(2);
       expect(rows.find((row) => row.id === 't1')).toEqual(original);
       expect(added.id).not.toBe('t1');
-      expect(added.takeTracked).toBeUndefined();
-      expect(added.takeWinnerVersion).toBeUndefined();
+      // The comparison is a take of its own under the owner; the original take is never touched.
+      expect(added.id).toMatch(/^job-1-compare-\d+$/);
+      expect(added.takeTracked).toBe(true);
+      expect(owner.created).toEqual([added.id]);
       expect(mockDeleteManagedTranscriptAudio).not.toHaveBeenCalled();
     });
 
