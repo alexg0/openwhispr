@@ -1327,7 +1327,11 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
               : 'The kept recording could not be erased yet; the next app start retries.',
           );
         }
-        if (clearedRefusal) set({ erasureNotice: erasureNoticeFor(true) });
+        // Only the recording notice is recomputed: this Delete erased its own kept copy, not another
+        // recording's, whose warning stays until a sweep confirms it.
+        if (clearedRefusal && get().erasureNotice !== KEPT_COPY_NOTICE) {
+          set({ erasureNotice: erasureNoticeFor(true) });
+        }
       } catch (error) {
         set({ error: (error as Error).message, isLoading: false });
       }

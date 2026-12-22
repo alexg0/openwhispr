@@ -74,7 +74,8 @@ final class DirectTakeBinding {
   func insert(id: String, version: String, owner: () throws -> Bool,
               insert: (DirectInsertion) throws -> Void) throws {
     try DirectHistoryWinner.deliver(takeID: id, version: version, authority: authority, ownerIsCurrent: owner) {
-      text, original, tone in try insert(DirectInsertion(text: text, originalText: original, tone: tone))
+      text, original, tone, localOnly in
+      try insert(DirectInsertion(text: text, originalText: original, tone: tone, localOnly: localOnly))
     }
   }
 }

@@ -1,4 +1,4 @@
-import { validateCustomJson } from '@/lib/dictationProfiles';
+import { isOfflineProfile, validateCustomJson } from '@/lib/dictationProfiles';
 import * as FileSystem from 'expo-file-system/legacy';
 import { importDictionaryCandidates } from '@/lib/dictionaryCandidates';
 import {
@@ -1316,9 +1316,10 @@ export class TranscriptionService {
     const { audioUri, provider, language } = request;
     // Words fixed in the keyboard since the app last looked help this take, not only the next.
     // An Offline take sends nothing, and an imported word is marked for sync; the next foreground import
-    // takes it.
-    if (provider !== 'local' && isDictationContext(request.requestContext))
-      importDictionaryCandidates();
+    // takes it. Local speech with remote cleanup (Hybrid) is not Offline, so it still learns. A request
+    // without a pinned profile keeps the speech provider as its decision.
+    const offline = request.profile ? isOfflineProfile(request.profile) : provider === 'local';
+    if (!offline && isDictationContext(request.requestContext)) importDictionaryCandidates();
     if (
       request.guardedTake &&
       provider !== 'cloud' &&

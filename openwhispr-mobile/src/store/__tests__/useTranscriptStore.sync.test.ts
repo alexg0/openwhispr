@@ -280,6 +280,46 @@ describe('useTranscriptStore sync actions', () => {
     mockErasePending.mockReset();
   });
 
+  it("keeps another recording's kept-copy warning when a refused Delete of a different recording succeeds", async () => {
+    if (Platform.OS !== 'ios') return;
+    const { AppGroupStorage: group } = require('../../../modules/app-group-storage/src') as {
+      AppGroupStorage: { takeAuthority: { cancel: jest.Mock; listLive: jest.Mock } };
+    };
+    const kept = require('@/lib/keptTakeAudio') as { eraseKeptTakeAudio: () => Promise<boolean> };
+    mockErasePending.mockResolvedValue([]);
+    await useTranscriptStore
+      .getState()
+      .applySyncedTranscriptions([
+        remoteRow({ id: 'cloud-a', client_transcription_id: 'take-a', text: 'Alpha' }),
+        remoteRow({ id: 'cloud-b', client_transcription_id: 'take-b', text: 'Bravo' }),
+      ]);
+    useTranscriptStore.setState({
+      transcripts: useTranscriptStore
+        .getState()
+        .transcripts.map((row) => ({ ...row, takeTracked: true })),
+    });
+    group.takeAuthority.cancel.mockImplementation(() => {
+      throw new Error('native cancel refused');
+    });
+    group.takeAuthority.listLive.mockReturnValue(['take-a', 'take-b']);
+    await useTranscriptStore.getState().deleteTranscript('take-a');
+    await useTranscriptStore.getState().deleteTranscript('take-b');
+
+    // B is removed, but its kept copy could not be erased: its own warning shows.
+    group.takeAuthority.cancel.mockReset();
+    const erase = jest.spyOn(kept, 'eraseKeptTakeAudio').mockResolvedValueOnce(false);
+    await useTranscriptStore.getState().deleteTranscript('take-b');
+    expect(useTranscriptStore.getState().erasureNotice).toMatch(/kept recording/i);
+
+    // A's retry erases only A's kept copy; B's warning must stay.
+    erase.mockResolvedValueOnce(true);
+    await useTranscriptStore.getState().deleteTranscript('take-a');
+    expect(useTranscriptStore.getState().transcripts.map((row) => row.id)).toEqual([]);
+    expect(useTranscriptStore.getState().erasureNotice).toMatch(/kept recording/i);
+    erase.mockRestore();
+    mockErasePending.mockReset();
+  });
+
   it.each(['clearTranscripts', 'resetForAccountSwitch'] as const)(
     'leaves no refused removal behind after %s, so an empty History shows no notice',
     async (reset) => {

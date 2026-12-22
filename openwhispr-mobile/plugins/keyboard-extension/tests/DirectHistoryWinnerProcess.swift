@@ -42,18 +42,18 @@ struct DirectHistoryWinnerProcess {
     var inserted: [String] = []
     do {
       try DirectHistoryWinner.deliver(takeID: id, version: winner.version, authority: authority,
-                                      ownerIsCurrent: { false }) { text, _, _ in inserted.append(text) }
+                                      ownerIsCurrent: { false }) { text, _, _, _ in inserted.append(text) }
       preconditionFailure("A stale field received a direct result")
     } catch TakeAuthority.AuthorityError.blocked {}
     try DirectHistoryWinner.deliver(takeID: id, version: winner.version, authority: authority,
-                                    ownerIsCurrent: { true }) { text, raw, tone in
-      precondition(raw == "send the report tomorrow" && tone == "formal")
+                                    ownerIsCurrent: { true }) { text, raw, tone, localOnly in
+      precondition(raw == "send the report tomorrow" && tone == "formal" && !localOnly)
       inserted.append(text)
     }
     precondition(inserted == ["Send the report tomorrow."])
     do {
       try DirectHistoryWinner.deliver(takeID: id, version: winner.version, authority: authority,
-                                      ownerIsCurrent: { true }) { text, _, _ in inserted.append(text) }
+                                      ownerIsCurrent: { true }) { text, _, _, _ in inserted.append(text) }
       preconditionFailure("A direct result was inserted twice")
     } catch TakeAuthority.AuthorityError.blocked {}
     let localID = "1795005601000-58CB9D95-0418-43A8-8705-5884A1F3DBE0"
@@ -89,7 +89,7 @@ struct DirectHistoryWinnerProcess {
     try authority.clear(verifiedActiveTakeID: nil)
     do {
       try DirectHistoryWinner.deliver(takeID: localID, version: local.version, authority: authority,
-                                      ownerIsCurrent: { true }) { text, _, _ in inserted.append(text) }
+                                      ownerIsCurrent: { true }) { text, _, _, _ in inserted.append(text) }
       preconditionFailure("A cleared direct result was inserted")
     } catch TakeAuthority.AuthorityError.blocked {}
     precondition(inserted == ["Send the report tomorrow."])

@@ -188,6 +188,15 @@ it('sends nothing through an own key when the row is deleted before the provider
 });
 
 // An imported word is marked for sync, which an Offline take (it sends nothing) must not start.
+// The take's own pinned profile decides, so Hybrid (local speech, remote cleanup) still learns.
+const offlineProfile = {
+  profileId: 'offline',
+  dictation: { mode: 'local' },
+  cleanup: { mode: 'local' },
+  cleanupOptions: {},
+};
+const hybridProfile = { ...offlineProfile, profileId: 'hybrid', cleanup: { mode: 'cloud' } };
+
 it("takes the keyboard's pending corrections for an online take but not an Offline one", async () => {
   await TranscriptionService.transcribe({ ...request });
   expect(importDictionaryCandidates).toHaveBeenCalledTimes(1);
@@ -197,6 +206,25 @@ it("takes the keyboard's pending corrections for an online take but not an Offli
     ...request,
     provider: 'local',
     localModel: 'missing-model',
+    profile: offlineProfile,
   } as never).catch(() => undefined);
   expect(importDictionaryCandidates).not.toHaveBeenCalled();
+
+  // No pinned profile: the speech provider is the only decision there is.
+  await TranscriptionService.transcribe({
+    ...request,
+    provider: 'local',
+    localModel: 'missing-model',
+  } as never).catch(() => undefined);
+  expect(importDictionaryCandidates).not.toHaveBeenCalled();
+});
+
+it('still takes the keyboard corrections for Hybrid, whose cleanup is remote', async () => {
+  await TranscriptionService.transcribe({
+    ...request,
+    provider: 'local',
+    localModel: 'missing-model',
+    profile: hybridProfile,
+  } as never).catch(() => undefined);
+  expect(importDictionaryCandidates).toHaveBeenCalledTimes(1);
 });

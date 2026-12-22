@@ -62,6 +62,8 @@ struct DirectInsertion {
   let text: String
   let originalText: String?
   let tone: String
+  /// The take's own Offline decision (its winner's `localOnly`), so no correction to it is queued.
+  var localOnly: Bool = false
 }
 
 protocol DirectScheduler {
@@ -1597,7 +1599,7 @@ final class DirectDictation {
       userId: current.config.userId, documentID: current.documentID, contextBefore: current.contextBefore,
       atMs: deps.store.now()
     )
-    let result = ResultForInsertion(insertion: DirectInsertion(text: text, originalText: original, tone: completedRecord.tone),
+    let result = ResultForInsertion(insertion: DirectInsertion(text: text, originalText: original, tone: completedRecord.tone, localOnly: !completedRecord.isCloud),
                                     place: place, takeID: winner == nil ? nil : current.jobId,
                                     winnerVersion: winner?.version)
     let deliverNow = keyboardVisible
