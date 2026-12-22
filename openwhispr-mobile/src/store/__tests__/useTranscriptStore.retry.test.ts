@@ -2123,6 +2123,25 @@ describe('Try with another profile', () => {
     expect(owner.created).toEqual([]);
   });
 
+  it('sends nothing and leaves no live placeholder when the recording is deleted while its copy is made', async () => {
+    useTranscriptStore.setState({ transcripts: [appRecording()] });
+    const authority = (
+      jest.requireMock('../../../modules/app-group-storage/src') as {
+        AppGroupStorage: { takeAuthority: { retainAudio: jest.Mock } };
+      }
+    ).AppGroupStorage.takeAuthority;
+    authority.retainAudio.mockImplementationOnce(async (id: string) => {
+      useTranscriptStore.setState({ transcripts: [] });
+      return `file://docs/transcript-audio/${id}.m4a`;
+    });
+    mockTakeCancel.mockClear();
+    await expect(
+      useTranscriptStore.getState().retryTranscript('t1', { profileId: 'online' }),
+    ).rejects.toThrow('deleted before the comparison');
+    expect(mockTranscribeAndCleanup).not.toHaveBeenCalled();
+    expect(mockTakeCancel).toHaveBeenCalledWith(owner.created[0]);
+  });
+
   it('lets a second comparison run after the first one succeeded, while its take is still live', async () => {
     useTranscriptStore.setState({ transcripts: [appRecording()] });
     const clock = jest.spyOn(Date, 'now');

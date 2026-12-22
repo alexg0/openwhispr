@@ -44,6 +44,7 @@ export async function compareWithProfileTake(input: {
   identity: { userId: string; isAnonymous: boolean } | null;
   authority: Processed['authority'] & {
     createWithContext(id: string, context: string): number;
+    cancel(id: string): void;
     readContext(id: string): string | null;
   };
   /** True while the compared recording is still in History for the account that compares it. */
@@ -67,6 +68,16 @@ export async function compareWithProfileTake(input: {
   });
   const context = decodeNativeTakeContext(raw);
   authority.createWithContext(id, raw);
+  // A comparison that stops before it sends leaves no live placeholder behind, so it never holds
+  // up the next comparison, and its copy of the recording, if one exists, is erased with the rest.
+  const abandon = (): never => {
+    try {
+      authority.cancel(id);
+    } catch {
+      // The owner already refuses a cancelled or unknown take; nothing else can use it.
+    }
+    throw new Error('The recording was deleted before the comparison could start.');
+  };
   const mayWrite = (): boolean => {
     if (!input.sourceIsPresent()) return false;
     try {
@@ -75,6 +86,7 @@ export async function compareWithProfileTake(input: {
       return false;
     }
   };
+  if (!mayWrite()) abandon();
   const outcome = await processNativeAppTake({
     id,
     context,
@@ -83,7 +95,11 @@ export async function compareWithProfileTake(input: {
     mimeType: row.audioMimeType,
     authority,
     analyze: async () => null,
-    process: input.process,
+    // The recording can be deleted while its copy is made, so the first send checks again.
+    process: async (request) => {
+      if (!mayWrite()) abandon();
+      return input.process(request);
+    },
     saveWinner: input.saveWinner,
     onFailed: input.onFailed,
     isCurrent: mayWrite,
