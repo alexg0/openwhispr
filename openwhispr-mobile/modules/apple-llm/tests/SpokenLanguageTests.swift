@@ -53,6 +53,16 @@ struct SpokenLanguageTests {
     expect("நாங்கள் இந்த வாரம் முடிவதற்குள் காலாண்டு அறிக்கையை முடிக்க வேண்டும்", ["Tamil"])
     expect("ok", [])
     expect("", [])
+    // Intent (OPEN-72): the script check the keyboard runs tells Hiragana, Katakana and Han apart
+    // and skips the prolonged sound mark, as the app's check does.
+    func checkScripts(_ ok: Bool, _ label: String) {
+      if !ok { failures += 1; print("FAIL \(label)") }
+    }
+    checkScripts(SpokenLanguage.scripts(in: "ひらがな").count == 1, "hiragana is one script")
+    checkScripts(SpokenLanguage.scripts(in: "カタカナ").count == 1, "katakana is one script")
+    checkScripts(SpokenLanguage.scripts(in: "漢字").count == 1, "han is one script")
+    checkScripts(SpokenLanguage.scripts(in: "ひらがなカタカナ漢字").count == 3, "the three stay apart")
+    checkScripts(SpokenLanguage.scripts(in: "ー").isEmpty, "the prolonged sound mark names no script")
     if failures > 0 { exit(1) }
     print("spoken language tests passed")
   }
