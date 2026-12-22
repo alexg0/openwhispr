@@ -442,3 +442,17 @@ it('reaches no speech or cleanup request when the source is gone before the firs
   expect(TranscriptionService.transcribeWithCloudCleanup).not.toHaveBeenCalled();
   expect(mockReason).not.toHaveBeenCalled();
 });
+
+// Intent (OPEN-72, legacy Retry): the row can be deleted after admission while the transport still
+// prepares the request, so the speech request itself must carry the check to the send.
+it('hands the lifecycle source check to the speech request', async () => {
+  let gone = false;
+  const lifecycle = { sourceGone: () => gone };
+
+  await transcribeOnDevice(lifecycle);
+
+  const sent = mockTranscribe.mock.calls[0][0] as { sourceGone?: () => boolean };
+  expect(sent.sourceGone?.()).toBe(false);
+  gone = true;
+  expect(sent.sourceGone?.()).toBe(true);
+});

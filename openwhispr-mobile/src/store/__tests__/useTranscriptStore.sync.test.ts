@@ -45,6 +45,10 @@ jest.mock('@/lib/appsflyer', () => ({ logTranscriptionCompleted: jest.fn() }));
 jest.mock('@/store/useHandoffStore', () => ({
   useHandoffStore: { getState: () => ({ isActive: false }) },
 }));
+// Reading History resolves the signed-in account; the real store pulls in an ES-module auth client.
+jest.mock('@/store/useAuthStore', () => ({
+  useAuthStore: { getState: () => ({ isInitialized: true, user: null, sessionCookie: null }) },
+}));
 jest.mock('@/store/useProcessingModeStore', () => ({
   useProcessingModeStore: { getState: () => ({ activeMode: 'cloud' }) },
 }));
@@ -200,7 +204,7 @@ describe('useTranscriptStore sync actions', () => {
         .getState()
         .transcripts.map((row) => ({ ...row, takeTracked: true })),
     });
-    group.takeAuthority.cancel.mockImplementationOnce(() => {
+    group.takeAuthority.cancel.mockImplementation(() => {
       throw new Error('native cancel refused');
     });
     // Erasure itself confirms, so only the refused cancel can keep the notice.
@@ -215,9 +219,59 @@ describe('useTranscriptStore sync actions', () => {
       }),
     ]);
 
-    expect(group.takeAuthority.cancel).toHaveBeenCalledTimes(1);
+    // The tombstone's cancel, then the erase pass's own retry of the one that was refused.
+    expect(group.takeAuthority.cancel).toHaveBeenCalledTimes(2);
     expect(useTranscriptStore.getState().transcripts).toHaveLength(0);
     expect(useTranscriptStore.getState().erasureNotice).toMatch(/recording/i);
+    // Let the cancel land so the outstanding take does not leak into the next test.
+    group.takeAuthority.cancel.mockReset();
+    mockErasePending.mockResolvedValue([]);
+    await useTranscriptStore.getState().loadTranscripts();
+    mockErasePending.mockReset();
+    useTranscriptStore.setState({ erasureNotice: null });
+  });
+
+  // Intent (OPEN-72): the notice belongs to the failed cancellation, so a History load whose erase
+  // confirms and finds nothing queued neither clears it nor counts the take as erased; only a cancel
+  // that finally lands does.
+  it('keeps the erasure notice across History loads until the refused cancel lands', async () => {
+    if (Platform.OS !== 'ios') return;
+    const { AppGroupStorage: group } = require('../../../modules/app-group-storage/src') as {
+      AppGroupStorage: { takeAuthority: { cancel: jest.Mock } };
+    };
+    await useTranscriptStore
+      .getState()
+      .applySyncedTranscriptions([
+        remoteRow({ id: 'cloud-7', client_transcription_id: 'take-7', text: 'Hello' }),
+      ]);
+    useTranscriptStore.setState({
+      transcripts: useTranscriptStore
+        .getState()
+        .transcripts.map((row) => ({ ...row, takeTracked: true })),
+    });
+    group.takeAuthority.cancel.mockImplementation(() => {
+      throw new Error('native cancel refused');
+    });
+    mockErasePending.mockResolvedValue([]);
+    await useTranscriptStore.getState().applySyncedTranscriptions([
+      remoteRow({
+        id: 'cloud-7',
+        client_transcription_id: 'take-7',
+        text: '',
+        deleted_at: '2026-12-06T00:00:00.000Z',
+      }),
+    ]);
+    expect(useTranscriptStore.getState().erasureNotice).toMatch(/recording/i);
+
+    await useTranscriptStore.getState().loadTranscripts();
+    expect(group.takeAuthority.cancel).toHaveBeenCalledTimes(3);
+    expect(useTranscriptStore.getState().erasureNotice).toMatch(/recording/i);
+
+    group.takeAuthority.cancel.mockReset();
+    await useTranscriptStore.getState().loadTranscripts();
+    expect(group.takeAuthority.cancel).toHaveBeenCalledWith('take-7');
+    expect(useTranscriptStore.getState().erasureNotice).toBeNull();
+    mockErasePending.mockReset();
   });
 
   it('cancels the native take of a tombstoned tracked row and raises no notice when it is erased', async () => {

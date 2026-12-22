@@ -70,8 +70,9 @@ export function activeProfileNeedsApp(): boolean {
   const speechSends = resolved.dictation
     ? resolved.dictation.mode !== 'local'
     : getTranscriptionProvider('dictation') !== 'local';
-  // The built-in Offline profile dictates in place: the keyboard cleans up with its own default
-  // Apple Intelligence prompt, so only an edited prompt needs the app.
+  // The built-in Offline profile dictates in place and the snapshot carries its prompt
+  // (`activeOfflineCleanupPrompt`), so the keyboard cleans with the same text the app would; only
+  // an edited prompt needs the app.
   const ownPrompt =
     cleanupOptions.prompt?.trim() &&
     !(isOfflineProfile(resolved) && cleanupOptions.prompt === OFFLINE_CLEANUP_PROMPT);

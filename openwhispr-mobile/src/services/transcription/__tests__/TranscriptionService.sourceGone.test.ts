@@ -1,0 +1,155 @@
+import * as FileSystem from 'expo-file-system/legacy';
+import { AudioTools } from '../../../../modules/audio-tools/src';
+import { AppGroupStorage } from '../../../../modules/app-group-storage/src';
+import { BackgroundUploader } from '../../../../modules/background-uploader/src';
+import { TranscriptionService } from '../TranscriptionService';
+import { transcribeAndCleanup } from '@/lib/transcribeAndCleanup';
+
+jest.mock('expo-constants', () => ({
+  __esModule: true,
+  default: { expoConfig: { version: '1.2.1' } },
+}));
+jest.mock('expo/fetch', () => ({ fetch: jest.fn() }));
+const mockAuthState = {
+  sessionCookie: 'test-session-cookie',
+  user: { id: 'user-42', isAnonymous: false },
+};
+jest.mock('@/store/useAuthStore', () => ({
+  useAuthStore: { getState: () => mockAuthState },
+}));
+jest.mock('expo-file-system/legacy', () => ({
+  getInfoAsync: jest.fn(),
+  uploadAsync: jest.fn(),
+  deleteAsync: jest.fn(async () => {}),
+  FileSystemUploadType: { MULTIPART: 1 },
+  FileSystemSessionType: { FOREGROUND: 0 },
+}));
+jest.mock('../LocalWhisperService', () => ({ LocalWhisperService: {} }));
+jest.mock('../LocalTranscriptionService', () => ({ LocalTranscriptionService: {} }));
+jest.mock('@/lib/dictationHints', () => ({
+  buildDictationHintTiers: () => [[], [], []],
+  buildLlmDictionary: () => ({ personal: [], shared: [] }),
+  isDictationContext: () => true,
+}));
+jest.mock('@/lib/cleanupTranscript', () => ({
+  CLEANUP_TIMEOUT_MS: 30000,
+  cleanupTranscript: jest.fn(async (text: string) => text),
+}));
+jest.mock('@/lib/inferenceRouting', () => ({
+  snapshotTextInference: () => ({}),
+  resolveMobileProviderRoute: jest.fn(async () => ({ providerId: 'openai', modelId: 'whisper-1' })),
+}));
+jest.mock('@/lib/speechHints', () => ({
+  getSpeechPrompt: () => '',
+  providerSpeechHints: () => ({}),
+  uploadHints: () => ({}),
+}));
+jest.mock('@/services/providers/ProviderExecution', () => ({ transcribeWithProvider: jest.fn() }));
+jest.mock('@/lib/keyboardInferenceRoute', () => ({ clearKeyboardProviderRecovery: jest.fn() }));
+jest.mock('@/lib/providerJobActivity', () => ({
+  withActiveProviderJob: (_: unknown, run: () => unknown) => run(),
+}));
+jest.mock('@/lib/accountAccess', () => ({ requiresRealAccount: () => false }));
+jest.mock('@/store/useConfigStore', () => ({
+  useConfigStore: { getState: () => ({ config: { cleanupEnabled: true } }) },
+}));
+jest.mock('@/store/useProcessingModeStore', () => ({
+  useProcessingModeStore: { getState: () => ({ activeMode: 'cloud' }) },
+}));
+jest.mock('@/store/useCustomPromptsStore', () => ({
+  getActiveCustomCleanupPrompt: () => undefined,
+}));
+jest.mock('@/store/useSnippetsStore', () => ({
+  useSnippetsStore: { getState: () => ({ isLoaded: true, entries: [] }) },
+}));
+jest.mock('@/lib/uuid', () => ({ randomUUID: jest.fn() }));
+jest.mock('../../../../modules/background-uploader/src', () => ({
+  BackgroundUploader: { isAvailable: jest.fn(), upload: jest.fn() },
+}));
+jest.mock('../../../../modules/audio-tools/src', () => ({
+  AudioTools: {
+    isAvailable: () => true,
+    splitToChunks: jest.fn(),
+    splitOggOpus: jest.fn(),
+    cleanup: jest.fn(),
+  },
+}));
+jest.mock('../../../../modules/app-group-storage/src', () => ({
+  AppGroupStorage: {
+    takeAuthority: {
+      declareUnits: jest.fn(),
+      replaceManifestAfterFallback: jest.fn(),
+      bindProvider: jest.fn(),
+      classifyProvider: jest.fn(),
+    },
+    convertRecordingToWav: jest.fn(),
+    setItem: jest.fn(),
+  },
+  APP_GROUP_KEYS: {},
+}));
+
+const { randomUUID } = jest.requireMock('@/lib/uuid');
+const { transcribeWithProvider } = jest.requireMock('@/services/providers/ProviderExecution');
+const { clearKeyboardProviderRecovery } = jest.requireMock('@/lib/keyboardInferenceRoute');
+// Intent (OPEN-72, legacy Retry): a History row deleted while the request is still being prepared
+// must reach no transport. The lifecycle check runs before preparation; this is the check at the send.
+const request = {
+  audioUri: 'file:///recording.wav',
+  provider: 'cloud' as const,
+  requestContext: 'recording' as const,
+  clientTranscriptionId: 'recording-42',
+};
+let rowGone = false;
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  rowGone = false;
+  jest.mocked(BackgroundUploader.isAvailable).mockReturnValue(false);
+  randomUUID.mockReset().mockReturnValue('transfer-0');
+  // The row is deleted while the file is being inspected, after the request was admitted.
+  jest.mocked(FileSystem.getInfoAsync).mockImplementation(async () => {
+    rowGone = true;
+    return {
+      exists: true,
+      isDirectory: false,
+      uri: request.audioUri,
+      size: 1024,
+      modificationTime: 0,
+    };
+  });
+  jest.mocked(FileSystem.uploadAsync).mockResolvedValue({
+    status: 200,
+    body: JSON.stringify({ text: 'Hello world.' }),
+  } as never);
+});
+
+it('sends nothing to the Cloud endpoint when the row is deleted during preparation', async () => {
+  await expect(
+    TranscriptionService.transcribe({ ...request, sourceGone: () => rowGone }),
+  ).rejects.toMatchObject({ name: 'AbortError' });
+  expect(FileSystem.uploadAsync).not.toHaveBeenCalled();
+  expect(BackgroundUploader.upload).not.toHaveBeenCalled();
+});
+
+it('still uploads when the row is kept', async () => {
+  const result = await TranscriptionService.transcribe({ ...request, sourceGone: () => false });
+  expect(result.text).toBe('Hello world.');
+  expect(FileSystem.uploadAsync).toHaveBeenCalledTimes(1);
+});
+
+it('sends nothing through an own key when the row is deleted before the provider call', async () => {
+  transcribeWithProvider.mockImplementationOnce(
+    async ({ verifyIdentity }: { verifyIdentity: () => void }) => {
+      rowGone = true;
+      verifyIdentity();
+      return { text: 'Hello world.', duration: 1 };
+    },
+  );
+  await expect(
+    TranscriptionService.transcribe({
+      ...request,
+      provider: 'byok',
+      sourceGone: () => rowGone,
+    }),
+  ).rejects.toMatchObject({ name: 'AbortError' });
+});

@@ -149,12 +149,17 @@ enum DirectAppleCleanup {
       == rawText.trimmingCharacters(in: .whitespacesAndNewlines)
     if !spoken.isEmpty && !replied.isEmpty {
       guard replied == spoken else { return false }
-      // A list that names fewer languages than the text has writing systems is partial: the
-      // detector missed one, so equal lists do not show the reply kept it. Only an unchanged reply
-      // is safe then, as in the app's `replyKeepsLanguage`.
+      // The detector names languages, not passages. Fewer names than writing systems is a miss, and
+      // more names than writing systems means one script holds several languages: a changed reply
+      // could have translated a passage the list never placed. Only an unchanged reply is safe
+      // then, as in the app's `replyKeepsLanguage`.
+      // A take too short to hold a writing system by the detector's measure still has one language.
+      func partialCoverage(_ groups: Int, _ languages: Int) -> Bool {
+        groups > languages || languages > max(groups, 1)
+      }
       let partial =
-        (SpokenLanguage.spokenGroupCount(in: rawText) ?? 0) > spoken.count
-        || (SpokenLanguage.spokenGroupCount(in: cleaned) ?? 0) > replied.count
+        partialCoverage(SpokenLanguage.spokenGroupCount(in: rawText) ?? 0, spoken.count)
+        || partialCoverage(SpokenLanguage.spokenGroupCount(in: cleaned) ?? 0, replied.count)
       return !partial || unchanged
     }
     return unchanged

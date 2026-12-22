@@ -102,6 +102,11 @@ function spokenGroups(text: string): number {
   ).length;
 }
 
+// A take too short to hold a writing system by the detector's measure still has one language.
+function coverageIsPartial(groups: number, languages: number): boolean {
+  return groups > languages || languages > Math.max(groups, 1);
+}
+
 export function baseLanguage(code: string): string {
   return code.toLowerCase().split(/[-_]/)[0];
 }
@@ -135,10 +140,13 @@ export function replyKeepsLanguage(input: {
     const had = new Set(input.rawLanguages.map(baseLanguage));
     const introduced = input.replyLanguages.find((code) => !had.has(baseLanguage(code)));
     if (introduced) return { ok: false, reason: 'language_changed', detail: introduced };
-    // A list that names fewer languages than the text has writing systems is partial: it missed a
-    // language, so equal lists on both sides don't show the reply kept it. Only an unchanged reply
-    // is safe then.
-    const partial = spokenGroups(input.raw) > had.size || spokenGroups(input.reply) > kept.size;
+    // The detector names languages, not passages. Fewer names than writing systems is a miss, and
+    // more names than writing systems means one script holds several languages (or a minority
+    // passage of one): either way a changed reply could have translated a passage the list never
+    // placed, and equal lists on both sides don't show it kept it. Only an unchanged reply is safe.
+    const partial =
+      coverageIsPartial(spokenGroups(input.raw), had.size) ||
+      coverageIsPartial(spokenGroups(input.reply), kept.size);
     if (partial && input.reply.trim() !== input.raw.trim()) {
       return { ok: false, reason: 'unverified', detail: 'partial_languages' };
     }

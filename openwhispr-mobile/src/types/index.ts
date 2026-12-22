@@ -284,6 +284,8 @@ export interface TranscriptionRequest extends CleanupInferenceSnapshot {
   clientTranscriptionId?: string;
   /** Set by the take's owner when it moved the speech stage to the Offline model; goes in the run record. */
   speechFallbackReason?: string;
+  /** True once the History row behind this request is gone; read immediately before each send. */
+  sourceGone?: () => boolean;
   guardedTake?: {
     takeId: string;
     attempt: number;

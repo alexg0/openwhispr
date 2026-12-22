@@ -146,7 +146,23 @@ const RECORDING_ERASURE_NOTICE =
 // may remain. The result is kept so the notice stays until a later pass confirms, and every pass
 // (History load, delete, clear, account switch) retries it.
 let recordingErasureOpen = false;
+// A cancel the native take authority refused leaves the take able to write its audio again, so the
+// erasure cannot be proven until the cancel lands. Every erase pass retries these first and the
+// notice stays up while any is outstanding, whatever the erase itself then confirms.
+const unresolvedCancels = new Set<string>();
+function cancelTakeOrRemember(takeId: string, tracked: boolean): boolean {
+  try {
+    AppGroupStorage.takeAuthority.cancel(takeId);
+    unresolvedCancels.delete(takeId);
+    return true;
+  } catch (error) {
+    if (tracked) unresolvedCancels.add(takeId);
+    if (__DEV__) console.warn('[transcripts] could not cancel take:', error);
+    return !tracked;
+  }
+}
 async function eraseRecordingsConfirmed(): Promise<boolean> {
+  for (const takeId of [...unresolvedCancels]) cancelTakeOrRemember(takeId, true);
   let confirmed: boolean;
   try {
     confirmed = (await erasePendingVerifiedAudio()).length === 0;
@@ -154,6 +170,7 @@ async function eraseRecordingsConfirmed(): Promise<boolean> {
     if (__DEV__) console.warn('[transcripts] could not erase covered audio:', error);
     confirmed = false;
   }
+  confirmed = confirmed && unresolvedCancels.size === 0;
   recordingErasureOpen = !confirmed;
   return confirmed;
 }
@@ -1263,17 +1280,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           if (Platform.OS === 'ios') {
             try {
               // A legacy recording has no native take of its own, so its cancel may refuse.
-              let cancelFailed = false;
-              if (target) {
-                try {
-                  AppGroupStorage.takeAuthority.cancel(target.id);
-                } catch (cancelError) {
-                  cancelFailed = !!target.takeTracked;
-                  if (__DEV__) console.warn('[transcripts] could not cancel take:', cancelError);
-                }
-              }
-              recordingsErased = (await eraseRecordingsConfirmed()) && !cancelFailed;
-              if (cancelFailed) recordingErasureOpen = true;
+              if (target) cancelTakeOrRemember(target.id, !!target.takeTracked);
+              recordingsErased = await eraseRecordingsConfirmed();
             } catch (cleanupError) {
               recordingsErased = false;
               recordingErasureOpen = true;
@@ -1601,19 +1609,11 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       if (tombstonedIds.length > 0 && Platform.OS === 'ios') {
         // A deletion made on another device still has to stop and erase this iPhone's native take.
         // A legacy row has no take, so only a tracked row's refused cancel leaves a copy unproven.
-        let cancelFailed = false;
         for (const takeId of tombstonedIds) {
-          try {
-            AppGroupStorage.takeAuthority.cancel(takeId);
-          } catch (cancelError) {
-            if (tombstonedTracked.has(takeId)) cancelFailed = true;
-            if (__DEV__) console.warn('[transcripts] could not cancel take:', cancelError);
-          }
+          cancelTakeOrRemember(takeId, tombstonedTracked.has(takeId));
         }
         const erased = await eraseRecordingsConfirmed();
-        if (cancelFailed) recordingErasureOpen = true;
-        if ((!erased || cancelFailed) && !get().erasureNotice)
-          set({ erasureNotice: RECORDING_ERASURE_NOTICE });
+        if (!erased && !get().erasureNotice) set({ erasureNotice: RECORDING_ERASURE_NOTICE });
       }
       if (audioToDelete.length > 0) {
         await Promise.all(

@@ -137,6 +137,31 @@ describe('after cleaning', () => {
     ).toEqual({ ok: false, reason: 'script_missing', detail: 'Katakana' });
   });
 
+  // Intent (OPEN-72): two languages in one script are more names than writing systems, so a
+  // changed reply could have translated a passage the list never placed; short one-language takes
+  // still pass.
+  it('keeps a same-script mixed take raw when changed and cleans a short one-language take', () => {
+    const raw =
+      'we should check the server logs tomorrow morning y luego necesitamos revisar los registros del servidor';
+    const both = { rawLanguages: ['en', 'es'], replyLanguages: ['en', 'es'] };
+    expect(
+      replyKeepsLanguage({
+        raw,
+        reply: 'We should check the server logs tomorrow morning, and then review the server logs.',
+        ...both,
+      }),
+    ).toEqual({ ok: false, reason: 'unverified', detail: 'partial_languages' });
+    expect(replyKeepsLanguage({ raw, reply: raw, ...both })).toEqual({ ok: true });
+    expect(
+      replyKeepsLanguage({
+        raw: 'ok thanks',
+        reply: 'OK, thanks.',
+        rawLanguages: ['en'],
+        replyLanguages: ['en'],
+      }),
+    ).toEqual({ ok: true });
+  });
+
   // Intent (OPEN-72): equal language lists that name fewer languages than the text has writing
   // systems are partial, so a changed reply is not shown to have kept its language.
   it('rejects changed text when equal language lists miss a writing system, and passes unchanged text', () => {

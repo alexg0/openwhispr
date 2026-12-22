@@ -578,8 +578,11 @@ async function runTranscribeAndCleanup(
   lifecycle: DictationProcessingLifecycle,
   run: RunRecord,
 ): Promise<DictationProcessingResult> {
-  // First admission: a row deleted while the request was being prepared must send nothing.
+  // First admission: a row deleted while the request was being prepared must send nothing. The
+  // request carries the same check to the transport, which reads it after route, key and file prep.
   if (lifecycle.sourceGone?.()) throw abortedBeforeSend();
+  if (lifecycle.sourceGone && !request.sourceGone)
+    request = { ...request, sourceGone: lifecycle.sourceGone };
   let serialRequest = request;
   if (await shouldAttemptFusedCloudCleanup(request)) {
     // The fused check can await the network, so the fence is read again before the upload.

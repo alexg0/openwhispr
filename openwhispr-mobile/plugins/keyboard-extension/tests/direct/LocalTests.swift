@@ -453,7 +453,7 @@ extension DirectDictationTests {
       DirectAppleCleanup.keepsLanguage(
         rawText: switched,
         cleaned: "We should probably leave early because mañana por la tarde vamos a ir al cine con todos los amigos del equipo."),
-      true, "apple cleanup: a same-script clause kept inside a sentence")
+      false, "apple cleanup: a changed same-script clause take stays raw, since the list cannot place every passage (OPEN-72)")
     expect(
       DirectAppleCleanup.keepsLanguage(
         rawText: switched,
@@ -485,6 +485,22 @@ extension DirectDictationTests {
         rawText: mixedEnRu, cleaned: "We should check the server logs tomorrow morning, но нам ещё нужно проверить логи на сервере.",
         rawCodes: ["en", "ru"], cleanedCodes: ["en", "ru"]),
       true, "apple cleanup: a complete list for both languages keeps cleaned text")
+    // Intent (OPEN-72): two languages in one script are more names than writing systems, so a
+    // changed reply could have translated one passage unseen; only an unchanged reply passes.
+    let mixedEnEs = "we should check the server logs tomorrow morning y luego necesitamos revisar los registros del servidor"
+    expect(
+      DirectAppleCleanup.keepsLanguage(
+        rawText: mixedEnEs, cleaned: "We should check the server logs tomorrow morning, and then we need to review the server logs.",
+        rawCodes: ["en", "es"], cleanedCodes: ["en", "es"]),
+      false, "apple cleanup: a changed same-script mixed take is kept raw")
+    expect(
+      DirectAppleCleanup.keepsLanguage(
+        rawText: mixedEnEs, cleaned: mixedEnEs, rawCodes: ["en", "es"], cleanedCodes: ["en", "es"]),
+      true, "apple cleanup: an unchanged same-script mixed take passes")
+    expect(
+      DirectAppleCleanup.keepsLanguage(
+        rawText: "ok thanks", cleaned: "OK, thanks.", rawCodes: ["en"], cleanedCodes: ["en"]),
+      true, "apple cleanup: a short one-language take is still cleaned")
     // Intent (reviewer): the keyboard checks recognized scripts as the app does; one Cyrillic word
     // is too few for a language, but dropping it still loses text of the take.
     let oneForeignWord = "we should finish the quarterly report before the end of the week сервер"
