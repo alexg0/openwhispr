@@ -140,14 +140,15 @@ const normalizeTranscript = (transcript: Transcript): Transcript => ({
 const KEPT_COPY_NOTICE =
   'A kept recording could not be erased yet. It stays on this iPhone and is tried again on the next start.';
 const RECORDING_ERASURE_NOTICE =
-  'A recording could not be removed or confirmed erased yet. It is tried again at the next sync, the next start and the next time History opens.';
+  'A recording could not be removed or confirmed erased yet. Delete it again if it is still listed. A removal from another device is tried again at the next sync, and an erasure still pending at the next start.';
 
 // The verified erasure refuses what it cannot prove, and a refusal or a thrown error means a copy
 // may remain. The result is kept so the notice stays until a later pass confirms, and every pass
 // (History load, delete, clear, account switch) retries it.
 let recordingErasureOpen = false;
-// Rows a sync tombstone could not remove yet. The unlink sweep cannot see such a live take, so an
-// empty sweep must not clear their notice; the next pull replays the tombstone and removes the row.
+// Rows a delete or sync tombstone could not remove yet. The unlink sweep cannot see such a live take,
+// so an empty sweep must not clear their notice; an id leaves only once History has stored the
+// removal, which the next pull replays for a tombstone and a second Delete repeats.
 const refusedTombstoneIds = new Set<string>();
 // Removal is owned by the native take authority, not by a record of this store: a row is dropped
 // only after the owner has cancelled its take (or, for a legacy row with no take of its own, dropped
@@ -1289,8 +1290,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             set({ erasureNotice: RECORDING_ERASURE_NOTICE, isLoading: false });
             throw new Error('The recording could not be removed. Try deleting it again.');
           }
-          clearedRefusal = refusedTombstoneIds.delete(id);
           await StorageService.saveTranscripts(transcripts);
+          clearedRefusal = refusedTombstoneIds.delete(id);
           if (deletedCloudId) {
             queueCloudTranscriptionDelete(deletedCloudId);
           }
@@ -1354,9 +1355,10 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             AppGroupStorage.takeAuthority.clear(JSON.stringify(stored));
           }
           historyEpoch += 1;
-          refusedTombstoneIds.clear();
           await StorageService.clearTranscripts();
+          let keptCopyErased = true;
           if (!(await eraseKeptTakeAudio().catch(() => false))) {
+            keptCopyErased = false;
             erasureIncomplete = true;
             set({ erasureNotice: KEPT_COPY_NOTICE });
           }
@@ -1379,6 +1381,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           } catch {
             historyErasureUnconfirmed = true;
           }
+          // Only a stored clear retires the refusals; their rows are gone with it.
+          if (!historyErasureUnconfirmed) refusedTombstoneIds.clear();
           if (Platform.OS === 'ios') {
             // The proof reads History, so it runs only once the rows that named this audio are gone.
             try {
@@ -1390,7 +1394,14 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
               if (__DEV__) console.warn('[transcripts] could not erase covered audio:', error);
             }
           }
-          set({ transcripts: [], currentTranscript: null, isLoaded: true });
+          set({
+            transcripts: [],
+            currentTranscript: null,
+            isLoaded: true,
+            ...(historyErasureUnconfirmed
+              ? {}
+              : { erasureNotice: erasureNoticeFor(keptCopyErased) }),
+          });
 
           try {
             const audioToDelete = new Set<string>();
@@ -1516,6 +1527,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         };
 
         let mutated = false;
+        const removedRefusalIds: string[] = [];
         let removedCurrent = false;
         const currentId = get().currentTranscript?.id;
 
@@ -1529,7 +1541,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
                 refusedTombstoneIds.add(row.id);
                 continue;
               }
-              clearedRefusal = refusedTombstoneIds.delete(row.id) || clearedRefusal;
+              removedRefusalIds.push(row.id);
               removedIndices.add(idx);
               tombstonedIds.push(row.id);
               mutated = true;
@@ -1614,6 +1626,9 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           const next =
             removedIndices.size > 0 ? rows.filter((_, idx) => !removedIndices.has(idx)) : rows;
           await StorageService.saveTranscripts(next);
+          for (const rowId of removedRefusalIds) {
+            clearedRefusal = refusedTombstoneIds.delete(rowId) || clearedRefusal;
+          }
           set({
             transcripts: next,
             ...(removedCurrent ? { currentTranscript: null } : {}),
@@ -1764,7 +1779,6 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       // and the queued storage wipe can observe the previous user's transcripts.
       historyEpoch += 1;
       accountSwitchEpoch += 1;
-      refusedTombstoneIds.clear();
       const snapshotBeforeClear = get().isLoaded ? get().transcripts : null;
       set({ transcripts: [], currentTranscript: null, isLoaded: false, error: null });
       await exclusive(async () => {
@@ -1777,6 +1791,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           AppGroupStorage.takeAuthority.clear(JSON.stringify(stored));
         }
         await StorageService.clearTranscripts();
+        refusedTombstoneIds.clear();
         // A copy that can't be erased stays listed and the next load's sweep retries it.
         const keptErased = await eraseKeptTakeAudio().catch(() => false);
         // The next sweep retries it; until then the person is told, as Clear tells them.

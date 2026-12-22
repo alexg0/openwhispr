@@ -4,6 +4,7 @@ import { AppGroupStorage } from '../../../../modules/app-group-storage/src';
 import { BackgroundUploader } from '../../../../modules/background-uploader/src';
 import { TranscriptionService } from '../TranscriptionService';
 import { transcribeAndCleanup } from '@/lib/transcribeAndCleanup';
+import { importDictionaryCandidates } from '@/lib/dictionaryCandidates';
 
 jest.mock('expo-constants', () => ({
   __esModule: true,
@@ -39,6 +40,7 @@ jest.mock('@/lib/inferenceRouting', () => ({
   snapshotTextInference: () => ({}),
   resolveMobileProviderRoute: jest.fn(async () => ({ providerId: 'openai', modelId: 'whisper-1' })),
 }));
+jest.mock('@/lib/dictionaryCandidates', () => ({ importDictionaryCandidates: jest.fn() }));
 jest.mock('@/lib/speechHints', () => ({
   getSpeechPrompt: () => '',
   providerSpeechHints: () => ({}),
@@ -183,4 +185,18 @@ it('sends nothing through an own key when the row is deleted before the provider
       sourceGone: () => rowGone,
     }),
   ).rejects.toMatchObject({ name: 'AbortError' });
+});
+
+// An imported word is marked for sync, which an Offline take (it sends nothing) must not start.
+it("takes the keyboard's pending corrections for an online take but not an Offline one", async () => {
+  await TranscriptionService.transcribe({ ...request });
+  expect(importDictionaryCandidates).toHaveBeenCalledTimes(1);
+
+  jest.mocked(importDictionaryCandidates).mockClear();
+  await TranscriptionService.transcribe({
+    ...request,
+    provider: 'local',
+    localModel: 'missing-model',
+  } as never).catch(() => undefined);
+  expect(importDictionaryCandidates).not.toHaveBeenCalled();
 });

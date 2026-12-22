@@ -307,12 +307,50 @@ describe('useTranscriptStore sync actions', () => {
 
       group.takeAuthority.cancel.mockReset();
       await useTranscriptStore.getState()[reset]();
+      // The Home view is already loaded, so the warning must go with the reset, not at the next load.
+      expect(useTranscriptStore.getState().erasureNotice).toBeNull();
       await useTranscriptStore.getState().loadTranscripts();
       expect(useTranscriptStore.getState().transcripts).toEqual([]);
       expect(useTranscriptStore.getState().erasureNotice).toBeNull();
       mockErasePending.mockReset();
     },
   );
+
+  it('keeps the refusal when History cannot store the removal, and ends it once it can', async () => {
+    if (Platform.OS !== 'ios') return;
+    const { AppGroupStorage: group } = require('../../../modules/app-group-storage/src') as {
+      AppGroupStorage: { takeAuthority: { cancel: jest.Mock; listLive: jest.Mock } };
+    };
+    mockErasePending.mockResolvedValue([]);
+    await useTranscriptStore
+      .getState()
+      .applySyncedTranscriptions([
+        remoteRow({ id: 'cloud-8', client_transcription_id: 'take-8', text: 'Hello' }),
+      ]);
+    useTranscriptStore.setState({
+      transcripts: useTranscriptStore
+        .getState()
+        .transcripts.map((row) => ({ ...row, takeTracked: true })),
+    });
+    group.takeAuthority.cancel.mockImplementation(() => {
+      throw new Error('native cancel refused');
+    });
+    group.takeAuthority.listLive.mockReturnValue(['take-8']);
+    await useTranscriptStore.getState().deleteTranscript('take-8');
+    group.takeAuthority.cancel.mockReset();
+
+    const { StorageService } = require('@/services/storage/StorageService') as {
+      StorageService: { saveTranscripts: jest.Mock };
+    };
+    StorageService.saveTranscripts.mockRejectedValueOnce(new Error('disk full'));
+    await useTranscriptStore.getState().deleteTranscript('take-8');
+    expect(useTranscriptStore.getState().transcripts.map((row) => row.id)).toContain('take-8');
+    expect(useTranscriptStore.getState().erasureNotice).toMatch(/recording/i);
+
+    await useTranscriptStore.getState().deleteTranscript('take-8');
+    expect(useTranscriptStore.getState().erasureNotice).toBeNull();
+    mockErasePending.mockReset();
+  });
 
   // A legacy row has no take of its own, so removal drops its row id and job id at the owner,
   // which legacy admission and recovery read.

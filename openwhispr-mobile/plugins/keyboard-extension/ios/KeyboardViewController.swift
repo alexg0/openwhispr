@@ -5842,8 +5842,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let judge = TakeFixJudge(isCommon: { !lexicon.ids(forKey: lexicon.key(of: $0)).isEmpty })
     let fixes = judge.fixes(raw: watch.raw, cleaned: watch.cleaned, edited: edited)
     guard !fixes.isEmpty else { return }
-    let account = DirectDictationConfig.decode(
-      KeyboardHandoffProvider.shared.sharedDefaults()?.string(forKey: "keyboard_direct_config"))?.userId
+    let config = DirectDictationConfig.decode(
+      KeyboardHandoffProvider.shared.sharedDefaults()?.string(forKey: "keyboard_direct_config"))
+    // Offline sends nothing, and the dictionary queue syncs, so a correction to Offline text never joins it.
+    if case .local? = config?.engine { return }
+    let account = config?.userId
     let now = Int64(Date().timeIntervalSince1970 * 1000)
     DictionaryCandidateStore.append(
       fixes.map {

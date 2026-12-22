@@ -1315,7 +1315,10 @@ export class TranscriptionService {
   static async transcribe(request: TranscriptionRequest): Promise<TranscriptionResponse> {
     const { audioUri, provider, language } = request;
     // Words fixed in the keyboard since the app last looked help this take, not only the next.
-    if (isDictationContext(request.requestContext)) importDictionaryCandidates();
+    // An Offline take sends nothing, and an imported word is marked for sync; the next foreground import
+    // takes it.
+    if (provider !== 'local' && isDictationContext(request.requestContext))
+      importDictionaryCandidates();
     if (
       request.guardedTake &&
       provider !== 'cloud' &&
