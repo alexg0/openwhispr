@@ -106,40 +106,6 @@ enum SpokenLanguage {
   /// How many writing systems the text really speaks in; nil when a letter can't be classified.
   static func spokenGroupCount(in text: String) -> Int? { spokenScripts(in: text)?.count }
 
-  // The words a take is made of, case-folded: a run of letters in a spaced script is one word (an
-  // apostrophe inside it stays) and every letter of an unspaced script is its own unit, since those
-  // scripts have no spaces to cut at. The app's `lexicalUnits` mirrors this.
-  static func lexicalUnits(in text: String) -> [String] {
-    var units: [String] = []
-    var word = String.UnicodeScalarView()
-    func flush() {
-      if !word.isEmpty { units.append(String(word)) }
-      word = String.UnicodeScalarView()
-    }
-    for scalar in text.precomposedStringWithCanonicalMapping.lowercased().unicodeScalars {
-      if markOfNoScript.contains(scalar.value) { continue }
-      if scalar.properties.generalCategory == .nonspacingMark
-        || scalar.properties.generalCategory == .spacingMark
-        || scalar.properties.generalCategory == .enclosingMark
-      {
-        if !word.isEmpty { word.append(scalar) }
-      } else if scalar.properties.isAlphabetic {
-        if let index = scriptIndex(of: scalar), scripts[index].unspaced {
-          flush()
-          units.append(String(Character(scalar)))
-        } else {
-          word.append(scalar)
-        }
-      } else if scalar == "'" || scalar == "\u{2019}", !word.isEmpty {
-        word.append("'")
-      } else {
-        flush()
-      }
-    }
-    flush()
-    return units
-  }
-
   // The same languages as BCP 47 codes, which the model's locale support check takes.
   static func codes(in text: String) -> [String] {
     guard let spoken = spokenScripts(in: text) else { return [] }

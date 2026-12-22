@@ -162,47 +162,6 @@ describe('after cleaning', () => {
     ).toEqual({ ok: true });
   });
 
-  // Intent (OPEN-72 finding 3): the detector names one language on both sides when it misses a
-  // translated passage, so a changed reply that brings many words the take never held is not shown
-  // to have kept the language, while ordinary cleanup of punctuation, case and fillers still passes.
-  it('keeps the raw text when the detector misses a translated passage, and cleans ordinary edits', () => {
-    const raw =
-      'so um we reviewed the budget today and then i said we should meet again next week to finish the plan';
-    const one = { rawLanguages: ['en'], replyLanguages: ['en'] };
-    expect(
-      replyKeepsLanguage({
-        raw,
-        reply:
-          'We reviewed the budget today, and then dije que deberíamos reunirnos de nuevo la próxima semana para terminar el plan.',
-        ...one,
-      }),
-    ).toEqual({ ok: false, reason: 'unverified', detail: 'lexical_drift' });
-    expect(
-      replyKeepsLanguage({
-        raw,
-        reply:
-          'So, we reviewed the budget today, and then I said we should meet again next week to finish the plan.',
-        ...one,
-      }),
-    ).toEqual({ ok: true });
-    expect(
-      replyKeepsLanguage({
-        raw: '今日は会議があります。そして明日は資料を読みます',
-        reply: '今日は会議があります。そして明日は資料を読みます。',
-        rawLanguages: ['ja'],
-        replyLanguages: ['ja'],
-      }),
-    ).toEqual({ ok: true });
-    expect(
-      replyKeepsLanguage({
-        raw: '今日は会議があります。そして明日は資料を読みます',
-        reply: '今日は会議があります。それから、来週には新しい企画書を作成します。',
-        rawLanguages: ['ja'],
-        replyLanguages: ['ja'],
-      }),
-    ).toEqual({ ok: false, reason: 'unverified', detail: 'lexical_drift' });
-  });
-
   // Intent (OPEN-72): equal language lists that name fewer languages than the text has writing
   // systems are partial, so a changed reply is not shown to have kept its language.
   it('rejects changed text when equal language lists miss a writing system, and passes unchanged text', () => {

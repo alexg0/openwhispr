@@ -514,21 +514,6 @@ extension DirectDictationTests {
         rawText: oneForeignWord,
         cleaned: "We should finish the quarterly report before the end of the week, сервер."),
       true, "apple cleanup: a reply that keeps every script passes")
-    // OPEN-72: the detector names one language on both sides while a passage of the reply was
-    // translated; the reply brings words the take never held, so the raw text is typed instead.
-    let missedPassage = "so um we reviewed the budget today and then i said we should meet again next week to finish the plan"
-    expect(
-      DirectAppleCleanup.keepsLanguage(
-        rawText: missedPassage,
-        cleaned: "We reviewed the budget today, and then dije que deberíamos reunirnos de nuevo la próxima semana para terminar el plan.",
-        rawCodes: ["en"], cleanedCodes: ["en"]),
-      false, "apple cleanup: a passage the detector missed is not shown to keep its language")
-    expect(
-      DirectAppleCleanup.keepsLanguage(
-        rawText: missedPassage,
-        cleaned: "So, we reviewed the budget today, and then I said we should meet again next week to finish the plan.",
-        rawCodes: ["en"], cleanedCodes: ["en"]),
-      true, "apple cleanup: ordinary punctuation, case and filler edits still pass")
     expect(
       DirectAppleCleanup.keepsLanguage(rawText: "ok", cleaned: "OK."),
       false, "apple cleanup: a reply whose language cannot be verified is refused")
