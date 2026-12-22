@@ -176,3 +176,24 @@ describe('the language screen test', () => {
     expect(classifySampleResult({ sample, ...input })).toBe(outcome);
   });
 });
+
+describe('a take in a script nothing here can follow', () => {
+  const raw = 'we should finish the quarterly report before Friday ᏣᎳᎩ ᎦᏬᏂᎯᏍᏗ';
+
+  it('refuses a changed reply, since a translation would pass unseen', () => {
+    expect(
+      replyKeepsLanguage({
+        raw,
+        reply: 'We should finish the quarterly report before Friday. ᏣᎳᎩ ᎦᏬᏂᎯᏍᏗ',
+        rawLanguages: ['en'],
+        replyLanguages: ['en'],
+      }),
+    ).toEqual({ ok: false, reason: 'unverified', detail: 'unlisted_script' });
+  });
+
+  it('passes a reply that is the take unchanged', () => {
+    expect(
+      replyKeepsLanguage({ raw, reply: `${raw} `, rawLanguages: ['en'], replyLanguages: ['en'] }),
+    ).toEqual({ ok: true });
+  });
+});

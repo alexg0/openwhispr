@@ -462,6 +462,15 @@ extension DirectDictationTests {
     expect(
       DirectAppleCleanup.keepsLanguage(rawText: "ok", cleaned: "OK."),
       false, "apple cleanup: a reply whose language cannot be verified is refused")
+    let withUnlistedScript = "we should finish the quarterly report before the end of the week ᏣᎳᎩ ᎦᏬᏂᎯᏍᏗ ᎤᎾᏙᏓᏆᏍᎬ"
+    expect(
+      DirectAppleCleanup.keepsLanguage(
+        rawText: withUnlistedScript,
+        cleaned: "We should finish the quarterly report before the end of the week. ᏣᎳᎩ ᎦᏬᏂᎯᏍᏗ ᎤᎾᏙᏓᏆᏍᎬ"),
+      false, "apple cleanup: text in a script that cannot be checked is refused when it changes")
+    expect(
+      DirectAppleCleanup.keepsLanguage(rawText: withUnlistedScript, cleaned: withUnlistedScript),
+      true, "apple cleanup: unchanged text in an unchecked script passes")
     expect(
       DirectAppleCleanup.keepsLanguage(rawText: "ok", cleaned: "ok"),
       true, "apple cleanup: an unchanged reply needs no verification")

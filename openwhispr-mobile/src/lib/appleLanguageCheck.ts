@@ -34,6 +34,11 @@ export function scriptsIn(text: string): Set<string> {
   return found;
 }
 
+/** Whether `text` has a letter in none of the scripts above, which no check here can follow. */
+export function hasUnlistedScript(text: string): boolean {
+  return (text.match(/\p{L}/gu) ?? []).some((letter) => !SCRIPT_TESTS.some(([, test]) => test.test(letter)));
+}
+
 export function baseLanguage(code: string): string {
   return code.toLowerCase().split(/[-_]/)[0];
 }
@@ -49,6 +54,13 @@ export function replyKeepsLanguage(input: {
   rawLanguages: string[];
   replyLanguages: string[];
 }): LanguageVerdict {
+  // A letter in a script that isn't listed can be translated away unseen, so only an unchanged
+  // reply passes.
+  if (hasUnlistedScript(input.raw) || hasUnlistedScript(input.reply)) {
+    return input.reply.trim() === input.raw.trim()
+      ? { ok: true }
+      : { ok: false, reason: 'unverified', detail: 'unlisted_script' };
+  }
   const replyScripts = scriptsIn(input.reply);
   const missingScript = [...scriptsIn(input.raw)].find((script) => !replyScripts.has(script));
   if (missingScript) return { ok: false, reason: 'script_missing', detail: missingScript };

@@ -18,15 +18,31 @@ enum SpokenLanguage {
   }
   private static let minimumLettersPerUnspacedScript = 4
   private static let scripts: [Script] = [
-    Script(ranges: [0x0041...0x024F], unspaced: false),  // Latin
-    Script(ranges: [0x0370...0x03FF], unspaced: false),  // Greek
-    Script(ranges: [0x0400...0x052F], unspaced: false),  // Cyrillic
-    Script(ranges: [0x0590...0x05FF], unspaced: false),  // Hebrew
-    Script(ranges: [0x0600...0x06FF], unspaced: false),  // Arabic
+    Script(ranges: [0x0041...0x024F, 0x1E00...0x1EFF], unspaced: false),  // Latin
+    Script(ranges: [0x0370...0x03FF, 0x1F00...0x1FFF], unspaced: false),  // Greek
+    Script(ranges: [0x0400...0x052F, 0x1C80...0x1C8F, 0x2DE0...0x2DFF, 0xA640...0xA69F], unspaced: false),  // Cyrillic
+    Script(ranges: [0x0530...0x058F], unspaced: false),  // Armenian
+    Script(ranges: [0x0590...0x05FF, 0xFB1D...0xFB4F], unspaced: false),  // Hebrew
+    Script(ranges: [0x0600...0x06FF, 0x0750...0x077F, 0x08A0...0x08FF, 0xFB50...0xFDFF, 0xFE70...0xFEFF], unspaced: false),  // Arabic
     Script(ranges: [0x0900...0x097F], unspaced: false),  // Devanagari
+    Script(ranges: [0x0980...0x09FF], unspaced: false),  // Bengali
+    Script(ranges: [0x0A00...0x0A7F], unspaced: false),  // Gurmukhi
+    Script(ranges: [0x0A80...0x0AFF], unspaced: false),  // Gujarati
+    Script(ranges: [0x0B00...0x0B7F], unspaced: false),  // Odia
+    Script(ranges: [0x0B80...0x0BFF], unspaced: false),  // Tamil
+    Script(ranges: [0x0C00...0x0C7F], unspaced: false),  // Telugu
+    Script(ranges: [0x0C80...0x0CFF], unspaced: false),  // Kannada
+    Script(ranges: [0x0D00...0x0D7F], unspaced: false),  // Malayalam
+    Script(ranges: [0x0D80...0x0DFF], unspaced: false),  // Sinhala
+    Script(ranges: [0x10A0...0x10FF], unspaced: false),  // Georgian
+    Script(ranges: [0x1200...0x139F], unspaced: false),  // Ethiopic
     Script(ranges: [0x1100...0x11FF, 0xAC00...0xD7AF, 0x3130...0x318F], unspaced: false),  // Hangul
     Script(ranges: [0x0E00...0x0E7F], unspaced: true),  // Thai
-    Script(ranges: [0x3040...0x30FF, 0x4E00...0x9FFF], unspaced: true),  // Japanese and Chinese
+    Script(ranges: [0x0E80...0x0EFF], unspaced: true),  // Lao
+    Script(ranges: [0x0F00...0x0FFF], unspaced: true),  // Tibetan
+    Script(ranges: [0x1000...0x109F], unspaced: true),  // Myanmar
+    Script(ranges: [0x1780...0x17FF], unspaced: true),  // Khmer
+    Script(ranges: [0x3040...0x30FF, 0x31F0...0x31FF, 0x3400...0x4DBF, 0x4E00...0x9FFF], unspaced: true),  // Japanese and Chinese
   ]
 
   private static func scriptIndex(of scalar: Unicode.Scalar) -> Int? {
@@ -34,7 +50,7 @@ enum SpokenLanguage {
     return scripts.firstIndex { $0.ranges.contains { $0.contains(scalar.value) } }
   }
 
-  // Empty when unsure of any part. A list can be partial: it misses switches within one script
+  // Empty when unsure of any part, or when a letter belongs to a script this can't tell apart. A list can be partial: it misses switches within one script
   // inside a sentence.
   static func names(in text: String) -> [String] {
     codes(in: text).map { Locale(identifier: "en").localizedString(forIdentifier: $0) ?? $0 }
@@ -47,6 +63,8 @@ enum SpokenLanguage {
     var order: [Int] = []
     var inWord: Int?
     for scalar in text.unicodeScalars {
+      // A letter in no script listed above can't be checked, so no language is named for the text.
+      if scalar.properties.isAlphabetic && scriptIndex(of: scalar) == nil { return [] }
       if let script = scriptIndex(of: scalar) {
         if letters[script] == nil { order.append(script) }
         letters[script, default: 0] += 1

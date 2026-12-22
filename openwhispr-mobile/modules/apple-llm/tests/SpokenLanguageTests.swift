@@ -44,6 +44,13 @@ struct SpokenLanguageTests {
       ["German", "English"])
     // A borrowed phrase inside a sentence is not a second language.
     expect("we ate at the little cafe near the station and ordered a la carte which was nice", ["English"])
+    // Intent (OPEN-72): a script the check can't tell apart is never skipped. Cherokee words beside
+    // English leave the text unnamed, so the keyboard falls back to its raw text.
+    expect("we should finish the quarterly report before the end of the week ᏣᎳᎩ ᎦᏬᏂᎯᏍᏗ ᎤᎾᏙᏓᏆᏍᎬ", [])
+    // Vietnamese letters sit in Latin Extended Additional and are still named.
+    expect("chúng ta cần hoàn thành báo cáo hàng quý trước cuối tuần này để gửi cho giám đốc", ["Vietnamese"])
+    // Tamil, Telugu and Ethiopic text is named rather than skipped.
+    expect("நாங்கள் இந்த வாரம் முடிவதற்குள் காலாண்டு அறிக்கையை முடிக்க வேண்டும்", ["Tamil"])
     expect("ok", [])
     expect("", [])
     if failures > 0 { exit(1) }
