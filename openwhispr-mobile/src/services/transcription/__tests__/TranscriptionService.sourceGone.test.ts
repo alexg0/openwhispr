@@ -210,13 +210,31 @@ it("takes the keyboard's pending corrections for an online take but not an Offli
   } as never).catch(() => undefined);
   expect(importDictionaryCandidates).not.toHaveBeenCalled();
 
-  // No pinned profile: the speech provider is the only decision there is.
+  // No pinned profile: the take's own cleanup route decides, local speech and local cleanup is private.
   await TranscriptionService.transcribe({
     ...request,
     provider: 'local',
     localModel: 'missing-model',
+    cleanupRoute: { mode: 'local', scope: 'cleanup' },
   } as never).catch(() => undefined);
   expect(importDictionaryCandidates).not.toHaveBeenCalled();
+  await TranscriptionService.transcribe({
+    ...request,
+    provider: 'local',
+    localModel: 'missing-model',
+    cleanupEnabled: false,
+  } as never).catch(() => undefined);
+  expect(importDictionaryCandidates).not.toHaveBeenCalled();
+});
+
+it('still takes the keyboard corrections for an unprofiled take with local speech and remote cleanup', async () => {
+  await TranscriptionService.transcribe({
+    ...request,
+    provider: 'local',
+    localModel: 'missing-model',
+    cleanupRoute: { mode: 'openwhispr', scope: 'cleanup' },
+  } as never).catch(() => undefined);
+  expect(importDictionaryCandidates).toHaveBeenCalledTimes(1);
 });
 
 it('still takes the keyboard corrections for Hybrid, whose cleanup is remote', async () => {

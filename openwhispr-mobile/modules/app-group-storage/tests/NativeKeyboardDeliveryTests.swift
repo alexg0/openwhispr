@@ -39,6 +39,7 @@ struct NativeKeyboardDeliveryTests {
     precondition(consumed && inserted?.text == "The meeting starts at noon.")
     precondition(inserted?.originalText == "the meeting starts at noon" && inserted?.tone == "formal",
                  "The original text and captured tone must accompany the same winner")
+    precondition(inserted?.localOnly == false, "An ordinary winner was delivered as private")
     precondition(defaults.data(forKey: NativeKeyboardDelivery.pendingKey) == nil)
     let consumedAgain = try NativeKeyboardDelivery.consume(authority: authority, defaults: defaults) { _ in }
     precondition(!consumedAgain)
@@ -84,6 +85,17 @@ struct NativeKeyboardDeliveryTests {
       preconditionFailure("A winner with another take's identity was staged")
     } catch TakeAuthority.AuthorityError.invalidState {}
     precondition(defaults.data(forKey: NativeKeyboardDelivery.pendingKey) == nil)
+    _ = try authority.createTake(id: "take-5")
+    let privatePayload = Data("{\"id\":\"take-5\",\"text\":\"Private note.\",\"localOnly\":true}".utf8)
+    _ = try authority.recordVerdict(takeID: "take-5", ordinal: 0, verdict: .success(privatePayload))
+    let fifthVersion = try authority.winner(takeID: "take-5")!.version
+    defaults.set("take-5", forKey: "keyboard_recording_job_id")
+    precondition(defaults.synchronize())
+    try NativeKeyboardDelivery.stage(authority: authority, defaults: defaults, takeID: "take-5", version: fifthVersion)
+    var privateInserted: NativeKeyboardDelivery.Content?
+    _ = try NativeKeyboardDelivery.consume(authority: authority, defaults: defaults) { privateInserted = $0 }
+    precondition(privateInserted?.text == "Private note." && privateInserted?.localOnly == true,
+                 "A private staged winner reached the keyboard without its local-only decision")
     print("PASS: Keyboard delivery stages and consumes the exact fenced winner")
   }
 }

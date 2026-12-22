@@ -188,6 +188,12 @@ function erasureNoticeFor(keptCopyErased: boolean): string | null {
   return recordingErasureOpen || refusedTombstoneIds.size > 0 ? RECORDING_ERASURE_NOTICE : null;
 }
 
+// A kept copy one recording could not erase stays announced until a full sweep confirms it: another
+// recording's refusal, retry or unconfirmed erasure only changes the recording notice around it.
+function keepingKeptCopyWarning(current: string | null, next: string | null): string | null {
+  return current === KEPT_COPY_NOTICE ? current : next;
+}
+
 const RETRY_JOB_ID = /^(.+)-retry-\d+$/;
 // The target a keyboard job was recorded with. Lazy: keyboardTranslationSync reaches back into the
 // stores this one is loaded beside.
@@ -1287,7 +1293,10 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           // publish from a recording the user deleted; if it refuses, the row stays.
           if (Platform.OS === 'ios' && target && !removeTakeOwner(target)) {
             refusedTombstoneIds.add(id);
-            set({ erasureNotice: RECORDING_ERASURE_NOTICE, isLoading: false });
+            set({
+              erasureNotice: keepingKeptCopyWarning(get().erasureNotice, RECORDING_ERASURE_NOTICE),
+              isLoading: false,
+            });
             throw new Error('The recording could not be removed. Try deleting it again.');
           }
           await StorageService.saveTranscripts(transcripts);
@@ -1320,7 +1329,12 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           requestTranscriptionSync();
         }
         if (!keptCopyErased || !recordingsErased) {
-          set({ erasureNotice: erasureNoticeFor(keptCopyErased) });
+          set({
+            erasureNotice: keepingKeptCopyWarning(
+              get().erasureNotice,
+              erasureNoticeFor(keptCopyErased),
+            ),
+          });
           throw new Error(
             keptCopyErased
               ? 'The recording could not be confirmed erased yet; it is tried again on the next start.'
@@ -1650,7 +1664,9 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         });
       }
       if (removalRefused) {
-        set({ erasureNotice: RECORDING_ERASURE_NOTICE });
+        set({
+          erasureNotice: keepingKeptCopyWarning(get().erasureNotice, RECORDING_ERASURE_NOTICE),
+        });
       }
       if (tombstonedIds.length > 0 && Platform.OS === 'ios') {
         // The takes were removed at their owner before their rows went; this pass proves the erasure.

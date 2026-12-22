@@ -68,6 +68,12 @@ struct DirectHistoryWinnerProcess {
                  "The local winner lost its local-only route")
     precondition((localRow["run"] as? [String: Any])?["speechModel"] as? String == "parakeet-v2",
                  "The History row lost the model that ran locally")
+    var privateDeliveries: [Bool] = []
+    try DirectHistoryWinner.deliver(takeID: localID, version: local.version, authority: authority,
+                                    ownerIsCurrent: { true }) { _, _, _, localOnly in
+      privateDeliveries.append(localOnly)
+    }
+    precondition(privateDeliveries == [true], "A local winner reached the keyboard without its local-only decision")
     let silentID = "1795005602000-58CB9D95-0418-43A8-8705-5884A1F3DBE0"
     _ = try authority.createTake(id: silentID)
     try authority.bindAttemptProvider(takeID: silentID, ordinal: 0, provider: .cloud)

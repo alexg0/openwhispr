@@ -1316,9 +1316,12 @@ export class TranscriptionService {
     const { audioUri, provider, language } = request;
     // Words fixed in the keyboard since the app last looked help this take, not only the next.
     // An Offline take sends nothing, and an imported word is marked for sync; the next foreground import
-    // takes it. Local speech with remote cleanup (Hybrid) is not Offline, so it still learns. A request
-    // without a pinned profile keeps the speech provider as its decision.
-    const offline = request.profile ? isOfflineProfile(request.profile) : provider === 'local';
+    // takes it. Local speech with remote cleanup (Hybrid) is not Offline, so it still learns. A take
+    // without a pinned profile is judged by its own snapshotted cleanup route, never by speech alone.
+    const offline = request.profile
+      ? isOfflineProfile(request.profile)
+      : provider === 'local' &&
+        (request.cleanupEnabled === false || request.cleanupRoute?.mode === 'local');
     if (!offline && isDictationContext(request.requestContext)) importDictionaryCandidates();
     if (
       request.guardedTake &&
