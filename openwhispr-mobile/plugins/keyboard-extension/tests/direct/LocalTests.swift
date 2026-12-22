@@ -447,6 +447,18 @@ extension DirectDictationTests {
         rawText: "so the deployment is done and everything looks fine но нам ещё нужно проверить логи на сервере",
         cleaned: "So the deployment is done and everything looks fine, but we still need to check the server logs."),
       false, "apple cleanup: translating the Russian half of mixed speech rejected")
+    let switched =
+      "we should probably leave early because mañana por la tarde vamos a ir al cine con todos los amigos del equipo"
+    expect(
+      DirectAppleCleanup.keepsLanguage(
+        rawText: switched,
+        cleaned: "We should probably leave early because mañana por la tarde vamos a ir al cine con todos los amigos del equipo."),
+      true, "apple cleanup: a same-script clause kept inside a sentence")
+    expect(
+      DirectAppleCleanup.keepsLanguage(
+        rawText: switched,
+        cleaned: "We should probably leave early because tomorrow afternoon we are all going to the movies with every friend on the team."),
+      false, "apple cleanup: translating a same-script clause inside a sentence rejected")
     expect(
       DirectAppleCleanup.keepsLanguage(rawText: "ok", cleaned: "OK."),
       true, "apple cleanup: doubtful language leaves nothing to compare")

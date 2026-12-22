@@ -35,6 +35,15 @@ struct SpokenLanguageTests {
     expect(
       "Я думаю, что всё готово. Но нам нужно ещё проверить логи на сервере. so the deployment is done and everything looks fine.",
       ["Russian", "English"])
+    // A switch inside one sentence, with no punctuation around it, is named too.
+    expect(
+      "we should probably leave early because mañana por la tarde vamos a ir al cine con todos los amigos del equipo",
+      ["Spanish", "English"])
+    expect(
+      "wir sollten morgen früh anfangen und dann gleich zusammen nach Hause gehen because the manager said we could leave early today",
+      ["German", "English"])
+    // A borrowed phrase inside a sentence is not a second language.
+    expect("we ate at the little cafe near the station and ordered a la carte which was nice", ["English"])
     expect("ok", [])
     expect("", [])
     if failures > 0 { exit(1) }

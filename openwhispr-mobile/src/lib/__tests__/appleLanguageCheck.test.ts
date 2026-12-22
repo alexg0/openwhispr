@@ -76,6 +76,19 @@ describe('after cleaning', () => {
     ).toEqual({ ok: false, reason: 'language_changed', detail: 'de' });
   });
 
+  // The device names a clause of another language of the same script inside a sentence, so the
+  // reply that translates it has lost that language even though the script is unchanged.
+  it('flags an English and Spanish sentence whose Spanish clause came back in English', () => {
+    expect(
+      replyKeepsLanguage({
+        raw: 'we should leave early because mañana por la tarde vamos a ir al cine con todos los amigos',
+        reply: 'We should leave early because tomorrow afternoon we are all going to the movies.',
+        rawLanguages: ['es', 'en'],
+        replyLanguages: ['en'],
+      }),
+    ).toEqual({ ok: false, reason: 'language_changed', detail: 'es' });
+  });
+
   it('flags a reply that introduces a language the take never had', () => {
     expect(
       replyKeepsLanguage({

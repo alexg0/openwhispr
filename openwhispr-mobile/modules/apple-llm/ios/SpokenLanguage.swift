@@ -75,6 +75,11 @@ enum SpokenLanguage {
       for sentence in sentences(of: part) {
         if let other = code(of: sentence), !codes.contains(other) { codes.append(other) }
       }
+      // A switch inside one sentence is no sentence of its own, so every run of a few words is
+      // named too. A short run names a language only when it is sure.
+      for window in windows(of: part) {
+        if let other = code(of: window), !codes.contains(other) { codes.append(other) }
+      }
     }
     return codes
   }
@@ -103,6 +108,23 @@ enum SpokenLanguage {
       let words = sentence.split(whereSeparator: { !$0.isLetter && $0 != "'" && $0 != "’" })
       if words.count >= minimumWordsPerSentence { found.append(sentence) }
       return true
+    }
+    return found
+  }
+
+  // Overlapping runs of words, so a clause in another language of the same script is read on its
+  // own even when the sentence around it is named for the dominant language.
+  private static let windowWords = 6
+  private static let windowStride = 2
+
+  private static func windows(of text: String) -> [String] {
+    let words = text.split(whereSeparator: { !$0.isLetter && $0 != "'" && $0 != "\u{2019}" })
+    guard words.count > windowWords else { return [] }
+    var found: [String] = []
+    var start = 0
+    while start + windowWords <= words.count {
+      found.append(words[start..<start + windowWords].joined(separator: " "))
+      start += windowStride
     }
     return found
   }
