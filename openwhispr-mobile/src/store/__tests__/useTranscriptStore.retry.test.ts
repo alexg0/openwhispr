@@ -1237,6 +1237,47 @@ describe('recovering a retry that was killed mid-request', () => {
     await useTranscriptStore.getState().loadTranscripts();
     expect(useTranscriptStore.getState().transcripts.map((row) => row.id)).toEqual(['t1']);
   });
+
+  it('settles a comparison response that returned before a restart as its own row, leaving the original', async () => {
+    mockGetTranscripts.mockResolvedValueOnce([original()]);
+    mockListPendingProviderRecoveryJobs.mockReturnValue([
+      {
+        jobId: 'job-1-compare-1700000000000',
+        route,
+        requestContext: 'recording',
+        result: { text: 'compared words', route },
+        audioUri: 'file://docs/transcript-audio/kept-t1.m4a',
+      },
+    ]);
+    await useTranscriptStore.getState().loadTranscripts();
+    const rows = useTranscriptStore.getState().transcripts;
+    expect(rows.map((row) => row.id).sort()).toEqual(['job-1-compare-1700000000000', 't1']);
+    expect(rows.find((row) => row.id === 't1')).toMatchObject({
+      status: 'failed',
+      audioUrl: 'file://docs/transcript-audio/t1.m4a',
+    });
+    expect(rows.find((row) => row.id === 'job-1-compare-1700000000000')).toMatchObject({
+      status: 'completed',
+      text: 'compared words',
+    });
+    expect(rows.find((row) => row.id === 'job-1-compare-1700000000000')?.audioUrl).toBeUndefined();
+    expect(mockClearKeyboardProviderRecovery).toHaveBeenCalledWith('job-1-compare-1700000000000');
+  });
+
+  it('drops an interrupted comparison without adopting the copy it read', async () => {
+    mockGetTranscripts.mockResolvedValueOnce([original()]);
+    mockListPendingProviderRecoveryJobs.mockReturnValue([
+      {
+        jobId: 'job-1-compare-1700000000000',
+        route,
+        requestContext: 'recording',
+        audioUri: 'file://docs/transcript-audio/kept-t1.m4a',
+      },
+    ]);
+    await useTranscriptStore.getState().loadTranscripts();
+    expect(useTranscriptStore.getState().transcripts.map((row) => row.id)).toEqual(['t1']);
+    expect(mockClearKeyboardProviderRecovery).toHaveBeenCalledWith('job-1-compare-1700000000000');
+  });
 });
 
 describe('retry destination in Bring Your Own Key mode', () => {
@@ -1740,6 +1781,21 @@ describe('Try with another profile', () => {
       .retryTranscript('t1', { profileId: 'offline' });
     expect(saved.localOnly).toBe(true);
     expect(mockLogTranscriptionCompleted).not.toHaveBeenCalled();
+  });
+
+  it('sends a comparison under its own durable job id, never the Retry id a restart would settle onto the row', async () => {
+    useTranscriptStore.setState({ transcripts: [appRecording()] });
+    mockTranscribeAndCleanup.mockResolvedValueOnce({
+      text: 'We met Monday.',
+      originalText: 'we met monday',
+      cleanupApplied: true,
+      fusedCleanup: false,
+      transcription: { text: 'We met Monday.', provider: 'cloud', duration: 2 },
+    });
+    await useTranscriptStore.getState().retryTranscript('t1', { profileId: 'online' });
+    const sent = mockTranscribeAndCleanup.mock.calls.at(-1)![0] as { jobId: string };
+    expect(sent.jobId).toMatch(/-compare-\d+$/);
+    expect(sent.jobId).not.toMatch(/-retry-/);
   });
 
   it('saves, reports and syncs nothing when Clear removed the source mid-rerun, and erases its audio', async () => {

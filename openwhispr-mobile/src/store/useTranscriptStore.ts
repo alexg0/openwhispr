@@ -140,6 +140,9 @@ const normalizeTranscript = (transcript: Transcript): Transcript => ({
 });
 
 const RETRY_JOB_ID = /^(.+)-retry-\d+$/;
+// A "Try with…" comparison has its own durable identity. The uploader keeps its response across a
+// restart, and under the Retry identity that response would replace the row it was compared against.
+const COMPARISON_JOB_ID = /^(.+)-compare-\d+$/;
 
 // The target a keyboard job was recorded with. Lazy: keyboardTranslationSync reaches back into the
 // stores this one is loaded beside.
@@ -568,6 +571,31 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       }
       const recoveredJobIds: string[] = [];
       for (const job of pendingJobs) {
+        const comparedKey = COMPARISON_JOB_ID.exec(job.jobId)?.[1];
+        if (comparedKey && !covered.has(job.jobId) && job.route && !job.error) {
+          // An interrupted comparison leaves the compared row as it was, and its audio is not the
+          // job's to adopt; only a returned response becomes a row of its own.
+          if (
+            job.result &&
+            !loaded.some((row) => row.id === job.jobId || row.jobId === job.jobId)
+          ) {
+            loaded.push({
+              ...job.route,
+              id: job.jobId,
+              jobId: job.jobId,
+              text: job.result.text,
+              originalText: job.result.text,
+              createdAt: now,
+              updatedAt: now,
+              requestContext: job.requestContext,
+              status: 'completed',
+              cleanupWarning: recoveredRawWarning(undefined),
+              retryCount: 0,
+            });
+          }
+          recoveredJobIds.push(job.jobId);
+          continue;
+        }
         const owner = RETRY_JOB_ID.exec(job.jobId)?.[1] ?? job.jobId;
         if (covered.has(job.jobId) || covered.has(owner) || live?.has(owner)) continue;
         // The keyboard handoff owns insertion and cleanup for its active job.
@@ -1036,7 +1064,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       // and error, to Retry; a Retry has no second row to keep, so it settles the row itself.
       const keepsOriginal = Boolean(options?.profileId);
       const retryCount = keepsOriginal ? 0 : (current.retryCount ?? 0) + 1;
-      const retryJobId = `${current.jobId ?? id}-retry-${Date.now()}`;
+      const retryJobId = `${current.jobId ?? id}-${keepsOriginal ? 'compare' : 'retry'}-${Date.now()}`;
       // A second row with the first row's client id would be one dictation to the backup.
       const retryClientTranscriptionId = keepsOriginal
         ? retryJobId
