@@ -18,7 +18,7 @@ final class TypingLexicon {
   private let pairOffsets: UnsafePointer<UInt32>
   private let pairs: UnsafePointer<UInt32>
   /// The file's words are filed under their letters without accents (version 2: Spanish,
-  /// French), so "ete" finds "été".
+  /// French, Russian), so "ete" finds "été" and "еще" finds "ещё".
   let foldsAccents: Bool
 
   /// Swiss spelling, which has no ß: every ß of the word list is typed, found and written as ss.
@@ -58,7 +58,8 @@ final class TypingLexicon {
   }
 
   /// A word's key: lower case, apostrophes dropped ("Don't" → "dont"). With `folding`, accents
-  /// go too ("Été" → "ete", "cœur" → "coeur"); ñ stays, a letter of its own with its own key.
+  /// go too ("Été" → "ete", "cœur" → "coeur", Russian "ещё" → "еще"); ñ stays, a letter of its
+  /// own with its own key.
   static func key(of word: String, folding: Bool = false) -> [UInt16] {
     let lowered = word.lowercased()
     let source = lowered.utf16.contains(where: { $0 >= 0x0300 && $0 <= 0x036F })
@@ -102,6 +103,7 @@ final class TypingLexicon {
     case 0xF2...0xF6: return 0x6F  // ò ó ô õ ö
     case 0xF9...0xFC: return 0x75  // ù ú û ü
     case 0xFD, 0xFF: return 0x79  // ý ÿ
+    case 0x451: return 0x435  // ё
     default: return unit
     }
   }

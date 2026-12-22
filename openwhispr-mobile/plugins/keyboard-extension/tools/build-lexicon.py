@@ -4,6 +4,7 @@
     python3 -I tools/build-lexicon.py de
     python3 -I tools/build-lexicon.py es
     python3 -I tools/build-lexicon.py fr
+    python3 -I tools/build-lexicon.py ru
 
 Reads the corpora `tools/fetch-sources.sh` downloaded into data/.cache (Leipzig Corpora Collection
 and Tatoeba; see data/LICENSES.md) and writes ios/Resources/lexicon-<lang>.bin, the file
@@ -35,6 +36,9 @@ Spanish and French (version 2) fold their keys: accents are dropped too (é → 
 Those keyboards have no accent keys, and the accent is what autocorrect adds. French elisions
 ("l'", "qu'", "jusqu'") are words of their own, written with their apostrophe, and what
 follows one is the next word: "l'homme" is "l'" then "homme".
+
+Russian (version 2) folds ё into е, the key ё is held on, so "еще" finds "ещё". Russian may write
+either, so both spellings stay words of their own.
 """
 
 import bz2
@@ -92,12 +96,26 @@ CONFIG = {
         # with TypingLanguage.elisions (ios/KeyGeometry.swift).
         "elisions": {"l", "d", "j", "n", "s", "c", "m", "t", "qu", "jusqu", "lorsqu", "puisqu", "quoiqu", "quelqu", "presqu"},
     },
+    "ru": {
+        "letters": "абвгдеёжзийклмнопрстуфхцчшщъыьэюя",
+        # Leipzig's Russian news and web corpora are left out until they can be downloaded.
+        "leipzig": {"wiki": "leipzig-rus-wiki"},
+        "tatoeba": "tatoeba-rus",
+        "single_letter_words": {"а", "в", "и", "к", "о", "с", "у", "я"},
+        # Six cases and verb endings make more forms than German's compounds.
+        "max_words": 250_000,
+        "min_count": 6,
+        "fold": True,
+        # "еще" is spelled right as it is: ё is optional in Russian, so a spelling without it is
+        # never merged into the one with it.
+        "accents_optional": True,
+    },
 }
 # What a folded key drops, kept in step with TypingLexicon.key(of:folding:) (ios/TypingLexicon.swift).
 FOLD = {
     **dict.fromkeys("àáâãäå", "a"), "æ": "ae", "ç": "c", **dict.fromkeys("èéêë", "e"),
     **dict.fromkeys("ìíîï", "i"), **dict.fromkeys("òóôõö", "o"), "œ": "oe",
-    **dict.fromkeys("ùúûü", "u"), **dict.fromkeys("ýÿ", "y"),
+    **dict.fromkeys("ùúûü", "u"), **dict.fromkeys("ýÿ", "y"), "ё": "е",
 }
 # Towns whose ss is no ß, beside a commoner word that has one ("Füßen").
 SHARP_S_NAMES = {"Füssen"}
@@ -258,7 +276,7 @@ def choose_vocabulary(language, config):
     merged = {}
     if language == "de":
         counts, merged = merge_sharp_s(counts)
-    if config.get("fold"):
+    if config.get("fold") and not config.get("accents_optional"):
         counts = merge_missing_accents(counts, config, curated)
     if "ñ" in config["letters"]:
         counts = merge_missing_tildes(counts, curated)

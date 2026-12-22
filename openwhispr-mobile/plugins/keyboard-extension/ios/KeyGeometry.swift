@@ -6,6 +6,7 @@ enum TypingLanguage: String, CaseIterable {
   case german = "de"
   case spanish = "es"
   case french = "fr"
+  case russian = "ru"
 
   /// The primary BCP-47 language subtag ("fr-CA" → "fr", "frr-DE" → "frr").
   static func from(identifier: String) -> TypingLanguage? {
@@ -24,9 +25,11 @@ enum TypingLanguage: String, CaseIterable {
     return .english
   }
 
+  /// The Latin layout this language usually has. Russian draws its own rows whatever the
+  /// layout (`drawsLatinLayout`); QWERTY is what it keeps for the Latin languages.
   var defaultLayout: KeyLayoutKind {
     switch self {
-    case .english, .spanish: return .qwerty
+    case .english, .spanish, .russian: return .qwerty
     case .german: return .qwertz
     case .french: return .azerty
     }
@@ -46,9 +49,21 @@ enum TypingLanguage: String, CaseIterable {
     }
   }
 
+  /// Whether the keyboard draws the chosen QWERTY, QWERTZ or AZERTY rows for this language.
+  /// Russian has its ЙЦУКЕН rows on every layout setting, and keeps the setting for the Latin
+  /// languages.
+  var drawsLatinLayout: Bool { self != .russian }
+
   /// Whether the word list files a word under its letters without their accents (ñ aside):
   /// the Spanish and French keyboards have no accent keys, so "ete" is how "été" is typed.
-  var foldsAccents: Bool { self == .spanish || self == .french }
+  /// Russian files ё under е, which is how most Russian text writes it and how ё is typed
+  /// without holding е.
+  var foldsAccents: Bool { self == .spanish || self == .french || self == .russian }
+
+  /// Whether a word typed without its folded letter is that word as written. Russian may leave
+  /// ё out ("еще", "все"), and "все" is a word of its own beside "всё": without ё the keyboard
+  /// can't tell which was meant, so it changes neither into the other.
+  var foldedLettersOptional: Bool { self == .russian }
 
   /// French words written before a vowel with an apostrophe in place of their last letter,
   /// without the apostrophe. Each is a word of its own in the French word list ("l'"), and
@@ -69,7 +84,7 @@ enum TypingLanguage: String, CaseIterable {
     switch self {
     case .english: return ("\u{201C}", "\u{201D}")
     case .german: return ("\u{201E}", "\u{201C}")
-    case .spanish, .french: return ("\u{00AB}", "\u{00BB}")
+    case .spanish, .french, .russian: return ("\u{00AB}", "\u{00BB}")
     }
   }
 }
@@ -87,6 +102,7 @@ enum KeyLayoutKind: String, CaseIterable {
 /// German has umlaut keys on any layout but the one named for lacking them (ß is always typed
 /// by holding s) and Spanish an ñ key after the home row. French has no accent keys; its
 /// AZERTY has an apostrophe key after n, for the elisions ("l'", "qu'") French is full of.
+/// Russian is ЙЦУКЕН on any layout, ё typed by holding е and ъ by holding ь.
 enum KeyRows {
   static func letters(language: TypingLanguage, layout: KeyLayoutKind) -> [[Character]] {
     let top: [Character], home: [Character]
@@ -104,8 +120,12 @@ enum KeyRows {
     case .french:
       if layout == .azerty { bottom.append(KeyRows.apostrophe) }
       return [top, home, bottom]
+    case .russian: return russian
     }
   }
+
+  /// Apple's Russian rows: eleven keys on the top two, nine beside shift and delete.
+  static let russian: [[Character]] = [Array("йцукенгшщзх"), Array("фывапролджэ"), Array("ячсмитьбю")]
 
   /// The one key on the letter rows that is no letter (French AZERTY).
   static let apostrophe: Character = "'"
@@ -129,6 +149,8 @@ enum KeyRows {
     case .german where !hasDedicatedUmlauts: first = ["a": "ä", "o": "ö", "u": "ü"]
     case .spanish: first = ["a": "á", "e": "é", "i": "í", "o": "ó", "u": "úü", "n": "ñ"]
     case .french: first = ["a": "àâæ", "c": "ç", "e": "éèêë", "i": "îï", "o": "ôœ", "u": "ùûü", "y": "ÿ"]
+    // The only letters missing from the Russian rows; nothing else is held there.
+    case .russian: return ["е": ["ё"], "ь": ["ъ"]][letter] ?? []
     default: first = [:]
     }
     let leading = Array(first[letter] ?? "")
@@ -218,10 +240,11 @@ struct KeyGeometry {
     )
   }
 
-  /// The key a letter is typed on: itself, or the key it is an accent of (ß is on s).
+  /// The key a letter is typed on: itself, or the key it is an accent of (ß is on s, ъ on ь).
   static func baseKey(_ code: UInt16) -> UInt16 {
     switch code {
     case 0xDF: return 0x73  // ß → s
+    case 0x44A: return 0x44C  // ъ → ь
     default: return code
     }
   }
@@ -238,6 +261,7 @@ struct KeyGeometry {
     case 0xFC: return 0x75
     case 0xDF: return 0x73
     case 0xF1: return 0x6E  // ñ → n
+    case 0x451: return 0x435  // ё → е
     default: return code
     }
   }

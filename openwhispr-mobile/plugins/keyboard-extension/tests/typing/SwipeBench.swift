@@ -140,6 +140,7 @@ enum SwipeBench {
       let fields = line.split(separator: "\t")
       guard fields.count == 2, let count = Double(fields[1]) else { continue }
       let word = String(fields[0])
+      let meant = environment.compared(word)
       words += 1
       weight += count
       // Drawn even for a word the lexicon lacks, so every word's path stays the same when
@@ -154,21 +155,23 @@ enum SwipeBench {
       let started = DispatchTime.now().uptimeNanoseconds
       let decoded = decoder.decode(path: path, limit: 3)
       times.append(Double(DispatchTime.now().uptimeNanoseconds - started) / 1e6)
-      let candidates = decoded.map { $0.lowercased() }
-      let shared = lexicon.ids(forKey: lexicon.key(of: word)).first.map { lexicon.word($0).lowercased() != word } ?? false
+      let candidates = decoded.map { environment.compared($0.lowercased()) }
+      let shared = lexicon.ids(forKey: lexicon.key(of: word)).first.map {
+        environment.compared(lexicon.word($0).lowercased()) != meant
+      } ?? false
       if shared { sharedWeight += count }
-      if candidates.first == word {
+      if candidates.first == meant {
         top1 += 1
         weightedTop1 += count
         if shared { sharedTop1 += count }
       }
-      if candidates.contains(word) {
+      if candidates.contains(meant) {
         top3 += 1
         weightedTop3 += count
       } else if verbose {
         print("MISS \(word) → \(candidates.joined(separator: " "))")
       }
-      if verbose, candidates.first != word, candidates.contains(word) {
+      if verbose, candidates.first != meant, candidates.contains(meant) {
         print("SECOND \(word) → \(candidates.joined(separator: " "))")
       }
     }
@@ -176,7 +179,7 @@ enum SwipeBench {
     times.sort()
     let mean = times.reduce(0, +) / Double(max(times.count, 1))
     let p95 = times.isEmpty ? 0 : times[min(times.count - 1, Int(Double(times.count) * 0.95))]
-    print("Swipe \(environment.language.rawValue)/\(environment.layout.rawValue) \(environment.split): \(words) words, \(missing) not in the lexicon (counted as failures)")
+    print("Swipe \(environment.language.rawValue)/\(environment.layoutName) \(environment.split): \(words) words, \(missing) not in the lexicon (counted as failures)")
     print(String(format: "  weighted  top-1 %.2f%%  top-3 %.2f%%", 100 * weightedTop1 / weight, 100 * weightedTop3 / weight))
     print(String(
       format: "  weighted  top-1 %.2f%% of the words with a path of their own (%.2f%% of the weight is words whose path a likelier word shares)",
@@ -222,12 +225,12 @@ enum SwipeSentencesBench {
           let path = SwipeSimulator.path(for: word, geometry: geometry, folding: lexicon.foldsAccents, generator: &generator),
           Set(lexicon.key(of: word)).count >= 2
         else { continue }
-        let lower = word.lowercased()
+        let lower = environment.compared(word.lowercased())
         words += 1
-        let inLexicon = lexicon.ids(forKey: lexicon.key(of: word)).contains(where: { lexicon.word($0).lowercased() == lower })
+        let inLexicon = lexicon.ids(forKey: lexicon.key(of: word)).contains(where: { environment.compared(lexicon.word($0).lowercased()) == lower })
         if !inLexicon { missing += 1 }
         let started = DispatchTime.now().uptimeNanoseconds
-        let candidates = decoder.decode(path: path, previousID: before, limit: 3).map { $0.lowercased() }
+        let candidates = decoder.decode(path: path, previousID: before, limit: 3).map { environment.compared($0.lowercased()) }
         times.append(Double(DispatchTime.now().uptimeNanoseconds - started) / 1e6)
         if candidates.first == lower {
           top1 += 1
@@ -245,7 +248,7 @@ enum SwipeSentencesBench {
     times.sort()
     let mean = times.reduce(0, +) / Double(max(times.count, 1))
     let p95 = times.isEmpty ? 0 : times[min(times.count - 1, Int(Double(times.count) * 0.95))]
-    print("Swipe in sentences \(environment.language.rawValue)/\(environment.layout.rawValue) \(environment.split): \(words) words, \(percent(missing, words)) not in the lexicon")
+    print("Swipe in sentences \(environment.language.rawValue)/\(environment.layoutName) \(environment.split): \(words) words, \(percent(missing, words)) not in the lexicon")
     print("  overall  top-1 \(percent(top1, words))  top-3 \(percent(top3, words))")
     print("  in-lex   top-1 \(percent(inLexTop1, words - missing))  top-3 \(percent(inLexTop3, words - missing))")
     print("  oov      top-1 \(percent(oovTop1, missing)) (\(oovTop1)/\(missing))  top-3 \(percent(oovTop3, missing)) (\(oovTop3)/\(missing))")

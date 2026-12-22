@@ -23,6 +23,7 @@ export const KEYBOARD_TYPING_LANGUAGES: { value: KeyboardTypingLanguage; label: 
   { value: 'de', label: 'Deutsch' },
   { value: 'es', label: 'Español' },
   { value: 'fr', label: 'Français' },
+  { value: 'ru', label: 'Русский' },
   { value: 'fr_CH', label: 'Français (Suisse)' },
   { value: 'other', label: 'Other (no typing help)' },
 ];

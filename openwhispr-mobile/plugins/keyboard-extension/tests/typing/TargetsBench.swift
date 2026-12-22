@@ -129,7 +129,7 @@ enum TargetsBench {
     let reduction = result.fixedWrong == 0
       ? 0 : 100 * Double(result.fixedWrong - result.dynamicWrong) / Double(result.fixedWrong)
     print(
-      "targets \(environment.language.rawValue)-\(environment.layout.rawValue) \(environment.split): "
+      "targets \(environment.language.rawValue)-\(environment.layoutName) \(environment.split): "
         + "\(result.taps) taps, fixed \(percent(result.fixedWrong, result.taps)) wrong (\(result.fixedWrong)), "
         + "dynamic \(percent(result.dynamicWrong, result.taps)) wrong (\(result.dynamicWrong)), "
         + String(format: "reduction %.1f%%, ", reduction)

@@ -2,7 +2,7 @@
 
     python3 -I tools/build-emoji.py [--words]
 
-Reads Unicode's emoji-test.txt and the English, German, Spanish and French CLDR annotations that
+Reads Unicode's emoji-test.txt and the English, German, Spanish, French and Russian CLDR annotations that
 `tools/fetch-sources.sh` downloaded into data/.cache (Unicode License v3; see data/LICENSES.md)
 and writes ios/Resources/emoji.bin, the file `EmojiCatalog.swift` maps into memory.
 Deterministic: the same downloads give the same bytes. `--words` also prints the word → emoji
@@ -25,7 +25,7 @@ length plus the lengths before it. Every section is lines ending in "\\n":
     words:<lang>  "<word> <TAB> <emoji index>", the word in lower case, sorted by its UTF-8 bytes:
                   the one emoji the suggestion bar offers for a typed word.
 
-Languages are en, de, es and fr. An emoji's index is its line number across the categories.
+Languages are en, de, es, fr and ru. An emoji's index is its line number across the categories.
 """
 
 import html
@@ -37,7 +37,7 @@ from pathlib import Path
 PLUGIN = Path(__file__).resolve().parents[1]
 CACHE = PLUGIN / "data/.cache"
 OUT = PLUGIN / "ios/Resources/emoji.bin"
-LANGUAGES = ("en", "de", "es", "fr")
+LANGUAGES = ("en", "de", "es", "fr", "ru")
 
 # Apple's tab order. Apple shows Smileys & Emotion and People & Body as one category and
 # Activity before Travel & Places; emoji-test.txt has them the other way round.
@@ -102,6 +102,15 @@ STOP_WORDS = {
         éclat fil garde jean lit moins montre muet page partition pièce pile pique poissons porte
         reçu siège souris tente touches vierge
     """.split(),
+    "ru": """
+        а без был была были было в вам вас весь во вот все всё вы где да даже день для до его
+        если есть еще ещё же за здесь и из или им их к как когда кто ли меня мне мы на над нас не
+        нет ни но ну о об один она они оно от по под после потому при раз с со так также там
+        тебя то только ты у уже хорошо что чтобы это я
+        верх вниз влево вправо время дома конец месяц мужчина женщина новый свободно стоп
+        того час язык бесплатно вилка воспроизведение выброс допустимость забронировано заявка
+        запись запрет запрещено клавиши открыто пауза платно повтор розетка скидка таможня уборная
+    """.split(),
 }
 
 # Hand-picked words whose obvious emoji isn't named that word.
@@ -135,6 +144,14 @@ CURATED_WORDS = {
         "soleil": "☀️", "étoile": "⭐", "musique": "🎵", "argent": "💰", "voiture": "🚗",
         "maison": "🏠", "téléphone": "📱", "portable": "📱", "gâteau": "🍰", "noël": "🎄",
         "félicitations": "🎉", "bravo": "👏", "lion": "🦁", "taureau": "🐂",
+    },
+    "ru": {
+        "сердце": "❤️", "любовь": "❤️", "собака": "🐶", "кошка": "🐱", "кот": "🐱",
+        "счастливый": "😊", "улыбка": "😊", "грустно": "😢", "смех": "😂", "ахаха": "😂",
+        "поцелуй": "😘", "праздник": "🎉", "вечеринка": "🎉", "именинник": "🎂",
+        "спасибо": "🙏", "кофе": "☕", "пиво": "🍺", "вино": "🍷", "солнце": "☀️",
+        "звезда": "⭐", "музыка": "🎵", "деньги": "💰", "машина": "🚗", "дом": "🏠",
+        "телефон": "📱", "торт": "🍰", "ёлка": "🎄", "елка": "🎄", "поздравляю": "🎉",
     },
 }
 

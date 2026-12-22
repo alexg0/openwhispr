@@ -18,6 +18,17 @@ struct BenchEnvironment {
 
   func geometry() -> KeyGeometry { KeyGeometry.nominal(language: language, layout: layout) }
 
+  /// The layout in benchmark file names: Russian's rows are ЙЦУКЕН whatever the layout setting.
+  var layoutName: String { language.drawsLatinLayout ? layout.rawValue : "jcuken" }
+
+  /// Text as a benchmark compares it with what was meant: as written, but in Russian е stands
+  /// for ё, which Russian may leave out (a tap on е types "еще" for "ещё", and a swipe that
+  /// gives "ещё" for "еще" is right).
+  func compared(_ text: String) -> String {
+    guard language.foldedLettersOptional else { return text }
+    return text.replacingOccurrences(of: "ё", with: "е").replacingOccurrences(of: "Ё", with: "Е")
+  }
+
   func corrector() -> Autocorrector {
     let corrector = Autocorrector(lexicon: lexicon(), language: language, geometry: geometry())
     for (name, value) in overrides { corrector.parameters.set(name, value) }

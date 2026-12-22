@@ -138,7 +138,7 @@ struct AutocorrectParameters {
     switch language {
     case .english: return
     case .german: break
-    case .spanish, .french:
+    case .spanish, .french, .russian:
       missedLetter = 2.1
       lowerCaseForCapitalised = 0.9
       soundAlikeSubstitution = 1.4
@@ -164,6 +164,13 @@ struct AutocorrectParameters {
       rareRealWordLead = 1.6
       inflectedCeiling = language == .spanish ? -8.8 : -8.2
       if language == .spanish { otherFormMargin = 1.0 }
+      if language == .russian {
+        // Every noun, adjective and verb inflects, so a word typed right is often a form the
+        // word list lacks: unknown words are left alone more readily, long ones most.
+        unknownWord = -8.0
+        unknownSentenceStart = -8.0
+        unknownLengthPenalty = 0.3
+      }
       return
     }
     soundAlikeSubstitution = 2.1
@@ -416,6 +423,12 @@ final class Autocorrector {
       typedID = id
       break
     }
+    let leavesOutFoldedLetters = language.foldedLettersOptional && !lexicon.hasAccents(typed)
+    if typedID == nil, leavesOutFoldedLetters {
+      typedID = sameKey.first {
+        matchesAsTyped(normalizedTyped, form: unfolded(lexicon.word($0)), shape: shape, sentenceStart: sentenceStart)
+      }
+    }
     // Shouting and inner capitals are deliberate: acronyms, names, "iPhone".
     if typedID == nil, shape == .upper || shape == .mixed {
       result.typedIsKnown = !sameKey.isEmpty
@@ -453,7 +466,10 @@ final class Autocorrector {
     let typedLower = normalizedTyped.lowercased()
     var typedForms: [Int] = []
     if typedID != nil {
-      typedForms = sameKey.filter { lexicon.word($0).lowercased() == typedLower }
+      typedForms = sameKey.filter {
+        let form = lexicon.word($0).lowercased()
+        return (leavesOutFoldedLetters ? unfolded(form) : form) == typedLower
+      }
     }
     let capitalisedMidSentence = shape == .capitalised && !sentenceStart
     // An accent the user went to the trouble of typing on a word that has it stays: "más" is
@@ -730,6 +746,10 @@ final class Autocorrector {
       // Corrections and completions compete on one scale, so "Hel" offers "Hello" and
       // "Help" ahead of unlikely respellings.
       var offers = scored.prefix(6).map { (id: Int, score: Double)($0.id, $0.score) }
+      // "ещё" for "еще" is offered, not made.
+      if leavesOutFoldedLetters {
+        for id in typedForms { offers.append((id, lexicon.log10Probability(of: id, after: previousID))) }
+      }
       for completion in scoredCompletions(ofKey: key, previousID: previousID, limit: 4) {
         offers.append((completion.id, completion.score - parameters.completionPenalty))
       }
@@ -812,6 +832,18 @@ final class Autocorrector {
     if changed { scored.sort { $0.score != $1.score ? $0.score > $1.score : $0.id < $1.id } }
   }
 
+  /// A word with the letters `TypingLanguage.foldedLettersOptional` lets a writer leave out
+  /// written as their plain letters: "ещё" → "еще".
+  private func unfolded(_ word: String) -> String {
+    String(String.UnicodeScalarView(word.unicodeScalars.map {
+      switch $0 {
+      case "ё": return "е"
+      case "Ё": return "Е"
+      default: return $0
+      }
+    }))
+  }
+
   /// Typed with shift held, a word still counts as typed: "Sie" for "sie", "HELLO" for "hello".
   private func matchesAsTyped(_ typed: String, form: String, shape: CaseShape, sentenceStart: Bool) -> Bool {
     if form == typed { return true }
@@ -827,7 +859,7 @@ final class Autocorrector {
 
   // MARK: Candidate search
 
-  private static let vowels: Set<UInt16> = Set("aeiouyäöü".utf16)
+  private static let vowels: Set<UInt16> = Set("aeiouyäöüаеёиоуыэюя".utf16)
 
   private func substitutionCost(
     typed: UInt16, intended: UInt16, at position: Int, spatial: SpatialInfo?
@@ -864,7 +896,9 @@ final class Autocorrector {
   /// "lazyness", "hyjack"); Spanish b/v, c/s/z, g/j, s/x, i/y, c/k/q, m/n
   /// ("nesesario", "dirije", "estremo"); German b/p, d/t, g/k, f/v, ä/e, s/z, s/ß, c/k, i/y
   /// ("verteitigt", "Nachvolger", "Beweiß"); French s/x, c/s/z, g/j, d/t, c/k/q, m/n, i/y
-  /// ("bijous", "bizard"). Typed code << 16 | intended code, both ways.
+  /// ("bijous", "bizard"); Russian о/а and е/и, which sound alike unstressed, and the
+  /// consonants that do at the end of a word ("сабака", "медвед"). Typed code << 16 | intended
+  /// code, both ways.
   private static func soundAlikePairs(_ language: TypingLanguage) -> Set<UInt32> {
     let pairs: [String]
     switch language {
@@ -872,6 +906,7 @@ final class Autocorrector {
     case .german: pairs = ["bp", "dt", "gk", "fv", "äe", "sz", "sß", "ck", "iy"]
     case .spanish: pairs = ["bv", "cs", "sz", "cz", "gj", "sx", "iy", "ck", "kq", "mn"]
     case .french: pairs = ["sx", "cs", "sz", "gj", "dt", "ck", "kq", "mn", "iy"]
+    case .russian: pairs = ["оа", "еи", "бп", "дт", "гк", "вф", "зс", "жш"]
     }
     var result = Set<UInt32>()
     for pair in pairs {
@@ -1219,6 +1254,7 @@ final class Autocorrector {
     case .english, .german: return Set("ai".utf16)
     case .spanish: return Set("aeouy".utf16)
     case .french: return Set("ay".utf16)
+    case .russian: return Set("авикосуя".utf16)
     }
   }
 
@@ -1231,8 +1267,12 @@ final class Autocorrector {
   private static let spanishEndings = ["s", "es", "a", "o", "as", "os", "mente", "ito", "ita", "itos", "itas", "ando", "iendo", "ado", "ada", "ados", "adas", "ido", "ida", "idos", "idas", "ar", "er", "ir", "an", "en", "aba", "aban", "aron", "ieron", "ara", "aran", "cion", "ciones", "isimo", "isima", "le", "lo", "la", "los", "las", "se", "me", "te", "nos"]
   private static let frenchEndings = ["s", "e", "es", "ee", "ees", "er", "ez", "ent", "ant", "ais", "ait", "aient", "ons", "ions", "iez", "era", "ont", "ment", "ement", "tion", "tions", "eur", "eurs", "euse", "euses", "ique", "iques", "able", "ables", "ite", "ites", "ne", "nes", "le", "les"]
 
+  // Russian case, number and verb endings, ё written е as the folded keys have it.
+  private static let russianEndings = ["а", "я", "ы", "и", "у", "ю", "е", "о", "ь", "ой", "ей", "ом", "ем", "ам", "ям", "ах", "ях", "ами", "ями", "ов", "ев", "ью", "ый", "ий", "ая", "яя", "ое", "ее", "ые", "ие", "ого", "его", "ому", "ему", "ую", "юю", "ым", "им", "ых", "их", "ыми", "ими", "ть", "л", "ла", "ло", "ли", "ет", "ут", "ют", "ит", "ат", "ят", "ешь", "ишь", "ете", "ите", "ся", "сь", "ться", "лся", "лась", "лось", "лись", "ние", "ния", "нию", "нием", "ость", "ости"]
+
   private static let endings: [TypingLanguage: [String]] = [
     .english: englishEndings, .german: germanEndings, .spanish: spanishEndings, .french: frenchEndings,
+    .russian: russianEndings,
   ]
   private static let endingKeys: [TypingLanguage: Set<[UInt16]>] = endings.mapValues { Set($0.map { Array($0.utf16) }) }
 

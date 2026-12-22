@@ -38,6 +38,14 @@ enum EmojiCategoryID: String, CaseIterable {
     case (.objects, .french): return "Objets"
     case (.symbols, .french): return "Symboles"
     case (.flags, .french): return "Drapeaux"
+    case (.smileys, .russian): return "Смайлики и люди"
+    case (.animals, .russian): return "Животные и природа"
+    case (.food, .russian): return "Еда и напитки"
+    case (.activity, .russian): return "Занятия"
+    case (.travel, .russian): return "Путешествия и места"
+    case (.objects, .russian): return "Предметы"
+    case (.symbols, .russian): return "Символы"
+    case (.flags, .russian): return "Флаги"
     }
   }
 }

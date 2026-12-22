@@ -34,6 +34,13 @@ struct TypingSettings: Equatable {
   /// on any layout.
   var swissFrenchKeys = false
 
+  /// The language whose letter rows are drawn and held. "Other" keeps Latin rows on a Russian
+  /// device: it is for languages without a word list, and its layouts are QWERTY, QWERTZ and
+  /// AZERTY.
+  var rowsLanguage: TypingLanguage {
+    typingHelpEnabled || language.drawsLatinLayout ? language : .english
+  }
+
   static let languageKey = "keyboard_typing_language"
   /// Stored under `languageKey` for a language without typing help.
   static let otherLanguageValue = "other"
@@ -55,8 +62,8 @@ struct TypingSettings: Equatable {
   static let defaultBarStyle = SuggestionBarStyle.strip
 
   /// Unset values fall back to the device: typing help when one of its preferred languages
-  /// has a word list (English, German, Spanish, French), the rows of the first that has, and
-  /// the layout that language usually has where the device says the user is.
+  /// has a word list (English, German, Spanish, French, Russian), the rows of the first that
+  /// has, and the layout that language usually has where the device says the user is.
   init(
     defaults: UserDefaults?,
     preferredLanguages: [String] = Locale.preferredLanguages

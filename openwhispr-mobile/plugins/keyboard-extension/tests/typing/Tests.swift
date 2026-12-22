@@ -21,6 +21,7 @@ enum TypingTests {
     runEmojiTests(plugin: plugin)
     runSwipeTests(plugin: plugin)
     runAutocorrectTests(plugin: plugin)
+    runRussianTests(plugin: plugin)
     print("Typing engine tests: \(checks - failures)/\(checks) passed")
     return failures == 0
   }
