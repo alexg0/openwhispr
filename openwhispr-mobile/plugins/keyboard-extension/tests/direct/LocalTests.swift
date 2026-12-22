@@ -484,7 +484,7 @@ extension DirectDictationTests {
       DirectAppleCleanup.keepsLanguage(
         rawText: mixedEnRu, cleaned: "We should check the server logs tomorrow morning, но нам ещё нужно проверить логи на сервере.",
         rawCodes: ["en", "ru"], cleanedCodes: ["en", "ru"]),
-      true, "apple cleanup: a complete list for both languages keeps cleaned text")
+      false, "apple cleanup: a changed take in two languages is typed raw, whatever the list says")
     // Intent (OPEN-72): two languages in one script are more names than writing systems, so a
     // changed reply could have translated one passage unseen; only an unchanged reply passes.
     let mixedEnEs = "we should check the server logs tomorrow morning y luego necesitamos revisar los registros del servidor"

@@ -157,9 +157,14 @@ enum DirectAppleCleanup {
       func partialCoverage(_ groups: Int, _ languages: Int) -> Bool {
         groups > languages || languages > max(groups, 1)
       }
+      // A take in more than one language or writing system is held to the same rule: the detector
+      // discards slices it is unsure of, so a deleted passage there can't be seen.
       let partial =
         partialCoverage(SpokenLanguage.spokenGroupCount(in: rawText) ?? 0, spoken.count)
         || partialCoverage(SpokenLanguage.spokenGroupCount(in: cleaned) ?? 0, replied.count)
+        || spoken.count > 1 || replied.count > 1
+        || (SpokenLanguage.spokenGroupCount(in: rawText) ?? 0) > 1
+        || (SpokenLanguage.spokenGroupCount(in: cleaned) ?? 0) > 1
       return !partial || unchanged
     }
     return unchanged

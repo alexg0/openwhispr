@@ -191,6 +191,14 @@ describe('after cleaning', () => {
         rawLanguages: ['ru', 'en'],
         replyLanguages: ['ru', 'en'],
       }),
+    ).toEqual({ ok: false, reason: 'unverified', detail: 'partial_languages' });
+    expect(
+      replyKeepsLanguage({
+        raw,
+        reply: raw,
+        rawLanguages: ['ru', 'en'],
+        replyLanguages: ['ru', 'en'],
+      }),
     ).toEqual({ ok: true });
   });
 

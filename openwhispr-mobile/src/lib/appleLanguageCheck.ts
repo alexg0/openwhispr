@@ -144,9 +144,16 @@ export function replyKeepsLanguage(input: {
     // more names than writing systems means one script holds several languages (or a minority
     // passage of one): either way a changed reply could have translated a passage the list never
     // placed, and equal lists on both sides don't show it kept it. Only an unchanged reply is safe.
+    // A take in more than one language or writing system is held to the same rule: the detector
+    // discards slices it is unsure of, so a deleted passage there can't be seen, and nothing here
+    // compares words. The raw text is typed.
     const partial =
       coverageIsPartial(spokenGroups(input.raw), had.size) ||
-      coverageIsPartial(spokenGroups(input.reply), kept.size);
+      coverageIsPartial(spokenGroups(input.reply), kept.size) ||
+      had.size > 1 ||
+      kept.size > 1 ||
+      spokenGroups(input.raw) > 1 ||
+      spokenGroups(input.reply) > 1;
     if (partial && input.reply.trim() !== input.raw.trim()) {
       return { ok: false, reason: 'unverified', detail: 'partial_languages' };
     }
