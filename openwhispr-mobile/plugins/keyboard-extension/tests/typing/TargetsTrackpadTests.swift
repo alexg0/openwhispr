@@ -3,10 +3,13 @@ import Foundation
 /// Unit tests for the hit-target model and the space-bar trackpad.
 extension TypingTests {
   static func runHitTargetTests(plugin: URL) {
-    let prefixes = ["", "q", "t", "th", "s", "sc", "a", "e", "i", "l", "n", "ñ", "qu", "un", "be", "wh", "ge", "ei", "zu", "x", "xqzj"]
+    let latinPrefixes = ["", "q", "t", "th", "s", "sc", "a", "e", "i", "l", "n", "ñ", "qu", "un", "be", "wh", "ge", "ei", "zu", "x", "xqzj"]
       .map { TypingLexicon.key(of: $0) }
+    let russianPrefixes = ["", "п", "пр", "с", "в", "не", "ч", "хор", "ъь"].map { TypingLexicon.key(of: $0) }
     for language in TypingLanguage.allCases {
-      for layout in KeyLayoutKind.allCases {
+      let prefixes = language.drawsLatinLayout ? latinPrefixes : russianPrefixes
+      // Russian draws the same rows on every layout setting.
+      for layout in KeyLayoutKind.allCases where language.drawsLatinLayout || layout == language.defaultLayout {
         let environment = BenchEnvironment(plugin: plugin, language: language, layout: layout, split: "dev")
         let lexicon = environment.lexicon()
         let geometry = environment.geometry()
@@ -18,6 +21,7 @@ extension TypingTests {
         case .german: sampleWord = "der"
         case .spanish: sampleWord = "el"
         case .french: sampleWord = "l'"
+        case .russian: sampleWord = "в"
         }
         let previous: [Int?] = [nil, TypingLexicon.sentenceStart, lexicon.id(of: sampleWord)]
         let halfWidth = Double(geometry.keySize.width) * 0.3, halfHeight = Double(geometry.keySize.height) * 0.3
@@ -52,16 +56,23 @@ extension TypingTests {
         model.parameters = HitTargetParameters()
 
         // Between two keys the expected letter wins; without a word to go on the nearer key does.
-        guard let u = geometry.centresByCode[0x75], let i = geometry.centresByCode[0x69] else { continue }
-        // The top-left key: a on AZERTY, q elsewhere.
-        let corner: UInt16 = layout == .azerty ? 0x61 : 0x71
+        // u and i after q; in Russian о and л after "хор" ("хорошо").
+        let (expected, nearer, leadIn, unknown) = language.drawsLatinLayout
+          ? ("u", "i", "q", "xqzj") : ("о", "л", "хор", "ъь")
+        let expectedCode = TypingLexicon.key(of: expected)[0], nearerCode = TypingLexicon.key(of: nearer)[0]
+        guard let u = geometry.centresByCode[expectedCode], let i = geometry.centresByCode[nearerCode] else { continue }
+        // The top-left key: a on AZERTY, й on ЙЦУКЕН, q elsewhere.
+        let corner: UInt16 = !language.drawsLatinLayout ? 0x439 : layout == .azerty ? 0x61 : 0x71
         let towardI = CGPoint(x: (u.x + i.x) / 2 + 2, y: u.y)
-        check("\(name): fixed targets type the nearer key", model.fixedLetter(at: towardI) == 0x69)
-        check("\(name): after q the boundary leans toward u", model.letter(at: towardI, prefix: [0x71], previousID: nil) == 0x75)
-        check("\(name): no word context gives the fixed target", model.letter(at: towardI, prefix: nil, previousID: nil) == 0x69)
+        check("\(name): fixed targets type the nearer key", model.fixedLetter(at: towardI) == nearerCode)
+        check(
+          "\(name): after \(leadIn) the boundary leans toward \(expected)",
+          model.letter(at: towardI, prefix: TypingLexicon.key(of: leadIn), previousID: nil) == expectedCode
+        )
+        check("\(name): no word context gives the fixed target", model.letter(at: towardI, prefix: nil, previousID: nil) == nearerCode)
         check(
           "\(name): an unknown prefix gives the fixed target",
-          model.letter(at: towardI, prefix: TypingLexicon.key(of: "xqzj"), previousID: nil) == 0x69
+          model.letter(at: towardI, prefix: TypingLexicon.key(of: unknown), previousID: nil) == nearerCode
         )
         check(
           "\(name): a tap outside the letter area types the nearest key",

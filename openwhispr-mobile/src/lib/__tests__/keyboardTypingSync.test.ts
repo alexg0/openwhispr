@@ -145,6 +145,24 @@ describe('startKeyboardTypingSync', () => {
     stopAgain();
   });
 
+  // Russian, added to the keyboard on request, is picked from the keyboard's own menu too: the
+  // app must keep it rather than read it as unknown and write its own choice over it.
+  it('mirrors and adopts Russian', async () => {
+    setConfig({ keyboardTypingLanguage: 'ru' });
+    const stop = startKeyboardTypingSync();
+    await settle();
+    expect(store.keyboard_typing_language).toBe('ru');
+    stop();
+
+    setConfig({ keyboardTypingLanguage: null });
+    store.keyboard_typing_language = 'ru';
+    const stopAgain = startKeyboardTypingSync();
+    await settle();
+    expect(useConfigStore.getState().config?.keyboardTypingLanguage).toBe('ru');
+    expect(store.keyboard_typing_language).toBe('ru');
+    stopAgain();
+  });
+
   it('adopts a language the keyboard wrote while config had none', async () => {
     store.keyboard_typing_language = 'de';
     const stop = startKeyboardTypingSync();

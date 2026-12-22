@@ -285,6 +285,16 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
       TypingSettings(defaults: nil, preferredLanguages: ["fr-CA"]).layout == .qwerty
         && TypingSettings(defaults: nil, preferredLanguages: ["fr-CH", "it-CH"]).layout == .qwertz
     )
+    let russianDevice = TypingSettings(defaults: nil, preferredLanguages: ["ru-RU", "en-US"])
+    checks.check(
+      "unset on a Russian device: Russian with typing help, on ЙЦУКЕН",
+      russianDevice.typingHelpEnabled && russianDevice.language == .russian && russianDevice.rowsLanguage == .russian
+    )
+    let otherOnRussianDevice = TypingSettings(defaults: defaults, preferredLanguages: ["ru-RU"])
+    checks.check(
+      "other language on a Russian device: Latin rows, as Other's layouts are",
+      !otherOnRussianDevice.typingHelpEnabled && otherOnRussianDevice.rowsLanguage == .english
+    )
     let spanishDevice = TypingSettings(defaults: nil, preferredLanguages: ["es-MX", "en-US"])
     checks.check(
       "unset on a Spanish device: Spanish with typing help, on QWERTY",
@@ -606,6 +616,35 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     checks.check("emoji panel opens in French", french.uiTestEmojiPanel?.language == .french)
     french.uiTestPickLanguage(.spanish)
     checks.check("switching language updates open emoji panel to Spanish", french.uiTestEmojiPanel?.language == .spanish)
+
+    // Russian: ЙЦУКЕН on every layout setting, ё held on е and ъ on ь, « » behind ", and one
+    // layout in the menu, so fixes typed in Russian can reach the dictionary.
+    let (russian, russianProxy, _) = makeTypingKeyboard(language: .russian, layout: .azerty)
+    checks.check(
+      "ru: ЙЦУКЕН rows whatever the layout setting",
+      russian.uiTestLetterRows.map { String($0) } == ["йцукенгшщзх", "фывапролджэ", "ячсмитьбю"]
+    )
+    russian.uiTestType("Привте ")
+    checks.check(
+      "ru: a slip is corrected (got \(russianProxy.documentContextBeforeInput ?? "nil"))",
+      russianProxy.documentContextBeforeInput == "Привет "
+    )
+    checks.check("ru: holding е offers ё", russian.uiTestLongPressOptions(for: "е").contains("ё"))
+    checks.check("ru: holding ь offers ъ", russian.uiTestLongPressOptions(for: "ь").contains("ъ"))
+    checks.check("ru: holding \" offers « and »", russian.uiTestSymbolAlternates(for: "\"") == ["\u{00AB}", "\u{00BB}"])
+    let russianMenu = russian.uiTestTypingMenuTitles
+    checks.check(
+      "ru: the menu lists Русский and ЙЦУКЕН as its only layout",
+      russianMenu.contains("Русский") && russianMenu.contains("ЙЦУКЕН")
+        && !russianMenu.contains("QWERTY") && !russianMenu.contains("AZERTY")
+    )
+    checks.check(
+      "ru: the Latin languages keep their layouts in the menu",
+      englishAzerty.uiTestTypingMenuTitles.contains("AZERTY") && !englishAzerty.uiTestTypingMenuTitles.contains("ЙЦУКЕН")
+    )
+    russian.uiTestPickLanguage(.english)
+    russian.view.layoutIfNeeded()
+    checks.check("ru: switching to English draws the layout setting kept", String(russian.uiTestLetterRows[0]) == "azertyuiop")
 
     // Swiss French: è, é and à where German has its umlauts, typed and capitalised like any
     // letter, with no typing help (Swiss French keys stay unassisted).
@@ -953,12 +992,14 @@ private enum KeyboardScreenshots {
     let layouts: [(String, TypingLanguage, KeyLayoutKind)] = [
       ("en", .english, .qwerty), ("de", .german, .qwertz),
       ("de-no-umlauts", .german, .qwertzWithoutUmlauts), ("en-qwertz", .english, .qwertz),
+      ("ru", .russian, .qwerty),
     ]
     for device in devices where devicePrefix == nil || device.name == devicePrefix {
       for (layoutName, language, layout) in layouts {
         for dark in [false, true] {
           var states = ["rest", "typing"]
           if layoutName == "en" { states += ["numbers", "symbols", "emoji", "numberpad", "row-rest", "row-typing", "accents"] }
+          if layoutName == "ru" { states += ["accents"] }
           for state in states {
             let image = shot(device: device, language: language, layout: layout, dark: dark, state: state)
             let orientation = device.landscape ? "landscape" : "portrait"
@@ -1003,9 +1044,10 @@ private enum KeyboardScreenshots {
     keyboard.viewWillAppear(false)
     keyboard.uiTestSyncGeometry()
     switch state {
-    case "typing", "row-typing": keyboard.uiTestType(language == .german ? "Hal" : "Hel")
+    case "typing", "row-typing":
+      keyboard.uiTestType(language == .german ? "Hal" : language == .russian ? "При" : "Hel")
     case "emoji": keyboard.uiTestTapEmojiKey()
-    case "accents": keyboard.uiTestShowAccents(for: "e")
+    case "accents": keyboard.uiTestShowAccents(for: language == .russian ? "е" : "e")
     default: break
     }
     keyboard.uiTestPump()

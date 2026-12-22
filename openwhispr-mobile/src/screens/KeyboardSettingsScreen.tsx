@@ -344,7 +344,7 @@ export default function KeyboardSettingsScreen() {
             icon="character.bubble"
             mdIcon="Languages"
             title="Typing language"
-            subtitle="Suggestions and autocorrect work in English, German, Spanish and French"
+            subtitle="Suggestions and autocorrect work in English, German, Spanish, French and Russian"
             rightElement={
               <MenuPicker
                 hasAutomatic
@@ -361,6 +361,11 @@ export default function KeyboardSettingsScreen() {
             icon="keyboard"
             mdIcon="Keyboard"
             title="Layout"
+            description={
+              keyboardTypingLanguage(config) === 'ru'
+                ? 'Russian always types on ЙЦУКЕН; this layout is for the other languages'
+                : undefined
+            }
             rightElement={
               <MenuPicker
                 hasAutomatic

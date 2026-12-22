@@ -1150,7 +1150,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private var letterRows: [[Character]] {
     typingSettings.swissFrenchKeys
       ? KeyRows.swissFrenchLetters(layout: typingSettings.layout)
-      : KeyRows.letters(language: typingSettings.language, layout: typingSettings.layout)
+      : KeyRows.letters(language: typingSettings.rowsLanguage, layout: typingSettings.layout)
   }
   /// Keys in the widest letter row: ten (Spanish's ñ and AZERTY's m make the home row ten
   /// too), or eleven with the German umlaut keys.
@@ -3686,17 +3686,17 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     KeyRows.accents(
       for: letter,
       hasDedicatedUmlauts: letterRows[0].contains("ü"),
-      language: typingSettings.swissFrenchKeys ? nil : typingSettings.language
+      language: typingSettings.swissFrenchKeys ? nil : typingSettings.rowsLanguage
     )
   }
 
   /// What holding a symbol key offers: the marks Spanish opens a question or an exclamation
-  /// with, and the quotation marks German, Spanish and French use.
+  /// with, and the quotation marks German, Spanish, French and Russian use.
   private func symbolAlternates(for output: String) -> [String] {
     switch (typingSettings.language, output) {
     case (.spanish, "?"): return ["\u{00BF}"]
     case (.spanish, "!"): return ["\u{00A1}"]
-    case (.german, "\""), (.spanish, "\""), (.french, "\""):
+    case (.german, "\""), (.spanish, "\""), (.french, "\""), (.russian, "\""):
       return [typingSettings.language.quotes.open, typingSettings.language.quotes.close]
     default: return []
     }
@@ -3898,6 +3898,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   func typingLanguageMenu() -> UIMenu {
     let languages: [(TypingLanguage, String)] = [
       (.english, "English"), (.german, "Deutsch"), (.spanish, "Español"), (.french, "Français"),
+      (.russian, "Русский"),
     ]
     var layouts: [(KeyLayoutKind, String)] = [(.qwerty, "QWERTY"), (.qwertz, "QWERTZ"), (.azerty, "AZERTY")]
     // Only German has umlaut keys to leave out.
@@ -3921,11 +3922,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         self?.pickOtherTypingLanguage()
       }
     )
-    let layoutActions = layouts.map { layout, title in
-      UIAction(title: title, state: layout == typingSettings.layout ? .on : .off) { [weak self] _ in
-        self?.pickKeyLayout(layout)
+    // Russian has one layout; the Latin setting stays for the other languages.
+    let layoutActions = typingSettings.rowsLanguage.drawsLatinLayout
+      ? layouts.map { layout, title in
+        UIAction(title: title, state: layout == typingSettings.layout ? .on : .off) { [weak self] _ in
+          self?.pickKeyLayout(layout)
+        }
       }
-    }
+      : [UIAction(title: "ЙЦУКЕН", state: .on) { _ in }]
     let aids: [(String, String, Bool)] = [
       ("Swipe typing", TypingSettings.swipeKey, typingSettings.swipeEnabled),
       ("Smart key targets", TypingSettings.smartTargetsKey, typingSettings.smartTargetsEnabled),

@@ -93,6 +93,7 @@ describe('KeyboardSettingsScreen — keyboard typing', () => {
     ['menu-de', 'de'],
     ['menu-es', 'es'],
     ['menu-fr', 'fr'],
+    ['menu-ru', 'ru'],
   ] as const)('writes the typing language picked with %s', (testID, language) => {
     render(<KeyboardSettingsScreen />);
     fireEvent.press(screen.getByTestId(testID));
@@ -128,6 +129,20 @@ describe('KeyboardSettingsScreen — keyboard typing', () => {
       expect(screen.queryByTestId('menu-qwertz_no_umlauts') !== null).toBe(offered);
     },
   );
+
+  // The keyboard draws Russian's ЙЦУКЕН rows whatever the layout setting (adding a Russian
+  // layout was asked for), so the Layout row says what it still sets.
+  it('says under Layout that Russian types on ЙЦУКЕН, and only for Russian', () => {
+    const note = 'Russian always types on ЙЦУКЕН; this layout is for the other languages';
+    mockConfig = { defaultMode: 'cloud', keyboardTypingLanguage: 'ru', keyboardTypingLayout: null };
+    const { rerender } = render(<KeyboardSettingsScreen />);
+    expect(screen.getByLabelText('Typing language: Русский')).toBeTruthy();
+    expect(screen.getByText(note)).toBeTruthy();
+
+    mockConfig = { defaultMode: 'cloud', keyboardTypingLanguage: 'en', keyboardTypingLayout: null };
+    rerender(<KeyboardSettingsScreen />);
+    expect(screen.queryByText(note)).toBeNull();
+  });
 
   it('removes the keys when Automatic is picked', () => {
     mockConfig = {
