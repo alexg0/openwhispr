@@ -111,12 +111,11 @@ export async function keepTakeAudio(input: {
   const plannedUri = native ? undefined : plannedTranscriptAudioUri(input.sourceUri, names);
   copying.add(input.id);
   try {
-    await serial(async () => {
-      write([
-        ...read().filter((entry) => entry.id !== input.id),
-        { id: input.id, uri: plannedUri, expiresAt: now + KEPT_AUDIO_MS, pending: true },
-      ]);
-    });
+    // Synchronous, so an erasure issued right after this call already sees the entry and cancels.
+    write([
+      ...read().filter((entry) => entry.id !== input.id),
+      { id: input.id, uri: plannedUri, expiresAt: now + KEPT_AUDIO_MS, pending: true },
+    ]);
     let uri: string | undefined;
     let copyFailed = false;
     try {
@@ -141,8 +140,7 @@ export async function keepTakeAudio(input: {
     await serial(async () => {
       const entries = read();
       const entry = entries.find((candidate) => candidate.id === input.id);
-      const cancelled =
-        copyFailed || (input.mayKeep ? !input.mayKeep() : false);
+      const cancelled = copyFailed || (input.mayKeep ? !input.mayKeep() : false);
       if (!entry) {
         // An erasure took the entry while the copy ran; the file it made goes too.
         if (!copyFailed) await removeCopy({ id: input.id, uri, expiresAt: 0 });
@@ -186,7 +184,7 @@ export async function eraseKeptTakeAudio(ids?: readonly string[]): Promise<boole
     const doomed = entries.filter((entry) => !ids || ids.includes(entry.id));
     if (doomed.length === 0) return true;
     const stuck = await erase(doomed);
-    write([...entries.filter((entry) => !doomed.includes(entry)), ...stuck]);
+    write([...read().filter((entry) => !doomed.some((gone) => gone.id === entry.id)), ...stuck]);
     return stuck.length === 0;
   });
 }
