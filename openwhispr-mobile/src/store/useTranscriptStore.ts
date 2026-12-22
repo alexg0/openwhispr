@@ -153,7 +153,9 @@ const RETRY_JOB_ID = /^(.+)-retry-\d+$/;
 const COMPARISON_JOB_ID = /^(.+)-compare-\d+$/;
 
 // A comparison whose recording is gone is cancelled and its unfinished row leaves persisted
-// History first, since the verified erasure refuses a copy that a History row still names.
+// History first, since the verified erasure refuses a copy that a History row still names. One
+// already saved as a completed row stays with its live take: cancelling that take would drop the
+// saved result at the next load.
 function comparisonsOf(
   keys: readonly string[],
   rows: readonly Transcript[],
@@ -162,7 +164,11 @@ function comparisonsOf(
   const belongs = (id: string | undefined): boolean =>
     !!id && keys.some((key) => id.startsWith(`${key}-compare-`) && COMPARISON_JOB_ID.test(id));
   return {
-    takeIds: liveIds.filter(belongs),
+    takeIds: liveIds.filter(
+      (id) =>
+        belongs(id) &&
+        !rows.some((row) => row.status === 'completed' && (row.id === id || row.jobId === id)),
+    ),
     rows: rows.filter(
       (row) => row.status !== 'completed' && (belongs(row.id) || belongs(row.jobId)),
     ),

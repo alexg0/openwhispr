@@ -2255,6 +2255,31 @@ describe('Try with another profile', () => {
       });
     });
 
+    it('keeps an already saved comparison and its take, so it survives the next History load', async () => {
+      await asIos(async () => {
+        const saved = {
+          ...placeholder(),
+          status: 'completed',
+          text: 'Saved comparison',
+        } as Transcript;
+        useTranscriptStore.setState({ transcripts: [appRecording(), saved], isLoaded: true });
+        owner.live.push(takeId);
+        mockTakeCancel.mockClear();
+        let persisted: Transcript[] = [];
+        mockSaveTranscripts.mockImplementation(async (rows: Transcript[]) => {
+          persisted = rows;
+        });
+        await useTranscriptStore.getState().deleteTranscript('t1');
+        expect(mockTakeCancel).toHaveBeenCalledWith('t1');
+        expect(mockTakeCancel).not.toHaveBeenCalledWith(takeId);
+        expect(persisted.map((row) => row.id)).toEqual([takeId]);
+        useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+        mockGetTranscripts.mockResolvedValue(persisted);
+        await useTranscriptStore.getState().loadTranscripts();
+        expect(useTranscriptStore.getState().transcripts.map((row) => row.id)).toEqual([takeId]);
+      });
+    });
+
     it('removes the cancelled comparison row from persisted History when History loads', async () => {
       useTranscriptStore.setState({ transcripts: [], isLoaded: false });
       mockGetTranscripts.mockResolvedValue([placeholder()]);
