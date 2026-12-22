@@ -45,6 +45,8 @@ export async function processNativeAppTake(input: {
   mayWrite: () => boolean;
   delivery: 'copy' | 'insert';
   insert: (text: string) => void;
+  /** Copies the settled take's recording aside before its owner releases it; a failure is ignored. */
+  keepAudio?: (audioUri: string) => Promise<void>;
 }): Promise<'waiting' | 'saved' | 'delivered' | 'silent'> {
   const { id, context, authority } = input;
   if (context.source === 'keyboard') throw new Error('The take is not an app or file upload.');
@@ -134,6 +136,7 @@ export async function processNativeAppTake(input: {
   if (!input.mayWrite()) throw new Error('The take is no longer available for settlement.');
   if (!result.originalText.trim() || !result.text.trim())
     throw new Error('The take has no confirmed transcript.');
+  await input.keepAudio?.(audioUrl).catch(() => undefined);
   const createdAt = Number(id.split('-')[0]);
   const row: Transcript = {
     id,

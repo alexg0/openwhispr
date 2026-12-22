@@ -1,4 +1,5 @@
 import { isProviderJobActive, withActiveProviderJob } from '@/lib/providerJobActivity';
+import { eraseKeptTakeAudio, listKeptTakeAudio, sweepKeptTakeAudio } from '../lib/keptTakeAudio';
 import { APP_GROUP_KEYS, AppGroupStorage } from '../../modules/app-group-storage/src';
 import { create } from 'zustand';
 import { Platform } from 'react-native';
@@ -687,6 +688,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           keepUris.push(job.audioUri!);
         }
       }
+      await sweepKeptTakeAudio().catch(() => undefined);
+      for (const kept of listKeptTakeAudio()) keepUris.push(kept.uri);
       const pendingJobId = activeKeyboardJobId;
       const pendingAudio =
         pendingJobId && AppGroupStorage.getItem(`keyboard_upload_audio.${pendingJobId}`);
@@ -1254,6 +1257,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           });
         });
         await deleteAudioBestEffort(audioUrlToDelete, 'failed to release deleted transcript audio');
+        await eraseKeptTakeAudio([id]).catch(() => undefined);
         if (deletedCloudId) {
           requestTranscriptionSync();
         }
@@ -1285,6 +1289,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           }
           historyEpoch += 1;
           await StorageService.clearTranscripts();
+          await eraseKeptTakeAudio().catch(() => undefined);
           if (deleteFromCloud) {
             const cloudIds = stored
               .map((row) => row.cloudId)
@@ -1666,6 +1671,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           AppGroupStorage.takeAuthority.clear(JSON.stringify(stored));
         }
         await StorageService.clearTranscripts();
+        await eraseKeptTakeAudio().catch(() => undefined);
         set({ transcripts: [], currentTranscript: null, isLoaded: true, error: null });
         if (Platform.OS === 'ios') {
           // The proof reads History, so it runs once the previous account's rows are gone.

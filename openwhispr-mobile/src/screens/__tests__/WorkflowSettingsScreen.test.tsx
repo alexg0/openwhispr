@@ -1697,3 +1697,18 @@ describe('Text Cleanup when local GGUF models are available', () => {
     }
   });
 });
+
+// The captain chose seven-day retention of successful dictation audio (card "Keep audio from
+// successful takes?"); this switch turns the keeping off without touching the cleanup workflow.
+it('lets the person stop keeping successful dictation recordings from the Dictation page only', () => {
+  mockScope = 'dictation';
+  render(<WorkflowSettingsScreen />);
+  const keep = screen.getByLabelText('Keep recent recordings');
+  expect(keep.props.value).toBe(true);
+  fireEvent(keep, 'valueChange', false);
+  expect(mockToggle).toHaveBeenCalledWith('keepSuccessfulAudio', false);
+  screen.unmount();
+  mockScope = 'cleanup';
+  render(<WorkflowSettingsScreen />);
+  expect(screen.queryByLabelText('Keep recent recordings')).toBeNull();
+});

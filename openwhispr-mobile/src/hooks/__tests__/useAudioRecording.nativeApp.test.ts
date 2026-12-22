@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { useAudioRecording } from '../useAudioRecording';
 import { transcribeAndCleanup } from '@/lib/transcribeAndCleanup';
 import { recordDictationCompleted } from '@/lib/productEvents';
+import { retainTranscriptAudio } from '@/lib/transcriptAudio';
 
 let mockListener:
   | ((event: {
@@ -92,6 +93,16 @@ const mockAudio = {
   getRecordingPermissionsAsync: jest.fn(async () => ({ granted: true })),
   requestRecordingPermissionsAsync: jest.fn(async () => ({ granted: true })),
 };
+
+const mockKeptStore: { entries: unknown } = { entries: [] };
+jest.mock('@/services/storage/StorageService', () => ({
+  StorageService: {
+    loadKeptTakeAudio: () => mockKeptStore.entries,
+    saveKeptTakeAudio: (entries: unknown[]) => {
+      mockKeptStore.entries = entries;
+    },
+  },
+}));
 
 jest.mock('../../../modules/app-group-storage/src', () => ({
   AppGroupStorage: {
@@ -389,4 +400,26 @@ it('never offers Cloud when a native Offline take is missing its model', async (
   });
   expect(mockAddFailed).toHaveBeenCalled();
   expect(prompt).not.toHaveBeenCalled();
+});
+
+// The captain chose seven-day retention of successful dictation audio (card "Keep audio from
+// successful takes?"): the native take's retained recording is copied aside before History
+// settles it.
+it('copies a native take’s retained recording aside before History acknowledges it', async () => {
+  const hook = renderHook(() =>
+    useAudioRecording({ recordsDictation: true, onComplete: mockComplete, onError: mockError }),
+  );
+  await act(async () => {
+    await hook.result.current.startRecording();
+  });
+  await act(async () => {
+    await hook.result.current.stopRecording();
+  });
+  expect(jest.mocked(retainTranscriptAudio)).toHaveBeenCalledWith(
+    'file:///retained.wav',
+    expect.objectContaining({ transcriptId: 'kept-1731000000000-app', keepSource: true }),
+  );
+  expect(jest.mocked(retainTranscriptAudio).mock.invocationCallOrder[0]).toBeLessThan(
+    mockSaveWinner.mock.invocationCallOrder[0],
+  );
 });

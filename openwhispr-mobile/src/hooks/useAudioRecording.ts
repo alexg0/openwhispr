@@ -55,6 +55,7 @@ import { getPickedLocalModel } from '../lib/inferenceRouting';
 import { useConfigStore } from '../store/useConfigStore';
 import { useProcessingModeStore } from '../store/useProcessingModeStore';
 import { processNativeAppTake } from '../lib/processNativeAppTake';
+import { keepsSuccessfulAudio, keepTakeAudio } from '../lib/keptTakeAudio';
 import { withActiveProviderJob } from '../lib/providerJobActivity';
 import { retryNativeKeyboardTake } from '../lib/retryNativeKeyboardTake';
 
@@ -530,6 +531,15 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
             shouldCancel: () => !mayWrite() || options.shouldCancel?.() === true,
           }),
         saveWinner: (id) => useTranscriptStore.getState().saveTakeWinner(id),
+        keepAudio: async (audioUri) => {
+          if (!keepsSuccessfulAudio()) return;
+          await keepTakeAudio({
+            id: job.id,
+            sourceUri: audioUri,
+            fileName: event.fileName,
+            mimeType: event.mimeType,
+          });
+        },
         onFailed: (row, mayWriteRow) => addFailedTranscript(row, { mayWrite: mayWriteRow }),
         isCurrent: () => mountedRef.current && nativeRef.current === job && mayWrite(),
         mayWrite,
@@ -920,6 +930,15 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
       setCurrentText(finalText);
       options.onComplete?.(finalText);
       return;
+    }
+
+    if (keepsSuccessfulAudio()) {
+      await keepTakeAudio({
+        id: retained.id,
+        sourceUri: retained.audioUrl,
+        fileName: retained.audioFileName,
+        mimeType: retained.audioMimeType,
+      }).catch(() => undefined);
     }
 
     // The transcript is already paid for, so a history write failure must not lose it.

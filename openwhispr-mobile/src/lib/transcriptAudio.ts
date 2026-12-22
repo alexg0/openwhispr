@@ -277,13 +277,15 @@ export async function retainTranscriptAudio(
     audioFileName?: string | null;
     audioMimeType?: string | null;
     keepSource?: boolean;
+    /** Copy even a file already in the managed folder, which its own owner may still release. */
+    copyManaged?: boolean;
   },
 ): Promise<string> {
   if (!FileSystem.cacheDirectory) {
     if (input.keepSource) throw new Error('Audio cache unavailable');
     return sourceUri;
   }
-  if (isManagedTranscriptAudioUri(sourceUri)) {
+  if (isManagedTranscriptAudioUri(sourceUri) && !input.copyManaged) {
     return sourceUri;
   }
 

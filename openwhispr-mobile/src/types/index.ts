@@ -45,6 +45,8 @@ export interface UserConfig {
   notesLocalModeSplit?: boolean;
   defaultMode: ProcessingMode;
   cleanupEnabled?: boolean;
+  // A successful dictation's recording stays on this phone for seven days when this is not false.
+  keepSuccessfulAudio?: boolean;
   autoGenerateNoteTitle?: boolean;
   autoLearnCorrections?: boolean;
   preferredLanguage?: string;

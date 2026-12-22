@@ -292,3 +292,24 @@ describe('Automatic speech fallback under the take authority', () => {
     expect(input.authority.registerContinuation).not.toHaveBeenCalled();
   });
 });
+// The captain chose seven-day retention for successful dictation audio (card "Keep audio from
+// successful takes?"); the copy is made before settlement releases the take's own recording.
+it('copies the retained recording aside before a successful take settles, and a copy failure never loses the take', async () => {
+  const input = setup();
+  const keepAudio = jest.fn(async (_uri: string) => {
+    throw new Error('disk full');
+  });
+  await expect(processNativeAppTake({ ...input, keepAudio })).resolves.toBe('delivered');
+  expect(keepAudio).toHaveBeenCalledWith('file:///cache/retained.m4a');
+  expect(keepAudio.mock.invocationCallOrder[0]).toBeLessThan(
+    input.authority.recordRecoveredSuccess.mock.invocationCallOrder[0],
+  );
+  expect(input.insert).toHaveBeenCalledWith('We met Monday.');
+});
+it('keeps no copy of a take whose transcription failed', async () => {
+  const input = setup();
+  input.process.mockRejectedValueOnce(new Error('provider refused'));
+  const keepAudio = jest.fn(async () => undefined);
+  await expect(processNativeAppTake({ ...input, keepAudio })).rejects.toThrow('provider refused');
+  expect(keepAudio).not.toHaveBeenCalled();
+});

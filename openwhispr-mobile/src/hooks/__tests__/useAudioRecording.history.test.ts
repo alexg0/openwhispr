@@ -6,6 +6,17 @@ import { analyzeSpeechActivity } from '@/lib/speechActivity';
 import { deleteManagedTranscriptAudio, retainTranscriptAudio } from '@/lib/transcriptAudio';
 import { isLocalModelMissingError } from '@/services/transcription/TranscriptionService';
 import { isUsageLimitError } from '@/lib/usageLimitError';
+import { useConfigStore } from '@/store/useConfigStore';
+
+const mockKeptStore: { entries: unknown } = { entries: [] };
+jest.mock('@/services/storage/StorageService', () => ({
+  StorageService: {
+    loadKeptTakeAudio: () => mockKeptStore.entries,
+    saveKeptTakeAudio: (entries: unknown[]) => {
+      mockKeptStore.entries = entries;
+    },
+  },
+}));
 
 jest.mock('expo-file-system/legacy', () => ({
   getInfoAsync: jest.fn(async () => ({ exists: true, size: 1024 })),
@@ -579,4 +590,44 @@ it('falls back to elapsed recording time when speech analysis returns null or ze
   } finally {
     nowSpy.mockRestore();
   }
+});
+
+// The captain chose seven-day retention of successful dictation audio (card "Keep audio from
+// successful takes?"), switchable in Settings.
+describe('keeping a successful recording for seven days', () => {
+  const keptCopies = () =>
+    jest
+      .mocked(retainTranscriptAudio)
+      .mock.calls.filter(([, input]) => input.transcriptId === 'kept-test-id');
+
+  beforeEach(() => {
+    useConfigStore.setState({ config: null });
+  });
+
+  it('copies the recording aside before History takes the transcript', async () => {
+    mockTranscribe.mockResolvedValue(transcribed('Call Maria at noon.'));
+    await recordAndStop({ saveToHistory: true });
+    expect(keptCopies()).toHaveLength(1);
+    expect(jest.mocked(retainTranscriptAudio).mock.invocationCallOrder.at(-1)).toBeLessThan(
+      mockAddTranscript.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('keeps no copy once the person turned keeping off', async () => {
+    useConfigStore.setState({
+      config: { keepSuccessfulAudio: false } as ReturnType<
+        typeof useConfigStore.getState
+      >['config'],
+    });
+    mockTranscribe.mockResolvedValue(transcribed('Call Maria at noon.'));
+    await recordAndStop({ saveToHistory: true });
+    expect(keptCopies()).toHaveLength(0);
+    expect(mockAddTranscript).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps no copy of a take that failed', async () => {
+    mockTranscribe.mockRejectedValue(new Error('Network down'));
+    await recordAndStop({ saveToHistory: true });
+    expect(keptCopies()).toHaveLength(0);
+  });
 });
