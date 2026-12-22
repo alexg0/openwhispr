@@ -468,10 +468,12 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           if (
             comparedKey &&
             mayReadTake(id, accountKey) &&
-            !loaded.some((row) => row.id === comparedKey || row.jobId === comparedKey)
+            !loaded.some((row) => row.id === comparedKey || row.jobId === comparedKey) &&
+            !loaded.some((row) => row.id === id || row.jobId === id)
           ) {
-            // The recording this compared is gone from History; its answer is not published, and
-            // cancelling hands the take's copy to the owner's erasure.
+            // The recording this compared is gone from History and the comparison never became a
+            // row of its own: its answer is not published, and cancelling hands the take's copy to
+            // the owner's erasure. A comparison already in History is its own row and stays.
             AppGroupStorage.takeAuthority.cancel(id);
             continue;
           }
@@ -837,6 +839,21 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       await ensureLoaded();
       return exclusive(async () => {
         const accountKey = currentAccountKey();
+        const comparedKey = COMPARISON_JOB_ID.exec(takeId)?.[1];
+        if (comparedKey) {
+          const rows = get().transcripts;
+          const own = rows.find((row) => row.id === takeId || row.jobId === takeId);
+          const sourceKept = rows.some(
+            (row) => row.id === comparedKey || row.jobId === comparedKey,
+          );
+          // A recovery that began before the recording was deleted must not publish after it: the
+          // comparison is cancelled unless it already is a completed row of its own.
+          if (!sourceKept && own?.status !== 'completed') {
+            if (mayReadTake(takeId, accountKey)) AppGroupStorage.takeAuthority.cancel(takeId);
+            if (own) set({ transcripts: rows.filter((row) => row !== own) });
+            return false;
+          }
+        }
         const saved = await saveHistoryWinner(
           AppGroupStorage.takeAuthority,
           takeId,
