@@ -18,7 +18,8 @@ struct BenchEnvironment {
 
   func geometry() -> KeyGeometry { KeyGeometry.nominal(language: language, layout: layout) }
 
-  /// The layout in benchmark file names: Russian's rows are ЙЦУКЕН whatever the layout setting.
+  /// The layout in benchmark file names: Russian's and Ukrainian's rows are ЙЦУКЕН whatever
+  /// the layout setting.
   var layoutName: String { language.drawsLatinLayout ? layout.rawValue : "jcuken" }
 
   /// Text as a benchmark compares it with what was meant: as written, but in Russian е stands

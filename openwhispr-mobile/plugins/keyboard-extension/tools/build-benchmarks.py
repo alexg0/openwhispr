@@ -6,14 +6,19 @@ same downloads gives the same bytes. The test splits are frozen: their SHA-256 h
 tests/benchmarks/README.md, and this script refuses to overwrite a test split that differs.
 
 Sources (see data/LICENSES.md):
-- Universal Dependencies English-EWT, German-GSD, Spanish-GSD, French-GSD and Russian-GSD
-  (CC BY-SA 4.0): sentences.
+- Universal Dependencies English-EWT, German-GSD, Spanish-GSD, French-GSD, Russian-GSD and
+  Ukrainian-ParlaMint (CC BY-SA 4.0): sentences, and Ukrainian's swipe words.
 - Wikipedia "Lists of common misspellings/For machines", "Liste von Tippfehlern",
   "Helferlein/Rechtschreibprüfung/Wortliste", "Corrector ortográfico/Listado" and "Liste de fautes d'orthographe courantes" (CC BY-SA 4.0).
 - OpenSubtitles 2018 frequency lists from hermitdave/FrequencyWords (CC BY-SA 4.0): swipe words.
 
 Russian has no list of real misspellings (Russian Wikipedia keeps its typo list as patterns, not
 word pairs) and no accent set: ё is optional, so a word typed without it is already right.
+
+Ukrainian has neither: no list of real misspellings has been added, and it has no accents to leave
+out. Its swipe words come from the training split of UD Ukrainian-ParlaMint rather than
+OpenSubtitles, whose Ukrainian list splits words at their apostrophe ("пам", "ять") and holds
+Russian ("что").
 """
 
 import hashlib
@@ -33,6 +38,7 @@ LETTERS = {
     "es": "abcdefghijklmnopqrstuvwxyzáéíóúüñ",
     "fr": "abcdefghijklmnopqrstuvwxyzàâæçéèêëîïôœùûüÿ",
     "ru": "абвгдеёжзийклмнопрстуфхцчшщъыьэюя",
+    "uk": "абвгґдеєжзиіїйклмнопрстуфхцчшщьюяʼ",
 }
 # The letter a key types for an accented one on a keyboard without accent keys (Spanish, French
 # and the German layout without umlaut keys, where ß is ss as Germans write it without one). ñ
@@ -57,6 +63,9 @@ ROWS = {
     ("fr", "azerty"): ["azertyuiop", "qsdfghjklm", "wxcvbn"],
     # ЙЦУКЕН. ё is typed by holding е and ъ by holding ь, so neither has a key of its own.
     ("ru", "jcuken"): ["йцукенгшщзх", "фывапролджэ", "ячсмитьбю"],
+    # Apple's Ukrainian rows: ґ, є and ї have keys of their own, and the apostrophe ʼ (U+02BC)
+    # ends the home row. It is never a slip's letter (see `neighbours`).
+    ("uk", "jcuken"): ["йцукенгшщзхї", "фівапролджєʼ", "ячсмитьбюґ"],
 }
 
 
@@ -77,7 +86,9 @@ def neighbours(rows):
     for a, (ax, ay) in centres.items():
         near = []
         for b, (bx, by) in centres.items():
-            if a == b:
+            # Ukrainian's apostrophe key stands in its row, but slips are drawn among letters:
+            # one onto ʼ would read as a letter left out, since keys leave ʼ out.
+            if a == b or b == "ʼ":
                 continue
             dx, dy = abs(ax - bx), abs(ay - by)
             if (dy == 0 and dx <= 1.01) or (dy == 1 and dx <= 0.8):
@@ -122,6 +133,16 @@ def plain_russian(sentence):
     entities: they become „…“, which Russian also uses."""
     sentence = sentence.replace("``", "„").replace("&#39;&#39;", "“")
     return html.unescape(sentence).replace("\u0301", "")
+
+
+# An apostrophe between two letters. ʼ is a letter to Python (Lm), so it is named apart.
+IN_WORD_APOSTROPHE = re.compile(r"(?<=[^\W\d_ʼ])['’‘`](?=[^\W\d_ʼ])")
+
+
+def plain_ukrainian(text):
+    """Ukrainian-ParlaMint writes the apostrophe as ' ("пам'ять"); Apple's Ukrainian keyboard
+    types ʼ (U+02BC), so words are written with that. Stress marks go as in Russian."""
+    return IN_WORD_APOSTROPHE.sub("ʼ", text.replace("\u0301", ""))
 
 
 # --- Real misspellings -----------------------------------------------------------------------
@@ -390,6 +411,21 @@ def accents(sentences, language, seed, count):
 # --- Swipe words -----------------------------------------------------------------------------
 
 
+def ud_swipe_words(folder, language):
+    """`word<TAB>count` for the words of two keys or more a treebank's training split uses at
+    least twice, lower case, commonest first."""
+    counts = {}
+    for line in (CACHE / folder / "train.conllu").read_text(encoding="utf-8").splitlines():
+        columns = line.split("\t")
+        if len(columns) < 10 or not columns[0].isdigit():
+            continue
+        word = plain_ukrainian(columns[1]).lower()
+        if len(word.replace("ʼ", "")) >= 2 and plain_word(word, language):
+            counts[word] = counts.get(word, 0) + 1
+    ranked = sorted((item for item in counts.items() if item[1] >= 2), key=lambda item: (-item[1], item[0]))
+    return [f"{word}\t{count}" for word, count in ranked]
+
+
 def swipe_words(language, count=10000):
     rows = []
     for line in (CACHE / f"opensubtitles-freq/{language}_50k.txt").read_text(encoding="utf-8").splitlines():
@@ -411,7 +447,7 @@ def main(only):
     misspellings = {"en": english_misspellings, "de": german_misspellings, "es": spanish_misspellings, "fr": french_misspellings}
     sources = (
         ("en", "ud-en-ewt", "qwerty"), ("de", "ud-de-gsd", "qwertz"), ("es", "ud-es-gsd", "qwerty"),
-        ("fr", "ud-fr-gsd", "azerty"), ("ru", "ud-ru-gsd", "jcuken"),
+        ("fr", "ud-fr-gsd", "azerty"), ("ru", "ud-ru-gsd", "jcuken"), ("uk", "ud-uk-parlamint", "jcuken"),
     )
     for language, folder, layout in sources:
         if only and language not in only:
@@ -420,6 +456,8 @@ def main(only):
         test = ud_sentences(folder, "test")
         if language == "ru":
             dev, test = [plain_russian(s) for s in dev], [plain_russian(s) for s in test]
+        if language == "uk":
+            dev, test = [plain_ukrainian(s) for s in dev], [plain_ukrainian(s) for s in test]
         write(f"sentences.{language}.dev.txt", dev, frozen=False)
         write(f"sentences.{language}.test.txt", test, frozen=True)
         write(f"typos.{language}-{layout}.dev.tsv", typos(dev, language, layout, 1101, 5000), frozen=False)
@@ -429,7 +467,7 @@ def main(only):
             plain = "qwertz_no_umlauts"
             write(f"typos.de-{plain}.dev.tsv", typos(dev, language, plain, 1101, 5000), frozen=False)
             write(f"typos.de-{plain}.test.tsv", typos(test, language, plain, 2202, 5000), frozen=True)
-        if language not in ("en", "ru"):
+        if language not in ("en", "ru", "uk"):
             write(f"accents.{language}.dev.tsv", accents(dev, language, 3303, 5000), frozen=False)
             write(f"accents.{language}.test.tsv", accents(test, language, 4404, 5000), frozen=True)
         lists = {"misspellings": misspellings[language]()} if language in misspellings else {}
@@ -439,7 +477,8 @@ def main(only):
             for split in ("dev", "test"):
                 rows = [f"{wrong}\t{right}" for wrong, right in sorted(pairs.items()) if split_of(wrong) == split]
                 write(f"{name}.{language}.{split}.tsv", rows, frozen=split == "test")
-        write(f"swipe-words.{language}.tsv", swipe_words(language), frozen=True)
+        words = ud_swipe_words(folder, language) if language == "uk" else swipe_words(language)
+        write(f"swipe-words.{language}.tsv", words, frozen=True)
 
 
 if __name__ == "__main__":

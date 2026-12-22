@@ -15,7 +15,7 @@ extension TypingTests {
     runSessionTests(BenchEnvironment(plugin: plugin, language: .english, layout: .qwerty, split: "dev"))
     // The keyboard asks for the word list to be read ahead as it appears.
     let commonWords: [TypingLanguage: String] = [
-      .english: "the", .german: "der", .spanish: "que", .french: "que", .russian: "что",
+      .english: "the", .german: "der", .spanish: "que", .french: "que", .russian: "что", .ukrainian: "що",
     ]
     for language in TypingLanguage.alphabetic {
       let lexicon = BenchEnvironment(plugin: plugin, language: language, layout: .qwerty, split: "dev").lexicon()

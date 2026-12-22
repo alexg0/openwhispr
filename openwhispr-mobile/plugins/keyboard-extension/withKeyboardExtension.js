@@ -35,6 +35,7 @@ const RESOURCE_FILES = [
   'lexicon-es.bin',
   'lexicon-fr.bin',
   'lexicon-ru.bin',
+  'lexicon-uk.bin',
   'lexicon-zh.bin',
   'emoji.bin',
 ];

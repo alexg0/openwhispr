@@ -408,6 +408,7 @@ const KEYBOARD_RESOURCES = [
   'lexicon-es.bin',
   'lexicon-fr.bin',
   'lexicon-ru.bin',
+  'lexicon-uk.bin',
   'lexicon-zh.bin',
 ];
 

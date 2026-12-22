@@ -4563,7 +4563,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       layoutMode == .letters, !isNumberPadShown, let engine = loadedTypingEngine(),
       engine.session.policy.suggests, swipeDecoder != nil,
       let key = keyboardRowsStack.hitTest(point, with: nil) as? KeyButton,
-      let code = key.output?.utf16.first, code != 0x27, letterButtonsByCode[code] === key
+      let code = key.output?.utf16.first, code != 0x27, code != 0x2BC, letterButtonsByCode[code] === key
     else { return nil }
     return engine.corrector.geometry.pitch
   }
@@ -4656,8 +4656,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let context = engine.session.nextLetterContext()
     let previous = context.sentenceStart
       ? TypingLexicon.sentenceStart : context.previous.flatMap { engine.lexicon.id(of: $0) }
-    guard let letter = model.letter(at: point, prefix: engine.lexicon.key(of: context.prefix), previousID: previous)
-    else { return nil }
+    let afterApostrophe = context.prefix.last.map(engine.corrector.language.isApostrophe) ?? false
+    guard let letter = model.letter(
+      at: point, prefix: engine.lexicon.key(of: context.prefix), previousID: previous, afterApostrophe: afterApostrophe
+    ) else { return nil }
     return letterButtonsByCode[letter]
   }
 
@@ -4672,13 +4674,15 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   /// What holding a symbol key offers: the marks Spanish opens a question or an exclamation
-  /// with, and the quotation marks German, Spanish, French and Russian use.
+  /// with, the quotation marks German, Spanish, French, Russian and Ukrainian use, and the
+  /// hryvnia sign, which Apple's Ukrainian keyboard has in place of $.
   private func symbolAlternates(for output: String) -> [String] {
     switch (typingSettings.language, output) {
     case (.spanish, "?"): return ["\u{00BF}"]
     case (.spanish, "!"): return ["\u{00A1}"]
-    case (.german, "\""), (.spanish, "\""), (.french, "\""), (.russian, "\""):
+    case (.german, "\""), (.spanish, "\""), (.french, "\""), (.russian, "\""), (.ukrainian, "\""):
       return [typingSettings.language.quotes.open, typingSettings.language.quotes.close]
+    case (.ukrainian, "$"): return ["\u{20B4}"]
     default: return []
     }
   }
@@ -4941,6 +4945,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     case .spanish: return "Español"
     case .french: return "Français"
     case .russian: return "Русский"
+    case .ukrainian: return "Українська"
     case .chinese: return "简体拼音"
     }
   }
@@ -4972,6 +4977,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         self?.pickSwissFrench()
       },
       languageAction(.russian, "Русский"),
+      languageAction(.ukrainian, "Українська"),
       languageAction(.chinese, "简体拼音"),
       UIAction(title: "Other (no typing help)", state: hasHelp || isSwissFrench ? .off : .on) { [weak self] _ in
         self?.pickOtherTypingLanguage()
@@ -4980,7 +4986,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private func makeTypingLayoutActions() -> [UIAction] {
-    // Russian has one layout; the Latin setting stays for the other languages.
+    // Russian and Ukrainian have one layout each; the Latin setting stays for the other languages.
     guard typingSettings.rowsLanguage.drawsLatinLayout else {
       return [UIAction(title: "ЙЦУКЕН", state: .on) { _ in }]
     }
@@ -5689,7 +5695,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       // The face is a closing quote; what it types depends on the text before it.
       switch key.output {
       case "\"": button.accessibilityLabel = "quotation mark"
-      case "'": button.accessibilityLabel = "apostrophe"
+      case "'", String(KeyRows.ukrainianApostrophe): button.accessibilityLabel = "apostrophe"
       default: break
       }
       button.addTarget(self, action: #selector(handleCharacterKeyTapped(_:forEvent:)), for: .touchUpInside)
@@ -5767,8 +5773,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       item.bottomAnchor.constraint(equalTo: rowContainer.bottomAnchor).isActive = true
     }
     let span = isLetters ? CGFloat(keys.arrangedSubviews.count) : 7
-    // Russian's nine letters leave the function keys less than their usual width: they take
-    // what the letters leave, a letter's width, as on Apple's Russian keyboard.
+    // Russian's nine letters and Ukrainian's ten leave the function keys less than their usual
+    // width: they take what the letters leave, a letter's width, as on Apple's keyboards for them.
     let functionKeyWidth: UILayoutPriority = isLetters ? .defaultHigh : .required
     NSLayoutConstraint.activate([
       leadingKey.leadingAnchor.constraint(equalTo: rowContainer.leadingAnchor),
@@ -6078,7 +6084,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     for button in characterButtons {
       guard let output = button.output else { continue }
-      let isLetter = output.first?.isLetter == true
+      // Ukrainian's ʼ is a letter to Unicode, but its key is drawn as the apostrophe it looks like.
+      let isLetter = output.first?.isLetter == true && output.first != KeyRows.ukrainianApostrophe
       button.setTitle(isShiftEnabled && isLetter ? output.uppercased() : output, for: .normal)
       button.titleLabel?.font = (isShiftEnabled || !isLetter) ? metrics.keycaps.uppercase : metrics.keycaps.lowercase
       button.titleBaselineFromCenter =

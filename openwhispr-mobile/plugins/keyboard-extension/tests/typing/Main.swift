@@ -3,12 +3,12 @@ import Foundation
 /// The typing engines' benchmarks and unit tests, built with plain swiftc (no UIKit).
 ///
 ///     keyboard-typing <plugin dir> test
-///     keyboard-typing <plugin dir> autocorrect <en|de|es|fr|ru> [layout] <dev|test> [-v] [centerPoints=1] [name=value …]
-///     keyboard-typing <plugin dir> tap-sentences <en|de|es|fr|ru> [layout] <dev|test> [-v] [noise=0.35] [spatial=0] [name=value …]
-///     keyboard-typing <plugin dir> swipe <en|de|es|fr|ru> [layout] <dev|test> [-v] [name=value …]
-///     keyboard-typing <plugin dir> swipe-sentences <en|de|es|fr|ru> [layout] <dev|test> [-v] [name=value …]
+///     keyboard-typing <plugin dir> autocorrect <en|de|es|fr|ru|uk> [layout] <dev|test> [-v] [centerPoints=1] [name=value …]
+///     keyboard-typing <plugin dir> tap-sentences <en|de|es|fr|ru|uk> [layout] <dev|test> [-v] [noise=0.35] [spatial=0] [name=value …]
+///     keyboard-typing <plugin dir> swipe <en|de|es|fr|ru|uk> [layout] <dev|test> [-v] [name=value …]
+///     keyboard-typing <plugin dir> swipe-sentences <en|de|es|fr|ru|uk> [layout] <dev|test> [-v] [name=value …]
 ///     keyboard-typing <plugin dir> swipe-real <en|de> [-v] [name=value …]
-///     keyboard-typing <plugin dir> targets <en|de|es|fr|ru> [layout] <dev|test> [name=value …]
+///     keyboard-typing <plugin dir> targets <en|de|es|fr|ru|uk> [layout] <dev|test> [name=value …]
 ///     keyboard-typing <plugin dir> pinyin <dev|test> [chat] [-v] [name=value …]
 ///     keyboard-typing <plugin dir> pinyin-typos <dev|test> [-v] [name=value …]
 ///     keyboard-typing <plugin dir> pinyin-taps <dev|test> [chat] [-v] [noise=0.25] [name=value …]
@@ -19,7 +19,7 @@ import Foundation
 ///
 /// The pinyin commands are Simplified Chinese; `chat` runs them on the everyday sentences
 /// rather than the treebank's. `layout` is qwerty, qwertz, qwertz_no_umlauts or azerty, the
-/// language's own when left out; Russian has only its ЙЦУКЕН rows. `name=value` sets one of
+/// language's own when left out; Russian and Ukrainian have only their ЙЦУКЕН rows. `name=value` sets one of
 /// the benchmarked engine's parameters; `-v` prints every failure.
 @main
 enum TypingMain {
@@ -45,7 +45,7 @@ enum TypingMain {
 
     func environment(layoutAt index: Int?) -> BenchEnvironment {
       guard let language = positional.first.flatMap(TypingLanguage.init(rawValue:)), !language.composesReadings else {
-        fatalError("Expected a language: en, de, es, fr or ru")
+        fatalError("Expected a language: en, de, es, fr, ru or uk")
       }
       let layout = index.flatMap { positional.indices.contains($0) ? KeyLayoutKind(rawValue: positional[$0]) : nil }
         ?? language.defaultLayout

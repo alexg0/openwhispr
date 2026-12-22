@@ -25,7 +25,7 @@ export interface RunRecord {
 export type KeyboardTone = 'default' | 'formal' | 'casual' | 'very_casual' | 'excited' | 'raw';
 // 'other': a language the keyboard has no word list for, typed without suggestions or autocorrect.
 // 'fr_CH': the same, with è, é and à on keys of their own ('fr' is French with typing help).
-export type KeyboardTypingLanguage = 'en' | 'de' | 'es' | 'fr' | 'ru' | 'fr_CH' | 'zh' | 'other';
+export type KeyboardTypingLanguage = 'en' | 'de' | 'es' | 'fr' | 'ru' | 'uk' | 'fr_CH' | 'zh' | 'other';
 export type KeyboardTypingLayout = 'qwerty' | 'qwertz' | 'qwertz_no_umlauts' | 'azerty';
 export type InferenceMode = 'openwhispr' | 'local' | 'providers';
 export type AppearancePreference = 'system' | 'light' | 'dark';

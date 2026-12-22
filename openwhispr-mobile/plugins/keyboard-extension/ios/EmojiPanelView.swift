@@ -709,9 +709,9 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
 
   private func updateSearchField() {
     let showsQuery = isSearching && !searchText.isEmpty
-    searchLabel.text = showsQuery ? searchText : text("Search Emoji", "Emoji suchen", "Buscar emoji", "Rechercher un emoji", "Поиск эмодзи", "搜索表情符号 (English)")
+    searchLabel.text = showsQuery ? searchText : text("Search Emoji", "Emoji suchen", "Buscar emoji", "Rechercher un emoji", "Поиск эмодзи", "Пошук емодзі", "搜索表情符号 (English)")
     searchLabel.textColor = showsQuery ? .label : .secondaryLabel
-    searchField.accessibilityLabel = text("Search Emoji", "Emoji suchen", "Buscar emoji", "Rechercher un emoji", "Поиск эмодзи", "搜索表情符号")
+    searchField.accessibilityLabel = text("Search Emoji", "Emoji suchen", "Buscar emoji", "Rechercher un emoji", "Поиск эмодзи", "Пошук емодзі", "搜索表情符号")
     searchField.accessibilityValue = showsQuery ? searchText : nil
     caret.isHidden = !isSearching
     cancelSearchButton.isHidden = !isSearching
@@ -864,21 +864,22 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
     for button in tabButtons {
       button.accessibilityLabel = sectionTitle(for: button.tag)
     }
-    cancelSearchButton.accessibilityLabel = text("Cancel", "Abbrechen", "Cancelar", "Annuler", "Отмена", "取消")
-    lettersButton.accessibilityLabel = text("Letters", "Buchstaben", "Letras", "Lettres", "Буквы", "字母")
-    deleteButton.accessibilityLabel = text("Delete", "Löschen", "Eliminar", "Supprimer", "Удалить", "删除")
-    emptyLabel.text = text("No Emoji Found", "Keine Emojis gefunden", "No se han encontrado emojis", "Aucun emoji trouvé", "Эмодзи не найдены", "未找到表情符号")
+    cancelSearchButton.accessibilityLabel = text("Cancel", "Abbrechen", "Cancelar", "Annuler", "Отмена", "Скасувати", "取消")
+    lettersButton.accessibilityLabel = text("Letters", "Buchstaben", "Letras", "Lettres", "Буквы", "Літери", "字母")
+    deleteButton.accessibilityLabel = text("Delete", "Löschen", "Eliminar", "Supprimer", "Удалить", "Видалити", "删除")
+    emptyLabel.text = text("No Emoji Found", "Keine Emojis gefunden", "No se han encontrado emojis", "Aucun emoji trouvé", "Эмодзи не найдены", "Емодзі не знайдено", "未找到表情符号")
     updateSectionHeader(animated: false)
     updateSearchField()
   }
 
-  private func text(_ english: String, _ german: String, _ spanish: String, _ french: String, _ russian: String, _ chinese: String) -> String {
+  private func text(_ english: String, _ german: String, _ spanish: String, _ french: String, _ russian: String, _ ukrainian: String, _ chinese: String) -> String {
     switch language {
     case .english: return english
     case .german: return german
     case .spanish: return spanish
     case .french: return french
     case .russian: return russian
+    case .ukrainian: return ukrainian
     case .chinese: return chinese
     }
   }

@@ -28,6 +28,8 @@ enum TargetsBench {
     var context: [UInt16]? = []
     var wordPrevious: Int?
     var token: Substring = ""
+    /// The tap before was on Ukrainian's apostrophe key, which the word's key leaves out.
+    var afterApostrophe = false
 
     /// One noisy tap aimed at a key, read with the fixed targets and the dynamic ones.
     func tap(_ code: UInt16) {
@@ -38,7 +40,9 @@ enum TargetsBench {
       )
       let fixed = model.fixedLetter(at: point)
       let started = DispatchTime.now().uptimeNanoseconds
-      let dynamic = model.letter(at: point, prefix: context == nil ? nil : prefix, previousID: wordPrevious)
+      let dynamic = model.letter(
+        at: point, prefix: context == nil ? nil : prefix, previousID: wordPrevious, afterApostrophe: afterApostrophe
+      )
       let took = Double(DispatchTime.now().uptimeNanoseconds - started) / 1e9
       result.seconds += took
       result.slowest = max(result.slowest, took)
@@ -65,9 +69,18 @@ enum TargetsBench {
         context = []
         wordPrevious = previousID
         prefix.removeAll(keepingCapacity: true)
+        afterApostrophe = false
         var letters = ""
         for character in token.lowercased() {
           let units = Array(String(character).utf16)
+          if character == KeyRows.ukrainianApostrophe {
+            // Ukrainian's ʼ has a key of its own and stays in the word ("мʼясо"); the letter
+            // after it is read as following it.
+            tap(UInt16(0x2BC))
+            afterApostrophe = true
+            letters.append(character)
+            continue
+          }
           if character == "'" || character == "\u{2019}" {
             // A French elision is a word: the apostrophe ends it, and the next word follows.
             guard elisions.contains(letters), let elision = lexicon.id(of: letters + "'") else {
@@ -84,6 +97,7 @@ enum TargetsBench {
             // A new word starts after a hyphen or a quote, with nothing known before it;
             // after a digit ("3rd", "10am") what follows isn't a word at all.
             prefix.removeAll(keepingCapacity: true)
+            afterApostrophe = false
             letters = ""
             context = character.isNumber ? nil : []
             wordPrevious = nil
@@ -94,6 +108,7 @@ enum TargetsBench {
           // out of its keys; elsewhere this is the letter itself.
           for code in lexicon.key(of: geometry.plainlyTyped(character)) {
             tap(code)
+            afterApostrophe = false
             prefix.append(code)
           }
         }

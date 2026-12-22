@@ -5,6 +5,7 @@
     python3 -I tools/build-lexicon.py es
     python3 -I tools/build-lexicon.py fr
     python3 -I tools/build-lexicon.py ru
+    python3 -I tools/build-lexicon.py uk
 
 Reads the corpora `tools/fetch-sources.sh` downloaded into data/.cache (Leipzig Corpora Collection
 and Tatoeba; see data/LICENSES.md) and writes ios/Resources/lexicon-<lang>.bin, the file
@@ -39,6 +40,11 @@ follows one is the next word: "l'homme" is "l'" then "homme".
 
 Russian (version 2) folds ё into е, the key ё is held on, so "еще" finds "ещё". Russian may write
 either, so both spellings stay words of their own.
+
+Ukrainian (version 1) writes its apostrophe as ʼ (U+02BC), the character Apple's Ukrainian
+keyboard types; text writes it as ' ’ ‘ or ` too, and all of them in a word become ʼ ("мʼясо").
+The key drops it as it drops ', so "мясо" finds "мʼясо". Stress marks (U+0301), which
+Wikipedia puts on many words, are dropped before words are read.
 """
 
 import bz2
@@ -110,6 +116,18 @@ CONFIG = {
         # never merged into the one with it.
         "accents_optional": True,
     },
+    "uk": {
+        "letters": "абвгґдеєжзиіїйклмнопрстуфхцчшщьюя",
+        # Wikipedia only: Leipzig's Ukrainian news and web corpora could not be downloaded when
+        # this list was built (its servers timed out; the wiki corpus came from the Internet Archive).
+        "leipzig": {"wiki": "leipzig-ukr-wiki"},
+        "tatoeba": "tatoeba-ukr",
+        # Kept in step with Autocorrector's single-letter words (ios/Autocorrector.swift).
+        "single_letter_words": {"а", "в", "з", "і", "й", "о", "у", "я"},
+        "max_words": 250_000,
+        "min_count": 6,
+        "apostrophe": "ʼ",
+    },
 }
 # What a folded key drops, kept in step with TypingLexicon.key(of:folding:) (ios/TypingLexicon.swift).
 FOLD = {
@@ -123,12 +141,15 @@ MIN_COUNT = 12
 MIN_PAIR_COUNT = 3
 MAX_PAIRS = 1_400_000
 TOKEN = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)*|\d+")
+# An apostrophe between two letters, in any of the ways text writes it. ʼ is a letter to Python
+# (Lm), so the letters around it are named without it.
+IN_WORD_APOSTROPHE = re.compile(r"(?<=[^\W\d_ʼ])['’‘`ʼ](?=[^\W\d_ʼ])")
 SENTENCE_BREAK = re.compile(r"[.!?]")
 WARNED = set()
 
 
 def key_of(form):
-    return form.lower().replace("'", "")
+    return form.lower().replace("'", "").replace("ʼ", "")
 
 
 def trie_key(form, config):
@@ -178,9 +199,19 @@ def sentences(config):
         print(f"  missing {config['tatoeba']}, skipped", file=sys.stderr)
 
 
-def tokens(sentence, letters, elisions=frozenset()):
+def written_with(sentence, apostrophe):
+    """The sentence with a language's own apostrophe in its words and without stress marks. A
+    ʼ anywhere else is a quotation mark, and goes."""
+    sentence = sentence.replace("\u0301", "")
+    sentence = IN_WORD_APOSTROPHE.sub("\x01", sentence).replace("ʼ", " ")
+    return sentence.replace("\x01", apostrophe)
+
+
+def tokens(sentence, letters, elisions=frozenset(), apostrophe="'"):
     """(form or None, starts a sentence). None stands for a number or a word outside the
     alphabet: it is no word, and no word pair spans it."""
+    if apostrophe != "'":
+        sentence = written_with(sentence, apostrophe)
     result = []
     starts, cursor = True, 0
     for match in TOKEN.finditer(sentence):
@@ -189,7 +220,7 @@ def tokens(sentence, letters, elisions=frozenset()):
         cursor = match.end()
         whole = match.group().replace("’", "'")
         for form in split_elisions(whole, elisions) if elisions else (whole,):
-            if form[0].isdigit() or any(c not in letters and c != "'" for c in form.lower()):
+            if form[0].isdigit() or any(c not in letters and c != apostrophe for c in form.lower()):
                 result.append((None, starts))
             else:
                 result.append((form, starts))
@@ -207,7 +238,7 @@ def choose_vocabulary(language, config):
     curated = Counter()  # key -> count in Tatoeba, whose sentences are proofread
     totals = Counter()
     for kind, sentence in sentences(config):
-        for form, starts in tokens(sentence, letters, elisions):
+        for form, starts in tokens(sentence, letters, elisions, config.get("apostrophe", "'")):
             if form is None:
                 continue
             (initial if starts else inside)[form] += 1
@@ -492,7 +523,7 @@ def count_pairs(config, ids, forms_by_key, merged):
     shift = 1 << 20
     for _, sentence in sentences(config):
         previous = 0
-        for form, starts in tokens(sentence, letters, elisions):
+        for form, starts in tokens(sentence, letters, elisions, config.get("apostrophe", "'")):
             if starts:
                 previous = 0
             if form is None:
