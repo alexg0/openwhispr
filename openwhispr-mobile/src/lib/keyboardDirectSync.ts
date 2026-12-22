@@ -44,8 +44,10 @@ export interface KeyboardDirectConfig {
   enabled: boolean;
   disabledReason: KeyboardDirectDisabledReason | null;
   /**
-   * The active profile's options run only in the app, so the keyboard hands every dictation over.
-   * The voice assistant's wand keeps its own route and stays in place.
+   * The active profile cannot be dictated under in the keyboard (it sets cleanup options or
+   * request JSON, or its route is one the keyboard cannot send), so the keyboard hands every
+   * dictation to the app, which runs the profile. Only the voice assistant's wand stays in place,
+   * on the route it has with no profile.
    */
   dictationHandoff?: true;
   engine: 'cloud' | 'local';
@@ -258,8 +260,8 @@ function disabledReason(inputs: KeyboardDirectInputs): KeyboardDirectDisabledRea
 
 /** Pure: the first failing condition, in the spec's order, sets `disabledReason`. */
 export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): KeyboardDirectConfig {
-  // A profile that the keyboard cannot dictate under hands dictation to the app, but it says
-  // nothing about the wand: the wand keeps the eligibility the same take has with no profile.
+  // A profile that the keyboard cannot dictate under hands dictation to the app (the keyboard still
+  // opens the app as it does for any handed-off take), but it says nothing about the wand: the wand keeps the eligibility the same take has with no profile.
   const baseInputs: KeyboardDirectInputs = {
     ...inputs,
     profileNeedsApp: false,
@@ -267,8 +269,8 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
     route: inputs.baseRoute !== undefined ? inputs.baseRoute : inputs.route,
   };
   // An Offline profile dictates in place on the device and the wand keeps asking OpenWhispr Cloud
-  // (the snapshot carries both), so only a profile the keyboard cannot dictate under hands dictation
-  // to the app.
+  // (the snapshot carries both). Only a profile the keyboard cannot dictate under hands dictation
+  // to the app; an Offline profile never does.
   const wandRunsOnBase =
     inputs.assistant.onCloud && !isLocal(baseInputs) && disabledReason(baseInputs) === null;
   const profileHandsOff =
