@@ -12,10 +12,13 @@ import type { Transcript } from '@/types';
 
 type Row = Pick<Transcript, 'id' | 'requestContext' | 'localOnly' | 'takeTracked' | 'audioUrl'>;
 
-/** The recording a "Try with…" reads: the row's own file, or a settled take's seven-day copy. */
+/**
+ * The recording a "Try with…" reads: the seven-day copy the kept-audio index holds. Only a Home
+ * dictation is ever kept there, so the index entry is what says a row is one; a legacy row with
+ * just its own audioUrl may equally be a note or meeting dictation, which this never offers.
+ */
 export function tryWithSourceAudio(row: Row): string | undefined {
-  // A legacy Home row keeps a copy in the index too, while its own audioUrl is cleared.
-  return keptTakeAudioFor(row.id)?.uri ?? (row.takeTracked ? undefined : row.audioUrl);
+  return keptTakeAudioFor(row.id)?.uri;
 }
 
 /**

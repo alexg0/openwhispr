@@ -1926,6 +1926,7 @@ describe('Try with another profile', () => {
   let owner: ReturnType<typeof installFakeTakeAuthority>;
   beforeEach(() => {
     owner = installFakeTakeAuthority();
+    keepsAppRecording();
     mockTranscribeAndCleanup.mockResolvedValue({
       text: 'clean transcript',
       originalText: 'raw transcript',
@@ -1941,6 +1942,12 @@ describe('Try with another profile', () => {
   });
   const appRecording = (): Transcript =>
     failedTranscript({ requestContext: 'recording', keyboardTone: undefined });
+  // Only the kept-audio index says a row is a Home dictation, so a profile rerun reads its entry.
+  const keepsAppRecording = (): void => {
+    mockLoadKeptTakeAudio.mockReturnValue([
+      { id: 't1', uri: appRecording().audioUrl!, expiresAt: Date.now() + 60_000 },
+    ]);
+  };
 
   it('reruns an app recording through Offline: local speech, Apple cleanup, its prompt', async () => {
     useTranscriptStore.setState({ transcripts: [appRecording()] });
@@ -2011,7 +2018,7 @@ describe('Try with another profile', () => {
     expect(sent.jobId).not.toMatch(/-retry-/);
   });
 
-  it('saves, reports and syncs nothing when Clear removed the source mid-rerun, and erases its audio', async () => {
+  it('saves, reports and syncs nothing when Clear removed the source mid-rerun, and leaves its kept copy to the index', async () => {
     const descriptor = Object.getOwnPropertyDescriptor(Platform, 'OS')!;
     Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
     useTranscriptStore.setState({ transcripts: [appRecording()] });
@@ -2037,10 +2044,11 @@ describe('Try with another profile', () => {
     }
     expect(useTranscriptStore.getState().transcripts).toEqual([]);
     expect(mockLogTranscriptionCompleted).not.toHaveBeenCalled();
-    expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledTimes(1);
+    // The kept copy belongs to the index, which erases it, never the rerun.
+    expect(mockDeleteManagedTranscriptAudio).not.toHaveBeenCalled();
   });
 
-  it('keeps the audio of a cleared source until the last of two reruns has let go of it', async () => {
+  it('never deletes the kept copy of a cleared source, however many reruns were running', async () => {
     const descriptor = Object.getOwnPropertyDescriptor(Platform, 'OS')!;
     Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
     const row = appRecording();
@@ -2067,14 +2075,13 @@ describe('Try with another profile', () => {
       await jest.requireActual<typeof import('timers/promises')>('timers/promises').setImmediate();
       expect(releases).toHaveLength(2);
       await useTranscriptStore.getState().clearTranscripts();
-      expect(mockDeleteManagedTranscriptAudio).not.toHaveBeenCalled();
+      // Clear removes the row's own file once; a rerun reading the kept copy never adds a delete.
+      expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledTimes(1);
       releases[0]();
       await first;
-      expect(mockDeleteManagedTranscriptAudio).not.toHaveBeenCalled();
       releases[1]();
       await second;
       expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledTimes(1);
-      expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledWith(row.audioUrl);
     } finally {
       Object.defineProperty(Platform, 'OS', descriptor);
     }
@@ -2423,6 +2430,7 @@ describe('Try with another profile', () => {
     });
 
     it('refuses once the kept copy is gone, sending nothing and leaving the row as it was', async () => {
+      mockLoadKeptTakeAudio.mockReturnValue([]);
       const original = settledTake();
       useTranscriptStore.setState({ transcripts: [original] });
       await expect(
@@ -2436,6 +2444,7 @@ describe('Try with another profile', () => {
     it('lists only the profiles that may run it: none without a copy, Offline only when it stayed local', () => {
       const { eligibleTryWithProfiles } =
         jest.requireActual<typeof import('@/lib/tryWithProfiles')>('@/lib/tryWithProfiles');
+      mockLoadKeptTakeAudio.mockReturnValue([]);
       expect(eligibleTryWithProfiles(settledTake())).toEqual([]);
       keep();
       const names = (row: Transcript): string[] =>

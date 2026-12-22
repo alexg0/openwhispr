@@ -27,3 +27,10 @@ it('has no source when neither the row nor the index holds audio', () => {
   mockKept.mockReturnValue(undefined);
   expect(tryWithSourceAudio(legacyRow)).toBeUndefined();
 });
+
+it('never reads the own file of a legacy row the index never kept, which may be a note dictation', () => {
+  mockKept.mockReturnValue(undefined);
+  expect(
+    tryWithSourceAudio({ ...legacyRow, audioUrl: 'file://note-dictation.m4a' }),
+  ).toBeUndefined();
+});
