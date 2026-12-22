@@ -23,14 +23,20 @@ export function isDictationContext(
 export function buildDictationHintTiers(includeSnippetTriggers: boolean): string[][] {
   const dict = useDictionaryStore.getState();
   const { hints: shared, hiddenOnlyKeys } = useSharedDictionaryStore.getState();
-  const customDictionary = dict.isLoaded
-    ? dict.entries
-        .filter((e) => !(e.sharedAt && hiddenOnlyKeys.has(sharedWordKey(e.word))))
-        .map((e) => e.word)
+  const usable = dict.isLoaded
+    ? dict.entries.filter((e) => !(e.sharedAt && hiddenOnlyKeys.has(sharedWordKey(e.word))))
     : [];
+  const customDictionary = usable.filter((e) => !e.autoAdded).map((e) => e.word);
+  const autoAdded = usable.filter((e) => e.autoAdded).map((e) => e.word);
   const snippetState = useSnippetsStore.getState();
   const snippets = snippetState.isLoaded ? snippetState.entries : [];
-  return getDictionaryHintTiers(customDictionary, snippets, shared, includeSnippetTriggers);
+  return getDictionaryHintTiers(
+    customDictionary,
+    snippets,
+    shared,
+    includeSnippetTriggers,
+    autoAdded,
+  );
 }
 
 // The ranked hints as one list, personal words first.

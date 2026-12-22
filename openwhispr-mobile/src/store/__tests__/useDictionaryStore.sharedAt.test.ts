@@ -92,3 +92,79 @@ describe('taking a moved word back', () => {
     expect(readRow()).toMatchObject({ sharedAt: null, sharedAtCleared: 0, pendingSync: 0 });
   });
 });
+
+// OPEN-22: words the keyboard judged were fixed are added flagged Auto-added; Keep makes one a
+// manual word and Remove stops the same word coming back.
+describe('auto-added words', () => {
+  it('adds a candidate as a learned word flagged with why it was added', () => {
+    const added = useDictionaryStore
+      .getState()
+      .addAutoAddedWords([{ word: 'Grafana', reason: 'speech' }]);
+
+    expect(added).toBe(1);
+    expect(useDictionaryStore.getState().entries).toEqual([
+      expect.objectContaining({
+        word: 'Grafana',
+        source: 'learned',
+        autoAdded: true,
+        autoReason: 'speech',
+      }),
+    ]);
+  });
+
+  it('skips a word already in the dictionary, in any case', () => {
+    insertRow({ word: 'Grafana', sharedAt: null });
+
+    const added = useDictionaryStore
+      .getState()
+      .addAutoAddedWords([{ word: 'grafana', reason: 'speech' }]);
+
+    expect(added).toBe(0);
+    expect(mockDatabase.select().from(dictionaryEntries).all()).toEqual([
+      expect.objectContaining({ word: 'Grafana', source: 'manual', autoAdded: 0 }),
+    ]);
+  });
+
+  it('Keep makes it a manual word that syncs as one', () => {
+    useDictionaryStore.getState().addAutoAddedWords([{ word: 'kubectl', reason: 'cleanup' }]);
+
+    useDictionaryStore.getState().keepWord('kubectl');
+
+    expect(useDictionaryStore.getState().entries).toEqual([
+      expect.objectContaining({ word: 'kubectl', source: 'manual', autoAdded: false }),
+    ]);
+  });
+
+  it('Keep leaves a word the user typed themselves alone', () => {
+    useDictionaryStore.getState().addWords('Grafana');
+
+    useDictionaryStore.getState().keepWord('Grafana');
+
+    expect(useDictionaryStore.getState().entries[0]).toMatchObject({ source: 'manual' });
+  });
+
+  it('Remove drops it, and the same fix later does not bring it back', () => {
+    useDictionaryStore.getState().addAutoAddedWords([{ word: 'Grafana', reason: 'speech' }]);
+
+    useDictionaryStore.getState().removeWord('Grafana');
+    // Even once the tombstone has synced and gone.
+    mockDatabase.delete(dictionaryEntries).run();
+    const again = useDictionaryStore
+      .getState()
+      .addAutoAddedWords([{ word: 'Grafana', reason: 'speech' }]);
+
+    expect(again).toBe(0);
+    expect(useDictionaryStore.getState().entries).toEqual([]);
+  });
+
+  it('adding the word by hand after removing it lets it be auto-added no more, but it stays', () => {
+    useDictionaryStore.getState().addAutoAddedWords([{ word: 'Grafana', reason: 'speech' }]);
+    useDictionaryStore.getState().removeWord('Grafana');
+
+    useDictionaryStore.getState().addWords('Grafana');
+
+    expect(useDictionaryStore.getState().entries).toEqual([
+      expect.objectContaining({ word: 'Grafana', source: 'manual', autoAdded: false }),
+    ]);
+  });
+});

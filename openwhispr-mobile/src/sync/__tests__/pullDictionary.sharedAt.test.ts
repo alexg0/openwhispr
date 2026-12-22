@@ -408,3 +408,33 @@ describe('pullDictionary stalled pages', () => {
     expect(mockRepo.getSyncState(DICTIONARY_SHARED_AT_BACKFILL_KEY)).toBeNull();
   });
 });
+
+// OPEN-22: the server only knows manual and learned, so the Auto-added flag is local and has to
+// survive a pull, unless the server now says the word is manual.
+describe('pullDictionary auto-added flag', () => {
+  it('keeps the flag when the same learned word comes back from the server', async () => {
+    insertLocal({ source: 'learned', autoAdded: 1, autoReason: 'speech' });
+    mockRepo.setSyncState(DICTIONARY_CURSOR_KEY, '2026-10-02T00:00:00.000Z');
+    jest.mocked(fetchDictionary).mockResolvedValueOnce({
+      entries: [remoteEntry({ source: 'learned', updated_at: '2026-10-03T00:00:00.000Z' })],
+      hasMore: false,
+    });
+
+    await pullDictionary();
+
+    expect(readRow()).toMatchObject({ source: 'learned', autoAdded: 1, autoReason: 'speech' });
+  });
+
+  it('clears the flag when the server says the word is manual', async () => {
+    insertLocal({ source: 'learned', autoAdded: 1, autoReason: 'speech' });
+    mockRepo.setSyncState(DICTIONARY_CURSOR_KEY, '2026-10-02T00:00:00.000Z');
+    jest.mocked(fetchDictionary).mockResolvedValueOnce({
+      entries: [remoteEntry({ source: 'manual', updated_at: '2026-10-03T00:00:00.000Z' })],
+      hasMore: false,
+    });
+
+    await pullDictionary();
+
+    expect(readRow()).toMatchObject({ source: 'manual', autoAdded: 0, autoReason: null });
+  });
+});

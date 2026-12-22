@@ -1,4 +1,5 @@
 import * as FileSystem from 'expo-file-system/legacy';
+import { importDictionaryCandidates } from '@/lib/dictionaryCandidates';
 import {
   AudioPurpose,
   TranscriptionRequest,
@@ -1315,6 +1316,8 @@ export class TranscriptionService {
 
   static async transcribe(request: TranscriptionRequest): Promise<TranscriptionResponse> {
     const { audioUri, provider, language } = request;
+    // Words fixed in the keyboard since the app last looked help this take, not only the next.
+    if (isDictationContext(request.requestContext)) importDictionaryCandidates();
     if (
       request.guardedTake &&
       provider !== 'cloud' &&

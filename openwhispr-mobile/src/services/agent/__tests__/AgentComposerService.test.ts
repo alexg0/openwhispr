@@ -514,6 +514,8 @@ describe('config integration', () => {
       reset: jest.fn(),
       addWords: jest.fn(),
       addLearnedWords: jest.fn(),
+      addAutoAddedWords: jest.fn(),
+      keepWord: jest.fn(),
       removeWord: jest.fn(),
       clearAll: jest.fn(),
     });
@@ -533,6 +535,8 @@ describe('config integration', () => {
       reset: jest.fn(),
       addWords: jest.fn(),
       addLearnedWords: jest.fn(),
+      addAutoAddedWords: jest.fn(),
+      keepWord: jest.fn(),
       removeWord: jest.fn(),
       clearAll: jest.fn(),
     });

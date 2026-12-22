@@ -96,6 +96,17 @@ describe('getDictionaryHintTiers', () => {
     expect(getDictionaryHintTiers(['Acme'], snippets, noShared, false)[0]).toEqual(['Acme']);
   });
 
+  // OPEN-22: auto-added words rank after the user's own words and snippet triggers, before team lists.
+  it('puts auto-added words last in the personal tier and ahead of team words', () => {
+    const snippets: Snippet[] = [{ trigger: 'sig', replacement: 'Best, Chad' }];
+    expect(
+      getDictionaryHintTiers(['OpenWhispr'], snippets, { space: ['Gizmo'], workspace: [] }, true, [
+        'Grafana',
+        'kubectl',
+      ]),
+    ).toEqual([['OpenWhispr', 'sig', 'Grafana', 'kubectl'], ['Gizmo'], []]);
+  });
+
   it('drops shared words already in a higher tier, case-insensitively', () => {
     const snippets: Snippet[] = [{ trigger: 'sig', replacement: 'Best, Chad' }];
     expect(
