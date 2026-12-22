@@ -10,6 +10,7 @@ import { snapshotNamedProfileJob, snapshotProfileJob } from '@/lib/inferenceRout
 import { transcribeAndCleanup } from '@/lib/transcribeAndCleanup';
 import { getLocalReasoningReadiness } from '@/lib/localReasoning';
 import { AppleLLM } from '@/lib/appleLLM';
+import { processNativeAppTake } from '@/lib/processNativeAppTake';
 
 let mockConfig: Record<string, unknown> = {};
 const sends: string[] = [];
@@ -75,6 +76,7 @@ const mockFetch = (name: string, args: unknown[]): unknown => {
 };
 const mockLocalTranscribe = jest.fn(async () => ({
   text: 'um so we meet on tuesday',
+  provider: 'local' as const,
   duration: 1,
 }));
 jest.mock('@/services/transcription/LocalTranscriptionService', () => ({
@@ -238,13 +240,98 @@ describe('fail-on-send journey', () => {
       audioUri: 'file://take.wav',
       requestContext: 'recording' as const,
     });
-    const settled = pending.catch(() => undefined);
+    const outcome = pending.then(
+      () => 'resolved',
+      (error: Error) => error.message,
+    );
     await jest.runAllTimersAsync();
-    await settled;
+    // The failed send surfaces to the owner; a swallowed failure would read as a finished take.
+    await expect(outcome).resolves.toBe('Unable to reach Groq.');
 
     const speech = providerRequests.find((r) =>
       new URL(r.url).pathname.endsWith('/transcriptions'),
     );
     expect(speech?.parameters).toMatchObject({ temperature: '0.2', response_format: 'json' });
+  });
+
+  it('Offline through the take owner, from capture to the saved winner, sends and classifies nothing', async () => {
+    const snapshot = job('offline');
+    let winner: unknown = null;
+    const authority = {
+      retainAudio: jest.fn(async () => 'file://take.wav'),
+      registerContinuation: jest.fn(() => 1),
+      bindProvider: jest.fn(),
+      classifyCloud: jest.fn(() => 'pending'),
+      classifyProvider: jest.fn(() => 'pending'),
+      recordVerdict: jest.fn((_id: string, ordinal: number, verdict: { payload?: string }) => {
+        winner = {
+          ordinal,
+          version: 'w1',
+          silent: false,
+          historyAcknowledged: false,
+          payload: verdict.payload,
+        };
+        return ordinal;
+      }),
+      recordRecoveredSuccess: jest.fn(),
+      readWinner: jest.fn(() => winner),
+      beginVerifiedAudioErasure: jest.fn(async () => ({})),
+      finishVerifiedAudioErasure: jest.fn(async () => true),
+      copyAppInitial: jest.fn(async () => true),
+      claimAppDelivery: jest.fn(() => 'We meet on Tuesday.'),
+    };
+    const saveWinner = jest.fn(async () => {
+      winner = { ...(winner as object), historyAcknowledged: true };
+      return true;
+    });
+    const insert = jest.fn();
+
+    const pending = processNativeAppTake({
+      id: '1731000000000-take',
+      context: {
+        version: 1,
+        source: 'app',
+        route: {
+          provider: snapshot.provider,
+          inferenceRoute: snapshot.inferenceRoute,
+          cleanupRoute: snapshot.cleanupRoute,
+          cleanupUnavailable: snapshot.cleanupUnavailable,
+        },
+        tone: 'default',
+        translationTarget: null,
+        language: null,
+        localModel: null,
+        cleanupEnabled: true,
+        usageIdentity: null,
+      } as never,
+      fileUri: 'file://take.wav',
+      fileName: 'take.wav',
+      authority: authority as never,
+      analyze: async () => ({ noSpeechLikely: false }),
+      process: (request) => transcribeAndCleanup({ ...snapshot, ...request }),
+      saveWinner,
+      onFailed: jest.fn(async () => {}),
+      isCurrent: () => true,
+      mayWrite: () => true,
+      delivery: 'insert',
+      insert,
+    });
+    await jest.runAllTimersAsync();
+    await expect(pending).resolves.toBe('delivered');
+
+    expect(sends).toEqual([]);
+    expect(policyReads).toEqual([]);
+    expect(authority.classifyCloud).not.toHaveBeenCalled();
+    expect(authority.classifyProvider).not.toHaveBeenCalled();
+    expect(authority.recordRecoveredSuccess).not.toHaveBeenCalled();
+    expect(authority.recordVerdict).toHaveBeenCalledWith(
+      '1731000000000-take',
+      0,
+      expect.objectContaining({
+        kind: 'success',
+        payload: expect.stringContaining('We meet on Tuesday.'),
+      }),
+    );
+    expect(insert).toHaveBeenCalledWith('We meet on Tuesday.');
   });
 });
