@@ -926,6 +926,23 @@ struct TakeAuthorityTests {
       _ = try relaunched.classifyProvider(takeID: "provider-chunks", ordinal: 0)
       preconditionFailure("A cancelled provider take remained classifiable")
     } catch TakeAuthority.AuthorityError.blocked {}
+    // A recording removed from History is cancelled before its row goes (OPEN-72): after a relaunch
+    // the native authority admits no transfer for it, so no request can start from its audio.
+    _ = try relaunched.createTake(id: "removed-before-send")
+    try relaunched.bindAttemptProvider(takeID: "removed-before-send", ordinal: 0, provider: .byok)
+    try relaunched.declareUnits(takeID: "removed-before-send", ordinal: 0, units: ["whole"])
+    try relaunched.cancel(takeID: "removed-before-send")
+    let afterRemoval = TakeAuthority(journal: TakeJournal(directory: directory))
+    var removedSends = 0
+    do {
+      try afterRemoval.admit(takeID: "removed-before-send", ordinal: 0, transferID: "after-removal", unit: "whole") { removedSends += 1 }
+      preconditionFailure("A removed recording admitted a transfer after relaunch")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    do {
+      try afterRemoval.declareUnits(takeID: "removed-before-send", ordinal: 0, units: ["whole", "more"])
+      preconditionFailure("A removed recording declared new transfer units")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    precondition(removedSends == 0, "A removed recording started a send")
     let clearedDirectory = directory.appendingPathComponent("provider-clear")
     try FileManager.default.createDirectory(at: clearedDirectory, withIntermediateDirectories: true)
     let clearedAuthority = TakeAuthority(journal: TakeJournal(directory: clearedDirectory))

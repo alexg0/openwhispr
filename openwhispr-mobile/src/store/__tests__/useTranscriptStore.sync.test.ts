@@ -382,7 +382,12 @@ describe('useTranscriptStore sync actions', () => {
     expect(mockRequestSync).toHaveBeenCalledWith('after-write');
   });
 
-  it('does not trigger sync for localOnly transcripts', async () => {
+  // Intent (OPEN-72 finding 5): an Offline take reaches neither Backup nor analytics, and the same
+  // store does both for a take that is not local-only, so the observers can fail.
+  it('sends a localOnly transcript to neither Backup nor analytics, and an ordinary one to both', async () => {
+    const { logTranscriptionCompleted } = require('@/lib/appsflyer') as {
+      logTranscriptionCompleted: jest.Mock;
+    };
     await useTranscriptStore.getState().addTranscript({
       id: 'local-only-1',
       text: 'Stay on device',
@@ -391,6 +396,15 @@ describe('useTranscriptStore sync actions', () => {
     });
 
     expect(mockRequestSync).not.toHaveBeenCalled();
+    expect(logTranscriptionCompleted).not.toHaveBeenCalled();
+
+    await useTranscriptStore.getState().addTranscript({
+      id: 'cloud-take-1',
+      text: 'Goes to Backup',
+      provider: 'cloud',
+    });
+    expect(mockRequestSync).toHaveBeenCalledWith('after-write');
+    expect(logTranscriptionCompleted).toHaveBeenCalledTimes(1);
   });
 
   it('drops cloud IDs on anonymous account link and wipes on account switch without queueing deletes', async () => {
