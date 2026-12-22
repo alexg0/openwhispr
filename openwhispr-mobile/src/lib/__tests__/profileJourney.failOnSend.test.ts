@@ -122,7 +122,7 @@ jest.mock('@/store/useCustomPromptsStore', () => ({
 }));
 
 // Automatic is withheld from the profile lists, so its fallback engine is exercised by handing the
-// built-in profile straight to the job snapshot, the seam Try with uses.
+// built-in profile straight to the job snapshot, the seam the job snapshot uses.
 function engineJob(profileId: string) {
   if (profileId !== 'automatic') return snapshotProfileJob(true);
   const { DEFAULT_DICTATION_PROFILES } = jest.requireActual('../dictationProfiles');

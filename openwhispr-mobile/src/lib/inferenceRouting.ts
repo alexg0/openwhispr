@@ -266,7 +266,7 @@ export function snapshotProfileJob(cleanup: boolean): TranscriptionJobRoute | un
   return snapshotNamedProfileJob(profile, cleanup);
 }
 
-/** Route for one chosen profile, used by "Try with…" on a saved take. */
+/** The job snapshot for one named profile. */
 export function snapshotNamedProfileJob(
   profile: DictationProfile,
   cleanup: boolean,

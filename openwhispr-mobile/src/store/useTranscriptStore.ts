@@ -14,7 +14,6 @@ import { Platform } from 'react-native';
 import { erasePendingVerifiedAudio } from '@/lib/erasePendingVerifiedAudio';
 import { eraseVerifiedDirectOutbox } from '@/lib/eraseVerifiedDirectOutbox';
 import { keepWinnerAudio } from '@/lib/keepWinnerAudio';
-import { tryWithProfileIssue } from '@/lib/tryWithProfiles';
 import { releaseWinnerAudio as releaseVerifiedWinnerAudio } from '@/lib/releaseWinnerAudio';
 import {
   listPendingProviderRecoveryJobs,
@@ -25,7 +24,6 @@ import { transcribeAndCleanup, finishRecoveredTranscription } from '@/lib/transc
 import { settleRecoveredTake } from '@/lib/settleRecoveredTake';
 import { saveHistoryWinner } from '@/lib/historyWinner';
 import { retryNativeKeyboardTake } from '@/lib/retryNativeKeyboardTake';
-import { compareWithProfileTake, unfinishedComparisons } from '@/lib/compareWithProfileTake';
 import { decodeNativeTakeContext } from '@/lib/nativeKeyboardContext';
 import {
   getPreferredTranscriptionLanguage,
@@ -43,13 +41,7 @@ import {
 } from '@/lib/transcriptAudio';
 import { useHandoffStore } from '@/store/useHandoffStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
-import {
-  snapshotNamedProfileJob,
-  snapshotTextInference,
-  snapshotTranscriptionJob,
-} from '@/lib/inferenceRouting';
-import { findDictationProfile, isOfflineProfile } from '@/lib/dictationProfiles';
-import { useConfigStore } from '@/store/useConfigStore';
+import { snapshotTextInference, snapshotTranscriptionJob } from '@/lib/inferenceRouting';
 import { logTranscriptionCompleted } from '@/lib/appsflyer';
 import { normalizeSpokenDurationMs } from '@/lib/dictationStats';
 import { getErrorMessage } from '@/lib/utils';
@@ -111,7 +103,7 @@ interface TranscriptState {
     transcript: FailedTranscriptInput,
     options?: { mayWrite?: () => boolean; keepSourceAudio?: boolean },
   ) => Promise<void>;
-  retryTranscript: (id: string, options?: { profileId?: string }) => Promise<Transcript>;
+  retryTranscript: (id: string) => Promise<Transcript>;
   updateTranscript: (id: string, updates: Partial<Transcript>) => Promise<void>;
   deleteTranscript: (id: string) => Promise<void>;
   setCurrentTranscript: (transcript: Transcript | null) => void;
@@ -171,33 +163,6 @@ function erasureNoticeFor(keptCopyErased: boolean): string | null {
 }
 
 const RETRY_JOB_ID = /^(.+)-retry-\d+$/;
-// A "Try with…" comparison has its own durable identity. The uploader keeps its response across a
-// restart, and under the Retry identity that response would replace the row it was compared against.
-const COMPARISON_JOB_ID = /^(.+)-compare-\d+$/;
-
-// A comparison whose recording is gone is cancelled and its unfinished row leaves persisted
-// History first, since the verified erasure refuses a copy that a History row still names. One
-// already saved as a completed row stays with its live take: cancelling that take would drop the
-// saved result at the next load.
-function comparisonsOf(
-  keys: readonly string[],
-  rows: readonly Transcript[],
-  liveIds: readonly string[],
-): { takeIds: string[]; rows: Transcript[] } {
-  const belongs = (id: string | undefined): boolean =>
-    !!id && keys.some((key) => id.startsWith(`${key}-compare-`) && COMPARISON_JOB_ID.test(id));
-  return {
-    takeIds: liveIds.filter(
-      (id) =>
-        belongs(id) &&
-        !rows.some((row) => row.status === 'completed' && (row.id === id || row.jobId === id)),
-    ),
-    rows: rows.filter(
-      (row) => row.status !== 'completed' && (belongs(row.id) || belongs(row.jobId)),
-    ),
-  };
-}
-
 // The target a keyboard job was recorded with. Lazy: keyboardTranslationSync reaches back into the
 // stores this one is loaded beside.
 function keyboardTranslationTargetFor(jobId: string): string | undefined {
@@ -510,26 +475,6 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       const activeKeyboardJobId = AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_RECORDING_JOB_ID);
       for (const id of live ?? []) {
         try {
-          const comparedKey = COMPARISON_JOB_ID.exec(id)?.[1];
-          if (
-            comparedKey &&
-            mayReadTake(id, accountKey) &&
-            !loaded.some((row) => row.id === comparedKey || row.jobId === comparedKey) &&
-            !loaded.some((row) => (row.id === id || row.jobId === id) && row.status === 'completed')
-          ) {
-            // The recording this compared is gone from History and the comparison never became a
-            // completed row of its own: its answer is not published, and cancelling hands the
-            // take's copy to the owner's erasure. A failed comparison row is not a result, so it
-            // cannot carry a recovery past the source's deletion; a completed one stays.
-            AppGroupStorage.takeAuthority.cancel(id);
-            for (let at = loaded.length - 1; at >= 0; at -= 1) {
-              if (loaded[at].id === id || loaded[at].jobId === id) {
-                loaded.splice(at, 1);
-                removedSilentTake = true;
-              }
-            }
-            continue;
-          }
           if (!mayReadTake(id, accountKey)) {
             hasUnsettledTake = true;
             continue;
@@ -645,33 +590,6 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       }
       const recoveredJobIds: string[] = [];
       for (const job of pendingJobs) {
-        const comparedKey = COMPARISON_JOB_ID.exec(job.jobId)?.[1];
-        if (comparedKey && !covered.has(job.jobId) && job.route && !job.error) {
-          // An interrupted comparison leaves the compared row as it was, and its audio is not the
-          // job's to adopt; only a returned response becomes a row of its own.
-          // A response whose recording was deleted meanwhile is not published.
-          if (
-            job.result &&
-            loaded.some((row) => row.id === comparedKey || row.jobId === comparedKey) &&
-            !loaded.some((row) => row.id === job.jobId || row.jobId === job.jobId)
-          ) {
-            loaded.push({
-              ...job.route,
-              id: job.jobId,
-              jobId: job.jobId,
-              text: job.result.text,
-              originalText: job.result.text,
-              createdAt: now,
-              updatedAt: now,
-              requestContext: job.requestContext,
-              status: 'completed',
-              cleanupWarning: recoveredRawWarning(undefined),
-              retryCount: 0,
-            });
-          }
-          recoveredJobIds.push(job.jobId);
-          continue;
-        }
         const owner = RETRY_JOB_ID.exec(job.jobId)?.[1] ?? job.jobId;
         if (covered.has(job.jobId) || covered.has(owner) || live?.has(owner)) continue;
         // The keyboard handoff owns insertion and cleanup for its active job.
@@ -869,25 +787,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
                   },
                   finish: finishRecoveredTranscription,
                   saveWinner: get().saveTakeWinner,
-                  mayFinish: () => {
-                    const comparedKey = COMPARISON_JOB_ID.exec(candidate.id)?.[1];
-                    return (
-                      !comparedKey ||
-                      get().transcripts.some(
-                        (item) => item.id === comparedKey || item.jobId === comparedKey,
-                      )
-                    );
-                  },
                 });
-                // A comparison whose recording is gone sends nothing; the winner step cancels it.
-                const comparedKey = COMPARISON_JOB_ID.exec(candidate.id)?.[1];
-                if (
-                  comparedKey &&
-                  !get().transcripts.some(
-                    (item) => item.id === comparedKey || item.jobId === comparedKey,
-                  )
-                )
-                  await get().saveTakeWinner(candidate.id);
               } catch (error) {
                 if (__DEV__) console.warn('[transcripts] could not settle recovered take:', error);
               } finally {
@@ -906,29 +806,6 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       await ensureLoaded();
       return exclusive(async () => {
         const accountKey = currentAccountKey();
-        const comparedKey = COMPARISON_JOB_ID.exec(takeId)?.[1];
-        if (comparedKey) {
-          const rows = get().transcripts;
-          const own = rows.find((row) => row.id === takeId || row.jobId === takeId);
-          const sourceKept = rows.some(
-            (row) => row.id === comparedKey || row.jobId === comparedKey,
-          );
-          // A recovery that began before the recording was deleted must not publish after it: the
-          // comparison is cancelled unless it already is a completed row of its own.
-          if (!sourceKept && own?.status !== 'completed') {
-            if (own) {
-              const kept = rows.filter((row) => row !== own);
-              await StorageService.saveTranscripts(kept);
-              set({ transcripts: kept });
-            }
-            if (mayReadTake(takeId, accountKey)) {
-              AppGroupStorage.takeAuthority.cancel(takeId);
-              if (!(await eraseRecordingsConfirmed()))
-                set({ erasureNotice: RECORDING_ERASURE_NOTICE });
-            }
-            return false;
-          }
-        }
         const saved = await saveHistoryWinner(
           AppGroupStorage.takeAuthority,
           takeId,
@@ -1059,32 +936,11 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       });
     },
 
-    retryTranscript: async (id, options) => {
+    retryTranscript: async (id) => {
       await ensureLoaded();
       const current = get().transcripts.find((t) => t.id === id);
       if (!current) throw new Error('Transcript not found');
-      // A comparison's Retry never sends once the recording it compared is gone.
-      const comparedOf = COMPARISON_JOB_ID.exec(current.jobId ?? current.id)?.[1];
-      if (
-        comparedOf &&
-        current.status !== 'completed' &&
-        !get().transcripts.some((row) => row.id === comparedOf || row.jobId === comparedOf)
-      ) {
-        throw new Error('The recording this compared was deleted.');
-      }
-      // "Try with…": the saved take reruns through the chosen profile only; a keyboard take or a
-      // Local one keeps its own route, since its audio may not leave this iPhone.
-      let profileJob: ReturnType<typeof snapshotNamedProfileJob>;
-      if (options?.profileId) {
-        const profile = findDictationProfile(
-          useConfigStore.getState().config?.dictationProfiles,
-          options.profileId,
-        );
-        const issue = tryWithProfileIssue(current, profile);
-        if (issue) throw new Error(issue);
-        profileJob = snapshotNamedProfileJob(profile!, true);
-      }
-      if (current.takeTracked && !options?.profileId) {
+      if (current.takeTracked) {
         const { useAuthStore } =
           require('@/store/useAuthStore') as typeof import('@/store/useAuthStore');
         const auth = useAuthStore.getState();
@@ -1126,14 +982,10 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           set({ isLoading: false });
         }
       }
-      // "Try with…" reads the copy the kept-audio index holds, which exists only while Keep recent
-      // recordings kept it and until the expiry it was given (7 days from the dictation); a take
-      // the native owner settled has no file of its own. The result is its own row, never the take's.
+      // A take the native owner settled has no file of its own; Retry reads the copy the kept-audio
+      // index holds, which exists only while Keep recent recordings kept it and until its 7-day expiry.
       const keptSource = keptTakeAudioFor(id)?.uri;
-      // Only the index says a row is a Home dictation, so "Try with…" never falls back to a file of
-      // the row's own, which a note or meeting dictation has too.
-      const sourceAudio =
-        keptSource ?? (current.takeTracked || options?.profileId ? undefined : current.audioUrl);
+      const sourceAudio = keptSource ?? (current.takeTracked ? undefined : current.audioUrl);
       if (!sourceAudio) {
         throw new Error(
           current.takeTracked
@@ -1146,8 +998,6 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
 
       if (!(await transcriptAudioExists(sourceAudio))) {
         const message = 'Audio file not found';
-        // A "Try with…" leaves the recording's own row exactly as it was.
-        if (options?.profileId) throw new Error(message);
         await get().updateTranscript(id, {
           status: 'failed',
           errorMessage: message,
@@ -1165,12 +1015,11 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       // must never leave this iPhone. Other Cloud and On-Device recordings follow the current mode,
       // including the provider it now selects; in Local Mode, uploads follow what is chosen for them.
       const rerouted =
-        profileJob ??
-        (current.provider !== 'byok' &&
+        current.provider !== 'byok' &&
         !current.localOnly &&
         (activeMode === 'providers' || (activeMode === 'private' && scope === 'upload'))
           ? snapshotTranscriptionJob(scope)
-          : undefined);
+          : undefined;
       const provider =
         rerouted?.provider ??
         (current.localOnly
@@ -1188,15 +1037,10 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           'This recording used a remote provider. Change Dictation from On-Device in Account → AI Models to retry its original route.',
         );
       }
-      // "Try with…" adds the result as its own row and leaves the recording's row, with its audio
-      // and error, to Retry; a Retry has no second row to keep, so it settles the row itself.
-      const keepsOriginal = Boolean(options?.profileId);
-      const retryCount = keepsOriginal ? 0 : (current.retryCount ?? 0) + 1;
-      const retryJobId = `${current.jobId ?? id}-${keepsOriginal ? 'compare' : 'retry'}-${Date.now()}`;
-      // A second row with the first row's client id would be one dictation to the backup.
-      const retryClientTranscriptionId = keepsOriginal
-        ? retryJobId
-        : (current.clientTranscriptionId ?? current.jobId ?? retryJobId);
+      const retryCount = (current.retryCount ?? 0) + 1;
+      const retryJobId = `${current.jobId ?? id}-retry-${Date.now()}`;
+      const retryClientTranscriptionId =
+        current.clientTranscriptionId ?? current.jobId ?? retryJobId;
       const tempUris: string[] = [];
       let audioUri = sourceAudio;
       let fileName = current.audioFileName;
@@ -1213,83 +1057,6 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           mimeType = 'audio/wav';
           transcodedDurationMs = normalizeSpokenDurationMs(transcoded.durationMs);
           tempUris.push(transcoded.uri);
-        }
-
-        if (keepsOriginal && Platform.OS === 'ios' && profileJob) {
-          // The comparison is a take of its own under the native owner, never a request of this row.
-          const { useAuthStore } =
-            require('@/store/useAuthStore') as typeof import('@/store/useAuthStore');
-          const auth = useAuthStore.getState();
-          const identity = auth.user
-            ? { userId: auth.user.id, isAnonymous: auth.user.isAnonymous }
-            : null;
-          const authority = AppGroupStorage.takeAuthority;
-          const earlier = unfinishedComparisons(
-            authority.listLive(),
-            current.jobId ?? id,
-            (takeId) => {
-              const winner = authority.readWinner(takeId);
-              return !!winner && (winner.silent === true || winner.historyAcknowledged === true);
-            },
-          );
-          if (earlier.length > 0) {
-            throw new Error(
-              'An earlier comparison of this recording is still settling. Its result will appear without sending the recording again.',
-            );
-          }
-          const epoch = keptAudioEpoch();
-          // An abandoned comparison cancels its take; its copy of the recording goes with the next
-          // verified erasure, which must not wait for a restart.
-          const settledComparison = await compareWithProfileTake({
-            row: current,
-            sourceAudio,
-            job: profileJob,
-            language: getPreferredTranscriptionLanguage() ?? null,
-            identity,
-            authority,
-            sourceIsPresent: () =>
-              keptAudioEpoch() === epoch &&
-              get().transcripts.some((t) => t.id === id) &&
-              useAuthStore.getState().user?.id === identity?.userId,
-            process: async (request, lifecycle) => {
-              const temporary: string[] = [];
-              try {
-                if (
-                  request.provider === 'local' &&
-                  !isWavAudioFile(current) &&
-                  AudioTools.isAvailable()
-                ) {
-                  const converted = await AudioTools.transcodeToWav(request.audioUri);
-                  temporary.push(converted.uri);
-                  return await transcribeAndCleanup(
-                    {
-                      ...request,
-                      audioUri: converted.uri,
-                      fileName: `${id}-retry.wav`,
-                      mimeType: 'audio/wav',
-                    },
-                    lifecycle,
-                  );
-                }
-                return await transcribeAndCleanup(request, lifecycle);
-              } finally {
-                await AudioTools.cleanup(temporary).catch(() => undefined);
-              }
-            },
-            saveWinner: get().saveTakeWinner,
-            onFailed: (row, mayWriteRow) =>
-              get().addFailedTranscript(row, { mayWrite: mayWriteRow }),
-          }).catch(async (error: unknown) => {
-            if (!(await eraseRecordingsConfirmed()))
-              set({ erasureNotice: RECORDING_ERASURE_NOTICE });
-            throw error;
-          });
-          const { id: comparedId, outcome } = settledComparison;
-          if (outcome === 'silent') throw new Error('No speech detected.');
-          const saved = get().transcripts.find((t) => t.id === comparedId);
-          if (!saved || saved.status !== 'completed')
-            throw new Error('The comparison is still settling. Its result will appear on its own.');
-          return saved;
         }
 
         const processed = await transcribeAndCleanup(
@@ -1315,9 +1082,6 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             mimeType,
             jobId: retryJobId,
             clientTranscriptionId: retryClientTranscriptionId,
-            ...(profileJob?.profile ? { profile: profileJob.profile } : {}),
-            ...(profileJob?.localModel ? { localModel: profileJob.localModel } : {}),
-            ...(profileJob?.cleanupEnabled === false ? { cleanupEnabled: false } : {}),
             requestContext: current.requestContext ?? 'recording',
             // History holds dictations and uploads only; meetings are notes.
             purpose: scope,
@@ -1329,14 +1093,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
                 : undefined,
           },
           {
-            // An ordinary Retry already underway stops sending once its row, or the recording a
-            // comparison compared, has been deleted or tombstoned.
-            shouldCancel: () =>
-              !get().transcripts.some((row) => row.id === id) ||
-              (!!comparedOf &&
-                !get().transcripts.some(
-                  (row) => row.id === comparedOf || row.jobId === comparedOf,
-                )),
+            // A Retry already underway stops sending once its row has been deleted or tombstoned.
+            shouldCancel: () => !get().transcripts.some((row) => row.id === id),
           },
         );
 
@@ -1347,16 +1105,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
               normalizeSpokenDurationMs(current.duration ? current.duration * 1000 : undefined))
             : normalizeSpokenDurationMs(current.spokenDurationMs);
 
-        const {
-          cloudId: _cloudId,
-          syncedAt: _syncedAt,
-          syncRejected: _syncRejected,
-          ...unsynced
-        } = current;
         const updated: Transcript = {
-          ...(keepsOriginal ? unsynced : current),
-          ...(keepsOriginal ? { id: createTranscriptId(), jobId: retryJobId } : {}),
-          ...(keepsOriginal ? { takeTracked: undefined, takeWinnerVersion: undefined } : {}),
+          ...current,
           text: processed.text,
           originalText: processed.originalText,
           run: processed.transcription.run,
@@ -1371,12 +1121,10 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           // Retry succeeded: the row is completed and no longer retryable.
           translationTarget: undefined,
           clientTranscriptionId: retryClientTranscriptionId,
-          ...(isOfflineProfile(profileJob?.profile) ? { localOnly: true } : {}),
           audioUrl: undefined,
           status: 'completed',
           errorMessage: undefined,
           retryCount,
-          ...(keepsOriginal ? { createdAt: Date.now() } : {}),
           updatedAt: Date.now(),
         };
         let persisted = false;
@@ -1386,9 +1134,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             set({ isLoading: false });
             return;
           }
-          const transcripts = keepsOriginal
-            ? [...existing, updated]
-            : existing.map((t) => (t.id === id ? updated : t));
+          const transcripts = existing.map((t) => (t.id === id ? updated : t));
           await StorageService.saveTranscripts(transcripts);
           set({ transcripts, isLoading: false });
           persisted = true;
@@ -1408,9 +1154,9 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         }
         // Release the retained audio once the completed state is persisted, the
         // same way a first-pass success does.
-        if (!keepsOriginal && ownsSource) {
+        if (ownsSource) {
           // A successful retry of a legacy row releases its last source file; a dictation with the
-          // keep setting on is copied aside first, so Try with still has audio to read. Only a
+          // keep setting on is copied aside first, so its seven-day copy exists. Only a
           // keyboard row is known to be a dictation: an older 'recording' row is the same tag for
           // a Home dictation, a note's dictation and a meeting, and nothing on it says which, so
           // it keeps nothing.
@@ -1450,7 +1196,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         await exclusive(async () => {
           const existing = get().transcripts;
           rowStillExists = existing.some((t) => t.id === id);
-          if (!rowStillExists || keepsOriginal) {
+          if (!rowStillExists) {
             set({ isLoading: false });
             return;
           }
@@ -1502,42 +1248,22 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           const target = get().transcripts.find((t) => t.id === id);
           deletedCloudId = target?.cloudId;
           audioUrlToDelete = target?.audioUrl;
-          let abandoned: { takeIds: string[]; rows: Transcript[] } = { takeIds: [], rows: [] };
-          if (target && Platform.OS === 'ios') {
-            try {
-              abandoned = comparisonsOf(
-                [target.id, ...(target.jobId ? [target.jobId] : [])],
-                get().transcripts,
-                AppGroupStorage.takeAuthority.listLive(),
-              );
-            } catch {
-              // An unreadable owner cancels nothing here; the next load cancels what it finds.
-            }
-          }
-          const transcripts = get().transcripts.filter(
-            (t) => t.id !== id && !abandoned.rows.includes(t),
-          );
+          const transcripts = get().transcripts.filter((t) => t.id !== id);
           await StorageService.saveTranscripts(transcripts);
           if (deletedCloudId) {
             queueCloudTranscriptionDelete(deletedCloudId);
           }
           if (Platform.OS === 'ios') {
             try {
-              // A legacy recording has no native take of its own, so its cancel may refuse; that
-              // must not leave its comparisons able to send.
-              let cancelFailed = false;
-              for (const takeId of [...(target ? [target.id] : []), ...abandoned.takeIds]) {
+              // A legacy recording has no native take of its own, so its cancel may refuse.
+              if (target) {
                 try {
-                  AppGroupStorage.takeAuthority.cancel(takeId);
+                  AppGroupStorage.takeAuthority.cancel(target.id);
                 } catch (cancelError) {
-                  cancelFailed = true;
                   if (__DEV__) console.warn('[transcripts] could not cancel take:', cancelError);
                 }
               }
-              // A take that could not be cancelled can still upload its recording, so an erasure
-              // that found nothing refused is not a confirmed one.
-              recordingsErased = (await eraseRecordingsConfirmed()) && !cancelFailed;
-              if (cancelFailed) recordingErasureOpen = true;
+              recordingsErased = await eraseRecordingsConfirmed();
             } catch (cleanupError) {
               recordingsErased = false;
               recordingErasureOpen = true;
@@ -1706,8 +1432,6 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       await ensureLoaded();
       const audioToDelete: string[] = [];
       const tombstonedIds: string[] = [];
-      const abandonedTakeIds: string[] = [];
-      let cancelFailed = false;
       await exclusive(async () => {
         if (expectedEpoch !== undefined && expectedEpoch !== historyEpoch) return;
         const pendingDeletes = getPendingDeleteCloudIds();
@@ -1842,43 +1566,10 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           mutated = true;
         }
 
-        // A removed recording takes its unfinished comparisons with it: their takes are cancelled so
-        // native upload admission closes, and their placeholders leave persisted History before the
-        // verified erasure, which refuses a copy a row still names.
-        let placeholders: Transcript[] = [];
-        if (removedIndices.size > 0 && Platform.OS === 'ios') {
-          const keys = [...removedIndices].flatMap((idx) => {
-            const row = rows[idx];
-            return row.jobId ? [row.id, row.jobId] : [row.id];
-          });
-          let liveIds: string[] = [];
-          try {
-            liveIds = AppGroupStorage.takeAuthority.listLive();
-          } catch {
-            // An unreadable owner cancels nothing here; the next load cancels what it finds.
-          }
-          const abandoned = comparisonsOf(keys, rows, liveIds);
-          placeholders = abandoned.rows;
-          abandonedTakeIds.push(...abandoned.takeIds);
-          if (placeholders.length > 0) mutated = true;
-        }
-
         if (mutated) {
           const next =
-            removedIndices.size > 0 || placeholders.length > 0
-              ? rows.filter((row, idx) => !removedIndices.has(idx) && !placeholders.includes(row))
-              : rows;
+            removedIndices.size > 0 ? rows.filter((_, idx) => !removedIndices.has(idx)) : rows;
           await StorageService.saveTranscripts(next);
-          if (Platform.OS === 'ios') {
-            for (const takeId of abandonedTakeIds) {
-              try {
-                AppGroupStorage.takeAuthority.cancel(takeId);
-              } catch (cancelError) {
-                cancelFailed = true;
-                if (__DEV__) console.warn('[transcripts] could not cancel take:', cancelError);
-              }
-            }
-          }
           set({
             transcripts: next,
             ...(removedCurrent ? { currentTranscript: null } : {}),
@@ -1894,13 +1585,6 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           error: 'A deleted recording could not be erased yet; it will be tried again.',
           erasureNotice: KEPT_COPY_NOTICE,
         });
-      } else if (abandonedTakeIds.length > 0 && Platform.OS === 'ios') {
-        // A comparison that could not be cancelled can still send, so the erasure is not confirmed.
-        const erased = await eraseRecordingsConfirmed();
-        if (cancelFailed || !erased) {
-          recordingErasureOpen = true;
-          set({ erasureNotice: RECORDING_ERASURE_NOTICE });
-        }
       }
       if (audioToDelete.length > 0) {
         await Promise.all(

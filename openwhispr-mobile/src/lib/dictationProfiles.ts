@@ -168,7 +168,7 @@ export function getActiveDictationProfile(
   return listDictationProfiles(stored).find((profile) => profile.id === stored.activeId);
 }
 
-/** A rerun picks the profile by id from the saved list, so Try with works on any saved profile. */
+/** A saved profile by id. */
 export function findDictationProfile(
   stored: StoredDictationProfiles | undefined,
   id: string,
