@@ -120,27 +120,38 @@ describe('the keyboard config the app writes for a saved profile', () => {
 
   const offline = { speech: { kind: 'local' }, text: { kind: 'local' }, cleanup: {} };
 
-  it('keeps an Offline profile on this phone: no server cleanup, translation or assistant', () => {
+  it('keeps the wand when an Offline profile is saved, and hands only its dictation to the app', () => {
     const config = written(offline, 'cloud');
 
-    expect(config).toMatchObject({ enabled: true, engine: 'local' });
-    expect(config.cleanup.enabled).toBe(false);
-    expect(config.translation.enabled).toBe(false);
-    expect(config.assistant).toBeNull();
-  });
-
-  it('hands an Offline profile with its own prompt to the app and writes no word, model or server work', () => {
-    const config = written({ ...offline, cleanup: { prompt: 'Write it as a haiku.' } }, 'cloud');
-
-    const json = JSON.stringify(config);
-    expect(json).not.toContain('Zorblax');
+    expect(config).toMatchObject({ enabled: true, engine: 'cloud', dictationHandoff: true });
+    expect(config.assistant).not.toBeNull();
     expect(config).toMatchObject({
       local: null,
       appleCleanup: null,
       snippets: [],
       speechPrompt: '',
-      assistant: null,
     });
+    expect(config.dictionary.personal).toEqual([]);
+    expect(config.cleanup.enabled).toBe(false);
+    expect(config.translation.enabled).toBe(false);
+  });
+
+  it('keeps an Offline profile on this phone, in place, when Local Mode is already the base', () => {
+    const config = written(offline, 'private');
+
+    expect(config).toMatchObject({ enabled: true, engine: 'local' });
+    expect(config).not.toHaveProperty('dictationHandoff');
+    expect(config.cleanup.enabled).toBe(false);
+    expect(config.translation.enabled).toBe(false);
+    expect(config.assistant).toBeNull();
+  });
+
+  it('hands an Offline profile with its own prompt to the app and writes no dictation word, model or server work', () => {
+    const config = written({ ...offline, cleanup: { prompt: 'Write it as a haiku.' } }, 'cloud');
+
+    expect(config.dictionary.personal).toEqual([]);
+    expect(config.speechPrompt).toBe('');
+    expect(config).toMatchObject({ local: null, appleCleanup: null, snippets: [] });
     expect(config.cleanup.enabled).toBe(false);
     expect(config.translation.enabled).toBe(false);
   });

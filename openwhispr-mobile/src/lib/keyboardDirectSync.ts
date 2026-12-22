@@ -257,24 +257,27 @@ function disabledReason(inputs: KeyboardDirectInputs): KeyboardDirectDisabledRea
 export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): KeyboardDirectConfig {
   // A profile that the keyboard cannot dictate under hands dictation to the app, but it says
   // nothing about the wand: the wand keeps the eligibility the same take has with no profile.
-  const profileHandsOff =
-    inputs.profileNeedsApp === true ||
-    (inputs.profileActive === true && disabledReason(inputs) !== null);
   const baseInputs: KeyboardDirectInputs = {
     ...inputs,
     profileNeedsApp: false,
     route: inputs.baseRoute !== undefined ? inputs.baseRoute : inputs.route,
   };
-  const profileOnly =
-    profileHandsOff &&
-    !isLocal(baseInputs) &&
-    inputs.assistant.onCloud &&
-    disabledReason(baseInputs) === null;
+  // The keyboard's config has one engine, and the wand needs a Cloud one. When the wand runs on
+  // the base route, an Offline profile (a Local engine) must not switch it off, so the profile's
+  // dictation goes to the app, which runs it Offline, and the wand and its launch stay as they are.
+  const wandRunsOnBase =
+    inputs.assistant.onCloud && !isLocal(baseInputs) && disabledReason(baseInputs) === null;
+  const profileHandsOff =
+    inputs.profileNeedsApp === true ||
+    (inputs.profileActive === true &&
+      (disabledReason(inputs) !== null || (isLocal(inputs) && wandRunsOnBase)));
+  const profileOnly = profileHandsOff && wandRunsOnBase;
   const reason = profileOnly ? null : disabledReason(inputs);
   const enabled = reason === null;
   // Nothing of a dictation the app runs is written: the wand needs the account and its own prompt.
   const dictates = enabled && !profileOnly;
-  const local = isLocal(inputs);
+  // A hand-off writes the Cloud engine the wand needs, whatever engine the profile names.
+  const local = isLocal(inputs) && !profileOnly;
   const engine = inputs.localEngine;
   const appleCleanup = dictates ? buildAppleCleanupConfig(inputs, local) : null;
   // The keyboard translates through /api/reason only, so a route whose AI runs on the device or
@@ -286,7 +289,7 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
     dictates && !local && inputs.translationApplies && inputs.route?.cleanupMode === 'openwhispr';
   // The assistant rides on the Cloud path's session and audio upload: a Local take never reaches
   // the network, and a provider or on-device assistant route is the app's to run.
-  const assists = enabled && !local && inputs.assistant.onCloud;
+  const assists = enabled && wandRunsOnBase;
   const serverCleanupEnabled =
     dictates &&
     !local &&

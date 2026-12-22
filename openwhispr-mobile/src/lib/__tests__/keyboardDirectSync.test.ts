@@ -338,6 +338,65 @@ describe('buildKeyboardDirectConfig', () => {
     expect(config.assistant).not.toBeNull();
   });
 
+  // Settled choice 2: a profile never changes the wand or its launch. Offline runs a Local engine,
+  // which the keyboard's single-engine config cannot carry beside the wand's Cloud session.
+  describe('an Offline profile', () => {
+    const cloud = {
+      provider: 'cloud',
+      cleanupMode: 'openwhispr',
+      cleanupUnavailable: false,
+    } as const;
+    const offline = {
+      provider: 'local',
+      cleanupMode: 'local',
+      cleanupUnavailable: false,
+    } as const;
+    const parakeet = { engine: 'parakeet', version: 'v3' } as KeyboardDirectInputs['localEngine'];
+
+    it('leaves the wand on and hands only its own dictation to the app', () => {
+      const config = buildKeyboardDirectConfig(
+        inputs({
+          assistant: onCloud,
+          profileActive: true,
+          route: offline,
+          baseRoute: cloud,
+          localEngine: parakeet,
+        }),
+      );
+      expect(config).toMatchObject({ enabled: true, engine: 'cloud', dictationHandoff: true });
+      expect(config.assistant).not.toBeNull();
+      expect(config.local).toBeNull();
+    });
+
+    it('dictates in place on this iPhone when there is no wand to keep', () => {
+      const config = buildKeyboardDirectConfig(
+        inputs({
+          profileActive: true,
+          route: offline,
+          baseRoute: cloud,
+          localEngine: parakeet,
+        }),
+      );
+      expect(config).toMatchObject({ enabled: true, engine: 'local', assistant: null });
+      expect(config).not.toHaveProperty('dictationHandoff');
+      expect(config.local).not.toBeNull();
+    });
+
+    it('changes nothing for a Local Mode user whose base route is already Offline', () => {
+      const config = buildKeyboardDirectConfig(
+        inputs({
+          assistant: onCloud,
+          profileActive: true,
+          route: offline,
+          baseRoute: offline,
+          localEngine: parakeet,
+        }),
+      );
+      expect(config).toMatchObject({ enabled: true, engine: 'local', assistant: null });
+      expect(config).not.toHaveProperty('dictationHandoff');
+    });
+  });
+
   it('keeps a user with no wand route without one when a profile is selected', () => {
     const byok = { provider: 'byok', cleanupMode: 'providers', cleanupUnavailable: false } as const;
     const config = buildKeyboardDirectConfig(
