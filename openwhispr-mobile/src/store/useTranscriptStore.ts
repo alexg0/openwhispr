@@ -101,6 +101,8 @@ interface TranscriptState {
   // list, so a write before the first read would replace history with one row.
   isLoaded: boolean;
   error: string | null;
+  /** Set while a deleted or expired recording's kept copy could not be erased; Home shows it. */
+  erasureNotice: string | null;
 
   loadTranscripts: () => Promise<void>;
   saveTakeWinner: (takeId: string) => Promise<boolean>;
@@ -143,6 +145,8 @@ const normalizeTranscript = (transcript: Transcript): Transcript => ({
   retryCount: transcript.retryCount ?? 0,
 });
 
+const KEPT_COPY_NOTICE =
+  'A kept recording could not be erased yet. It stays on this iPhone and is tried again on the next start.';
 const RETRY_JOB_ID = /^(.+)-retry-\d+$/;
 // A "Try with…" comparison has its own durable identity. The uploader keeps its response across a
 // restart, and under the Retry identity that response would replace the row it was compared against.
@@ -735,7 +739,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           keepUris.push(job.audioUri!);
         }
       }
-      await sweepKeptTakeAudio().catch(() => undefined);
+      const swept = await sweepKeptTakeAudio().catch(() => false);
+      set({ erasureNotice: swept ? null : KEPT_COPY_NOTICE });
       for (const kept of listKeptTakeAudio()) if (kept.uri) keepUris.push(kept.uri);
       const pendingJobId = activeKeyboardJobId;
       const pendingAudio =
@@ -774,6 +779,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
     isLoading: false,
     isLoaded: false,
     error: null,
+    erasureNotice: null,
 
     loadTranscripts: () => {
       inFlightLoad ??= exclusive(readHistory)
@@ -1377,6 +1383,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           requestTranscriptionSync();
         }
         if (!keptCopyErased) {
+          set({ erasureNotice: KEPT_COPY_NOTICE });
           throw new Error(
             'The kept recording could not be erased yet; the next app start retries.',
           );
@@ -1409,7 +1416,10 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           }
           historyEpoch += 1;
           await StorageService.clearTranscripts();
-          if (!(await eraseKeptTakeAudio().catch(() => false))) erasureIncomplete = true;
+          if (!(await eraseKeptTakeAudio().catch(() => false))) {
+            erasureIncomplete = true;
+            set({ erasureNotice: KEPT_COPY_NOTICE });
+          }
           if (deleteFromCloud) {
             const cloudIds = stored
               .map((row) => row.cloudId)
@@ -1663,7 +1673,10 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         tombstonedIds.length > 0 &&
         !(await eraseKeptTakeAudio(tombstonedIds).catch(() => false))
       ) {
-        set({ error: 'A deleted recording could not be erased yet; it will be tried again.' });
+        set({
+          error: 'A deleted recording could not be erased yet; it will be tried again.',
+          erasureNotice: KEPT_COPY_NOTICE,
+        });
       }
       if (audioToDelete.length > 0) {
         await Promise.all(
@@ -1806,6 +1819,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           transcripts: [],
           currentTranscript: null,
           isLoaded: true,
+          erasureNotice: keptErased ? null : KEPT_COPY_NOTICE,
           error: keptErased
             ? null
             : 'The previous account was cleared, but some recovery data could not be erased yet.',

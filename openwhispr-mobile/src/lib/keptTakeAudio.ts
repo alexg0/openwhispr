@@ -3,6 +3,7 @@ import { useConfigStore } from '../store/useConfigStore';
 import {
   deleteManagedTranscriptAudio,
   extensionForAudio,
+  isManagedTranscriptAudioUri,
   plannedTranscriptAudioUri,
   retainTranscriptAudio,
 } from './transcriptAudio';
@@ -41,18 +42,26 @@ const copying = new Set<string>();
 // Copies an erasure asked to stop; their writer deletes the file it published.
 const cancelledCopies = new Set<string>();
 
-function read(): KeptTakeAudio[] {
+/**
+ * The saved index, or null when it cannot be read. An unreadable index is not an empty one: it
+ * may still name files this index alone can erase, so nothing writes over it.
+ */
+function readIndex(): KeptTakeAudio[] | null {
   try {
     const parsed: unknown = StorageService.loadKeptTakeAudio();
-    return Array.isArray(parsed)
-      ? parsed.filter(
-          (entry): entry is KeptTakeAudio =>
-            typeof entry?.id === 'string' && Number.isFinite(entry.expiresAt),
-        )
-      : [];
+    if (!Array.isArray(parsed)) return null;
+    const entries = parsed.filter(
+      (entry): entry is KeptTakeAudio =>
+        typeof entry?.id === 'string' && Number.isFinite(entry.expiresAt),
+    );
+    return entries.length === parsed.length ? entries : null;
   } catch {
-    return [];
+    return null;
   }
+}
+
+function read(): KeptTakeAudio[] {
+  return readIndex() ?? [];
 }
 
 function write(entries: KeptTakeAudio[]): void {
@@ -80,15 +89,20 @@ function nativeFiles() {
 
 async function removeCopy(entry: KeptTakeAudio): Promise<boolean> {
   try {
-    const backend = entry.backend ?? (entry.uri ? 'cache' : 'native');
-    if (backend === 'native') {
+    if (entry.backend === 'native') {
       // A missing native module is not an erasure: the file may still exist and the entry stays listed.
       const native = nativeFiles();
       return native ? await native.erase(entry.id) : false;
     }
-    if (!entry.uri) return false;
-    await deleteManagedTranscriptAudio(entry.uri);
-    return true;
+    if (entry.backend === 'cache' || (!entry.backend && isManagedTranscriptAudioUri(entry.uri))) {
+      if (!entry.uri) return false;
+      await deleteManagedTranscriptAudio(entry.uri);
+      return true;
+    }
+    // An entry from before the writer was recorded whose path is not a cache path was made by the
+    // native writer, which erases by id and says whether anything is left. Only that answer counts.
+    const native = nativeFiles();
+    return native ? await native.erase(entry.id) : false;
   } catch {
     return false;
   }
@@ -117,6 +131,7 @@ export async function keepTakeAudio(input: {
   now?: number;
 }): Promise<void> {
   if (input.mayKeep && !input.mayKeep()) return;
+  if (readIndex() === null) return;
   const now = input.now ?? Date.now();
   const names = {
     transcriptId: `kept-${input.id}`,
@@ -197,8 +212,9 @@ export async function keepTakeAudio(input: {
  * earlier erasure could not remove; a copy that still can't be erased stays listed for the next
  * sweep.
  */
-export async function sweepKeptTakeAudio(now = Date.now()): Promise<void> {
-  await serial(async () => {
+export async function sweepKeptTakeAudio(now = Date.now()): Promise<boolean> {
+  return serial(async () => {
+    if (readIndex() === null) return false;
     // A copy this process is still making belongs to its writer, which publishes or erases it;
     // after a restart nothing is copying, so its leftover entry is swept like any other.
     const doomed = read().filter(
@@ -206,9 +222,10 @@ export async function sweepKeptTakeAudio(now = Date.now()): Promise<void> {
         !copying.has(entry.id) &&
         (entry.expiresAt <= now || (entry.pending && !copying.has(entry.id))),
     );
-    if (doomed.length === 0) return;
+    if (doomed.length === 0) return read().every((entry) => entry.expiresAt > now);
     const stuck = await erase(doomed);
     write([...read().filter((entry) => !doomed.some((gone) => gone.id === entry.id)), ...stuck]);
+    return stuck.length === 0;
   });
 }
 
@@ -219,7 +236,8 @@ export async function sweepKeptTakeAudio(now = Date.now()): Promise<void> {
 export async function eraseKeptTakeAudio(ids?: readonly string[]): Promise<boolean> {
   if (!ids) wholeIndexEpoch += 1;
   return serial(async () => {
-    const entries = read();
+    const entries = readIndex();
+    if (entries === null) return false;
     const doomed = entries.filter((entry) => !ids || ids.includes(entry.id));
     if (doomed.length === 0) return true;
     // A copy still being made stays listed as expired until its writer has erased what it

@@ -320,6 +320,78 @@ describe('a copy is erased by the backend that wrote it', () => {
   });
 });
 
+// OPEN-72: an entry written before the writer was recorded names a path and no backend.
+describe('an entry from before the writer was recorded', () => {
+  const nativePath = (id: string) => `${root}native-${id}.m4a`;
+  const nativeAdapter = () => ({
+    available: () => true,
+    keep: jest.fn(),
+    erase: jest.fn(async (id: string) => {
+      rmSync(nativePath(id), { force: true });
+      return true;
+    }),
+  });
+
+  test('a native-path copy is erased by the native writer, never reported gone on a cache no-op', async () => {
+    writeFileSync(nativePath('legacy-native'), 'audio');
+    mockKeptStore.entries = [
+      { id: 'legacy-native', uri: `file://${nativePath('legacy-native')}`, expiresAt: 0 },
+    ];
+    const native = nativeAdapter();
+    mockNative.adapter = native;
+    await expect(eraseKeptTakeAudio(['legacy-native'])).resolves.toBe(true);
+    expect(native.erase).toHaveBeenCalledWith('legacy-native');
+    expect(existsSync(nativePath('legacy-native'))).toBe(false);
+  });
+
+  test('the same copy stays listed as not erased while the native writer is unavailable', async () => {
+    writeFileSync(nativePath('legacy-stuck'), 'audio');
+    mockKeptStore.entries = [
+      { id: 'legacy-stuck', uri: `file://${nativePath('legacy-stuck')}`, expiresAt: 0 },
+    ];
+    await expect(eraseKeptTakeAudio(['legacy-stuck'])).resolves.toBe(false);
+    expect(listKeptTakeAudio().map((entry) => entry.id)).toEqual(['legacy-stuck']);
+    expect(existsSync(nativePath('legacy-stuck'))).toBe(true);
+  });
+
+  test('a cache-path copy is deleted from the cache', async () => {
+    const managed = `${FileSystem.cacheDirectory}transcript-audio/kept-legacy-cache.m4a`;
+    await FileSystem.makeDirectoryAsync(`${FileSystem.cacheDirectory}transcript-audio/`, {
+      intermediates: true,
+    });
+    writeFileSync(fileURLToPath(managed), 'audio');
+    mockKeptStore.entries = [{ id: 'legacy-cache', uri: managed, expiresAt: 0 }];
+    await expect(eraseKeptTakeAudio(['legacy-cache'])).resolves.toBe(true);
+    expect(existsSync(fileURLToPath(managed))).toBe(false);
+  });
+});
+
+describe('an index that cannot be read', () => {
+  const entries = [{ id: 'held', backend: 'native', expiresAt: 0 }];
+
+  test.each([
+    ['text that is not a list', 'garbled'],
+    ['a list with an entry that names no take', [{ id: 'held', expiresAt: 0 }, { expiresAt: 5 }]],
+  ])('is not treated as empty: %s', async (_name, stored) => {
+    mockKeptStore.entries = stored;
+    await expect(eraseKeptTakeAudio(['held'])).resolves.toBe(false);
+    await expect(sweepKeptTakeAudio(10)).resolves.toBe(false);
+    await keepTakeAudio({ id: 'new-take', sourceUri: recording('unreadable.m4a'), now: 0 });
+    expect(mockKeptStore.entries).toBe(stored);
+  });
+
+  test('a readable index still erases normally', async () => {
+    mockKeptStore.entries = entries;
+    mockNative.adapter = {
+      available: () => true,
+      keep: jest.fn(),
+      erase: jest.fn(async () => true),
+    };
+    await expect(sweepKeptTakeAudio(10)).resolves.toBe(true);
+    expect(listKeptTakeAudio()).toEqual([]);
+  });
+});
+
 test('a finalizer that began before Clear cannot keep its audio once Clear has run', async () => {
   const epoch = keptAudioEpoch();
   const source = recording('late-finalizer.m4a');

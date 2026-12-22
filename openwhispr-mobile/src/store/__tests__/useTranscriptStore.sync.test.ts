@@ -76,6 +76,9 @@ jest.mock('@/services/storage/StorageService', () => ({
     clearTranscripts: jest.fn(async () => {
       mockPersistedTranscripts = [];
     }),
+    // An index that was never written reads as empty, as the real storage returns it.
+    loadKeptTakeAudio: jest.fn((): unknown[] => []),
+    saveKeptTakeAudio: jest.fn(),
   },
 }));
 
@@ -307,8 +310,10 @@ describe('useTranscriptStore sync actions', () => {
 
     expect(erase).toHaveBeenCalledTimes(1);
     expect(useTranscriptStore.getState().error).toMatch(/some recovery data could not be erased/);
+    expect(useTranscriptStore.getState().erasureNotice).toMatch(/could not be erased yet/);
     await useTranscriptStore.getState().resetForAccountSwitch();
     expect(useTranscriptStore.getState().error).toBeNull();
+    expect(useTranscriptStore.getState().erasureNotice).toBeNull();
     erase.mockRestore();
   });
 

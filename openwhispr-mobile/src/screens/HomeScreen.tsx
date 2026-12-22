@@ -157,6 +157,7 @@ export default function HomeScreen() {
   const { register: registerSuperwallGate } = useSuperwallGate();
   const transcripts = useTranscriptStore((state) => state.transcripts);
   const transcriptsPending = useTranscriptStore((state) => state.isLoaded === false);
+  const erasureNotice = useTranscriptStore((state) => state.erasureNotice);
   const deleteTranscript = useTranscriptStore((state) => state.deleteTranscript);
   const retryTranscript = useTranscriptStore((state) => state.retryTranscript);
   const activeMode = useProcessingModeStore((state) => state.activeMode);
@@ -574,6 +575,11 @@ export default function HomeScreen() {
           )}
           <DictationModeControl onModeChange={handleDictationModeChange} />
         </View>
+        {erasureNotice ? (
+          <Text className="mt-3 text-sm text-secondaryLabel" accessibilityRole="alert">
+            {erasureNotice}
+          </Text>
+        ) : null}
         <KeyboardFullAccessBanner />
         <HardwareKeyboardNudgeBanner />
         {activeMode === 'cloud' ? (
