@@ -290,6 +290,12 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
       "unset on a Russian device: Russian with typing help, on ЙЦУКЕН",
       russianDevice.typingHelpEnabled && russianDevice.language == .russian && russianDevice.rowsLanguage == .russian
     )
+    let ukrainianDevice = TypingSettings(defaults: nil, preferredLanguages: ["uk-UA", "ru-RU", "en-US"])
+    checks.check(
+      "unset on a Ukrainian device: Ukrainian with typing help, on its own rows",
+      ukrainianDevice.typingHelpEnabled && ukrainianDevice.language == .ukrainian
+        && ukrainianDevice.rowsLanguage == .ukrainian
+    )
     let otherOnRussianDevice = TypingSettings(defaults: defaults, preferredLanguages: ["ru-RU"])
     checks.check(
       "other language on a Russian device: Latin rows, as Other's layouts are",
@@ -638,6 +644,38 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
       russianMenu.contains("Русский") && russianMenu.contains("ЙЦУКЕН")
         && !russianMenu.contains("QWERTY") && !russianMenu.contains("AZERTY")
     )
+
+    // Ukrainian: Apple's Ukrainian rows on every layout setting, with ʼ (U+02BC) on a key of
+    // its own after є, ' ’ ‘ ` held on it and no letter held anywhere, « » behind " and ₴
+    // behind $, and one layout in the menu.
+    let (ukrainian, ukrainianProxy, _) = makeTypingKeyboard(language: .ukrainian, layout: .azerty)
+    checks.check(
+      "uk: Ukrainian rows whatever the layout setting",
+      ukrainian.uiTestLetterRows.map { String($0) } == ["йцукенгшщзхї", "фівапролджє\u{02BC}", "ячсмитьбюґ"]
+    )
+    ukrainian.uiTestType("Привіь мясо мʼясо ")
+    checks.check(
+      "uk: a slip is corrected, a left-out ʼ put back and one typed on its key kept "
+        + "(got \(ukrainianProxy.documentContextBeforeInput ?? "nil"))",
+      ukrainianProxy.documentContextBeforeInput == "Привіт мʼясо мʼясо "
+    )
+    checks.check(
+      "uk: holding ʼ offers ' ’ ‘ and `",
+      ukrainian.uiTestLongPressOptions(for: "\u{02BC}") == ["\u{02BC}", "'", "\u{2019}", "\u{2018}", "`"]
+    )
+    checks.check(
+      "uk: no letter key holds anything (ґ, є, і and ї have keys of their own)",
+      ukrainian.uiTestLetterRows.joined().filter { $0 != "\u{02BC}" }
+        .allSatisfy { ukrainian.uiTestLongPressOptions(for: $0).isEmpty }
+    )
+    checks.check("uk: holding \" offers « and »", ukrainian.uiTestSymbolAlternates(for: "\"") == ["\u{00AB}", "\u{00BB}"])
+    checks.check("uk: holding $ offers ₴", ukrainian.uiTestSymbolAlternates(for: "$") == ["\u{20B4}"])
+    let ukrainianMenu = ukrainian.uiTestTypingMenuTitles
+    checks.check(
+      "uk: the menu lists Українська and ЙЦУКЕН as its only layout",
+      ukrainianMenu.contains("Українська") && ukrainianMenu.contains("ЙЦУКЕН")
+        && !ukrainianMenu.contains("QWERTY") && !ukrainianMenu.contains("AZERTY")
+    )
     checks.check(
       "ru: the Latin languages keep their layouts in the menu",
       englishAzerty.uiTestTypingMenuTitles.contains("AZERTY") && !englishAzerty.uiTestTypingMenuTitles.contains("ЙЦУКЕН")
@@ -879,9 +917,9 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
   }
 
   // The German rows (eleven keys), the Russian rows (eleven, with nine beside shift and
-  // delete) and English on QWERTZ pass the same routing checks as QWERTY at the smallest and
-  // largest phones, in both orientations: no tap is dropped and every key takes the touches
-  // nearest to it.
+  // delete), the Ukrainian rows (twelve, with ten beside shift and delete) and English on
+  // QWERTZ pass the same routing checks as QWERTY at the smallest and largest phones, in both
+  // orientations: no tap is dropped and every key takes the touches nearest to it.
   // On the Mac runner, like the QWERTY sweeps: a view with no screen has whole-point pixels,
   // which the sweep's edge sampling assumes.
   #if !targetEnvironment(simulator)
@@ -893,6 +931,7 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     ("French AZERTY", .french, .azerty),
     ("English AZERTY", .english, .azerty),
     ("Russian ЙЦУКЕН", .russian, .qwerty),
+    ("Ukrainian ЙЦУКЕН", .ukrainian, .qwerty),
   ] {
     let defaults = KeyboardTypingTestDefaults()
     TypingSettings.store(language: language, in: defaults)
@@ -991,14 +1030,14 @@ private enum KeyboardScreenshots {
     let layouts: [(String, TypingLanguage, KeyLayoutKind)] = [
       ("en", .english, .qwerty), ("de", .german, .qwertz),
       ("de-no-umlauts", .german, .qwertzWithoutUmlauts), ("en-qwertz", .english, .qwertz),
-      ("ru", .russian, .qwerty),
+      ("ru", .russian, .qwerty), ("uk", .ukrainian, .qwerty),
     ]
     for device in devices where devicePrefix == nil || device.name == devicePrefix {
       for (layoutName, language, layout) in layouts {
         for dark in [false, true] {
           var states = ["rest", "typing"]
           if layoutName == "en" { states += ["numbers", "symbols", "emoji", "numberpad", "row-rest", "row-typing", "accents"] }
-          if layoutName == "ru" { states += ["accents"] }
+          if layoutName == "ru" || layoutName == "uk" { states += ["accents"] }
           for state in states {
             let image = shot(device: device, language: language, layout: layout, dark: dark, state: state)
             let orientation = device.landscape ? "landscape" : "portrait"
@@ -1044,9 +1083,12 @@ private enum KeyboardScreenshots {
     keyboard.uiTestSyncGeometry()
     switch state {
     case "typing", "row-typing":
-      keyboard.uiTestType(language == .german ? "Hal" : language == .russian ? "При" : "Hel")
+      keyboard.uiTestType(language == .german ? "Hal" : language.drawsLatinLayout ? "Hel" : "При")
     case "emoji": keyboard.uiTestTapEmojiKey()
-    case "accents": keyboard.uiTestShowAccents(for: language == .russian ? "е" : "e")
+    case "accents":
+      keyboard.uiTestShowAccents(
+        for: language == .russian ? "е" : language == .ukrainian ? KeyRows.ukrainianApostrophe : "e"
+      )
     default: break
     }
     keyboard.uiTestPump()

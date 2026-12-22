@@ -405,6 +405,7 @@ const KEYBOARD_RESOURCES = [
   'lexicon-es.bin',
   'lexicon-fr.bin',
   'lexicon-ru.bin',
+  'lexicon-uk.bin',
 ];
 
 function expectKeyboardWiring(project: Project, keyboardTarget = KEYBOARD_TARGET) {

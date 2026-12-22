@@ -57,16 +57,16 @@ final class TypingLexicon {
     madvise(UnsafeMutableRawPointer(mutating: base), data.length, MADV_WILLNEED) == 0
   }
 
-  /// A word's key: lower case, apostrophes dropped ("Don't" → "dont"). With `folding`, accents
-  /// go too ("Été" → "ete", "cœur" → "coeur", Russian "ещё" → "еще"); ñ stays, a letter of its
-  /// own with its own key.
+  /// A word's key: lower case, apostrophes dropped ("Don't" → "dont", Ukrainian "мʼясо" →
+  /// "мясо", whose ʼ is U+02BC). With `folding`, accents go too ("Été" → "ete", "cœur" →
+  /// "coeur", Russian "ещё" → "еще"); ñ stays, a letter of its own with its own key.
   static func key(of word: String, folding: Bool = false) -> [UInt16] {
     let lowered = word.lowercased()
     let source = lowered.utf16.contains(where: { $0 >= 0x0300 && $0 <= 0x036F })
       ? lowered.precomposedStringWithCanonicalMapping : lowered
     var key: [UInt16] = []
     key.reserveCapacity(source.utf16.count)
-    for unit in source.utf16 where unit != 0x27 && unit != 0x2019 {
+    for unit in source.utf16 where unit != 0x27 && unit != 0x2019 && unit != 0x2BC {
       guard folding, unit >= 0xE0 else {
         key.append(unit)
         continue

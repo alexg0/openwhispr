@@ -60,7 +60,8 @@ extension TypingTests {
 
     // Repeated letters, a word along one row, a word that doubles back, umlauts and ß.
     // Spanish and French: accented letters are swiped over their plain keys, ñ over its own.
-    // Russian: ё over е and ъ over ь, the keys they are held on.
+    // Russian: ё over е and ъ over ь, the keys they are held on. Ukrainian: ʼ, which keys
+    // leave out, is not swiped over.
     let words: [String]
     switch environment.language {
     case .english: words = ["hello", "people", "there", "were", "letter", "quite", "all", "or", "wall", "pet"]
@@ -68,6 +69,7 @@ extension TypingTests {
     case .spanish: words = ["hola", "gracias", "también", "mañana", "pequeño", "tiempo"]
     case .french: words = ["bonjour", "merci", "voilà", "français", "déjà", "aujourd'hui"]
     case .russian: words = ["привет", "спасибо", "хорошо", "сегодня", "ещё", "объявление"]
+    case .ukrainian: words = ["привіт", "дякую", "сьогодні", "їжа", "ґанок", "мʼясо", "обʼєкт"]
     }
     let folding = lexicon.foldsAccents
     // Without umlaut keys "schön" is swiped as the likelier "schon" is.

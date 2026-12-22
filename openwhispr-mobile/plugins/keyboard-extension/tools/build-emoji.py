@@ -2,7 +2,7 @@
 
     python3 -I tools/build-emoji.py [--words]
 
-Reads Unicode's emoji-test.txt and the English, German, Spanish, French and Russian CLDR annotations that
+Reads Unicode's emoji-test.txt and the English, German, Spanish, French, Russian and Ukrainian CLDR annotations that
 `tools/fetch-sources.sh` downloaded into data/.cache (Unicode License v3; see data/LICENSES.md)
 and writes ios/Resources/emoji.bin, the file `EmojiCatalog.swift` maps into memory.
 Deterministic: the same downloads give the same bytes. `--words` also prints the word → emoji
@@ -25,7 +25,9 @@ length plus the lengths before it. Every section is lines ending in "\\n":
     words:<lang>  "<word> <TAB> <emoji index>", the word in lower case, sorted by its UTF-8 bytes:
                   the one emoji the suggestion bar offers for a typed word.
 
-Languages are en, de, es, fr and ru. An emoji's index is its line number across the categories.
+Languages are en, de, es, fr, ru and uk. An emoji's index is its line number across the categories.
+Ukrainian CLDR writes the apostrophe in a word as ʼ or ’; both are read as ʼ, the one the
+Ukrainian keyboard types, so "пʼять" finds the emoji of "п’ять".
 """
 
 import html
@@ -37,7 +39,9 @@ from pathlib import Path
 PLUGIN = Path(__file__).resolve().parents[1]
 CACHE = PLUGIN / "data/.cache"
 OUT = PLUGIN / "ios/Resources/emoji.bin"
-LANGUAGES = ("en", "de", "es", "fr", "ru")
+LANGUAGES = ("en", "de", "es", "fr", "ru", "uk")
+# An apostrophe between two letters. ʼ is a letter to Python (Lm), so it is named apart.
+IN_WORD_APOSTROPHE = re.compile(r"(?<=[^\W\d_ʼ])['’](?=[^\W\d_ʼ])")
 
 # Apple's tab order. Apple shows Smileys & Emotion and People & Body as one category and
 # Activity before Travel & Places; emoji-test.txt has them the other way round.
@@ -111,6 +115,13 @@ STOP_WORDS = {
         того час язык бесплатно вилка воспроизведение выброс допустимость забронировано заявка
         запись запрет запрещено клавиши открыто пауза платно повтор розетка скидка таможня уборная
     """.split(),
+    "uk": """
+        а або аж але б би бо був була були було в вам вас вже ви від він вона вони воно все всі
+        де для до є ж же з за зі і із її їх й коли котрий ми мене мені на над нас не немає ні ну
+        о об один одна по під після при про раз саме так також там та те теж тебе ти то тобі
+        тож тому той тут у усе уже хто це цей ця ці чи що щоб як який яка які я добре день
+        вгору вниз ліворуч праворуч час кінець місяць чоловік жінка новий вільно стоп мова
+    """.split(),
 }
 
 # Hand-picked words whose obvious emoji isn't named that word.
@@ -152,6 +163,14 @@ CURATED_WORDS = {
         "спасибо": "🙏", "кофе": "☕", "пиво": "🍺", "вино": "🍷", "солнце": "☀️",
         "звезда": "⭐", "музыка": "🎵", "деньги": "💰", "машина": "🚗", "дом": "🏠",
         "телефон": "📱", "торт": "🍰", "ёлка": "🎄", "елка": "🎄", "поздравляю": "🎉",
+    },
+    "uk": {
+        "серце": "❤️", "любов": "❤️", "собака": "🐶", "пес": "🐶", "кіт": "🐱", "кішка": "🐱",
+        "щасливий": "😊", "усмішка": "😊", "сумно": "😢", "сміх": "😂", "хаха": "😂",
+        "поцілунок": "😘", "свято": "🎉", "вечірка": "🎉", "іменинник": "🎂",
+        "дякую": "🙏", "кава": "☕", "пиво": "🍺", "вино": "🍷", "сонце": "☀️",
+        "зірка": "⭐", "музика": "🎵", "гроші": "💰", "машина": "🚗", "дім": "🏠",
+        "телефон": "📱", "торт": "🍰", "ялинка": "🎄", "вітаю": "🎉",
     },
 }
 
@@ -234,6 +253,8 @@ def read_annotations(language):
         text = (CACHE / f"cldr/{kind}-{language}.xml").read_text(encoding="utf-8")
         for key, attributes, value in pattern.findall(text):
             key, value = annotation_key(html.unescape(key)), html.unescape(value)
+            if language == "uk":
+                value = IN_WORD_APOSTROPHE.sub("ʼ", value)
             if 'type="tts"' in attributes:
                 names[key] = value.strip()
             else:

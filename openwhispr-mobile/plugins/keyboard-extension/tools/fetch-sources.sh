@@ -29,11 +29,13 @@ bg_fetch leipzig-fra-news "$L/fra_news_2020_1M.tar.gz" corpus.tar.gz
 bg_fetch leipzig-fra-web "$L/fra-fr_web_2013_1M.tar.gz" corpus.tar.gz
 bg_fetch leipzig-fra-wiki "$L/fra_wikipedia_2021_1M.tar.gz" corpus.tar.gz
 bg_fetch leipzig-rus-wiki "$L/rus_wikipedia_2021_1M.tar.gz" corpus.tar.gz
+bg_fetch leipzig-ukr-wiki "$L/ukr_wikipedia_2021_1M.tar.gz" corpus.tar.gz
 bg_fetch tatoeba-eng https://downloads.tatoeba.org/exports/per_language/eng/eng_sentences.tsv.bz2 sentences.tsv.bz2
 bg_fetch tatoeba-deu https://downloads.tatoeba.org/exports/per_language/deu/deu_sentences.tsv.bz2 sentences.tsv.bz2
 bg_fetch tatoeba-spa https://downloads.tatoeba.org/exports/per_language/spa/spa_sentences.tsv.bz2 sentences.tsv.bz2
 bg_fetch tatoeba-fra https://downloads.tatoeba.org/exports/per_language/fra/fra_sentences.tsv.bz2 sentences.tsv.bz2
 bg_fetch tatoeba-rus https://downloads.tatoeba.org/exports/per_language/rus/rus_sentences.tsv.bz2 sentences.tsv.bz2
+bg_fetch tatoeba-ukr https://downloads.tatoeba.org/exports/per_language/ukr/ukr_sentences.tsv.bz2 sentences.tsv.bz2
 # Benchmark sources (independent of the bundle)
 U=https://raw.githubusercontent.com/UniversalDependencies
 for s in train dev test; do
@@ -42,12 +44,14 @@ for s in train dev test; do
   fetch ud-es-gsd "$U/UD_Spanish-GSD/master/es_gsd-ud-$s.conllu" "$s.conllu"
   fetch ud-fr-gsd "$U/UD_French-GSD/master/fr_gsd-ud-$s.conllu" "$s.conllu"
   fetch ud-ru-gsd "$U/UD_Russian-GSD/master/ru_gsd-ud-$s.conllu" "$s.conllu"
+  fetch ud-uk-parlamint "$U/UD_Ukrainian-ParlaMint/master/uk_parlamint-ud-$s.conllu" "$s.conllu"
 done
 fetch ud-en-ewt "$U/UD_English-EWT/master/LICENSE.txt" LICENSE.txt
 fetch ud-de-gsd "$U/UD_German-GSD/master/LICENSE.txt" LICENSE.txt
 fetch ud-es-gsd "$U/UD_Spanish-GSD/master/LICENSE.txt" LICENSE.txt
 fetch ud-fr-gsd "$U/UD_French-GSD/master/LICENSE.txt" LICENSE.txt
 fetch ud-ru-gsd "$U/UD_Russian-GSD/master/LICENSE.txt" LICENSE.txt
+fetch ud-uk-parlamint "$U/UD_Ukrainian-ParlaMint/master/LICENSE.txt" LICENSE.txt
 H=https://raw.githubusercontent.com/hermitdave/FrequencyWords/master
 fetch opensubtitles-freq "$H/content/2018/en/en_50k.txt" en_50k.txt
 fetch opensubtitles-freq "$H/content/2018/de/de_50k.txt" de_50k.txt
@@ -64,7 +68,7 @@ fetch wikipedia-corrector-es "https://es.wikipedia.org/wiki/Wikipedia:Corrector_
 fetch wikipedia-fautes-fr "https://fr.wikipedia.org/wiki/Wikip%C3%A9dia:Liste_de_fautes_d%27orthographe_courantes?action=raw" list.txt
 # Emoji (Unicode License v3)
 C=https://raw.githubusercontent.com/unicode-org/cldr/main/common
-for l in en de es fr ru; do
+for l in en de es fr ru uk; do
   fetch cldr "$C/annotations/$l.xml" "annotations-$l.xml"
   fetch cldr "$C/annotationsDerived/$l.xml" "annotationsDerived-$l.xml"
 done
