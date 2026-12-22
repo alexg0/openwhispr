@@ -198,9 +198,8 @@ describe('useTranscriptStore sync actions', () => {
     expect(useTranscriptStore.getState().transcripts).toHaveLength(0);
   });
 
-  // Intent (OPEN-72, removal owned by the take owner): a take the owner still holds live and
-  // refuses to cancel keeps its History row, for a tombstone and for a delete, so nothing can be
-  // admitted or published from a recording whose removal the owner has not accepted. The next
+  // A take the owner still holds live and refuses to cancel keeps its History row, for a tombstone
+  // and for a delete. The tombstone pass reports it so the pull keeps its cursor, and the next
   // pass removes the row once the owner accepts.
   it('keeps the row and shows the notice while the take owner refuses the removal', async () => {
     if (Platform.OS !== 'ios') return;
@@ -229,7 +228,7 @@ describe('useTranscriptStore sync actions', () => {
       deleted_at: '2026-12-06T00:00:00.000Z',
     });
 
-    await useTranscriptStore.getState().applySyncedTranscriptions([tombstone]);
+    expect(await useTranscriptStore.getState().applySyncedTranscriptions([tombstone])).toBe(false);
     expect(useTranscriptStore.getState().transcripts.map((row) => row.id)).toContain('take-9');
     expect(useTranscriptStore.getState().erasureNotice).toMatch(/recording/i);
 
@@ -238,25 +237,26 @@ describe('useTranscriptStore sync actions', () => {
     expect(useTranscriptStore.getState().error).toMatch(/could not be removed/i);
 
     group.takeAuthority.cancel.mockReset();
-    await useTranscriptStore.getState().applySyncedTranscriptions([tombstone]);
+    expect(await useTranscriptStore.getState().applySyncedTranscriptions([tombstone])).toBe(true);
     expect(useTranscriptStore.getState().transcripts.map((row) => row.id)).not.toContain('take-9');
     await useTranscriptStore.getState().loadTranscripts();
     expect(useTranscriptStore.getState().erasureNotice).toBeNull();
     mockErasePending.mockReset();
   });
 
-  // Intent (OPEN-72, stop legacy Retry sends after removal): a legacy row has no take of its own,
-  // so removal drops its ids at the owner, which legacy admission and recovery read; the row id
-  // and its job id both go, and a refused drop keeps the row.
+  // A legacy row has no take of its own, so removal drops its row id and job id at the owner,
+  // which legacy admission and recovery read.
   it('drops a legacy row and its job id at the take owner before the row is removed', async () => {
     if (Platform.OS !== 'ios') return;
     const { AppGroupStorage: group } = require('../../../modules/app-group-storage/src') as {
       AppGroupStorage: { takeAuthority: { dropLegacy: jest.Mock } };
     };
     mockErasePending.mockResolvedValue([]);
-    await useTranscriptStore.getState().applySyncedTranscriptions([
-      remoteRow({ id: 'cloud-l', client_transcription_id: 'job-l', text: 'Hello' }),
-    ]);
+    await useTranscriptStore
+      .getState()
+      .applySyncedTranscriptions([
+        remoteRow({ id: 'cloud-l', client_transcription_id: 'job-l', text: 'Hello' }),
+      ]);
     useTranscriptStore.setState({
       transcripts: useTranscriptStore
         .getState()
@@ -276,7 +276,7 @@ describe('useTranscriptStore sync actions', () => {
     mockErasePending.mockReset();
   });
 
-  // Intent (OPEN-72 finding 1): the native take is cancelled before its row leaves History, so a
+  // the native take is cancelled before its row leaves History, so a
   // transfer already queued cannot be admitted for a recording the person removed.
   it('cancels the native take before the row is removed, for a delete and for a tombstone', async () => {
     if (Platform.OS !== 'ios') return;
@@ -373,7 +373,7 @@ describe('useTranscriptStore sync actions', () => {
     expect(mockRequestSync).toHaveBeenCalledWith('after-write');
   });
 
-  // Intent (OPEN-72 finding 5): an Offline take reaches neither Backup nor analytics, and the same
+  // an Offline take reaches neither Backup nor analytics, and the same
   // store does both for a take that is not local-only, so the observers can fail.
   it('sends a localOnly transcript to neither Backup nor analytics, and an ordinary one to both', async () => {
     const { logTranscriptionCompleted } = require('@/lib/appsflyer') as {

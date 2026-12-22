@@ -654,9 +654,11 @@ public class BackgroundUploaderModule: Module {
       }
       return
     }
-    if let jobID = request.parameters["jobId"], !jobID.isEmpty,
-       let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: BackgroundUploaderConstants.appGroupId) {
+    if let jobID = request.parameters["jobId"], !jobID.isEmpty {
       do {
+        guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: BackgroundUploaderConstants.appGroupId) else {
+          throw NSError(domain: "BackgroundUploader", code: 2)
+        }
         try TakeAuthority(journal: TakeJournal(directory: container)).admitLegacyUpload(takeID: jobID) {
           UploadDelegate.shared.track(taskIdentifier: task.taskIdentifier, upload: pending)
           task.resume()

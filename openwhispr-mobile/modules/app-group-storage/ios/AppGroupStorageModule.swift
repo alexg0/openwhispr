@@ -451,6 +451,10 @@ public class AppGroupStorageModule: Module {
       try self.takeAuthority().dropLegacy(takeIDs: ids)
     }
 
+    Function("admitLegacyUploadNow") { (id: String) throws in
+      try self.takeAuthority().admitLegacyUpload(takeID: id) {}
+    }
+
     Function("registerTakeRetry") { (id: String) throws -> Int in
       try self.takeAuthority().registerRetry(takeID: id)
     }

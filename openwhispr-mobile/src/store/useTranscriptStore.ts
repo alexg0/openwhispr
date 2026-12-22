@@ -114,7 +114,7 @@ interface TranscriptState {
   applySyncedTranscriptions: (
     remoteItems: RemoteTranscription[],
     expectedEpoch?: number,
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   markTranscriptionsSynced: (
     acks: TranscriptionSyncAck[],
     expectedAccountSwitchEpoch?: number,
@@ -149,7 +149,8 @@ let recordingErasureOpen = false;
 // Removal is owned by the native take authority, not by a record of this store: a row is dropped
 // only after the owner has cancelled its take (or, for a legacy row with no take of its own, dropped
 // its ids), so admission, retry and recovery refuse the removed take whatever this process does next.
-// A refusal keeps the row, and a later delete, sync or History load tries again.
+// A refusal keeps the row: a manual Delete reports it and is repeated by the person, and a sync
+// pull that met it is replayed because its cursor is not advanced.
 function removeTakeOwner(row: { id: string; jobId?: string; takeTracked?: boolean }): boolean {
   const authority = AppGroupStorage.takeAuthority;
   try {
@@ -1282,7 +1283,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           if (Platform.OS === 'ios' && target && !removeTakeOwner(target)) {
             recordingErasureOpen = true;
             set({ erasureNotice: RECORDING_ERASURE_NOTICE, isLoading: false });
-            throw new Error('The recording could not be removed yet; it is tried again.');
+            throw new Error('The recording could not be removed. Try deleting it again.');
           }
           await StorageService.saveTranscripts(transcripts);
           if (deletedCloudId) {
@@ -1455,7 +1456,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
     },
 
     applySyncedTranscriptions: async (remoteItems, expectedEpoch) => {
-      if (remoteItems.length === 0) return;
+      if (remoteItems.length === 0) return true;
       await ensureLoaded();
       const audioToDelete: string[] = [];
       const tombstonedIds: string[] = [];
@@ -1635,6 +1636,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           ),
         );
       }
+      return !removalRefused;
     },
 
     markTranscriptionsSynced: async (acks, expectedAccountSwitchEpoch) => {

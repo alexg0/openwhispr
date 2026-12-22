@@ -78,6 +78,7 @@ jest.mock('../../../../modules/app-group-storage/src', () => ({
   AppGroupStorage: {
     takeAuthority: {
       declareUnits: jest.fn(),
+      admitLegacyUpload: jest.fn(),
       replaceManifestAfterFallback: jest.fn(),
       bindProvider: jest.fn(),
       classifyProvider: jest.fn(),
@@ -129,6 +130,20 @@ it('sends nothing to the Cloud endpoint when the row is deleted during preparati
   ).rejects.toMatchObject({ name: 'AbortError' });
   expect(FileSystem.uploadAsync).not.toHaveBeenCalled();
   expect(BackgroundUploader.upload).not.toHaveBeenCalled();
+});
+
+// The foreground transport has no native admission of its own, so the take owner is asked
+// right before the request starts; once it has dropped the legacy row the request is not sent.
+it('sends nothing in the foreground once the take owner has dropped the legacy row', async () => {
+  const { AppGroupStorage } = jest.requireMock('../../../../modules/app-group-storage/src');
+  AppGroupStorage.takeAuthority.admitLegacyUpload.mockImplementation(() => {
+    throw new Error('blocked');
+  });
+  await expect(
+    TranscriptionService.transcribe({ ...request, jobId: 'legacy-1-retry-1' }),
+  ).rejects.toThrow('This recording was removed.');
+  expect(AppGroupStorage.takeAuthority.admitLegacyUpload).toHaveBeenCalledWith('legacy-1-retry-1');
+  expect(FileSystem.uploadAsync).not.toHaveBeenCalled();
 });
 
 it('still uploads when the row is kept', async () => {

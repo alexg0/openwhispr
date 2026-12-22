@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import { validateCustomJson } from '@/lib/dictationProfiles';
 import * as FileSystem from 'expo-file-system/legacy';
 import { importDictionaryCandidates } from '@/lib/dictionaryCandidates';
@@ -516,6 +517,18 @@ function speechExtraParameters(request: TranscriptionRequest): {
   return custom.ok && Object.keys(custom.value).length > 0 ? { extraParameters: custom.value } : {};
 }
 
+// A legacy Retry's foreground upload cannot be admitted natively, so the owner is asked right before
+// the request starts: the removal runs on this same thread, so nothing can slip between the two.
+function admitLegacyForegroundUpload(parameters: Record<string, string>): void {
+  const jobId = parameters.jobId;
+  if (!jobId || Platform.OS !== 'ios') return;
+  try {
+    AppGroupStorage.takeAuthority.admitLegacyUpload(jobId);
+  } catch {
+    throw Object.assign(new Error('This recording was removed.'), { retryable: false });
+  }
+}
+
 export class TranscriptionService {
   static isAudioFormatUnsupportedError(error: unknown): boolean {
     if (error instanceof TranscriptionApiError) {
@@ -831,7 +844,8 @@ export class TranscriptionService {
                   : undefined,
             }).then((result) => ({ ...result, guardedTransferId: transferId }));
           })()
-        : FileSystem.uploadAsync(`${API_ENDPOINTS.OPENWHISPR_API}${endpointPath}`, audioUri, {
+        : (admitLegacyForegroundUpload(parameters),
+          FileSystem.uploadAsync(`${API_ENDPOINTS.OPENWHISPR_API}${endpointPath}`, audioUri, {
             httpMethod: 'POST',
             uploadType: FileSystem.FileSystemUploadType.MULTIPART,
             // uploadAsync defaults to a background NSURLSession on iOS — the
@@ -842,7 +856,7 @@ export class TranscriptionService {
             mimeType: finalMimeType,
             parameters,
             headers,
-          });
+          }));
     }, endpointLabel);
     const uploadMs = Date.now() - uploadStartedAt;
 
@@ -1147,6 +1161,7 @@ export class TranscriptionService {
         headers: { Cookie: sessionCookie, ...getClientVersionHeader() },
       }).then((result) => ({ ...result, guardedTransferId: transferId }));
     }
+    admitLegacyForegroundUpload(parameters);
     return FileSystem.uploadAsync(url, audioUri, {
       httpMethod: 'POST',
       uploadType: FileSystem.FileSystemUploadType.MULTIPART,
