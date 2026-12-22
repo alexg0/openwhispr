@@ -689,6 +689,24 @@ extension DirectDictationTests {
     expect(offlineWand.transport.uploads.first?.request.url?.host, "api.openwhispr.com", "offline wand: the instruction is transcribed by the Cloud server")
     offlineWand.transport.uploads.first?.complete(200, #"{"text":"write hello"}"#)
     expect(offlineWand.transport.sends.first?.request.url?.path, "/api/agent/stream", "offline wand: streams to /api/agent/stream")
+    // 12. Cloud refusing the wand (a 401 on its upload) stops the wand only: on-device dictation
+    // keeps typing in place.
+    let refusedWand = Harness()
+    defer { refusedWand.cleanup() }
+    refusedWand.configJSON = localWithWand
+    refusedWand.transcriber.readyModel = .ribbon1
+    expect(refusedWand.dictation.startAssistant(field: DirectAssistantField(), followUpOf: nil), nil, "refused wand: assistant starts")
+    refusedWand.capture.started()
+    refusedWand.feed(refusedWand.loud(seconds: 1))
+    refusedWand.dictation.confirm()
+    refusedWand.transport.uploads.first?.complete(401, "")
+    expect(refusedWand.dictation.assistantNeedsSignIn, true, "refused wand: the wand asks to sign in again")
+    expect(refusedWand.dictation.isEligible, true, "refused wand: Offline dictation stays eligible")
+    refusedWand.record(seconds: 1)
+    refusedWand.dictation.confirm()
+    refusedWand.transcriber.succeed("still offline")
+    expect(refusedWand.texts, ["still offline"], "refused wand: Offline dictation still types in place")
+    expect(refusedWand.transport.uploads.count, 1, "refused wand: Offline dictation uploads nothing")
     let noServer = localWithWand.replacingOccurrences(of: #""apiBaseUrl":"https://api.openwhispr.com""#, with: #""apiBaseUrl":"http://evil.example""#)
     expect(DirectDictationConfig.decode(noServer)?.assistant == nil, true, "offline wand: an untrusted server carries no assistant")
 

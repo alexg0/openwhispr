@@ -322,6 +322,7 @@ final class DirectDictation {
   private var resumeAudioDeadlineMs: Int64?
   private var inFlight: DirectCancellable?
   private var pathRefusal: RouteBlock?
+  private var wandRefusal: RouteBlock?
   private var keyboardVisible = true
   /// How long after a take ends it is typed by itself where the text before the cursor is
   /// unchanged, and offered on the pill anywhere else.
@@ -1637,7 +1638,7 @@ final class DirectDictation {
     abandon(current)
     job = nil
     if case let .cloud(context) = current.engine {
-      if turnOff { pathRefusal = routeBlock(config: context.config, cookie: context.cookie, failure: failure) }
+      if turnOff { recordRefusal(context, failure) }
       if current.assistant != nil { rememberHiddenAssistantFailure(failure, context: context) }
     }
     state = .failed(failure)
@@ -1679,7 +1680,26 @@ final class DirectDictation {
   }
 
   /// True after a 401 refused the direct path until the snapshot or credential changes.
-  var assistantNeedsSignIn: Bool { isPathRefused(forCapture: false) && pathRefusal?.failure == .signInAgain }
+  var assistantNeedsSignIn: Bool {
+    if isPathRefused(forCapture: false) && pathRefusal?.failure == .signInAgain { return true }
+    guard let wandRefusal else { return false }
+    if isBlocked(wandRefusal, json: deps.readConfigJSON()) { return true }
+    self.wandRefusal = nil
+    return false
+  }
+
+  /// A refusal by OpenWhispr Cloud. On a Cloud snapshot it turns the whole path off, since
+  /// dictation uses the same credential. On a Local snapshot only the assistant talks to Cloud,
+  /// so the refusal stops the wand and leaves on-device dictation running.
+  private func recordRefusal(_ context: DirectRequestContext, _ failure: DirectFailure) {
+    if case .local = context.config.engine {
+      if failure == .signInAgain {
+        wandRefusal = routeBlock(config: context.config, cookie: context.cookie, failure: failure)
+      }
+      return
+    }
+    pathRefusal = routeBlock(config: context.config, cookie: context.cookie, failure: failure)
+  }
 
   /// Keep the card in the keyboard process until dismissed or inserted, including while a
   /// revision is in flight. A controller's copy is never authoritative.
@@ -1939,7 +1959,7 @@ final class DirectDictation {
       generation?.attempt = 1
       sendGeneration()
     case .unauthorized:
-      pathRefusal = routeBlock(config: current.context.config, cookie: current.context.cookie, failure: .signInAgain)
+      recordRefusal(current.context, .signInAgain)
       failGeneration(.signInAgain)
     case .policyBlocked:
       assistantRefusal = routeBlock(config: current.context.config, cookie: current.context.cookie)
