@@ -1274,6 +1274,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       try {
         await ensureLoaded();
         let deletedCloudId: string | undefined;
+        let clearedRefusal = false;
         let audioUrlToDelete: string | undefined;
         let recordingsErased = true;
         await exclusive(async () => {
@@ -1284,11 +1285,11 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           // The native owner stops the take before the row goes, so nothing can admit, retry or
           // publish from a recording the user deleted; if it refuses, the row stays.
           if (Platform.OS === 'ios' && target && !removeTakeOwner(target)) {
-            recordingErasureOpen = true;
+            refusedTombstoneIds.add(id);
             set({ erasureNotice: RECORDING_ERASURE_NOTICE, isLoading: false });
             throw new Error('The recording could not be removed. Try deleting it again.');
           }
-          refusedTombstoneIds.delete(id);
+          clearedRefusal = refusedTombstoneIds.delete(id);
           await StorageService.saveTranscripts(transcripts);
           if (deletedCloudId) {
             queueCloudTranscriptionDelete(deletedCloudId);
@@ -1325,6 +1326,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
               : 'The kept recording could not be erased yet; the next app start retries.',
           );
         }
+        if (clearedRefusal) set({ erasureNotice: erasureNoticeFor(true) });
       } catch (error) {
         set({ error: (error as Error).message, isLoading: false });
       }
@@ -1465,6 +1467,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       const audioToDelete: string[] = [];
       const tombstonedIds: string[] = [];
       let removalRefused = false;
+      let clearedRefusal = false;
       await exclusive(async () => {
         if (expectedEpoch !== undefined && expectedEpoch !== historyEpoch) return;
         const pendingDeletes = getPendingDeleteCloudIds();
@@ -1525,7 +1528,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
                 refusedTombstoneIds.add(row.id);
                 continue;
               }
-              refusedTombstoneIds.delete(row.id);
+              clearedRefusal = refusedTombstoneIds.delete(row.id) || clearedRefusal;
               removedIndices.add(idx);
               tombstonedIds.push(row.id);
               mutated = true;
@@ -1627,13 +1630,15 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         });
       }
       if (removalRefused) {
-        recordingErasureOpen = true;
         set({ erasureNotice: RECORDING_ERASURE_NOTICE });
       }
       if (tombstonedIds.length > 0 && Platform.OS === 'ios') {
         // The takes were removed at their owner before their rows went; this pass proves the erasure.
         const erased = await eraseRecordingsConfirmed();
         if (!erased && !get().erasureNotice) set({ erasureNotice: RECORDING_ERASURE_NOTICE });
+      }
+      if (clearedRefusal && get().erasureNotice === RECORDING_ERASURE_NOTICE) {
+        set({ erasureNotice: erasureNoticeFor(true) });
       }
       if (audioToDelete.length > 0) {
         await Promise.all(

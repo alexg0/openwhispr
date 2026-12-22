@@ -516,6 +516,11 @@ function speechExtraParameters(request: TranscriptionRequest): {
   return custom.ok && Object.keys(custom.value).length > 0 ? { extraParameters: custom.value } : {};
 }
 
+// Only a Retry names a job id of the form <job>-retry-<n>; ordinary Cloud dictation and the wand keep
+// their own transport.
+const isLegacyRetryJob = (jobId: string | undefined): boolean =>
+  !!jobId && /-retry-\d+$/.test(jobId);
+
 export class TranscriptionService {
   static isAudioFormatUnsupportedError(error: unknown): boolean {
     if (error instanceof TranscriptionApiError) {
@@ -791,7 +796,7 @@ export class TranscriptionService {
       fileSizeBytes <= CLOUD_INPROCESS_UPLOAD_LIMIT;
     const useBackgroundSession =
       BackgroundUploader.isAvailable() &&
-      (!preferInProcessUpload || !!options.guardedTake || !!parameters.jobId);
+      (!preferInProcessUpload || !!options.guardedTake || isLegacyRetryJob(parameters.jobId));
     if (options.guardedTake) {
       declareGuardedManifest(options.guardedTake, ['whole']);
     }
@@ -1131,7 +1136,7 @@ export class TranscriptionService {
     // A job id is admitted natively at dispatch, which Expo's queued upload cannot be.
     if (
       BackgroundUploader.isAvailable() &&
-      (!preferInProcessUpload || guardedTake || parameters.jobId)
+      (!preferInProcessUpload || guardedTake || isLegacyRetryJob(parameters.jobId))
     ) {
       const transferId = guardedTake ? randomUUID() : undefined;
       if (guardedTake && !transferId)

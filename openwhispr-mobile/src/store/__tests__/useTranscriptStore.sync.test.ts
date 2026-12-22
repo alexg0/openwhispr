@@ -245,7 +245,37 @@ describe('useTranscriptStore sync actions', () => {
     group.takeAuthority.cancel.mockReset();
     expect(await useTranscriptStore.getState().applySyncedTranscriptions([tombstone])).toBe(true);
     expect(useTranscriptStore.getState().transcripts.map((row) => row.id)).not.toContain('take-9');
-    await useTranscriptStore.getState().loadTranscripts();
+    expect(useTranscriptStore.getState().erasureNotice).toBeNull();
+    mockErasePending.mockReset();
+  });
+
+  it('takes the notice down once a refused recording is deleted successfully', async () => {
+    if (Platform.OS !== 'ios') return;
+    const { AppGroupStorage: group } = require('../../../modules/app-group-storage/src') as {
+      AppGroupStorage: { takeAuthority: { cancel: jest.Mock; listLive: jest.Mock } };
+    };
+    mockErasePending.mockResolvedValue([]);
+    await useTranscriptStore
+      .getState()
+      .applySyncedTranscriptions([
+        remoteRow({ id: 'cloud-8', client_transcription_id: 'take-8', text: 'Hello' }),
+      ]);
+    useTranscriptStore.setState({
+      transcripts: useTranscriptStore
+        .getState()
+        .transcripts.map((row) => ({ ...row, takeTracked: true })),
+    });
+    group.takeAuthority.cancel.mockImplementation(() => {
+      throw new Error('native cancel refused');
+    });
+    group.takeAuthority.listLive.mockReturnValue(['take-8']);
+
+    await useTranscriptStore.getState().deleteTranscript('take-8');
+    expect(useTranscriptStore.getState().erasureNotice).toMatch(/recording/i);
+
+    group.takeAuthority.cancel.mockReset();
+    await useTranscriptStore.getState().deleteTranscript('take-8');
+    expect(useTranscriptStore.getState().transcripts.map((row) => row.id)).not.toContain('take-8');
     expect(useTranscriptStore.getState().erasureNotice).toBeNull();
     mockErasePending.mockReset();
   });

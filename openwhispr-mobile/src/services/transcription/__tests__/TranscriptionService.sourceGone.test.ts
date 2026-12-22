@@ -151,6 +151,17 @@ it('sends a legacy Retry through the native uploader, never the queued foregroun
   expect(FileSystem.uploadAsync).not.toHaveBeenCalled();
 });
 
+it('keeps a first-pass keyboard dictation with a job id on the in-process upload', async () => {
+  jest.mocked(BackgroundUploader.isAvailable).mockReturnValue(true);
+  await TranscriptionService.transcribe({
+    ...request,
+    requestContext: 'keyboard',
+    jobId: 'legacy-1',
+  });
+  expect(FileSystem.uploadAsync).toHaveBeenCalledTimes(1);
+  expect(BackgroundUploader.upload).not.toHaveBeenCalled();
+});
+
 it('still uploads when the row is kept', async () => {
   const result = await TranscriptionService.transcribe({ ...request, sourceGone: () => false });
   expect(result.text).toBe('Hello world.');
