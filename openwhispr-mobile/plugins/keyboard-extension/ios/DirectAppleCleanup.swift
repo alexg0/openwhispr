@@ -124,14 +124,16 @@ enum DirectAppleCleanup {
   }
 
   /// Apple's model sometimes translates speech it was not told the language of. The reply is kept
-  /// only when it speaks every language the transcript did and no other. When the transcript's
-  /// language is doubtful nothing can be compared, so the reply is kept as the other checks left it.
+  /// only when it speaks every language the transcript did and no other. When a language cannot be
+  /// named on either side nothing shows the reply kept it, since a same-script translation keeps
+  /// every script, so only an unchanged reply passes and the raw text is typed instead.
   /// A custom prompt may ask for another language on purpose, so it is never held to this.
   static func keepsLanguage(rawText: String, cleaned: String) -> Bool {
     let spoken = baseLanguages(SpokenLanguage.codes(in: rawText))
-    if spoken.isEmpty { return true }
     let replied = baseLanguages(SpokenLanguage.codes(in: cleaned))
-    return !replied.isEmpty && replied == spoken
+    if !spoken.isEmpty && !replied.isEmpty { return replied == spoken }
+    return cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+      == rawText.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
   private static func baseLanguages(_ codes: [String]) -> Set<String> {

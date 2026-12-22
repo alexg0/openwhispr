@@ -461,7 +461,10 @@ extension DirectDictationTests {
       false, "apple cleanup: translating a same-script clause inside a sentence rejected")
     expect(
       DirectAppleCleanup.keepsLanguage(rawText: "ok", cleaned: "OK."),
-      true, "apple cleanup: doubtful language leaves nothing to compare")
+      false, "apple cleanup: a reply whose language cannot be verified is refused")
+    expect(
+      DirectAppleCleanup.keepsLanguage(rawText: "ok", cleaned: "ok"),
+      true, "apple cleanup: an unchanged reply needs no verification")
 
     let localOptionalApple = DirectDictationTests.localConfig(model: .ribbon1).replacingOccurrences(
       of: #""snippets":[{"trigger":"my email","replacement":"a@b.co"}]}"#,
@@ -487,16 +490,16 @@ extension DirectDictationTests {
     localClean.transcriber.readyModel = .ribbon1
     localClean.record(seconds: 1)
     localClean.dictation.confirm()
-    localClean.transcriber.succeed("um send it to my email")
+    localClean.transcriber.succeed("um please send the meeting notes to my email address before the end of the day")
     expect(localClean.state, .transcribing, "local apple: stays transcribing during cleanup")
     expect(localClean.appleCleaner.calls.count, 1, "local apple: invokes cleaner")
     expect(localClean.appleCleaner.calls.first?.instructions, "Clean up dictation.", "local apple: passes instructions")
-    localClean.appleCleaner.succeed("Send it to my email.")
-    expect(localClean.texts, ["Send it to a@b.co."], "local apple: expands snippets after cleanup")
+    localClean.appleCleaner.succeed("Please send the meeting notes to my email address before the end of the day.")
+    expect(localClean.texts, ["Please send the meeting notes to a@b.co address before the end of the day."], "local apple: expands snippets after cleanup")
     expect(localClean.state, .idle, "local apple: returns to idle")
     let localRecord = localClean.store.record(jobId: "job-1")
     expect(localRecord?.cleanupApplied, true, "local apple: marks cleanupApplied true")
-    expect(localRecord?.originalText, "um send it to my email", "local apple: preserves raw originalText")
+    expect(localRecord?.originalText, "um please send the meeting notes to my email address before the end of the day", "local apple: preserves raw originalText")
     expect(localClean.networkCalls, 0, "local apple: zero network calls")
 
     // 3. Local Mode + optional Apple Intelligence when unavailable still works and inserts raw text.
@@ -537,7 +540,7 @@ extension DirectDictationTests {
     let bodyFile = cloudClean.transport.uploads.first?.file
     let bodyText = bodyFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
     expect(bodyText.contains("name=\"cleanup\""), false, "cloud apple: does not ask server for cleanup")
-    cloudClean.transport.uploads.first?.complete(200, #"{"text":"um can u send the report"}"#)
+    cloudClean.transport.uploads.first?.complete(200, #"{"text":"um can you send me the quarterly report before the meeting starts tomorrow morning"}"#)
     expect(cloudClean.transport.sends.count, 0, "cloud apple: never calls /api/reason")
     expect(cloudClean.appleCleaner.calls.count, 1, "cloud apple: runs Apple cleanup")
     expect(
@@ -545,8 +548,8 @@ extension DirectDictationTests {
       "Clean up cloud speech.\n\nApply formal tone.",
       "cloud apple: appends active tone instruction"
     )
-    cloudClean.appleCleaner.succeed("Could you please send the report?")
-    expect(cloudClean.texts, ["Could you please send the report?"], "cloud apple: types cleaned text")
+    cloudClean.appleCleaner.succeed("Could you please send me the quarterly report before the meeting starts tomorrow morning?")
+    expect(cloudClean.texts, ["Could you please send me the quarterly report before the meeting starts tomorrow morning?"], "cloud apple: types cleaned text")
     expect(cloudClean.store.record(jobId: "job-1")?.cleanupApplied, true, "cloud apple: marks cleanupApplied true")
 
     // Cloud + required Apple Intelligence stands down when unavailable.
@@ -622,14 +625,14 @@ extension DirectDictationTests {
     hiddenCleanup.transcriber.readyModel = .ribbon1
     hiddenCleanup.record(seconds: 1)
     hiddenCleanup.dictation.confirm()
-    hiddenCleanup.transcriber.succeed("um finish in background")
+    hiddenCleanup.transcriber.succeed("um we should finish this work in the background while the meeting is still going on")
     hiddenCleanup.dictation.keyboardWillDisappear()
     expect(hiddenCleanup.state, .transcribing, "apple cleanup hidden: stays transcribing")
-    hiddenCleanup.appleCleaner.succeed("Finish in background.")
+    hiddenCleanup.appleCleaner.succeed("We should finish this work in the background while the meeting is still going on.")
     expect(hiddenCleanup.texts, [], "apple cleanup hidden: nothing typed while hidden")
     expect(hiddenCleanup.dictation.hasHeldDictation, true, "apple cleanup hidden: holds cleaned text")
     hiddenCleanup.dictation.keyboardDidAppear()
-    expect(hiddenCleanup.texts, ["Finish in background."], "apple cleanup hidden: delivers on return")
+    expect(hiddenCleanup.texts, ["We should finish this work in the background while the meeting is still going on."], "apple cleanup hidden: delivers on return")
 
     // 9. Cloud Voice Assistant stays available (including Regenerate) even if Apple Intelligence is unavailable.
     let cloudWithAssistant = """
