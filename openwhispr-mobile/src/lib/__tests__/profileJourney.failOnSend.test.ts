@@ -14,6 +14,7 @@ import { AppleLLM } from '@/lib/appleLLM';
 let mockConfig: Record<string, unknown> = {};
 const sends: string[] = [];
 const policyReads: string[] = [];
+const providerRequests: Array<{ url: string; parameters?: Record<string, string> }> = [];
 const send = (name: string) => () => {
   sends.push(name);
   throw new TypeError('Network request failed');
@@ -66,6 +67,9 @@ const mockFetch = (name: string, args: unknown[]): unknown => {
   if (name === 'api.get' && args[0] === '/api/workspace-policy') {
     policyReads.push(name);
     return { data: { managed: false, policy: null, policyUpdatedAt: null } };
+  }
+  if (name.startsWith('requestProvider')) {
+    providerRequests.push(args[0] as { url: string; parameters?: Record<string, string> });
   }
   return send(name)();
 };
@@ -149,6 +153,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   sends.length = 0;
   policyReads.length = 0;
+  providerRequests.length = 0;
   (getLocalReasoningReadiness as jest.Mock).mockResolvedValue({
     status: 'ready',
     tokenCounting: true,
@@ -185,5 +190,50 @@ describe('fail-on-send journey', () => {
       'requestProvider /v1/audio/transcriptions',
       'requestProvider /v1/chat/completions',
     ]);
+  });
+
+  it('Your setting with BYOK speech and Cloud cleanup puts the profile speech JSON on the native multipart request', async () => {
+    mockConfig = {
+      cleanupEnabled: true,
+      inference: {
+        dictation: {
+          mode: 'providers',
+          providerId: 'groq',
+          modelId: 'whisper-large-v3-turbo',
+          credentialRef: 'provider.groq',
+        },
+        cleanup: { mode: 'openwhispr' },
+      },
+      dictationProfiles: {
+        activeId: 'mine',
+        profiles: [
+          {
+            id: 'mine',
+            name: 'Mine',
+            speech: { kind: 'settings' },
+            text: { kind: 'settings' },
+            cleanup: {},
+            speechOptions: { customJson: '{"temperature": 0.2, "response_format": "json"}' },
+          },
+        ],
+      },
+    };
+    const snapshot = snapshotProfileJob(true);
+    expect(snapshot?.provider).toBe('byok');
+    expect(snapshot?.cleanupRoute).toMatchObject({ mode: 'openwhispr', scope: 'cleanup' });
+
+    const pending = transcribeAndCleanup({
+      ...snapshot!,
+      audioUri: 'file://take.wav',
+      requestContext: 'recording' as const,
+    });
+    const settled = pending.catch(() => undefined);
+    await jest.runAllTimersAsync();
+    await settled;
+
+    const speech = providerRequests.find((r) =>
+      new URL(r.url).pathname.endsWith('/transcriptions'),
+    );
+    expect(speech?.parameters).toMatchObject({ temperature: '0.2', response_format: 'json' });
   });
 });

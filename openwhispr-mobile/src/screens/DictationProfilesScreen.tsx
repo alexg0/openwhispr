@@ -79,11 +79,11 @@ function customJsonProblem(
 ): string | undefined {
   const parsed = validateCustomJson(text);
   if (!parsed.ok) return undefined;
-  if (!takesTemperature && 'temperature' in parsed.value) {
-    return 'This model takes no temperature, so "temperature" can not be set here.';
-  }
   const owned = Object.keys(parsed.value).find((key) => appOwned.includes(key.toLowerCase()));
-  return owned ? `This request sets "${owned}" itself, so it can not be set here.` : undefined;
+  if (!owned) return undefined;
+  return !takesTemperature && owned.toLowerCase() === 'temperature'
+    ? 'This model takes no temperature, so "temperature" can not be set here.'
+    : `This request sets "${owned}" itself, so it can not be set here.`;
 }
 
 function describeChoice(profile: DictationProfile): string {
@@ -166,7 +166,8 @@ export default function DictationProfilesScreen(): React.JSX.Element {
             anthropicCleanup &&
             catalogModelConfig(textChoice.providerId, textChoice.modelId).thinkingOff !== undefined,
           reasoningEffort: Boolean(effort),
-          temperature: modelTakesTemperature && temperatureValue !== undefined,
+          takesTemperature: modelTakesTemperature,
+          ownTemperature: temperatureValue !== undefined,
         }),
   );
   const editableCleanup =

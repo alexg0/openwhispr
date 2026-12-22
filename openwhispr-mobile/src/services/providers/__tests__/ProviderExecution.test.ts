@@ -141,13 +141,19 @@ describe('ProviderExecution Anthropic adapter', () => {
       route: anthropicRoute(),
       text: 'um',
       systemPrompt: 'Clean.',
-      extraBody: { thinking: { type: 'enabled' }, max_tokens: 5, top_k: 3 },
+      extraBody: {
+        thinking: { type: 'enabled' },
+        Thinking: { type: 'enabled' },
+        MAX_TOKENS: 5,
+        Temperature: 0.4,
+        top_k: 3,
+      },
     });
-    expect(JSON.parse(String(requests[0]?.init.body))).toMatchObject({
-      thinking: { type: 'disabled' },
-      max_tokens: 16000,
-      top_k: 3,
-    });
+    const body = JSON.parse(String(requests[0]?.init.body));
+    expect(body).toMatchObject({ thinking: { type: 'disabled' }, max_tokens: 16000, top_k: 3 });
+    for (const spelled of ['Thinking', 'MAX_TOKENS', 'Temperature']) {
+      expect(body).not.toHaveProperty(spelled);
+    }
   });
 
   test.each([
@@ -310,8 +316,13 @@ describe('ProviderExecution dictation profile requests', () => {
   });
 
   test('a saved custom reasoning_effort never competes with the profile effort', async () => {
-    const body = await sent({ reasoningEffort: 'none', extraBody: { reasoning_effort: 'high' } });
+    const body = await sent({
+      reasoningEffort: 'none',
+      extraBody: { reasoning_effort: 'high', Reasoning_Effort: 'high', top_p: 0.4 },
+    });
     expect(body.reasoning_effort).toBe('none');
+    expect(body).not.toHaveProperty('Reasoning_Effort');
+    expect(body.top_p).toBe(0.4);
   });
 
   test('merges custom JSON fields but never lets them replace the model or messages', async () => {
@@ -327,8 +338,9 @@ describe('ProviderExecution dictation profile requests', () => {
   });
 
   test('keeps a temperature from custom JSON off a model that takes none', async () => {
-    const luna = await sent({ extraBody: { temperature: 0.7, top_p: 0.4 } });
+    const luna = await sent({ extraBody: { temperature: 0.7, Temperature: 0.7, top_p: 0.4 } });
     expect(luna).not.toHaveProperty('temperature');
+    expect(luna).not.toHaveProperty('Temperature');
     expect(luna.top_p).toBe(0.4);
     const older = await sent({ extraBody: { temperature: 0.7 } }, 'gpt-4.1');
     expect(older.temperature).toBe(0.7);

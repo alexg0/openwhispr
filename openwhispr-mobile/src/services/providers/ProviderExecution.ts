@@ -379,19 +379,14 @@ function nonEmptyText(value: unknown): string | null {
 // refuses these when it is saved, and this drops them again so a stored value can't get through.
 const OWNED_BODY_FIELDS = new Set(['model', 'messages', 'input', 'file', 'stream', 'system']);
 
-// A temperature in custom JSON would bypass the model catalog's own rule for who takes one.
+// A temperature in custom JSON would bypass the model catalog's own rule for who takes one, so
+// cleanupOwnedKeys names it whenever the model takes none or the request carries its own.
 function withoutKeys(
   fields: Record<string, unknown>,
   keys: readonly string[],
 ): Record<string, unknown> {
   return Object.fromEntries(
     Object.entries(fields).filter(([key]) => !keys.includes(key.toLowerCase())),
-  );
-}
-
-function withoutTemperature(fields: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(
-    Object.entries(fields).filter(([key]) => key.toLowerCase() !== 'temperature'),
   );
 }
 
@@ -504,12 +499,13 @@ async function requestMessages(
     },
     body: JSON.stringify({
       ...withoutKeys(
-        withoutTemperature(customBodyFields(input.extraBody)),
+        customBodyFields(input.extraBody),
         cleanupOwnedKeys({
           anthropic: true,
           thinkingSwitch: thinkingOff !== undefined,
           reasoningEffort: false,
-          temperature: false,
+          takesTemperature: false,
+          ownTemperature: false,
         }),
       ),
       model: route.modelId,
@@ -609,14 +605,13 @@ async function requestChat(
     headers: { 'Content-Type': 'application/json', ...authHeaders(apiKey, endpoint) },
     body: JSON.stringify({
       ...withoutKeys(
-        modelConfig.supportsTemperature
-          ? customBodyFields(input.extraBody)
-          : withoutTemperature(customBodyFields(input.extraBody)),
+        customBodyFields(input.extraBody),
         cleanupOwnedKeys({
           anthropic: false,
           thinkingSwitch: false,
           reasoningEffort: Boolean(input.reasoningEffort),
-          temperature: input.temperature !== undefined && modelConfig.supportsTemperature,
+          takesTemperature: modelConfig.supportsTemperature,
+          ownTemperature: input.temperature !== undefined,
         }),
       ),
       model: route.modelId,

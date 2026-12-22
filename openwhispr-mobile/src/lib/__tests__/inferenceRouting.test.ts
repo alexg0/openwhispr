@@ -62,6 +62,7 @@ describe('mobile inference routing', () => {
           modelId: 'whisper-large-v3-turbo',
           credentialRef: 'provider.groq',
         },
+        cleanup: { mode: 'openwhispr' },
       },
       dictationProfiles: {
         activeId: 'mine',
@@ -80,7 +81,7 @@ describe('mobile inference routing', () => {
     const job = snapshotProfileJob(true);
     expect(job?.provider).toBe('byok');
     expect(job?.inferenceRoute).toMatchObject({ providerId: 'groq', scope: 'dictation' });
-    expect(job?.cleanupRoute).toBeUndefined();
+    expect(job?.cleanupRoute).toMatchObject({ mode: 'openwhispr', scope: 'cleanup' });
     expect(job?.profile?.speechOptions).toEqual({ customJson: '{"temperature": 0.2}' });
   });
 

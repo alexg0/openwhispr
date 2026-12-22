@@ -186,20 +186,23 @@ export function isSpeechOwnedKey(key: string): boolean {
 }
 
 /**
- * Cleanup body fields the request writes itself, so a saved custom JSON value for one would be
- * replaced. The editor refuses them and the adapter drops them from the one list.
+ * The fields a cleanup request writes itself, so a saved custom JSON can neither set nor compete
+ * with them: the editor refuses them at Save and the adapters drop them from stored values.
+ * `temperature` is owned both when the model takes none (its catalog entry decides) and when the
+ * profile sets its own.
  */
 export function cleanupOwnedKeys(request: {
   anthropic: boolean;
   thinkingSwitch: boolean;
   reasoningEffort: boolean;
-  temperature: boolean;
+  takesTemperature: boolean;
+  ownTemperature: boolean;
 }): string[] {
-  if (request.anthropic) return ['max_tokens', ...(request.thinkingSwitch ? ['thinking'] : [])];
-  return [
-    ...(request.reasoningEffort ? ['reasoning_effort'] : []),
-    ...(request.temperature ? ['temperature'] : []),
-  ];
+  const temperature = !request.takesTemperature || request.ownTemperature ? ['temperature'] : [];
+  if (request.anthropic) {
+    return ['max_tokens', ...(request.thinkingSwitch ? ['thinking'] : []), ...temperature];
+  }
+  return [...(request.reasoningEffort ? ['reasoning_effort'] : []), ...temperature];
 }
 
 export type CustomJsonResult =

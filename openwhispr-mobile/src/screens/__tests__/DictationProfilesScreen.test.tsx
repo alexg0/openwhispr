@@ -167,7 +167,7 @@ describe('DictationProfilesScreen — providers and what they carry', () => {
   it('refuses a temperature typed into the cleanup JSON of a model that takes none', async () => {
     render(<DictationProfilesScreen />);
     fireEvent.press(screen.getByLabelText('Edit Online'));
-    fireEvent.changeText(screen.getByLabelText('Custom JSON'), '{"temperature": 0.7}');
+    fireEvent.changeText(screen.getByLabelText('Custom JSON'), '{"Temperature": 0.7}');
     expect(screen.getByText(/takes no temperature, so "temperature" can not be set/)).toBeTruthy();
     await act(async () => {
       fireEvent.press(screen.getByText('Save Profile'));
@@ -227,8 +227,8 @@ describe('DictationProfilesScreen — fields the request sets itself', () => {
     fireEvent.press(screen.getByLabelText('Cleanup model OpenRouter (model id)'));
     fireEvent.changeText(screen.getByLabelText('OpenRouter model id'), 'vendor/model-a');
     fireEvent.changeText(screen.getByLabelText('Temperature'), '0.3');
-    fireEvent.changeText(screen.getByLabelText('Custom JSON'), '{"temperature": 0.9}');
-    expect(screen.getByText(/This request sets "temperature" itself/)).toBeTruthy();
+    fireEvent.changeText(screen.getByLabelText('Custom JSON'), '{"Temperature": 0.9}');
+    expect(screen.getByText(/This request sets "Temperature" itself/)).toBeTruthy();
     await act(async () => {
       fireEvent.press(screen.getByText('Save Profile'));
     });
