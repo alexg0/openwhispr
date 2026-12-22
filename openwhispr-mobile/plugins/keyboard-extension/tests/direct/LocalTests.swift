@@ -434,6 +434,23 @@ extension DirectDictationTests {
       "apple cleanup: duplicated output rejected"
     )
 
+    // Intent (user): offline cleanup keeps the source language; the keyboard holds Apple's reply to it.
+    let german = "ähm also ich wollte sagen dass das Meeting auf Freitag um drei ist"
+    expect(
+      DirectAppleCleanup.keepsLanguage(rawText: german, cleaned: "Ich wollte sagen, dass das Meeting am Freitag um drei ist."),
+      true, "apple cleanup: German reply to German speech kept")
+    expect(
+      DirectAppleCleanup.keepsLanguage(rawText: german, cleaned: "I wanted to say that the meeting is on Friday at three."),
+      false, "apple cleanup: an English translation of German speech rejected")
+    expect(
+      DirectAppleCleanup.keepsLanguage(
+        rawText: "so the deployment is done and everything looks fine но нам ещё нужно проверить логи на сервере",
+        cleaned: "So the deployment is done and everything looks fine, but we still need to check the server logs."),
+      false, "apple cleanup: translating the Russian half of mixed speech rejected")
+    expect(
+      DirectAppleCleanup.keepsLanguage(rawText: "ok", cleaned: "OK."),
+      true, "apple cleanup: doubtful language leaves nothing to compare")
+
     let localOptionalApple = DirectDictationTests.localConfig(model: .ribbon1).replacingOccurrences(
       of: #""snippets":[{"trigger":"my email","replacement":"a@b.co"}]}"#,
       with: #""appleCleanup":{"instructions":"Clean up dictation.","required":false},"snippets":[{"trigger":"my email","replacement":"a@b.co"}]}"#

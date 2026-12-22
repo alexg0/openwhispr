@@ -1455,9 +1455,12 @@ final class DirectDictation {
       let cleaned: String?
       switch result {
       case let .success(candidate):
-        cleaned = DirectAppleCleanup.validatedOutput(
+        let validated = DirectAppleCleanup.validatedOutput(
           rawText: raw, candidate: candidate, isCustomPrompt: spec.customPrompt
         )
+        cleaned = validated.flatMap {
+          spec.customPrompt || DirectAppleCleanup.keepsLanguage(rawText: raw, cleaned: $0) ? $0 : nil
+        }
       case .failure:
         cleaned = nil
       }

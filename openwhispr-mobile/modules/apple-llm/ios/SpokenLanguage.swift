@@ -9,38 +9,62 @@ enum SpokenLanguage {
   // One foreign name or term in another script doesn't make speech mixed.
   private static let minimumWordsPerScript = 2
 
-  // Scripts written with spaces between words. The recognizer reports only the dominant language of
-  // mixed speech (at full confidence), so when two of these qualify each is looked at on its own,
-  // and words in any other script, such as CJK, are then left out. Otherwise the text is judged whole.
-  private static let scripts: [ClosedRange<UInt32>] = [
-    0x0041...0x024F,  // Latin
-    0x0370...0x03FF,  // Greek
-    0x0400...0x052F,  // Cyrillic
-    0x0590...0x05FF,  // Hebrew
-    0x0600...0x06FF,  // Arabic
+  // Scripts the check tells apart. When two or more qualify, the recognizer, which reports only the
+  // dominant language of mixed speech at full confidence, is given each script's slice on its own.
+  // Unspaced scripts have no words to count, so they count letters.
+  private struct Script {
+    let ranges: [ClosedRange<UInt32>]
+    let unspaced: Bool
+  }
+  private static let minimumLettersPerUnspacedScript = 4
+  private static let scripts: [Script] = [
+    Script(ranges: [0x0041...0x024F], unspaced: false),  // Latin
+    Script(ranges: [0x0370...0x03FF], unspaced: false),  // Greek
+    Script(ranges: [0x0400...0x052F], unspaced: false),  // Cyrillic
+    Script(ranges: [0x0590...0x05FF], unspaced: false),  // Hebrew
+    Script(ranges: [0x0600...0x06FF], unspaced: false),  // Arabic
+    Script(ranges: [0x0900...0x097F], unspaced: false),  // Devanagari
+    Script(ranges: [0x1100...0x11FF, 0xAC00...0xD7AF, 0x3130...0x318F], unspaced: false),  // Hangul
+    Script(ranges: [0x0E00...0x0E7F], unspaced: true),  // Thai
+    Script(ranges: [0x3040...0x30FF, 0x4E00...0x9FFF], unspaced: true),  // Japanese and Chinese
   ]
 
-  // Empty when unsure of any part. A list can be partial: it misses switches within one script and,
-  // as above, other scripts.
+  private static func scriptIndex(of scalar: Unicode.Scalar) -> Int? {
+    guard scalar.properties.isAlphabetic else { return nil }
+    return scripts.firstIndex { $0.ranges.contains { $0.contains(scalar.value) } }
+  }
+
+  // Empty when unsure of any part. A list can be partial: it misses switches within one script
+  // inside a sentence.
   static func names(in text: String) -> [String] {
     codes(in: text).map { Locale(identifier: "en").localizedString(forIdentifier: $0) ?? $0 }
   }
 
   // The same languages as BCP 47 codes, which the model's locale support check takes.
   static func codes(in text: String) -> [String] {
-    var wordsByScript: [Int: [Substring]] = [:]
+    var letters: [Int: Int] = [:]
+    var words: [Int: Int] = [:]
     var order: [Int] = []
-    for word in text.split(whereSeparator: { !$0.isLetter && $0 != "'" && $0 != "’" }) {
-      guard let scalar = word.unicodeScalars.first(where: { $0.properties.isAlphabetic }),
-        let script = scripts.firstIndex(where: { $0.contains(scalar.value) })
-      else { continue }
-      if wordsByScript[script] == nil { order.append(script) }
-      wordsByScript[script, default: []].append(word)
+    var inWord: Int?
+    for scalar in text.unicodeScalars {
+      if let script = scriptIndex(of: scalar) {
+        if letters[script] == nil { order.append(script) }
+        letters[script, default: 0] += 1
+        if inWord != script { words[script, default: 0] += 1 }
+        inWord = script
+      } else if scalar != "'" && scalar != "\u{2019}" && !scalar.properties.isAlphabetic {
+        inWord = nil
+      }
     }
 
-    let spoken = order.filter { wordsByScript[$0, default: []].count >= minimumWordsPerScript }
-    let parts =
-      spoken.count > 1 ? spoken.map { wordsByScript[$0, default: []].joined(separator: " ") } : [text]
+    let spoken = order.filter { script in
+      scripts[script].unspaced
+        ? letters[script, default: 0] >= minimumLettersPerUnspacedScript
+        : words[script, default: 0] >= minimumWordsPerScript
+    }
+    // A slice keeps the text's punctuation and drops other scripts' letters, so its sentences are
+    // still found; a word of a script left out is not read as part of another one.
+    let parts = spoken.count > 1 ? spoken.map { slice(of: text, script: $0) } : [text]
 
     var codes: [String] = []
     for part in parts {
@@ -53,6 +77,18 @@ enum SpokenLanguage {
       }
     }
     return codes
+  }
+
+  private static func slice(of text: String, script: Int) -> String {
+    var out = String.UnicodeScalarView()
+    for scalar in text.unicodeScalars {
+      if let own = scriptIndex(of: scalar), own != script {
+        out.append(" ")
+      } else {
+        out.append(scalar)
+      }
+    }
+    return String(out)
   }
 
   // Sentences long enough to name a language; shorter ones are borrowed words or fragments.
