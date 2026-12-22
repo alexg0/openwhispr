@@ -464,6 +464,17 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       const activeKeyboardJobId = AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_RECORDING_JOB_ID);
       for (const id of live ?? []) {
         try {
+          const comparedKey = COMPARISON_JOB_ID.exec(id)?.[1];
+          if (
+            comparedKey &&
+            mayReadTake(id, accountKey) &&
+            !loaded.some((row) => row.id === comparedKey || row.jobId === comparedKey)
+          ) {
+            // The recording this compared is gone from History; its answer is not published, and
+            // cancelling hands the take's copy to the owner's erasure.
+            AppGroupStorage.takeAuthority.cancel(id);
+            continue;
+          }
           if (!mayReadTake(id, accountKey)) {
             hasUnsettledTake = true;
             continue;
@@ -1108,7 +1119,14 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             ? { userId: auth.user.id, isAnonymous: auth.user.isAnonymous }
             : null;
           const authority = AppGroupStorage.takeAuthority;
-          const earlier = unfinishedComparisons(authority.listLive(), current.jobId ?? id);
+          const earlier = unfinishedComparisons(
+            authority.listLive(),
+            current.jobId ?? id,
+            (takeId) => {
+              const winner = authority.readWinner(takeId);
+              return !!winner && (winner.silent === true || winner.historyAcknowledged === true);
+            },
+          );
           if (earlier.length > 0) {
             throw new Error(
               'An earlier comparison of this recording is still settling. Its result will appear without sending the recording again.',
@@ -1120,7 +1138,6 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             sourceAudio,
             job: profileJob,
             language: getPreferredTranscriptionLanguage() ?? null,
-            keepAudio: keepsSuccessfulAudio(),
             identity,
             authority,
             sourceIsPresent: () =>

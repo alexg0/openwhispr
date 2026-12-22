@@ -16,23 +16,31 @@ export interface ComparisonProfileJob extends TranscriptionJobRoute {
   cleanupEnabled?: boolean;
 }
 
-/** The ids of unfinished comparisons of one recording, from the native owner's live takes. */
-export function unfinishedComparisons(liveTakeIds: readonly string[], sourceKey: string): string[] {
+/**
+ * The ids of unfinished comparisons of one recording, from the native owner's live takes. A
+ * comparison whose answer is already in History stays live only until its release finishes, and
+ * never holds up the next one.
+ */
+export function unfinishedComparisons(
+  liveTakeIds: readonly string[],
+  sourceKey: string,
+  isSettled: (id: string) => boolean,
+): string[] {
   const prefix = `${sourceKey}${COMPARISON_JOB_SEPARATOR}`;
-  return liveTakeIds.filter((id) => id.startsWith(prefix));
+  return liveTakeIds.filter((id) => id.startsWith(prefix) && !isSettled(id));
 }
 
 /**
  * "Try with…" on a kept recording as a take of its own under the native owner. The comparison has
  * its own take id, attempt and delivery record, so a restart recovers its answer as a separate row,
  * an unconfirmed upload is never sent twice, and nothing can replace the recording it compares.
+ * It never asks the owner to keep audio: the compared recording's own seven days stay as they were.
  */
 export async function compareWithProfileTake(input: {
   row: Transcript;
   sourceAudio: string;
   job: ComparisonProfileJob;
   language: string | null;
-  keepAudio: boolean;
   identity: { userId: string; isAnonymous: boolean } | null;
   authority: Processed['authority'] & {
     createWithContext(id: string, context: string): number;
@@ -55,7 +63,6 @@ export async function compareWithProfileTake(input: {
     localModel: localModel ?? null,
     cleanupEnabled: cleanupEnabled !== false,
     ...(profile ? { profile } : {}),
-    ...(input.keepAudio ? { keepAudio: true as const } : {}),
     usageIdentity: input.identity,
   });
   const context = decodeNativeTakeContext(raw);

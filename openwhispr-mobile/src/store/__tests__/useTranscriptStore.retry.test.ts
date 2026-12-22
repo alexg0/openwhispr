@@ -2101,6 +2101,66 @@ describe('Try with another profile', () => {
     expect(owner.created).toEqual([]);
   });
 
+  it('lets a second comparison run after the first one succeeded, while its take is still live', async () => {
+    useTranscriptStore.setState({ transcripts: [appRecording()] });
+    const clock = jest.spyOn(Date, 'now');
+    clock.mockReturnValue(1731000000000);
+    await useTranscriptStore.getState().retryTranscript('t1', { profileId: 'online' });
+    const [first] = owner.created;
+    // The owner keeps a settled take live until its audio release finishes.
+    owner.live.push(first);
+    expect(owner.winners.get(first)?.historyAcknowledged).toBe(true);
+    clock.mockReturnValue(1731000005000);
+    await useTranscriptStore.getState().retryTranscript('t1', { profileId: 'offline' });
+    clock.mockRestore();
+    expect(owner.created).toEqual([first, 'job-1-compare-1731000005000']);
+  });
+
+  it('asks the owner to keep no audio for a comparison, so the recording keeps its own seven days', async () => {
+    useTranscriptStore.setState({ transcripts: [appRecording()] });
+    await useTranscriptStore.getState().retryTranscript('t1', { profileId: 'online' });
+    const { decodeNativeTakeContext } = jest.requireActual<
+      typeof import('@/lib/nativeKeyboardContext')
+    >('@/lib/nativeKeyboardContext');
+    expect(
+      decodeNativeTakeContext(owner.contexts.get(owner.created[0])!).keepAudio,
+    ).toBeUndefined();
+  });
+
+  it('cancels a restarted comparison whose recording was cleared, and publishes nothing', async () => {
+    useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+    mockGetTranscripts.mockResolvedValue([]);
+    owner.live.push('job-1-compare-1731000000000');
+    owner.contexts.set(
+      'job-1-compare-1731000000000',
+      jest
+        .requireActual<typeof import('@/lib/nativeKeyboardContext')>('@/lib/nativeKeyboardContext')
+        .encodeNativeAppContext({
+          route: { provider: 'cloud' },
+          language: null,
+          localModel: null,
+          cleanupEnabled: true,
+          usageIdentity: null,
+        }),
+    );
+    owner.winners.set('job-1-compare-1731000000000', {
+      ordinal: 0,
+      version: 'w-1',
+      silent: false,
+      historyAcknowledged: false,
+      payload: '{}',
+    });
+    const cancel = jest.fn();
+    (
+      jest.requireMock('../../../modules/app-group-storage/src') as {
+        AppGroupStorage: { takeAuthority: Record<string, unknown> };
+      }
+    ).AppGroupStorage.takeAuthority.cancel = cancel;
+    await useTranscriptStore.getState().loadTranscripts();
+    expect(cancel).toHaveBeenCalledWith('job-1-compare-1731000000000');
+    expect(useTranscriptStore.getState().transcripts).toEqual([]);
+  });
+
   it('writes no row when Clear removed the recording while the comparison was running', async () => {
     useTranscriptStore.setState({ transcripts: [appRecording()] });
     mockTranscribeAndCleanup.mockImplementationOnce(async () => {
