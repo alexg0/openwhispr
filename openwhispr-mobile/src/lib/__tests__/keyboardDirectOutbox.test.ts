@@ -60,6 +60,11 @@ jest.mock('@/lib/eraseVerifiedDirectOutbox', () => ({
   eraseVerifiedDirectOutbox: () => mockEraseCovered(),
   eraseVerifiedDirectOutboxJob: jest.fn(),
 }));
+jest.mock('@/lib/keptTakeAudio', () => ({
+  keepsSuccessfulAudio: () => true,
+  keepTakeAudio: jest.fn(),
+  keptAudioEpoch: () => 0,
+}));
 jest.mock('@/lib/releaseWinnerAudio', () => ({
   releaseWinnerAudio: (...args: unknown[]) => mockReleaseWinnerAudio(...args),
 }));
@@ -100,6 +105,7 @@ function harness(
     history?: string[];
     wrapFails?: boolean;
     removeVerified?: (jobId: string) => Promise<void>;
+    keepSource?: OutboxDeps['keepSource'];
   } = {},
 ) {
   const disk = { ...files };
@@ -117,6 +123,7 @@ function harness(
       uri: (name) => `file:///group/direct-dictations/${name}`,
     },
     ...(options.removeVerified ? { removeVerified: options.removeVerified } : {}),
+    ...(options.keepSource ? { keepSource: options.keepSource } : {}),
     now: () => NOW,
     userId: () => (options.userId === undefined ? 'u1' : options.userId),
     hasTranscript: async (jobId) => (options.history ?? []).includes(jobId),
@@ -274,6 +281,37 @@ describe('drainKeyboardDirectOutbox', () => {
       { captureId: 'job-1', words: 5, occurredAt: NOW - 29 * MINUTE, provider: 'cloud' },
     ]);
     expect(h.disk).toEqual({});
+  });
+
+  it('copies the recording aside before a legacy completion removes its last source', async () => {
+    const order: string[] = [];
+    const h = harness(
+      { 'job-1.json': JSON.stringify(record()), 'job-1.m4a': 'audio' },
+      {
+        keepSource: async (input) => {
+          order.push(`keep:${input.name}`);
+          expect(h.disk['job-1.m4a']).toBe('audio');
+        },
+      },
+    );
+    await drainKeyboardDirectOutbox(h.deps);
+    expect(order).toEqual(['keep:job-1.m4a']);
+    expect(h.disk).toEqual({});
+  });
+
+  it('leaves the files for the next drain when the account changes during the keep', async () => {
+    let userId: string | null = 'u1';
+    const h = harness(
+      { 'job-1.json': JSON.stringify(record()), 'job-1.m4a': 'audio' },
+      {
+        keepSource: async () => {
+          userId = 'u2';
+        },
+      },
+    );
+    h.deps.userId = () => userId;
+    await drainKeyboardDirectOutbox(h.deps);
+    expect(Object.keys(h.disk).sort()).toEqual(['job-1.json', 'job-1.m4a']);
   });
 
   it('records translatedTo on the History row', async () => {
