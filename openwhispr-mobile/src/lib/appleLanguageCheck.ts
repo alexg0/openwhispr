@@ -107,6 +107,49 @@ function coverageIsPartial(groups: number, languages: number): boolean {
   return groups > languages || languages > Math.max(groups, 1);
 }
 
+// The words a take is made of, case-folded: a run of letters in a spaced script is one word (an
+// apostrophe inside it stays), and every letter of an unspaced script is its own unit, since those
+// scripts have no spaces to cut at. SpokenLanguage.lexicalUnits mirrors this.
+function lexicalUnits(text: string): string[] {
+  const units: string[] = [];
+  let word = '';
+  const flush = () => {
+    if (word) units.push(word);
+    word = '';
+  };
+  for (const char of text.normalize('NFC').replace(PROLONGED_SOUND_MARKS, '').toLowerCase()) {
+    if (/\p{M}/u.test(char)) {
+      if (word) word += char;
+    } else if (/\p{L}/u.test(char)) {
+      const script = SCRIPT_TESTS.find(([, test]) => test.test(char))?.[0];
+      if (script && UNSPACED.has(script)) {
+        flush();
+        units.push(char);
+      } else {
+        word += char;
+      }
+    } else if ((char === "'" || char === '\u2019') && word) {
+      word += "'";
+    } else {
+      flush();
+    }
+  }
+  flush();
+  return units;
+}
+
+// Cleanup fixes punctuation, case, fillers and the odd word; a passage that was translated or
+// rewritten brings words the take never held. The detector cannot place a passage it never named,
+// so a changed reply with more new words than this budget is not shown to have kept the language.
+const NEW_UNIT_ALLOWANCE = 3;
+const NEW_UNIT_SHARE = 10;
+function replyDriftsFromRaw(raw: string, reply: string): boolean {
+  const spoken = new Set(lexicalUnits(raw));
+  const replied = lexicalUnits(reply);
+  const introduced = replied.filter((unit) => !spoken.has(unit)).length;
+  return introduced > Math.max(NEW_UNIT_ALLOWANCE, Math.floor(replied.length / NEW_UNIT_SHARE));
+}
+
 export function baseLanguage(code: string): string {
   return code.toLowerCase().split(/[-_]/)[0];
 }
@@ -149,6 +192,10 @@ export function replyKeepsLanguage(input: {
       coverageIsPartial(spokenGroups(input.reply), kept.size);
     if (partial && input.reply.trim() !== input.raw.trim()) {
       return { ok: false, reason: 'unverified', detail: 'partial_languages' };
+    }
+    // Detected languages that match on both sides can still hide a passage the detector missed.
+    if (input.reply.trim() !== input.raw.trim() && replyDriftsFromRaw(input.raw, input.reply)) {
+      return { ok: false, reason: 'unverified', detail: 'lexical_drift' };
     }
     return { ok: true };
   }

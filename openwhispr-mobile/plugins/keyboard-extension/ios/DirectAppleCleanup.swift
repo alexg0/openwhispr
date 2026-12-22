@@ -160,7 +160,16 @@ enum DirectAppleCleanup {
       let partial =
         partialCoverage(SpokenLanguage.spokenGroupCount(in: rawText) ?? 0, spoken.count)
         || partialCoverage(SpokenLanguage.spokenGroupCount(in: cleaned) ?? 0, replied.count)
-      return !partial || unchanged
+      if partial && !unchanged { return false }
+      // Detected languages that match on both sides can still hide a passage the detector missed:
+      // a changed reply with more new words than cleanup would ever add is typed raw instead.
+      if !unchanged {
+        let spokenWords = Set(SpokenLanguage.lexicalUnits(in: rawText))
+        let repliedWords = SpokenLanguage.lexicalUnits(in: cleaned)
+        let introduced = repliedWords.filter { !spokenWords.contains($0) }.count
+        if introduced > max(3, repliedWords.count / 10) { return false }
+      }
+      return true
     }
     return unchanged
   }
