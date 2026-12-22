@@ -78,7 +78,6 @@ jest.mock('../../../../modules/app-group-storage/src', () => ({
   AppGroupStorage: {
     takeAuthority: {
       declareUnits: jest.fn(),
-      admitLegacyUpload: jest.fn(),
       replaceManifestAfterFallback: jest.fn(),
       bindProvider: jest.fn(),
       classifyProvider: jest.fn(),
@@ -132,17 +131,23 @@ it('sends nothing to the Cloud endpoint when the row is deleted during preparati
   expect(BackgroundUploader.upload).not.toHaveBeenCalled();
 });
 
-// The foreground transport has no native admission of its own, so the take owner is asked
-// right before the request starts; once it has dropped the legacy row the request is not sent.
-it('sends nothing in the foreground once the take owner has dropped the legacy row', async () => {
-  const { AppGroupStorage } = jest.requireMock('../../../../modules/app-group-storage/src');
-  AppGroupStorage.takeAuthority.admitLegacyUpload.mockImplementation(() => {
-    throw new Error('blocked');
+// Expo queues its upload after the call returns, so a legacy Retry (it carries the take's job id)
+// goes through the native uploader, which asks the take owner at dispatch.
+it('sends a legacy Retry through the native uploader, never the queued foreground upload', async () => {
+  jest.mocked(BackgroundUploader.isAvailable).mockReturnValue(true);
+  jest
+    .mocked(BackgroundUploader.upload)
+    .mockResolvedValue({ status: 200, body: JSON.stringify({ text: 'Hello world.' }) } as never);
+  await TranscriptionService.transcribe({
+    ...request,
+    requestContext: 'keyboard',
+    jobId: 'legacy-1-retry-1',
   });
-  await expect(
-    TranscriptionService.transcribe({ ...request, jobId: 'legacy-1-retry-1' }),
-  ).rejects.toThrow('This recording was removed.');
-  expect(AppGroupStorage.takeAuthority.admitLegacyUpload).toHaveBeenCalledWith('legacy-1-retry-1');
+  expect(BackgroundUploader.upload).toHaveBeenCalledWith(
+    expect.objectContaining({
+      parameters: expect.objectContaining({ jobId: 'legacy-1-retry-1' }),
+    }),
+  );
   expect(FileSystem.uploadAsync).not.toHaveBeenCalled();
 });
 

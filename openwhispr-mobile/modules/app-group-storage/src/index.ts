@@ -23,7 +23,6 @@ interface AppGroupStorageModule {
   listLiveTakes?(): string[];
   listBlockedTakes?(historyIds: string[]): string[];
   dropLegacyTakes?(ids: string[]): void;
-  admitLegacyUploadNow?(id: string): void;
   retainTakeAudio?(
     id: string,
     source: string,
@@ -290,11 +289,6 @@ export const AppGroupStorage = {
     dropLegacy(ids: string[]): void {
       if (!NativeModule?.dropLegacyTakes) throw new Error('Take authority is unavailable.');
       NativeModule.dropLegacyTakes(ids);
-    },
-    /** Throws unless the owner still admits a legacy request for `id`, so a send starts only after it. */
-    admitLegacyUpload(id: string): void {
-      if (!NativeModule?.admitLegacyUploadNow) throw new Error('Take authority is unavailable.');
-      NativeModule.admitLegacyUploadNow(id);
     },
     listBlocked(historyIds: string[] = []): string[] {
       if (!NativeModule?.listBlockedTakes) throw new Error('Take authority is unavailable.');

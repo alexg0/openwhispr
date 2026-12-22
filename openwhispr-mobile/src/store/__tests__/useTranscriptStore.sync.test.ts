@@ -232,6 +232,12 @@ describe('useTranscriptStore sync actions', () => {
     expect(useTranscriptStore.getState().transcripts.map((row) => row.id)).toContain('take-9');
     expect(useTranscriptStore.getState().erasureNotice).toMatch(/recording/i);
 
+    // An empty verified sweep cannot see the live take, so the notice stays until the replay.
+    const heldRows = useTranscriptStore.getState().transcripts;
+    await useTranscriptStore.getState().loadTranscripts();
+    expect(useTranscriptStore.getState().erasureNotice).toMatch(/recording/i);
+    useTranscriptStore.setState({ transcripts: heldRows });
+
     await useTranscriptStore.getState().deleteTranscript('take-9');
     expect(useTranscriptStore.getState().transcripts.map((row) => row.id)).toContain('take-9');
     expect(useTranscriptStore.getState().error).toMatch(/could not be removed/i);

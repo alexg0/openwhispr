@@ -140,12 +140,15 @@ const normalizeTranscript = (transcript: Transcript): Transcript => ({
 const KEPT_COPY_NOTICE =
   'A kept recording could not be erased yet. It stays on this iPhone and is tried again on the next start.';
 const RECORDING_ERASURE_NOTICE =
-  'A recording could not be confirmed erased yet. It is tried again on the next start and the next time History opens.';
+  'A recording could not be removed or confirmed erased yet. It is tried again at the next sync, the next start and the next time History opens.';
 
 // The verified erasure refuses what it cannot prove, and a refusal or a thrown error means a copy
 // may remain. The result is kept so the notice stays until a later pass confirms, and every pass
 // (History load, delete, clear, account switch) retries it.
 let recordingErasureOpen = false;
+// Rows a sync tombstone could not remove yet. The unlink sweep cannot see such a live take, so an
+// empty sweep must not clear their notice; the next pull replays the tombstone and removes the row.
+const refusedTombstoneIds = new Set<string>();
 // Removal is owned by the native take authority, not by a record of this store: a row is dropped
 // only after the owner has cancelled its take (or, for a legacy row with no take of its own, dropped
 // its ids), so admission, retry and recovery refuse the removed take whatever this process does next.
@@ -181,7 +184,7 @@ async function eraseRecordingsConfirmed(): Promise<boolean> {
 }
 function erasureNoticeFor(keptCopyErased: boolean): string | null {
   if (!keptCopyErased) return KEPT_COPY_NOTICE;
-  return recordingErasureOpen ? RECORDING_ERASURE_NOTICE : null;
+  return recordingErasureOpen || refusedTombstoneIds.size > 0 ? RECORDING_ERASURE_NOTICE : null;
 }
 
 const RETRY_JOB_ID = /^(.+)-retry-\d+$/;
@@ -1285,6 +1288,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             set({ erasureNotice: RECORDING_ERASURE_NOTICE, isLoading: false });
             throw new Error('The recording could not be removed. Try deleting it again.');
           }
+          refusedTombstoneIds.delete(id);
           await StorageService.saveTranscripts(transcripts);
           if (deletedCloudId) {
             queueCloudTranscriptionDelete(deletedCloudId);
@@ -1518,8 +1522,10 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
               // A row stays until its take's owner has accepted the removal; the next pass retries.
               if (Platform.OS === 'ios' && !removeTakeOwner(row)) {
                 removalRefused = true;
+                refusedTombstoneIds.add(row.id);
                 continue;
               }
+              refusedTombstoneIds.delete(row.id);
               removedIndices.add(idx);
               tombstonedIds.push(row.id);
               mutated = true;
