@@ -2299,6 +2299,24 @@ describe('Try with another profile', () => {
       });
     });
 
+    it('surfaces a refused erasure of the deleted recording and retries it when History next loads', async () => {
+      await asIos(async () => {
+        useTranscriptStore.setState({ transcripts: [appRecording()], isLoaded: true });
+        mockErasePendingAudio.mockResolvedValueOnce(['kept-t1.m4a']);
+        await useTranscriptStore.getState().deleteTranscript('t1');
+        expect(useTranscriptStore.getState().error).toMatch(/could not be confirmed erased/);
+        expect(useTranscriptStore.getState().erasureNotice).toMatch(
+          /could not be confirmed erased/,
+        );
+        mockErasePendingAudio.mockClear();
+        mockGetTranscripts.mockResolvedValue([]);
+        useTranscriptStore.setState({ isLoaded: false });
+        await useTranscriptStore.getState().loadTranscripts();
+        expect(mockErasePendingAudio).toHaveBeenCalledTimes(1);
+        expect(useTranscriptStore.getState().erasureNotice).toBeNull();
+      });
+    });
+
     it('removes the cancelled comparison row from persisted History when History loads', async () => {
       useTranscriptStore.setState({ transcripts: [], isLoaded: false });
       mockGetTranscripts.mockResolvedValue([placeholder()]);

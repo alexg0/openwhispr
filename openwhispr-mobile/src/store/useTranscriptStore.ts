@@ -147,6 +147,29 @@ const normalizeTranscript = (transcript: Transcript): Transcript => ({
 
 const KEPT_COPY_NOTICE =
   'A kept recording could not be erased yet. It stays on this iPhone and is tried again on the next start.';
+const RECORDING_ERASURE_NOTICE =
+  'A recording could not be confirmed erased yet. It is tried again on the next start and the next time History opens.';
+
+// The verified erasure refuses what it cannot prove, and a refusal or a thrown error means a copy
+// may remain. The result is kept so the notice stays until a later pass confirms, and every pass
+// (History load, delete, clear, account switch) retries it.
+let recordingErasureOpen = false;
+async function eraseRecordingsConfirmed(): Promise<boolean> {
+  let confirmed: boolean;
+  try {
+    confirmed = (await erasePendingVerifiedAudio()).length === 0;
+  } catch (error) {
+    if (__DEV__) console.warn('[transcripts] could not erase covered audio:', error);
+    confirmed = false;
+  }
+  recordingErasureOpen = !confirmed;
+  return confirmed;
+}
+function erasureNoticeFor(keptCopyErased: boolean): string | null {
+  if (!keptCopyErased) return KEPT_COPY_NOTICE;
+  return recordingErasureOpen ? RECORDING_ERASURE_NOTICE : null;
+}
+
 const RETRY_JOB_ID = /^(.+)-retry-\d+$/;
 // A "Try with…" comparison has its own durable identity. The uploader keeps its response across a
 // restart, and under the Retry identity that response would replace the row it was compared against.
@@ -750,11 +773,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         isLoaded: true,
       });
       if (Platform.OS === 'ios') {
-        try {
-          await erasePendingVerifiedAudio();
-        } catch (error) {
-          if (__DEV__) console.warn('[transcripts] could not erase covered audio:', error);
-        }
+        await eraseRecordingsConfirmed();
         try {
           await eraseVerifiedDirectOutbox();
         } catch (error) {
@@ -783,7 +802,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         }
       }
       const swept = await sweepKeptTakeAudio().catch(() => false);
-      set({ erasureNotice: swept ? null : KEPT_COPY_NOTICE });
+      set({ erasureNotice: erasureNoticeFor(swept) });
       for (const kept of listKeptTakeAudio()) if (kept.uri) keepUris.push(kept.uri);
       const pendingJobId = activeKeyboardJobId;
       const pendingAudio =
@@ -904,7 +923,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             }
             if (mayReadTake(takeId, accountKey)) {
               AppGroupStorage.takeAuthority.cancel(takeId);
-              await erasePendingVerifiedAudio().catch(() => []);
+              if (!(await eraseRecordingsConfirmed()))
+                set({ erasureNotice: RECORDING_ERASURE_NOTICE });
             }
             return false;
           }
@@ -1259,7 +1279,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             onFailed: (row, mayWriteRow) =>
               get().addFailedTranscript(row, { mayWrite: mayWriteRow }),
           }).catch(async (error: unknown) => {
-            await erasePendingVerifiedAudio().catch(() => []);
+            if (!(await eraseRecordingsConfirmed()))
+              set({ erasureNotice: RECORDING_ERASURE_NOTICE });
             throw error;
           });
           const { id: comparedId, outcome } = settledComparison;
@@ -1463,6 +1484,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         await ensureLoaded();
         let deletedCloudId: string | undefined;
         let audioUrlToDelete: string | undefined;
+        let recordingsErased = true;
         await exclusive(async () => {
           const target = get().transcripts.find((t) => t.id === id);
           deletedCloudId = target?.cloudId;
@@ -1497,8 +1519,10 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
                   if (__DEV__) console.warn('[transcripts] could not cancel take:', cancelError);
                 }
               }
-              await erasePendingVerifiedAudio();
+              recordingsErased = await eraseRecordingsConfirmed();
             } catch (cleanupError) {
+              recordingsErased = false;
+              recordingErasureOpen = true;
               if (__DEV__)
                 console.warn('[transcripts] could not erase deleted audio:', cleanupError);
             }
@@ -1517,10 +1541,12 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         if (deletedCloudId) {
           requestTranscriptionSync();
         }
-        if (!keptCopyErased) {
-          set({ erasureNotice: KEPT_COPY_NOTICE });
+        if (!keptCopyErased || !recordingsErased) {
+          set({ erasureNotice: erasureNoticeFor(keptCopyErased) });
           throw new Error(
-            'The kept recording could not be erased yet; the next app start retries.',
+            keptCopyErased
+              ? 'The recording could not be confirmed erased yet; it is tried again on the next start.'
+              : 'The kept recording could not be erased yet; the next app start retries.',
           );
         }
       } catch (error) {
@@ -1578,9 +1604,10 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             // The proof reads History, so it runs only once the rows that named this audio are gone.
             try {
               if (historyErasureUnconfirmed) throw new Error('History was not cleared.');
-              if ((await erasePendingVerifiedAudio()).length > 0) erasureIncomplete = true;
+              if (!(await eraseRecordingsConfirmed())) erasureIncomplete = true;
             } catch (error) {
               erasureIncomplete = true;
+              recordingErasureOpen = true;
               if (__DEV__) console.warn('[transcripts] could not erase covered audio:', error);
             }
           }
@@ -1621,6 +1648,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             throw new Error('Failed to clear transcription history');
           }
           if (erasureIncomplete) {
+            if (recordingErasureOpen && !get().erasureNotice)
+              set({ erasureNotice: RECORDING_ERASURE_NOTICE });
             throw new Error('History was cleared, but some recovery data could not be erased.');
           }
         });
@@ -1961,12 +1990,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         });
         if (Platform.OS === 'ios') {
           // The proof reads History, so it runs once the previous account's rows are gone.
-          try {
-            await erasePendingVerifiedAudio();
-          } catch (error) {
-            if (__DEV__)
-              console.warn('[transcripts] could not erase audio on account switch:', error);
-          }
+          if (!(await eraseRecordingsConfirmed()) && !get().erasureNotice)
+            set({ erasureNotice: RECORDING_ERASURE_NOTICE });
         }
         const audioToDelete = new Set<string>();
         for (const row of stored) {
