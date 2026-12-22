@@ -336,6 +336,7 @@ describe('useTranscriptStore retry support', () => {
         keyboardTone: 'formal',
         language: 'en',
       }),
+      expect.anything(),
     );
     expect(updated).toEqual(
       expect.objectContaining({
@@ -385,6 +386,7 @@ describe('useTranscriptStore retry support', () => {
 
     expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
       expect.objectContaining({ translationTarget: 'es' }),
+      expect.anything(),
     );
     expect(updated).toEqual(
       expect.objectContaining({
@@ -413,6 +415,7 @@ describe('useTranscriptStore retry support', () => {
 
     expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
       expect.objectContaining({ translationTarget: undefined }),
+      expect.anything(),
     );
   });
 
@@ -507,6 +510,7 @@ describe('useTranscriptStore retry support', () => {
 
     expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
       expect.objectContaining({ requestContext: 'file', language: 'ru' }),
+      expect.anything(),
     );
   });
 
@@ -535,6 +539,7 @@ describe('useTranscriptStore retry support', () => {
         requestContext: 'file',
         purpose: 'upload',
       }),
+      expect.anything(),
     );
     expect(mockAudioToolsCleanup).toHaveBeenCalledWith(['file://tmp/retry.wav']);
     expect(mockLogTranscriptionCompleted).toHaveBeenCalledWith({
@@ -673,6 +678,7 @@ describe('BYOK retry destination', () => {
     await useTranscriptStore.getState().retryTranscript('t1');
     expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
       expect.objectContaining({ provider: 'byok', inferenceRoute: route }),
+      expect.anything(),
     );
   });
   it('refuses a BYOK retry without its original route', async () => {
@@ -694,7 +700,10 @@ it('retains the cleanup route on failed rows and passes it unchanged to retry', 
     cleanupRoute,
   });
   await useTranscriptStore.getState().retryTranscript('stage-retry');
-  expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(expect.objectContaining({ cleanupRoute }));
+  expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
+    expect.objectContaining({ cleanupRoute }),
+    expect.anything(),
+  );
 });
 
 // Rows saved before dictation stopped taking the voice assistant's route still carry it.
@@ -725,6 +734,7 @@ it('retries a Cloud recording on-device after switching to private mode', async 
       provider: 'local',
       cleanupRoute: { mode: 'local', scope: 'cleanup' },
     }),
+    expect.anything(),
   );
 });
 
@@ -742,6 +752,7 @@ it('retries an upload in Local Mode on the route chosen for uploads', async () =
   expect(mockSnapshotTranscriptionJob).toHaveBeenCalledWith('upload');
   expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
     expect.objectContaining({ provider: 'cloud' }),
+    expect.anything(),
   );
 });
 
@@ -757,6 +768,7 @@ it('retries an On-Device recording on Cloud after switching to Cloud', async () 
       provider: 'cloud',
       cleanupRoute: { mode: 'openwhispr', scope: 'cleanup' },
     }),
+    expect.anything(),
   );
 });
 
@@ -792,6 +804,7 @@ describe('retries a local keyboard row on the device', () => {
           inferenceRoute: undefined,
           cleanupRoute: { mode: 'local', scope: 'cleanup' },
         }),
+        expect.anything(),
       );
     },
   );
@@ -812,6 +825,7 @@ describe('retries a local keyboard row on the device', () => {
     await useTranscriptStore.getState().retryTranscript('t1');
     expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
       expect.objectContaining({ provider: 'local', translationTarget: undefined }),
+      expect.anything(),
     );
   });
 
@@ -825,6 +839,7 @@ describe('retries a local keyboard row on the device', () => {
     expect(mockTranscribeAndCleanup).toHaveBeenCalledTimes(1);
     expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
       expect.objectContaining({ provider: 'local' }),
+      expect.anything(),
     );
     expect(useTranscriptStore.getState().transcripts[0]).toMatchObject({
       provider: 'local',
@@ -1338,6 +1353,7 @@ describe('retry destination in Bring Your Own Key mode', () => {
         cleanupRoute: undefined,
         cleanupUnavailable: currentRoute.cleanupUnavailable,
       }),
+      expect.anything(),
     );
   });
 
@@ -1353,6 +1369,7 @@ describe('retry destination in Bring Your Own Key mode', () => {
     expect(mockSnapshotTranscriptionJob).toHaveBeenCalledWith('upload');
     expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
       expect.objectContaining({ provider: 'cloud', inferenceRoute: undefined }),
+      expect.anything(),
     );
   });
 
@@ -1372,6 +1389,7 @@ describe('retry destination in Bring Your Own Key mode', () => {
     expect(mockSnapshotTranscriptionJob).not.toHaveBeenCalled();
     expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
       expect.objectContaining({ provider: 'byok', inferenceRoute: original }),
+      expect.anything(),
     );
   });
 
@@ -1389,6 +1407,7 @@ describe('retry destination in Bring Your Own Key mode', () => {
     await useTranscriptStore.getState().retryTranscript('t1');
     expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
       expect.objectContaining({ provider: 'cloud', inferenceRoute: undefined }),
+      expect.anything(),
     );
   });
 });
@@ -2020,6 +2039,24 @@ describe('Try with another profile', () => {
     expect(sent.jobId).not.toMatch(/-retry-/);
   });
 
+  it('tells an ordinary Retry already underway to stop sending once its row is deleted', async () => {
+    useTranscriptStore.setState({ transcripts: [failedTranscript()] });
+    const seen: boolean[] = [];
+    mockTranscribeAndCleanup.mockImplementationOnce(
+      async (_request: unknown, lifecycle?: { shouldCancel?: () => boolean }) => {
+        seen.push(lifecycle?.shouldCancel?.() === true);
+        useTranscriptStore.setState({ transcripts: [] });
+        seen.push(lifecycle?.shouldCancel?.() === true);
+        throw new Error('stopped');
+      },
+    );
+    await useTranscriptStore
+      .getState()
+      .retryTranscript('t1')
+      .catch(() => undefined);
+    expect(seen).toEqual([false, true]);
+  });
+
   it('tells the cleanup pass to stop once the compared recording is gone, so no unfinished comparison sends', async () => {
     useTranscriptStore.setState({ transcripts: [appRecording()] });
     let seen: boolean[] = [];
@@ -2296,6 +2333,73 @@ describe('Try with another profile', () => {
         mockGetTranscripts.mockResolvedValue(persisted);
         await useTranscriptStore.getState().loadTranscripts();
         expect(useTranscriptStore.getState().transcripts.map((row) => row.id)).toEqual([takeId]);
+      });
+    });
+
+    it('does not call the erasure confirmed when a comparison take could not be cancelled', async () => {
+      await asIos(async () => {
+        useTranscriptStore.setState({
+          transcripts: [appRecording(), placeholder()],
+          isLoaded: true,
+        });
+        owner.live.push(takeId);
+        mockTakeCancel.mockImplementation((id: string) => {
+          if (id === takeId) throw new Error('owner refused');
+        });
+        mockErasePendingAudio.mockResolvedValue([]);
+        try {
+          await useTranscriptStore.getState().deleteTranscript('t1');
+          expect(useTranscriptStore.getState().error).toMatch(/could not be confirmed erased/);
+          expect(useTranscriptStore.getState().erasureNotice).toBeTruthy();
+        } finally {
+          mockTakeCancel.mockReset();
+        }
+      });
+    });
+
+    it('cancels the unfinished comparison and removes its placeholder when the cloud tombstones the recording', async () => {
+      await asIos(async () => {
+        useTranscriptStore.setState({
+          transcripts: [{ ...appRecording(), cloudId: 'c1' } as Transcript, placeholder()],
+          isLoaded: true,
+        });
+        owner.live.push(takeId);
+        mockTakeCancel.mockClear();
+        let persisted: Transcript[] | undefined;
+        mockSaveTranscripts.mockImplementation(async (rows: Transcript[]) => {
+          persisted = rows;
+        });
+        await useTranscriptStore.getState().applySyncedTranscriptions([
+          {
+            id: 'c1',
+            deleted_at: '2026-01-01T00:00:00Z',
+          } as never,
+        ]);
+        expect(mockTakeCancel).toHaveBeenCalledWith(takeId);
+        expect(persisted).toEqual([]);
+        expect(useTranscriptStore.getState().transcripts).toEqual([]);
+      });
+    });
+
+    it('does not call a tombstone erasure confirmed when the comparison take could not be cancelled', async () => {
+      await asIos(async () => {
+        useTranscriptStore.setState({
+          transcripts: [{ ...appRecording(), cloudId: 'c1' } as Transcript, placeholder()],
+          isLoaded: true,
+        });
+        owner.live.push(takeId);
+        mockTakeCancel.mockImplementation(() => {
+          throw new Error('owner refused');
+        });
+        mockErasePendingAudio.mockResolvedValue([]);
+        try {
+          await useTranscriptStore
+            .getState()
+            .applySyncedTranscriptions([{ id: 'c1', deleted_at: '2026-01-01T00:00:00Z' } as never]);
+          expect(useTranscriptStore.getState().erasureNotice).toBeTruthy();
+        } finally {
+          mockTakeCancel.mockReset();
+        }
       });
     });
 

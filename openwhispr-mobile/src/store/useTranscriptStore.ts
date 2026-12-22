@@ -1291,41 +1291,53 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           return saved;
         }
 
-        const processed = await transcribeAndCleanup({
-          audioUri,
-          provider,
-          inferenceRoute,
-          cleanupRoute:
-            textRoutes.cleanupRoute ??
-            (provider !== 'byok'
-              ? { mode: provider === 'local' ? 'local' : 'openwhispr', scope: 'cleanup' }
-              : undefined),
-          cleanupUnavailable:
-            textRoutes.cleanupUnavailable ??
-            (provider === 'byok' && !textRoutes.cleanupRoute
-              ? 'The original cleanup route is unavailable. Your raw transcript is saved.'
-              : undefined),
-          language:
-            current.requestContext === 'file'
-              ? getUploadAndMeetingLanguage()
-              : getPreferredTranscriptionLanguage(),
-          fileName,
-          mimeType,
-          jobId: retryJobId,
-          clientTranscriptionId: retryClientTranscriptionId,
-          ...(profileJob?.profile ? { profile: profileJob.profile } : {}),
-          ...(profileJob?.localModel ? { localModel: profileJob.localModel } : {}),
-          ...(profileJob?.cleanupEnabled === false ? { cleanupEnabled: false } : {}),
-          requestContext: current.requestContext ?? 'recording',
-          // History holds dictations and uploads only; meetings are notes.
-          purpose: scope,
-          keyboardTone: current.requestContext === 'keyboard' ? current.keyboardTone : undefined,
-          // A keyboard Local take never translates: the take must not leave this iPhone.
-          translationTarget:
-            current.requestContext === 'keyboard' && !current.localOnly
-              ? current.translationTarget
-              : undefined,
-        });
+        const processed = await transcribeAndCleanup(
+          {
+            audioUri,
+            provider,
+            inferenceRoute,
+            cleanupRoute:
+              textRoutes.cleanupRoute ??
+              (provider !== 'byok'
+                ? { mode: provider === 'local' ? 'local' : 'openwhispr', scope: 'cleanup' }
+                : undefined),
+            cleanupUnavailable:
+              textRoutes.cleanupUnavailable ??
+              (provider === 'byok' && !textRoutes.cleanupRoute
+                ? 'The original cleanup route is unavailable. Your raw transcript is saved.'
+                : undefined),
+            language:
+              current.requestContext === 'file'
+                ? getUploadAndMeetingLanguage()
+                : getPreferredTranscriptionLanguage(),
+            fileName,
+            mimeType,
+            jobId: retryJobId,
+            clientTranscriptionId: retryClientTranscriptionId,
+            ...(profileJob?.profile ? { profile: profileJob.profile } : {}),
+            ...(profileJob?.localModel ? { localModel: profileJob.localModel } : {}),
+            ...(profileJob?.cleanupEnabled === false ? { cleanupEnabled: false } : {}),
+            requestContext: current.requestContext ?? 'recording',
+            // History holds dictations and uploads only; meetings are notes.
+            purpose: scope,
+            keyboardTone: current.requestContext === 'keyboard' ? current.keyboardTone : undefined,
+            // A keyboard Local take never translates: the take must not leave this iPhone.
+            translationTarget:
+              current.requestContext === 'keyboard' && !current.localOnly
+                ? current.translationTarget
+                : undefined,
+          },
+          {
+            // An ordinary Retry already underway stops sending once its row, or the recording a
+            // comparison compared, has been deleted or tombstoned.
+            shouldCancel: () =>
+              !get().transcripts.some((row) => row.id === id) ||
+              (!!comparedOf &&
+                !get().transcripts.some(
+                  (row) => row.id === comparedOf || row.jobId === comparedOf,
+                )),
+          },
+        );
 
         const spokenDurationMs =
           scope === 'dictation'
@@ -1512,14 +1524,19 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             try {
               // A legacy recording has no native take of its own, so its cancel may refuse; that
               // must not leave its comparisons able to send.
+              let cancelFailed = false;
               for (const takeId of [...(target ? [target.id] : []), ...abandoned.takeIds]) {
                 try {
                   AppGroupStorage.takeAuthority.cancel(takeId);
                 } catch (cancelError) {
+                  cancelFailed = true;
                   if (__DEV__) console.warn('[transcripts] could not cancel take:', cancelError);
                 }
               }
-              recordingsErased = await eraseRecordingsConfirmed();
+              // A take that could not be cancelled can still upload its recording, so an erasure
+              // that found nothing refused is not a confirmed one.
+              recordingsErased = (await eraseRecordingsConfirmed()) && !cancelFailed;
+              if (cancelFailed) recordingErasureOpen = true;
             } catch (cleanupError) {
               recordingsErased = false;
               recordingErasureOpen = true;
@@ -1688,6 +1705,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       await ensureLoaded();
       const audioToDelete: string[] = [];
       const tombstonedIds: string[] = [];
+      const abandonedTakeIds: string[] = [];
+      let cancelFailed = false;
       await exclusive(async () => {
         if (expectedEpoch !== undefined && expectedEpoch !== historyEpoch) return;
         const pendingDeletes = getPendingDeleteCloudIds();
@@ -1822,10 +1841,43 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           mutated = true;
         }
 
+        // A removed recording takes its unfinished comparisons with it: their takes are cancelled so
+        // native upload admission closes, and their placeholders leave persisted History before the
+        // verified erasure, which refuses a copy a row still names.
+        let placeholders: Transcript[] = [];
+        if (removedIndices.size > 0 && Platform.OS === 'ios') {
+          const keys = [...removedIndices].flatMap((idx) => {
+            const row = rows[idx];
+            return row.jobId ? [row.id, row.jobId] : [row.id];
+          });
+          let liveIds: string[] = [];
+          try {
+            liveIds = AppGroupStorage.takeAuthority.listLive();
+          } catch {
+            // An unreadable owner cancels nothing here; the next load cancels what it finds.
+          }
+          const abandoned = comparisonsOf(keys, rows, liveIds);
+          placeholders = abandoned.rows;
+          abandonedTakeIds.push(...abandoned.takeIds);
+          if (placeholders.length > 0) mutated = true;
+        }
+
         if (mutated) {
           const next =
-            removedIndices.size > 0 ? rows.filter((_, idx) => !removedIndices.has(idx)) : rows;
+            removedIndices.size > 0 || placeholders.length > 0
+              ? rows.filter((row, idx) => !removedIndices.has(idx) && !placeholders.includes(row))
+              : rows;
           await StorageService.saveTranscripts(next);
+          if (Platform.OS === 'ios') {
+            for (const takeId of abandonedTakeIds) {
+              try {
+                AppGroupStorage.takeAuthority.cancel(takeId);
+              } catch (cancelError) {
+                cancelFailed = true;
+                if (__DEV__) console.warn('[transcripts] could not cancel take:', cancelError);
+              }
+            }
+          }
           set({
             transcripts: next,
             ...(removedCurrent ? { currentTranscript: null } : {}),
@@ -1841,6 +1893,13 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           error: 'A deleted recording could not be erased yet; it will be tried again.',
           erasureNotice: KEPT_COPY_NOTICE,
         });
+      } else if (abandonedTakeIds.length > 0 && Platform.OS === 'ios') {
+        // A comparison that could not be cancelled can still send, so the erasure is not confirmed.
+        const erased = await eraseRecordingsConfirmed();
+        if (cancelFailed || !erased) {
+          recordingErasureOpen = true;
+          set({ erasureNotice: RECORDING_ERASURE_NOTICE });
+        }
       }
       if (audioToDelete.length > 0) {
         await Promise.all(
