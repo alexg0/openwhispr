@@ -59,6 +59,7 @@ const mockClearTranscripts = jest.fn();
 const mockTranscribeAndCleanup = jest.fn();
 const mockAudioToolsCleanup = jest.fn();
 const mockLoadKeptTakeAudio = jest.fn((): unknown[] => []);
+const mockSaveKeptTakeAudio = jest.fn();
 const mockTranscodeToWav = jest.fn();
 const mockRetainTranscriptAudio = jest.fn();
 const mockTranscriptAudioExists = jest.fn();
@@ -81,7 +82,7 @@ jest.mock('@/services/storage/StorageService', () => ({
     saveTranscripts: mockSaveTranscripts,
     clearTranscripts: mockClearTranscripts,
     loadKeptTakeAudio: (): unknown[] => mockLoadKeptTakeAudio(),
-    saveKeptTakeAudio: jest.fn(),
+    saveKeptTakeAudio: (entries: unknown[]) => mockSaveKeptTakeAudio(entries),
   },
 }));
 
@@ -102,6 +103,9 @@ jest.mock('@/store/useConfigStore', () => ({
 jest.mock('@/lib/transcriptAudio', () => ({
   __esModule: true,
   retainTranscriptAudio: mockRetainTranscriptAudio,
+  plannedTranscriptAudioUri: (_source: string, input: { transcriptId: string }) =>
+    `file://docs/transcript-audio/${input.transcriptId}.m4a`,
+  extensionForAudio: () => 'm4a',
   transcriptAudioExists: mockTranscriptAudioExists,
   deleteManagedTranscriptAudio: mockDeleteManagedTranscriptAudio,
   garbageCollectTranscriptAudio: mockGarbageCollectTranscriptAudio,
@@ -160,6 +164,10 @@ const failedTranscript = (overrides: Partial<Transcript> = {}): Transcript => ({
 beforeEach(() => {
   jest.clearAllMocks();
   mockLoadKeptTakeAudio.mockReturnValue([]);
+  // The index is a persisted list: what one write stores, the next read returns.
+  mockSaveKeptTakeAudio.mockImplementation((entries: unknown[]) =>
+    mockLoadKeptTakeAudio.mockReturnValue(entries),
+  );
   mockListPendingProviderRecoveryJobs.mockReturnValue([]);
   mockAppGroupGetItem.mockReturnValue(null);
   mockTranslationSnapshot.mockReturnValue(null);
@@ -1730,6 +1738,34 @@ describe('clearing history', () => {
 });
 
 // OPEN-6: "Try with…" reruns a saved take through another dictation profile.
+describe('a legacy History retry that releases its last source', () => {
+  it('keeps a copy for Try with before the source is erased', async () => {
+    const order: string[] = [];
+    mockRetainTranscriptAudio.mockImplementation(
+      (_uri: string, input: { transcriptId: string }) => {
+        order.push(`copy:${input.transcriptId}`);
+        return `file://docs/transcript-audio/${input.transcriptId}.m4a`;
+      },
+    );
+    mockDeleteManagedTranscriptAudio.mockImplementation(async () => {
+      order.push('erase');
+    });
+    const row = failedTranscript({ requestContext: undefined, jobId: undefined });
+    useTranscriptStore.setState({ transcripts: [row] });
+    const descriptor = Object.getOwnPropertyDescriptor(Platform, 'OS')!;
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+    try {
+      await useTranscriptStore.getState().retryTranscript('t1');
+    } finally {
+      Object.defineProperty(Platform, 'OS', descriptor);
+    }
+    expect(order).toEqual(['copy:kept-t1', 'erase']);
+    expect(mockSaveKeptTakeAudio).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ id: 't1' })]),
+    );
+  });
+});
+
 describe('Try with another profile', () => {
   const appRecording = (): Transcript =>
     failedTranscript({ requestContext: 'recording', keyboardTone: undefined });

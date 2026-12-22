@@ -1,6 +1,9 @@
 import { isProviderJobActive, withActiveProviderJob } from '@/lib/providerJobActivity';
 import {
   eraseKeptTakeAudio,
+  keepsSuccessfulAudio,
+  keepTakeAudio,
+  keptAudioEpoch,
   keptTakeAudioFor,
   listKeptTakeAudio,
   sweepKeptTakeAudio,
@@ -1191,7 +1194,22 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         }
         // Release the retained audio once the completed state is persisted, the
         // same way a first-pass success does.
-        if (!keepsOriginal && ownsSource) eraseWhenUnused(sourceAudio);
+        if (!keepsOriginal && ownsSource) {
+          // A successful retry of a legacy row releases its last source file; a dictation with the
+          // keep setting on is copied aside first, so Try with still has audio to read.
+          if (scope === 'dictation' && keepsSuccessfulAudio()) {
+            const epoch = keptAudioEpoch();
+            await keepTakeAudio({
+              id,
+              sourceUri: sourceAudio,
+              fileName: current.audioFileName,
+              mimeType: current.audioMimeType,
+              mayKeep: () =>
+                keptAudioEpoch() === epoch && get().transcripts.some((t) => t.id === id),
+            }).catch(() => undefined);
+          }
+          eraseWhenUnused(sourceAudio);
+        }
         return updated;
       } catch (error) {
         const updated: Transcript = {
