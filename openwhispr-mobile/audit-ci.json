@@ -9,6 +9,12 @@
         "active": true,
         "notes": "The advisory is in plist's binary parser (parseBinary), which plist first shipped in 5.0.0. simple-plist 1.3.1, the only consumer (through xcode), pins plist ^3.0.5, whose 3.1.1 parses and builds XML only; simple-plist reads binary plists with bplist-parser. The fixed plist 5.x is ESM-only; simple-plist loads it with require(), which Jest refuses ('Must use import to load ES Module') in the config plugin tests that load xcode. Remove this entry once simple-plist or xcode depends on plist 5.0.1 or later."
       }
+    },
+    {
+      "GHSA-42h4-gpjh-8xhf|*react-native-svg>css-select>domutils": {
+        "active": true,
+        "notes": "The advisory is in domutils' removeSubsets(), which css-select calls when a query is given an array of root nodes. css-select's only consumer is react-native-svg's optional react-native-svg/css entry (SvgCss, SvgCssUri, inlineStyles), which neither the app nor lucide-react-native imports, so css-select and domutils are not in the app bundle. That entry also passes css-select its own DOM adapter, whose removeSubsets() runs instead of domutils'. The fix is domutils 4.1.0, with no 3.x release; css-select 5, which react-native-svg 15 requires (^5.1.0), depends on domutils 3. Remove this entry once react-native-svg depends on a css-select that takes domutils 4.1.0 or later."
+      }
     }
   ]
 }
