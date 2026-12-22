@@ -5,6 +5,7 @@
 import { createHash } from 'crypto';
 import {
   DEFAULT_DICTATION_PROFILES,
+  getActiveDictationProfile,
   listDictationProfiles,
   type DictationProfile,
   OFFLINE_CLEANUP_PROMPT,
@@ -177,5 +178,18 @@ describe('Offline stays unable to reach a server after it is edited', () => {
     expect(resolved.localModel).toBe('whisper-base');
     expect(resolved.cleanupEnabled).toBe(false);
     expect(isOfflineProfile(resolved)).toBe(true);
+  });
+});
+
+describe('Automatic is withheld', () => {
+  it('is not listed and a saved Automatic selection resolves to no profile', () => {
+    const stored = { activeId: 'automatic', profiles: [] };
+    expect(listDictationProfiles(stored).map((profile) => profile.id)).toEqual([
+      'online',
+      'offline',
+      'hybrid',
+      'custom',
+    ]);
+    expect(getActiveDictationProfile(stored)).toBeUndefined();
   });
 });

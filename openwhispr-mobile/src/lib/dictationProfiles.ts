@@ -104,6 +104,12 @@ export const DEFAULT_DICTATION_PROFILES: readonly DictationProfile[] = [
 export const OFFLINE_PROFILE_ID = 'offline';
 
 /**
+ * Automatic stays out of every list until its retries follow the approved per-kind counts without
+ * resending an upload whose outcome is unknown; a saved Automatic selection resolves to no profile.
+ */
+export const WITHHELD_PROFILE_IDS: readonly string[] = ['automatic'];
+
+/**
  * Offline's promise is that nothing reaches a server, so an edit cannot leave this device's models:
  * speech stays local, text stays Apple or off, and no fallback, custom body or JSON can be added.
  */
@@ -139,7 +145,9 @@ export function listDictationProfiles(
   const edited = new Map(
     (stored?.profiles ?? []).map((profile) => [profile.id, pinOfflineProfile(profile)]),
   );
-  const defaults = DEFAULT_DICTATION_PROFILES.map((profile) => edited.get(profile.id) ?? profile);
+  const defaults = DEFAULT_DICTATION_PROFILES.filter(
+    (profile) => !WITHHELD_PROFILE_IDS.includes(profile.id),
+  ).map((profile) => edited.get(profile.id) ?? profile);
   const added = (stored?.profiles ?? []).filter(
     (profile) => !DEFAULT_DICTATION_PROFILES.some((candidate) => candidate.id === profile.id),
   );

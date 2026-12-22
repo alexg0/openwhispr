@@ -67,6 +67,20 @@ function providerFailure(code: string, status?: number): ProviderExecutionError 
   return new ProviderExecutionError(code as never, 'failed', { status });
 }
 
+// Automatic is withheld from the profile lists until its retries are safe, so its fallback engine
+// is exercised through a saved profile that carries the same fields.
+function engineProfiles(profileId: string) {
+  if (profileId !== 'automatic') return { activeId: profileId, profiles: [] };
+  const { DEFAULT_DICTATION_PROFILES } = jest.requireActual('../dictationProfiles');
+  const automatic = DEFAULT_DICTATION_PROFILES.find(
+    (profile: { id: string }) => profile.id === 'automatic',
+  );
+  return {
+    activeId: 'engine-automatic',
+    profiles: [{ ...automatic, id: 'engine-automatic', builtIn: false }],
+  };
+}
+
 async function dictate(
   profileId: string,
   guarded = false,
@@ -75,7 +89,7 @@ async function dictate(
   mockConfig = {
     cleanupEnabled: true,
     inference: { dictation: { mode: 'openwhispr' }, cleanup: { mode: 'openwhispr' } },
-    dictationProfiles: { activeId: profileId, profiles: [] },
+    dictationProfiles: engineProfiles(profileId),
   };
   const job = snapshotProfileJob(true);
   if (!job) throw new Error('profile job was not created');
