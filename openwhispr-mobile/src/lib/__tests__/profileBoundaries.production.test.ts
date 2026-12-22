@@ -120,18 +120,13 @@ describe('the keyboard config the app writes for a saved profile', () => {
 
   const offline = { speech: { kind: 'local' }, text: { kind: 'local' }, cleanup: {} };
 
-  it('keeps the wand when an Offline profile is saved, and hands only its dictation to the app', () => {
+  it('keeps an Offline profile in place on this phone and the wand on, with no app launch', () => {
     const config = written(offline, 'cloud');
 
-    expect(config).toMatchObject({ enabled: true, engine: 'cloud', dictationHandoff: true });
+    expect(config).toMatchObject({ enabled: true, engine: 'local' });
+    expect(config).not.toHaveProperty('dictationHandoff');
+    expect(config.local).not.toBeNull();
     expect(config.assistant).not.toBeNull();
-    expect(config).toMatchObject({
-      local: null,
-      appleCleanup: null,
-      snippets: [],
-      speechPrompt: '',
-    });
-    expect(config.dictionary.personal).toEqual([]);
     expect(config.cleanup.enabled).toBe(false);
     expect(config.translation.enabled).toBe(false);
   });

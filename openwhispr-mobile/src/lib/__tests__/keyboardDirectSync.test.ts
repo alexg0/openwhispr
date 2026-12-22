@@ -353,7 +353,7 @@ describe('buildKeyboardDirectConfig', () => {
     } as const;
     const parakeet = { engine: 'parakeet', version: 'v3' } as KeyboardDirectInputs['localEngine'];
 
-    it('leaves the wand on and hands only its own dictation to the app', () => {
+    it('dictates in place on the device and keeps the wand on OpenWhispr Cloud', () => {
       const config = buildKeyboardDirectConfig(
         inputs({
           assistant: onCloud,
@@ -363,9 +363,11 @@ describe('buildKeyboardDirectConfig', () => {
           localEngine: parakeet,
         }),
       );
-      expect(config).toMatchObject({ enabled: true, engine: 'cloud', dictationHandoff: true });
+      expect(config).toMatchObject({ enabled: true, engine: 'local' });
+      expect(config).not.toHaveProperty('dictationHandoff');
+      expect(config.local).not.toBeNull();
       expect(config.assistant).not.toBeNull();
-      expect(config.local).toBeNull();
+      expect(config.apiBaseUrl).toBe('https://api.openwhispr.com');
     });
 
     it('dictates in place on this iPhone when there is no wand to keep', () => {

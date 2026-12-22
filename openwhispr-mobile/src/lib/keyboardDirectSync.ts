@@ -262,15 +262,14 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
     profileNeedsApp: false,
     route: inputs.baseRoute !== undefined ? inputs.baseRoute : inputs.route,
   };
-  // The keyboard's config has one engine, and the wand needs a Cloud one. When the wand runs on
-  // the base route, an Offline profile (a Local engine) must not switch it off, so the profile's
-  // dictation goes to the app, which runs it Offline, and the wand and its launch stay as they are.
+  // An Offline profile dictates in place on the device and the wand keeps asking OpenWhispr Cloud
+  // (the snapshot carries both), so only a profile the keyboard cannot dictate under hands dictation
+  // to the app.
   const wandRunsOnBase =
     inputs.assistant.onCloud && !isLocal(baseInputs) && disabledReason(baseInputs) === null;
   const profileHandsOff =
     inputs.profileNeedsApp === true ||
-    (inputs.profileActive === true &&
-      (disabledReason(inputs) !== null || (isLocal(inputs) && wandRunsOnBase)));
+    (inputs.profileActive === true && disabledReason(inputs) !== null);
   const profileOnly = profileHandsOff && wandRunsOnBase;
   const reason = profileOnly ? null : disabledReason(inputs);
   const enabled = reason === null;

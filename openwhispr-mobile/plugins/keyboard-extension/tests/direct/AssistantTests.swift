@@ -64,13 +64,14 @@ extension DirectDictationTests {
     let nullBlock = validConfig.replacingOccurrences(of: #","futureField":1"#, with: #","assistant":null"#)
     expect(DirectDictationConfig.decode(nullBlock) != nil, true, "assistant: null block still decodes")
     expect(DirectDictationConfig.decode(nullBlock)?.assistant == nil, true, "assistant: null block is off")
-    // A Local snapshot has no server to ask, whatever it claims.
+    // A Local snapshot's dictation has no server; its assistant asks the trusted one it names.
     let local = localConfig.replacingOccurrences(
       of: #""snippets":[{"trigger":"my email","replacement":"a@b.co"}]}"#,
       with: #""snippets":[],"assistant":{"prompt":{"prefix":"BASE","suffix":"","tones":{}}}}"#
     )
     expect(DirectDictationConfig.decode(local) != nil, true, "assistant: local snapshot decodes")
-    expect(DirectDictationConfig.decode(local)?.assistant == nil, true, "assistant: never on a Local snapshot")
+    expect(DirectDictationConfig.decode(local)?.assistant?.apiBaseURL?.absoluteString, "https://api.openwhispr.com", "assistant: a Local snapshot asks its trusted server")
+    expect(DirectDictationConfig.decode(local.replacingOccurrences(of: "https://api.openwhispr.com", with: "http://evil.example"))?.assistant == nil, true, "assistant: a Local snapshot with an untrusted server carries none")
   }
 
   static func assistantPrompt() {

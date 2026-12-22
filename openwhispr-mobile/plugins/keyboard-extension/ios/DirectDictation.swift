@@ -1800,9 +1800,14 @@ final class DirectDictation {
   }
 
   private func assistContext(forCapture: Bool = true) -> (DirectDictationConfig, String, DirectDictationConfig.Assistant)? {
-    guard !assistantNeedsSetup, let (config, cookie) = cloudContext(forCapture: forCapture),
-      let assistant = config.assistant
+    guard !assistantNeedsSetup, let config = currentConfig(forCapture: forCapture), let assistant = config.assistant,
+      let cookie = deps.readCookie(config.userId), !cookie.isEmpty
     else { return nil }
+    // A Cloud snapshot asks its own server, a Local one the assistant's (see Assistant.apiBaseURL).
+    switch config.engine {
+    case .cloud: break
+    case .local: guard assistant.apiBaseURL != nil else { return nil }
+    }
     return (config, cookie, assistant)
   }
 

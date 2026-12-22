@@ -68,6 +68,9 @@ struct DirectDictationConfig: Equatable {
     let tones: [String: String]
     /// Tone id to its selection-rewrite sentence; empty on older snapshots (falls back to `tones`).
     var rewriteTones: [String: String] = [:]
+    /// The server the assistant asks, set only on a Local snapshot: the take there dictates on the
+    /// device, and the assistant, which has no on-device form, still runs on OpenWhispr Cloud.
+    var apiBaseURL: URL? = nil
   }
 
   let userId: String
@@ -148,17 +151,22 @@ struct DirectDictationConfig: Equatable {
     )
   }
 
-  // Only a Cloud snapshot has a server to ask; a Local one never carries the assistant.
+  // A Cloud snapshot asks its own server. A Local snapshot carries the assistant only with a trusted
+  // server of its own to ask, since its dictation never reaches one.
   private static func decodeAssistant(_ raw: Raw, engine: Engine) -> Assistant? {
-    guard case .cloud = engine, let prompt = raw.assistant?.prompt, let prefix = nonEmpty(prompt.prefix) else {
-      return nil
+    guard let prompt = raw.assistant?.prompt, let prefix = nonEmpty(prompt.prefix) else { return nil }
+    var base: URL? = nil
+    if case .local = engine {
+      guard let url = raw.apiBaseUrl.flatMap(URL.init(string:)), isTrustedHost(url) else { return nil }
+      base = url
     }
     return Assistant(
       promptPrefix: prefix,
       rewritePromptPrefix: nonEmpty(prompt.rewritePrefix),
       promptSuffix: prompt.suffix ?? "",
       tones: prompt.tones ?? [:],
-      rewriteTones: (prompt.rewriteTones ?? [:]).filter { !$0.value.isEmpty }
+      rewriteTones: (prompt.rewriteTones ?? [:]).filter { !$0.value.isEmpty },
+      apiBaseURL: base
     )
   }
 

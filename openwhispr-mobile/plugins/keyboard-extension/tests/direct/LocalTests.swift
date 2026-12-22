@@ -661,6 +661,34 @@ extension DirectDictationTests {
     expect(cloudAssist.dictation.regenerateAssistant(sessionId: sessionId), nil, "cloud apple+assistant: regenerate succeeds while AI unavailable")
     expect(cloudAssist.transport.sends.count, 2, "cloud apple+assistant: regenerate sends second stream")
 
+    // 11. An Offline profile that dictates in place keeps the wand: the take records on the device
+    // and never uploads, while the assistant instruction asks the account's Cloud server.
+    let localWithWand = DirectDictationTests.localConfig(model: .ribbon1).replacingOccurrences(
+      of: #""snippets":[{"trigger":"my email","replacement":"a@b.co"}]}"#,
+      with: #""snippets":[{"trigger":"my email","replacement":"a@b.co"}],"assistant":{"prompt":{"prefix":"Compose text.","suffix":"","tones":{}}}}"#
+    )
+    let offlineWand = Harness()
+    defer { offlineWand.cleanup() }
+    offlineWand.configJSON = localWithWand
+    offlineWand.transcriber.readyModel = .ribbon1
+    expect(DirectDictationConfig.decode(localWithWand)?.assistant?.apiBaseURL?.host, "api.openwhispr.com", "offline wand: assistant carries the Cloud server")
+    expect(offlineWand.dictation.isEligible, true, "offline wand: dictation stays in place")
+    expect(offlineWand.dictation.canAssist, true, "offline wand: the wand stays available")
+    offlineWand.record(seconds: 1)
+    offlineWand.dictation.confirm()
+    offlineWand.transcriber.succeed("dictated offline")
+    expect(offlineWand.transport.uploads.count, 0, "offline wand: dictation never uploads")
+    expect(offlineWand.texts, ["dictated offline"], "offline wand: dictation typed in place")
+    expect(offlineWand.dictation.startAssistant(field: DirectAssistantField(), followUpOf: nil), nil, "offline wand: assistant starts")
+    offlineWand.capture.started()
+    offlineWand.feed(offlineWand.loud(seconds: 1))
+    offlineWand.dictation.confirm()
+    expect(offlineWand.transport.uploads.first?.request.url?.host, "api.openwhispr.com", "offline wand: the instruction is transcribed by the Cloud server")
+    offlineWand.transport.uploads.first?.complete(200, #"{"text":"write hello"}"#)
+    expect(offlineWand.transport.sends.first?.request.url?.path, "/api/agent/stream", "offline wand: streams to /api/agent/stream")
+    let noServer = localWithWand.replacingOccurrences(of: #""apiBaseUrl":"https://api.openwhispr.com""#, with: #""apiBaseUrl":"http://evil.example""#)
+    expect(DirectDictationConfig.decode(noServer)?.assistant == nil, true, "offline wand: an untrusted server carries no assistant")
+
     // 10. Held suspended Cloud take still uploads on insertHeld() if Apple Intelligence becomes unavailable, falling back to raw.
     let suspendedCloud = Harness()
     defer { suspendedCloud.cleanup() }
