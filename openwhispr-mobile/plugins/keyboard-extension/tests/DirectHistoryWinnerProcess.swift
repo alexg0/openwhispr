@@ -92,7 +92,29 @@ struct DirectHistoryWinnerProcess {
     _ = try authority.createTake(id: localSilentID)
     let localSilent = try DirectHistoryWinner.silence(takeID: localSilentID, local: true, authority: authority)
     precondition(localSilent?.silent == true, "A silent local take did not settle")
+    func commitLocalWinner(_ takeID: String) throws -> String {
+      _ = try authority.createTake(id: takeID)
+      try store.begin(jobId: takeID, userId: "account-1", documentID: document, tone: "raw", engine: "parakeet-v2",
+                      translationTarget: nil, translationLabel: nil)
+      try store.complete(jobId: takeID, text: "latest note", originalText: "latest note", cleanupApplied: nil,
+                         translatedTo: nil, translationFailed: false, durationMs: 1000, preserveAudio: true)
+      return try DirectHistoryWinner.commit(store.record(jobId: takeID)!, authority: authority, transferIDs: [])!.version
+    }
+    // Both takes below are the newest unclaimed winner when delivered, so only Clear can refuse the second.
+    let controlID = "1795005604000-58CB9D95-0418-43A8-8705-5884A1F3DBE0"
+    let controlVersion = try commitLocalWinner(controlID)
+    var controlInserted: [String] = []
+    try DirectHistoryWinner.deliver(takeID: controlID, version: controlVersion, authority: authority,
+                                    ownerIsCurrent: { true }) { text, _, _, _ in controlInserted.append(text) }
+    precondition(controlInserted == ["latest note"], "The latest unclaimed winner was not deliverable before Clear")
+    let clearedID = "1795005605000-58CB9D95-0418-43A8-8705-5884A1F3DBE0"
+    let clearedVersion = try commitLocalWinner(clearedID)
     try authority.clear(verifiedActiveTakeID: nil)
+    do {
+      try DirectHistoryWinner.deliver(takeID: clearedID, version: clearedVersion, authority: authority,
+                                      ownerIsCurrent: { true }) { text, _, _, _ in inserted.append(text) }
+      preconditionFailure("A cleared latest unclaimed direct result was inserted")
+    } catch TakeAuthority.AuthorityError.blocked {}
     do {
       try DirectHistoryWinner.deliver(takeID: localID, version: local.version, authority: authority,
                                       ownerIsCurrent: { true }) { text, _, _, _ in inserted.append(text) }
