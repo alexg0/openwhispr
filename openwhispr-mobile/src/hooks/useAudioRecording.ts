@@ -56,7 +56,7 @@ import { getPickedLocalModel } from '../lib/inferenceRouting';
 import { useConfigStore } from '../store/useConfigStore';
 import { useProcessingModeStore } from '../store/useProcessingModeStore';
 import { processNativeAppTake } from '../lib/processNativeAppTake';
-import { keepsSuccessfulAudio, keepTakeAudio } from '../lib/keptTakeAudio';
+import { keepsSuccessfulAudio, keepTakeAudio, keptAudioEpoch } from '../lib/keptTakeAudio';
 import { withActiveProviderJob } from '../lib/providerJobActivity';
 import { retryNativeKeyboardTake } from '../lib/retryNativeKeyboardTake';
 
@@ -874,6 +874,7 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
     retranscribe: boolean,
     captureContext: ProductEventsCaptureContext | null,
   ) => {
+    const keepEpoch = keptAudioEpoch();
     if (isCancelled()) {
       await discardRetainedAudio(retained);
       return;
@@ -935,6 +936,7 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
         sourceUri: retained.audioUrl,
         fileName: retained.audioFileName,
         mimeType: retained.audioMimeType,
+        mayKeep: () => keptAudioEpoch() === keepEpoch,
       }).catch(() => undefined);
     }
 

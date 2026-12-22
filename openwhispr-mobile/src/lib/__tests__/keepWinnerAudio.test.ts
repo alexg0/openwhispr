@@ -80,6 +80,12 @@ test('an app take keeps only when its context asked, whatever the setting says n
   expect(mockKeep).not.toHaveBeenCalled();
 });
 
+test('a take whose context cannot be read is never kept, since nothing proves it was a dictation', async () => {
+  mockTake.context = null;
+  await keepWinnerAudio('take-unknown');
+  expect(mockKeep).not.toHaveBeenCalled();
+});
+
 test('an upload winner is never kept', async () => {
   mockTake.context = context('upload');
   await keepWinnerAudio('take-3');

@@ -30,6 +30,13 @@ function serial<T>(operation: () => Promise<T>): Promise<T> {
   return run;
 }
 
+// Advances whenever every copy is erased (Clear, an account switch), so a finalizer that began
+// before it can tell its own keep would land after the erasure.
+let wholeIndexEpoch = 0;
+export function keptAudioEpoch(): number {
+  return wholeIndexEpoch;
+}
+
 const copying = new Set<string>();
 // Copies an erasure asked to stop; their writer deletes the file it published.
 const cancelledCopies = new Set<string>();
@@ -210,6 +217,7 @@ export async function sweepKeptTakeAudio(now = Date.now()): Promise<void> {
  * to whether every copy is gone; one that could not be erased stays listed for the next sweep.
  */
 export async function eraseKeptTakeAudio(ids?: readonly string[]): Promise<boolean> {
+  if (!ids) wholeIndexEpoch += 1;
   return serial(async () => {
     const entries = read();
     const doomed = entries.filter((entry) => !ids || ids.includes(entry.id));

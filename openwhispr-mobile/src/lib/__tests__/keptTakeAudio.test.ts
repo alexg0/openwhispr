@@ -46,6 +46,7 @@ import {
   KEPT_AUDIO_MS,
   eraseKeptTakeAudio,
   keepTakeAudio,
+  keptAudioEpoch,
   keptTakeAudioFor,
   listKeptTakeAudio,
   sweepKeptTakeAudio,
@@ -317,4 +318,15 @@ describe('a copy is erased by the backend that wrote it', () => {
     await expect(eraseKeptTakeAudio(['bare'])).resolves.toBe(false);
     expect(listKeptTakeAudio().map((entry) => entry.id)).toEqual(['bare']);
   });
+});
+
+test('a finalizer that began before Clear cannot keep its audio once Clear has run', async () => {
+  const epoch = keptAudioEpoch();
+  const source = recording('late-finalizer.m4a');
+  await eraseKeptTakeAudio();
+  await keepTakeAudio({ id: 'late', sourceUri: source, mayKeep: () => keptAudioEpoch() === epoch });
+  expect(listKeptTakeAudio()).toEqual([]);
+  expect(existsSync(`${root}transcript-audio/kept-late.m4a`)).toBe(false);
+  await eraseKeptTakeAudio(['other']);
+  expect(keptAudioEpoch()).toBe(epoch + 1);
 });

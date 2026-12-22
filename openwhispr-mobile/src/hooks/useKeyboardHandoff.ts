@@ -14,7 +14,7 @@ import { useKeyboardRecoveryStore } from '@/store/useKeyboardRecoveryStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 import { useTranscriptStore } from '@/store/useTranscriptStore';
 import { releaseWinnerAudio } from '@/lib/releaseWinnerAudio';
-import { keepsSuccessfulAudio, keepTakeAudio } from '@/lib/keptTakeAudio';
+import { keepsSuccessfulAudio, keepTakeAudio, keptAudioEpoch } from '@/lib/keptTakeAudio';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useConfigStore } from '@/store/useConfigStore';
 import { getPickedLocalModel } from '@/lib/inferenceRouting';
@@ -1025,6 +1025,7 @@ export function useKeyboardHandoff(
           ? (nativeContext.translationTarget ?? undefined)
           : (readKeyboardTranslationSnapshot(jobId) ?? undefined);
         let retainedAudioUrl: string | null = null;
+        const keepEpoch = keptAudioEpoch();
 
         const flagNoSpeech = () => {
           releaseLocalRecordingHold(jobId);
@@ -1471,6 +1472,7 @@ export function useKeyboardHandoff(
               sourceUri: retainedAudioUrl,
               fileName,
               mimeType,
+              mayKeep: () => keptAudioEpoch() === keepEpoch,
             }).catch(() => undefined);
           }
 
