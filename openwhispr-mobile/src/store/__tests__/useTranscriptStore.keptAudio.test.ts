@@ -173,6 +173,52 @@ describe('kept dictation audio in History', () => {
     expect(existsSync(fileURLToPath(second))).toBe(true);
   });
 
+  it('deleting a row whose kept recording cannot be erased says so and keeps the entry for the next start', async () => {
+    await useTranscriptStore
+      .getState()
+      .addTranscript({ id: '1766300000000-cc', text: 'First', provider: 'cloud', jobId: 'cc' });
+    await keep('1766300000000-cc');
+    const real = jest.mocked(FileSystem.deleteAsync).getMockImplementation()!;
+    jest.mocked(FileSystem.deleteAsync).mockImplementation(async (uri, options) => {
+      if (uri.includes('kept-')) throw new Error('busy');
+      return real(uri, options);
+    });
+    try {
+      await useTranscriptStore.getState().deleteTranscript('1766300000000-cc');
+    } finally {
+      jest.mocked(FileSystem.deleteAsync).mockImplementation(real);
+    }
+    expect(useTranscriptStore.getState().erasureNotice).toMatch(/could not be erased yet/);
+    expect(useTranscriptStore.getState().error).toMatch(/could not be erased yet/);
+    expect(listKeptTakeAudio().map((entry) => entry.id)).toEqual(['1766300000000-cc']);
+    await eraseKeptTakeAudio();
+  });
+
+  it('loading History keeps the notice while an expired kept recording stays, and clears it once erased', async () => {
+    writeFileSync(fileURLToPath(`${FileSystem.cacheDirectory}stuck.m4a`), 'old audio');
+    await keepTakeAudio({
+      id: '1766300000000-stuck',
+      sourceUri: `${FileSystem.cacheDirectory}stuck.m4a`,
+      now: Date.now() - 8 * 24 * 60 * 60 * 1000,
+    });
+    const real = jest.mocked(FileSystem.deleteAsync).getMockImplementation()!;
+    jest.mocked(FileSystem.deleteAsync).mockImplementation(async (uri, options) => {
+      if (uri.includes('kept-')) throw new Error('busy');
+      return real(uri, options);
+    });
+    try {
+      useTranscriptStore.setState({ isLoaded: false });
+      await useTranscriptStore.getState().loadTranscripts();
+      expect(useTranscriptStore.getState().erasureNotice).toMatch(/could not be erased yet/);
+    } finally {
+      jest.mocked(FileSystem.deleteAsync).mockImplementation(real);
+    }
+    useTranscriptStore.setState({ isLoaded: false });
+    await useTranscriptStore.getState().loadTranscripts();
+    expect(useTranscriptStore.getState().erasureNotice).toBeNull();
+    expect(listKeptTakeAudio()).toEqual([]);
+  });
+
   it('loading History deletes recordings kept past seven days', async () => {
     writeFileSync(fileURLToPath(`${FileSystem.cacheDirectory}old.m4a`), 'old audio');
     await keepTakeAudio({
