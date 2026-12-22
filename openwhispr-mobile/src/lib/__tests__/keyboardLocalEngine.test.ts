@@ -10,7 +10,9 @@ import { LocalTranscriptionService } from '@/services/transcription/LocalTranscr
 jest.mock('@/services/transcription/LocalTranscriptionService', () => ({
   LocalTranscriptionService: { getAvailability: jest.fn() },
 }));
-jest.mock('@/lib/inferenceRouting', () => ({ getDictationLocalModel: jest.fn(() => 'parakeet-v2') }));
+jest.mock('@/lib/inferenceRouting', () => ({
+  getDictationLocalModel: jest.fn(() => 'parakeet-v2'),
+}));
 jest.mock('@/lib/transcriptionLanguage', () => ({
   getPreferredTranscriptionLanguages: jest.fn(() => ['en']),
 }));

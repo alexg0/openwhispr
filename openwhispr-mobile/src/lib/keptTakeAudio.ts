@@ -182,7 +182,8 @@ export async function sweepKeptTakeAudio(now = Date.now()): Promise<void> {
     // after a restart nothing is copying, so its leftover entry is swept like any other.
     const doomed = read().filter(
       (entry) =>
-        !copying.has(entry.id) && (entry.expiresAt <= now || (entry.pending && !copying.has(entry.id))),
+        !copying.has(entry.id) &&
+        (entry.expiresAt <= now || (entry.pending && !copying.has(entry.id))),
     );
     if (doomed.length === 0) return;
     const stuck = await erase(doomed);
