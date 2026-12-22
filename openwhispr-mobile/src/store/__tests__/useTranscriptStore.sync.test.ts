@@ -280,6 +280,40 @@ describe('useTranscriptStore sync actions', () => {
     mockErasePending.mockReset();
   });
 
+  it.each(['clearTranscripts', 'resetForAccountSwitch'] as const)(
+    'leaves no refused removal behind after %s, so an empty History shows no notice',
+    async (reset) => {
+      if (Platform.OS !== 'ios') return;
+      const { AppGroupStorage: group } = require('../../../modules/app-group-storage/src') as {
+        AppGroupStorage: { takeAuthority: { cancel: jest.Mock; listLive: jest.Mock } };
+      };
+      mockErasePending.mockResolvedValue([]);
+      await useTranscriptStore
+        .getState()
+        .applySyncedTranscriptions([
+          remoteRow({ id: 'cloud-7', client_transcription_id: 'take-7', text: 'Hello' }),
+        ]);
+      useTranscriptStore.setState({
+        transcripts: useTranscriptStore
+          .getState()
+          .transcripts.map((row) => ({ ...row, takeTracked: true })),
+      });
+      group.takeAuthority.cancel.mockImplementation(() => {
+        throw new Error('native cancel refused');
+      });
+      group.takeAuthority.listLive.mockReturnValue(['take-7']);
+      await useTranscriptStore.getState().deleteTranscript('take-7');
+      expect(useTranscriptStore.getState().erasureNotice).toMatch(/recording/i);
+
+      group.takeAuthority.cancel.mockReset();
+      await useTranscriptStore.getState()[reset]();
+      await useTranscriptStore.getState().loadTranscripts();
+      expect(useTranscriptStore.getState().transcripts).toEqual([]);
+      expect(useTranscriptStore.getState().erasureNotice).toBeNull();
+      mockErasePending.mockReset();
+    },
+  );
+
   // A legacy row has no take of its own, so removal drops its row id and job id at the owner,
   // which legacy admission and recovery read.
   it('drops a legacy row and its job id at the take owner before the row is removed', async () => {

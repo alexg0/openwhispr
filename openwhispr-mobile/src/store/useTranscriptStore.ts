@@ -1354,6 +1354,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             AppGroupStorage.takeAuthority.clear(JSON.stringify(stored));
           }
           historyEpoch += 1;
+          refusedTombstoneIds.clear();
           await StorageService.clearTranscripts();
           if (!(await eraseKeptTakeAudio().catch(() => false))) {
             erasureIncomplete = true;
@@ -1763,6 +1764,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       // and the queued storage wipe can observe the previous user's transcripts.
       historyEpoch += 1;
       accountSwitchEpoch += 1;
+      refusedTombstoneIds.clear();
       const snapshotBeforeClear = get().isLoaded ? get().transcripts : null;
       set({ transcripts: [], currentTranscript: null, isLoaded: false, error: null });
       await exclusive(async () => {
