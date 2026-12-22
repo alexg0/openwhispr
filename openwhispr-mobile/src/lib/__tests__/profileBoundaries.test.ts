@@ -3,7 +3,11 @@ import {
   isOfflineProfile,
   resolveDictationProfile,
 } from '@/lib/dictationProfiles';
-import { buildKeyboardDirectConfig, type KeyboardDirectInputs } from '@/lib/keyboardDirectSync';
+import {
+  buildKeyboardDirectConfig,
+  startKeyboardDirectSync,
+  type KeyboardDirectInputs,
+} from '@/lib/keyboardDirectSync';
 import { decodeNativeTakeContext } from '@/lib/nativeKeyboardContext';
 
 // Release boundary: the Offline profile reaches no server from either keyboard path, and the
@@ -74,6 +78,55 @@ describe('the Offline profile on the keyboard', () => {
     expect(config.cleanup.enabled).toBe(false);
     expect(config.translation.enabled).toBe(false);
     expect(config.assistant).toBeNull();
+  });
+});
+
+// The emission boundary: the JSON the app really writes to the App Group for the keyboard, read
+// back as the extension would, with the real sync loop in between.
+describe('what the sync writes to the keyboard', () => {
+  function written(inputs: KeyboardDirectInputs): Record<string, unknown> {
+    const writes: string[] = [];
+    const stop = startKeyboardDirectSync({
+      gather: () => inputs,
+      subscribe: () => () => {},
+      write: (json) => {
+        writes.push(json);
+        return true;
+      },
+      mirrorPauseOtherAudio: () => true,
+    });
+    stop();
+    expect(writes).toHaveLength(1);
+    return JSON.parse(writes[0]) as Record<string, unknown>;
+  }
+
+  it('writes no account, word or route for an Offline take handed to the app', () => {
+    const json = JSON.stringify(written(offlineInputs({ profileNeedsApp: true })));
+
+    expect(json).not.toContain('u1');
+    expect(json).not.toContain('Kubernetes');
+    expect(json).not.toContain('notes');
+    expect(JSON.parse(json)).toMatchObject({ enabled: false, disabledReason: 'custom_prompt' });
+  });
+
+  it('writes the wand and nothing of the dictation for a Cloud profile the app must run', () => {
+    const config = written(
+      offlineInputs({
+        route: { provider: 'cloud', cleanupMode: 'openwhispr', cleanupUnavailable: false },
+        localEngine: undefined,
+        profileNeedsApp: true,
+        assistant: {
+          onCloud: true,
+          dictionary: { personal: ['Zorblax'], shared: [] },
+          language: null,
+        },
+      } as Partial<KeyboardDirectInputs>),
+    );
+
+    expect(config).toMatchObject({ enabled: true, dictationHandoff: true, userId: 'u1' });
+    expect(config.assistant).not.toBeNull();
+    expect(JSON.stringify(config.dictionary)).not.toContain('Kubernetes');
+    expect(config.speechPrompt).toBe('');
   });
 });
 
