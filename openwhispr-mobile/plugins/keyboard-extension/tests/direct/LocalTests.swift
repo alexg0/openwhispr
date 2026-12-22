@@ -459,6 +459,19 @@ extension DirectDictationTests {
         rawText: switched,
         cleaned: "We should probably leave early because tomorrow afternoon we are all going to the movies with every friend on the team."),
       false, "apple cleanup: translating a same-script clause inside a sentence rejected")
+    // Intent (reviewer): the keyboard checks recognized scripts as the app does; one Cyrillic word
+    // is too few for a language, but dropping it still loses text of the take.
+    let oneForeignWord = "we should finish the quarterly report before the end of the week сервер"
+    expect(
+      DirectAppleCleanup.keepsLanguage(
+        rawText: oneForeignWord,
+        cleaned: "We should finish the quarterly report before the end of the week."),
+      false, "apple cleanup: a reply that drops a script the take had is rejected")
+    expect(
+      DirectAppleCleanup.keepsLanguage(
+        rawText: oneForeignWord,
+        cleaned: "We should finish the quarterly report before the end of the week, сервер."),
+      true, "apple cleanup: a reply that keeps every script passes")
     expect(
       DirectAppleCleanup.keepsLanguage(rawText: "ok", cleaned: "OK."),
       false, "apple cleanup: a reply whose language cannot be verified is refused")

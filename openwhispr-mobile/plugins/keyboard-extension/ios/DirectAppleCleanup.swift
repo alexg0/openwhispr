@@ -128,7 +128,12 @@ enum DirectAppleCleanup {
   /// named on either side nothing shows the reply kept it, since a same-script translation keeps
   /// every script, so only an unchanged reply passes and the raw text is typed instead.
   /// A custom prompt may ask for another language on purpose, so it is never held to this.
+  /// The reply must also keep every script the take had, however few words it held: the app's
+  /// check (`replyKeepsLanguage`) drops a reply that loses a script before it reads any language.
   static func keepsLanguage(rawText: String, cleaned: String) -> Bool {
+    guard SpokenLanguage.scripts(in: rawText).isSubset(of: SpokenLanguage.scripts(in: cleaned)) else {
+      return false
+    }
     let spoken = baseLanguages(SpokenLanguage.codes(in: rawText))
     let replied = baseLanguages(SpokenLanguage.codes(in: cleaned))
     if !spoken.isEmpty && !replied.isEmpty { return replied == spoken }

@@ -50,6 +50,12 @@ enum SpokenLanguage {
     return scripts.firstIndex { $0.ranges.contains { $0.contains(scalar.value) } }
   }
 
+  // The listed scripts that have at least one letter in the text. A reply that drops one of a
+  // take's scripts has translated part of it, whatever language the recognizer then names.
+  static func scripts(in text: String) -> Set<Int> {
+    Set(text.unicodeScalars.compactMap { scriptIndex(of: $0) })
+  }
+
   // Empty when unsure of any part, or when a letter belongs to a script this can't tell apart. A list can be partial: it misses switches within one script
   // inside a sentence.
   static func names(in text: String) -> [String] {
