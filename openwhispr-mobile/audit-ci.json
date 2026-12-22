@@ -5,17 +5,16 @@
   "extra-args": ["--package-lock-only", "--ignore-scripts"],
   "allowlist": [
     {
-      "GHSA-42h4-gpjh-8xhf": {
-        "active": true,
-        "expiry": "2027-01-23T00:00:00Z",
-        "notes": "domutils <=4.0.2 removeSubsets() CPU usage; reached only via lucide-react-native > react-native-svg (15.16.x pins css-select ^5.1.0 -> domutils ^3.0.1, no upstream fix available). react-native-svg only runs CSS selectors on static bundled SVG icons, never untrusted deeply nested HTML/XML documents. Remove once react-native-svg updates css-select; review by 2027-01-23."
-      }
-    },
-    {
       "GHSA-67qx-9g9r-35qr": {
         "active": true,
         "expiry": "2027-01-23T00:00:00Z",
         "notes": "domutils <=4.0.2 getFeed() RSS/Atom media amplification; reached only via lucide-react-native > react-native-svg (15.16.x pins css-select ^5.1.0 -> domutils ^3.0.1, no upstream fix available). Neither react-native-svg nor the mobile app calls getFeed() or parses RSS/Atom feeds. Remove once react-native-svg updates css-select; review by 2027-01-23."
+      }
+    },
+    {
+      "GHSA-rwwr-mcmf-whxp|*>simple-plist>plist*": {
+        "active": true,
+        "notes": "The advisory is in plist's binary parser (parseBinary), which plist first shipped in 5.0.0. simple-plist 1.3.1, the only consumer (through xcode), pins plist ^3.0.5, whose 3.1.1 parses and builds XML only; simple-plist reads binary plists with bplist-parser. The fixed plist 5.x is ESM-only; simple-plist loads it with require(), which Jest refuses ('Must use import to load ES Module') in the config plugin tests that load xcode. Remove this entry once simple-plist or xcode depends on plist 5.0.1 or later."
       }
     }
   ]
