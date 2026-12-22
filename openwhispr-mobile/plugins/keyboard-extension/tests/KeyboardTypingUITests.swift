@@ -659,9 +659,10 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
         + "(got \(ukrainianProxy.documentContextBeforeInput ?? "nil"))",
       ukrainianProxy.documentContextBeforeInput == "Привіт мʼясо мʼясо "
     )
+    // ʼ ends the home row, so its row opens leftwards: read left to right, ʼ comes last, over the key.
     checks.check(
-      "uk: holding ʼ offers ' ’ ‘ and `",
-      ukrainian.uiTestLongPressOptions(for: "\u{02BC}") == ["\u{02BC}", "'", "\u{2019}", "\u{2018}", "`"]
+      "uk: holding ʼ offers ' ’ ‘ and `, with ʼ nearest the key",
+      ukrainian.uiTestLongPressOptions(for: "\u{02BC}") == ["`", "\u{2018}", "\u{2019}", "'", "\u{02BC}"]
     )
     checks.check(
       "uk: no letter key holds anything (ґ, є, і and ї have keys of their own)",
