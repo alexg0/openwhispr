@@ -1214,7 +1214,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private var letterRows: [[Character]] {
     typingSettings.swissFrenchKeys
       ? KeyRows.swissFrenchLetters(layout: typingSettings.layout)
-      : KeyRows.letters(language: typingSettings.language, layout: typingSettings.layout)
+      : KeyRows.letters(language: typingSettings.rowsLanguage, layout: typingSettings.layout)
   }
   /// Keys in the widest letter row: ten (Spanish's ñ and AZERTY's m make the home row ten
   /// too), or eleven with the German umlaut keys.
@@ -4667,17 +4667,17 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     KeyRows.accents(
       for: letter,
       hasDedicatedUmlauts: letterRows[0].contains("ü"),
-      language: typingSettings.swissFrenchKeys ? nil : typingSettings.language
+      language: typingSettings.swissFrenchKeys ? nil : typingSettings.rowsLanguage
     )
   }
 
   /// What holding a symbol key offers: the marks Spanish opens a question or an exclamation
-  /// with, and the quotation marks German, Spanish and French use.
+  /// with, and the quotation marks German, Spanish, French and Russian use.
   private func symbolAlternates(for output: String) -> [String] {
     switch (typingSettings.language, output) {
     case (.spanish, "?"): return ["\u{00BF}"]
     case (.spanish, "!"): return ["\u{00A1}"]
-    case (.german, "\""), (.spanish, "\""), (.french, "\""):
+    case (.german, "\""), (.spanish, "\""), (.french, "\""), (.russian, "\""):
       return [typingSettings.language.quotes.open, typingSettings.language.quotes.close]
     default: return []
     }
@@ -4940,11 +4940,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     case .german: return "Deutsch"
     case .spanish: return "Español"
     case .french: return "Français"
+    case .russian: return "Русский"
     case .chinese: return "简体拼音"
     }
   }
 
   private var activeTypingLayoutTitle: String {
+    if !typingSettings.rowsLanguage.drawsLatinLayout { return "ЙЦУКЕН" }
     switch typingSettings.layout {
     case .qwerty: return "QWERTY"
     case .qwertz: return "QWERTZ"
@@ -4969,6 +4971,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       UIAction(title: "Français (Suisse)", state: isSwissFrench ? .on : .off) { [weak self] _ in
         self?.pickSwissFrench()
       },
+      languageAction(.russian, "Русский"),
       languageAction(.chinese, "简体拼音"),
       UIAction(title: "Other (no typing help)", state: hasHelp || isSwissFrench ? .off : .on) { [weak self] _ in
         self?.pickOtherTypingLanguage()
@@ -4977,6 +4980,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private func makeTypingLayoutActions() -> [UIAction] {
+    // Russian has one layout; the Latin setting stays for the other languages.
+    guard typingSettings.rowsLanguage.drawsLatinLayout else {
+      return [UIAction(title: "ЙЦУКЕН", state: .on) { _ in }]
+    }
     var layouts: [(KeyLayoutKind, String)] = [(.qwerty, "QWERTY"), (.qwertz, "QWERTZ"), (.azerty, "AZERTY")]
     // Only German has umlaut keys to leave out.
     if typingSettings.language == .german || typingSettings.layout == .qwertzWithoutUmlauts {
@@ -5760,11 +5767,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       item.bottomAnchor.constraint(equalTo: rowContainer.bottomAnchor).isActive = true
     }
     let span = isLetters ? CGFloat(keys.arrangedSubviews.count) : 7
+    // Russian's nine letters leave the function keys less than their usual width: they take
+    // what the letters leave, a letter's width, as on Apple's Russian keyboard.
+    let functionKeyWidth: UILayoutPriority = isLetters ? .defaultHigh : .required
     NSLayoutConstraint.activate([
       leadingKey.leadingAnchor.constraint(equalTo: rowContainer.leadingAnchor),
-      widthOfKeys(leadingKey, keys: metrics.functionKeys, gaps: metrics.functionGaps),
+      widthOfKeys(leadingKey, keys: metrics.functionKeys, gaps: metrics.functionGaps, priority: functionKeyWidth),
+      leadingKey.trailingAnchor.constraint(lessThanOrEqualTo: keys.leadingAnchor, constant: -metrics.keyGap),
       backspace.trailingAnchor.constraint(equalTo: rowContainer.trailingAnchor),
-      widthOfKeys(backspace, keys: metrics.functionKeys, gaps: metrics.functionGaps),
+      widthOfKeys(backspace, keys: metrics.functionKeys, gaps: metrics.functionGaps, priority: functionKeyWidth),
+      backspace.leadingAnchor.constraint(greaterThanOrEqualTo: keys.trailingAnchor, constant: metrics.keyGap),
       keys.centerXAnchor.constraint(equalTo: rowContainer.centerXAnchor),
       // The symbol pages' five keys span seven ten-key widths; letter rows match their key count.
       widthOfKeys(keys, keys: span, gaps: span - 1, letters: isLetters),

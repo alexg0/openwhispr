@@ -178,8 +178,8 @@ final class SwipeDecoder {
       xs.append(Float(centre.x) / pitch)
       ys.append(Float(centre.y) / pitch)
     }
-    // Letters typed on another letter's key (ß on s; ä on a where there's no ä key).
-    for code: UInt16 in 0xC0...0x17F where keyByCode[code] == nil {
+    // Letters typed on another letter's key (ß on s; ä on a where there's no ä key; ъ on ь).
+    for code in Array(UInt16(0xC0)...0x17F) + Array(UInt16(0x400)...0x4FF) where keyByCode[code] == nil {
       if let centre = geometry.centre(code), let index = indexByCentre["\(centre.x),\(centre.y)"] {
         keyByCode[code] = index
       }

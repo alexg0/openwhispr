@@ -59,7 +59,7 @@ enum AutocorrectBench {
     let session = TypingSession(corrector: corrector)
     session.policy = TypingFieldPolicy(autocorrects: true, suggests: false, learns: false)
     let language = environment.language.rawValue
-    let layout = environment.layout.rawValue
+    let layout = environment.layoutName
     let started = Date()
 
     /// Whether the lexicon has the word as written: when it doesn't, no setting can produce it.
@@ -70,7 +70,10 @@ enum AutocorrectBench {
 
     // Real misspellings, mid-sentence with no usable word before them.
     var right = 0, total = 0, unchanged = 0, missing = 0
-    for list in environment.language == .german ? ["misspellings", "misspellings-common"] : ["misspellings"] {
+    // Russian has no list of real misspellings (see tools/build-benchmarks.py).
+    let lists = environment.language == .german
+      ? ["misspellings", "misspellings-common"] : environment.language == .russian ? [] : ["misspellings"]
+    for list in lists {
       right = 0; total = 0; unchanged = 0; missing = 0
       for line in environment.lines("\(list).\(language).\(environment.split).tsv") {
         let fields = line.components(separatedBy: "\t")
@@ -94,14 +97,15 @@ enum AutocorrectBench {
       total += 1
       let inLexicon = known(fields[2])
       if !inLexicon { missing += 1 }
-      if result == fields[2] { right += 1 } else if verbose { print("  typo\(inLexicon ? "" : "-oov")  \(fields[0]) | \(fields[1]) → \(result)  (want \(fields[2]))") }
+      if environment.compared(result) == environment.compared(fields[2]) { right += 1 } else if verbose { print("  typo\(inLexicon ? "" : "-oov")  \(fields[0]) | \(fields[1]) → \(result)  (want \(fields[2]))") }
       if result == fields[1] { unchanged += 1 }
     }
     print("typos \(language)-\(layout) \(environment.split): top-1 \(percent(right, total)) (\(right)/\(total)), left unchanged \(percent(unchanged, total)), intended word not in the lexicon \(percent(missing, total))")
 
     // Accents: words typed with their plain letters, as a keyboard without accent keys
-    // (Spanish, French, German's without umlaut keys) is typed, in their sentence.
-    if corrector.lexicon.foldsAccents || corrector.geometry.lacksUmlautKeys {
+    // (Spanish, French, German's without umlaut keys) is typed, in their sentence. Russian's ё
+    // is optional, so its plain letters are already right.
+    if (corrector.lexicon.foldsAccents && !environment.language.foldedLettersOptional) || corrector.geometry.lacksUmlautKeys {
       right = 0; total = 0; unchanged = 0; missing = 0
       for line in environment.lines("accents.\(language).\(environment.split).tsv") {
         let fields = line.components(separatedBy: "\t")
@@ -179,7 +183,7 @@ enum TapSentencesBench {
 
   static func run(_ environment: BenchEnvironment, verbose: Bool) {
     let language = environment.language.rawValue
-    let layout = environment.layout.rawValue
+    let layout = environment.layoutName
     let noiseLevels: [Double] = environment.overrides["noise"].map { [$0] } ?? [0.0, 0.25, 0.35]
     let passSpatialPoints = (environment.overrides["spatial"] ?? 1) != 0
     let sentences = environment.lines("sentences.\(language).\(environment.split).txt")
@@ -234,10 +238,10 @@ enum TapSentencesBench {
             document.apply(session.insert(s))
           }
         }
-        let orig = sentence.split(separator: " ")
-        let fixed = fixedDoc.split(separator: " ")
-        let dyn = dynamicDoc.split(separator: " ")
-        let corr = document.text.split(separator: " ")
+        let orig = environment.compared(sentence).split(separator: " ")
+        let fixed = environment.compared(fixedDoc).split(separator: " ")
+        let dyn = environment.compared(dynamicDoc).split(separator: " ")
+        let corr = environment.compared(document.text).split(separator: " ")
         totalWords += orig.count
         fixedWrongWords += orig.count - AutocorrectBench.commonWords(orig, fixed)
         dynamicWrongWords += orig.count - AutocorrectBench.commonWords(orig, dyn)

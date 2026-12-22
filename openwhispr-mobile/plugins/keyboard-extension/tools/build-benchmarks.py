@@ -6,14 +6,18 @@ same downloads gives the same bytes. The test splits are frozen: their SHA-256 h
 tests/benchmarks/README.md, and this script refuses to overwrite a test split that differs.
 
 Sources (see data/LICENSES.md):
-- Universal Dependencies English-EWT, German-GSD, Spanish-GSD and French-GSD (CC BY-SA 4.0):
-  sentences.
+- Universal Dependencies English-EWT, German-GSD, Spanish-GSD, French-GSD and Russian-GSD
+  (CC BY-SA 4.0): sentences.
 - Wikipedia "Lists of common misspellings/For machines", "Liste von Tippfehlern",
   "Helferlein/Rechtschreibprüfung/Wortliste", "Corrector ortográfico/Listado" and "Liste de fautes d'orthographe courantes" (CC BY-SA 4.0).
 - OpenSubtitles 2018 frequency lists from hermitdave/FrequencyWords (CC BY-SA 4.0): swipe words.
+
+Russian has no list of real misspellings (Russian Wikipedia keeps its typo list as patterns, not
+word pairs) and no accent set: ё is optional, so a word typed without it is already right.
 """
 
 import hashlib
+import html
 import random
 import re
 import sys
@@ -28,6 +32,7 @@ LETTERS = {
     "de": "abcdefghijklmnopqrstuvwxyzäöüß",
     "es": "abcdefghijklmnopqrstuvwxyzáéíóúüñ",
     "fr": "abcdefghijklmnopqrstuvwxyzàâæçéèêëîïôœùûüÿ",
+    "ru": "абвгдеёжзийклмнопрстуфхцчшщъыьэюя",
 }
 # The letter a key types for an accented one on a keyboard without accent keys (Spanish, French
 # and the German layout without umlaut keys, where ß is ss as Germans write it without one). ñ
@@ -50,6 +55,8 @@ ROWS = {
     # here, so a slip never puts an apostrophe in a word.
     ("es", "qwerty"): ["qwertyuiop", "asdfghjklñ", "zxcvbnm"],
     ("fr", "azerty"): ["azertyuiop", "qsdfghjklm", "wxcvbn"],
+    # ЙЦУКЕН. ё is typed by holding е and ъ by holding ь, so neither has a key of its own.
+    ("ru", "jcuken"): ["йцукенгшщзх", "фывапролджэ", "ячсмитьбю"],
 }
 
 
@@ -107,6 +114,14 @@ def ud_sentences(folder, split):
             if len(columns) > 9 and ("Typo=Yes" in columns[5] or "CorrectForm=" in columns[9]):
                 has_typo = True
     return sentences
+
+
+def plain_russian(sentence):
+    """Russian-GSD marks stress with a combining acute ("И́горь"), which Russian text leaves out
+    and the keyboard can't type, and writes quotes as ``…'' with the apostrophes as HTML
+    entities: they become „…“, which Russian also uses."""
+    sentence = sentence.replace("``", "„").replace("&#39;&#39;", "“")
+    return html.unescape(sentence).replace("\u0301", "")
 
 
 # --- Real misspellings -----------------------------------------------------------------------
@@ -394,12 +409,17 @@ def swipe_words(language, count=10000):
 def main(only):
     """`only`: the languages to build (all when empty), for a machine without every download."""
     misspellings = {"en": english_misspellings, "de": german_misspellings, "es": spanish_misspellings, "fr": french_misspellings}
-    sources = (("en", "ud-en-ewt", "qwerty"), ("de", "ud-de-gsd", "qwertz"), ("es", "ud-es-gsd", "qwerty"), ("fr", "ud-fr-gsd", "azerty"))
+    sources = (
+        ("en", "ud-en-ewt", "qwerty"), ("de", "ud-de-gsd", "qwertz"), ("es", "ud-es-gsd", "qwerty"),
+        ("fr", "ud-fr-gsd", "azerty"), ("ru", "ud-ru-gsd", "jcuken"),
+    )
     for language, folder, layout in sources:
         if only and language not in only:
             continue
         dev = ud_sentences(folder, "dev")
         test = ud_sentences(folder, "test")
+        if language == "ru":
+            dev, test = [plain_russian(s) for s in dev], [plain_russian(s) for s in test]
         write(f"sentences.{language}.dev.txt", dev, frozen=False)
         write(f"sentences.{language}.test.txt", test, frozen=True)
         write(f"typos.{language}-{layout}.dev.tsv", typos(dev, language, layout, 1101, 5000), frozen=False)
@@ -409,10 +429,10 @@ def main(only):
             plain = "qwertz_no_umlauts"
             write(f"typos.de-{plain}.dev.tsv", typos(dev, language, plain, 1101, 5000), frozen=False)
             write(f"typos.de-{plain}.test.tsv", typos(test, language, plain, 2202, 5000), frozen=True)
-        if language != "en":
+        if language not in ("en", "ru"):
             write(f"accents.{language}.dev.tsv", accents(dev, language, 3303, 5000), frozen=False)
             write(f"accents.{language}.test.tsv", accents(test, language, 4404, 5000), frozen=True)
-        lists = {"misspellings": misspellings[language]()}
+        lists = {"misspellings": misspellings[language]()} if language in misspellings else {}
         if language == "de":
             lists["misspellings-common"] = german_common_misspellings()
         for name, pairs in lists.items():
