@@ -29,6 +29,8 @@ function serial<T>(operation: () => Promise<T>): Promise<T> {
 }
 
 const copying = new Set<string>();
+// Copies an erasure asked to stop; their writer deletes the file it published.
+const cancelledCopies = new Set<string>();
 
 function read(): KeptTakeAudio[] {
   try {
@@ -140,7 +142,8 @@ export async function keepTakeAudio(input: {
     await serial(async () => {
       const entries = read();
       const entry = entries.find((candidate) => candidate.id === input.id);
-      const cancelled = copyFailed || (input.mayKeep ? !input.mayKeep() : false);
+      const cancelled =
+        copyFailed || cancelledCopies.has(input.id) || (input.mayKeep ? !input.mayKeep() : false);
       if (!entry) {
         // An erasure took the entry while the copy ran; the file it made goes too.
         if (!copyFailed) await removeCopy({ id: input.id, uri, expiresAt: 0 });
@@ -158,6 +161,7 @@ export async function keepTakeAudio(input: {
     });
   } finally {
     copying.delete(input.id);
+    cancelledCopies.delete(input.id);
   }
 }
 
@@ -186,10 +190,17 @@ export async function eraseKeptTakeAudio(ids?: readonly string[]): Promise<boole
     const entries = read();
     const doomed = entries.filter((entry) => !ids || ids.includes(entry.id));
     if (doomed.length === 0) return true;
-    // A copy still being made has no file to remove yet; dropping its entry makes its writer
-    // delete the file it publishes, so no stuck record is left for a file that never existed.
-    const stuck = await erase(doomed.filter((entry) => !(entry.pending && copying.has(entry.id))));
-    write([...read().filter((entry) => !doomed.some((gone) => gone.id === entry.id)), ...stuck]);
+    // A copy still being made stays listed as expired until its writer has erased what it
+    // published, so a stop or a failed unlink there still leaves the sweep a record to find.
+    const inFlight = doomed.filter((entry) => entry.pending && copying.has(entry.id));
+    inFlight.forEach((entry) => cancelledCopies.add(entry.id));
+    const stuck = await erase(doomed.filter((entry) => !inFlight.includes(entry)));
+    write([
+      ...read().filter((entry) => !doomed.some((gone) => gone.id === entry.id)),
+      ...stuck,
+      ...inFlight.map((entry) => ({ ...entry, expiresAt: 0 })),
+    ]);
+    if (inFlight.length > 0) return false;
     return stuck.length === 0;
   });
 }

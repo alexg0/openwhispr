@@ -89,6 +89,9 @@ describe('a profile read back from a take', () => {
     DEFAULT_DICTATION_PROFILES.find((profile) => profile.id === 'automatic')!,
     (id) => DEFAULT_DICTATION_PROFILES.find((profile) => profile.id === id),
   );
+  const manual = resolveDictationProfile(
+    DEFAULT_DICTATION_PROFILES.find((profile) => profile.id === 'hybrid')!,
+  );
 
   it('survives a round trip through JSON', () => {
     const hybrid = resolveDictationProfile(
@@ -98,20 +101,20 @@ describe('a profile read back from a take', () => {
   });
 
   it.each([
-    ['a local model that does not exist', { ...automatic, localModel: 'whisper-huge' }],
-    ['a selection of the Cloud mode', { ...automatic, dictation: { mode: 'openwhispr' } }],
+    ['a local model that does not exist', { ...manual, localModel: 'whisper-huge' }],
+    ['a selection of the Cloud mode', { ...manual, dictation: { mode: 'openwhispr' } }],
     [
       'custom JSON that sets the model',
       {
-        ...automatic,
-        cleanupOptions: { ...automatic.cleanupOptions, customJson: '{"model":"x"}' },
+        ...manual,
+        cleanupOptions: { ...manual.cleanupOptions, customJson: '{"model":"x"}' },
       },
     ],
     [
       'an unknown reasoning effort',
       {
-        ...automatic,
-        cleanupOptions: { ...automatic.cleanupOptions, reasoningEffort: 'extreme' },
+        ...manual,
+        cleanupOptions: { ...manual.cleanupOptions, reasoningEffort: 'extreme' },
       },
     ],
     ['the withheld Automatic fallback', automatic],
