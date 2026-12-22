@@ -13,5 +13,6 @@ extension DirectDictationTests {
     h.transport.uploads.first?.complete(200, #"{"text":"the meeting starts at noon","cleanupApplied":false}"#)
     expect(h.texts, ["the meeting starts at noon"], "Raw tone inserts the transcribed text")
     expect(h.transport.sends.count, 0, "Raw tone does not send a separate cleanup request")
+    expect(h.store.record(jobId: "job-1")?.oneStepCleanupRequested, false, "Raw tone: record says one-step cleanup was not asked for")
   }
 }

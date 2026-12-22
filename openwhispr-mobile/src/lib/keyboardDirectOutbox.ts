@@ -16,7 +16,7 @@ import {
   type AddTranscriptInput,
   type FailedTranscriptInput,
 } from '@/store/useTranscriptStore';
-import type { KeyboardTone, TranscriptionProvider } from '@/types';
+import type { KeyboardTone, RunRecord, TranscriptionProvider } from '@/types';
 import { AppGroupStorage } from '../../modules/app-group-storage/src';
 
 /** The keyboard's folder in the App Group container (DirectDictationStore.folderName). */
@@ -59,6 +59,8 @@ interface DirectDictationRecord {
   text?: string | null;
   originalText?: string | null;
   cleanupApplied?: boolean | null;
+  /** The keyboard asked /api/transcribe for one-step cleanup; absent on Local takes and older records. */
+  oneStepCleanupRequested?: boolean | null;
   /** "cloud", "openwhispr-ribbon-1", "parakeet-v2" or "parakeet-v3"; none on records from before Local existed. */
   engine?: string;
   /** The keyboard's target when the dictation started. */
@@ -144,6 +146,17 @@ function isLocalTake(record: DirectDictationRecord): boolean {
 // (DirectDictationRecord.assistantEngine). It is never a dictation: no History row, no retry.
 function isAssistantTake(record: DirectDictationRecord): boolean {
   return record.engine === 'assistant';
+}
+
+// A transcript that came back uncleaned is a fallback only when the keyboard asked the transcribe
+// request for cleanup: with a custom prompt it never does, and cleans in a pass of its own.
+function runRecord(record: DirectDictationRecord): RunRecord | undefined {
+  if (record.oneStepCleanupRequested !== true || record.cleanupApplied !== false) return undefined;
+  return {
+    fallbacks: [
+      { stage: 'transcription', reason: 'Combined transcription and cleanup was unavailable.' },
+    ],
+  };
 }
 
 function durationSeconds(record: DirectDictationRecord): number | undefined {
@@ -245,6 +258,7 @@ export async function drainKeyboardDirectOutbox(
           ...(provider === 'local' ? { localOnly: true } : {}),
           requestContext: 'keyboard',
           keyboardTone: (record.tone ?? 'default') as KeyboardTone,
+          ...(provider === 'cloud' && runRecord(record) ? { run: runRecord(record) } : {}),
           translatedTo: record.translatedTo ?? undefined,
           // The keyboard records no cleanup warning, so the translation's is the row's only one.
           cleanupWarning:
