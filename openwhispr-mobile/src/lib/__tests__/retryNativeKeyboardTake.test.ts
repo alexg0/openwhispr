@@ -301,6 +301,18 @@ it('refuses an account change and an On-Device-only mode before registering or u
   expect(input.process).not.toHaveBeenCalled();
 });
 
+it('does not send the recording again while the authority holds an unconfirmed earlier attempt', async () => {
+  const input = setup();
+  input.authority.registerRetry.mockImplementation(() => {
+    throw new Error('blocked');
+  });
+  await expect(retryNativeKeyboardTake(input)).rejects.toThrow(
+    'without sending the recording again',
+  );
+  expect(input.authority.bindProvider).not.toHaveBeenCalled();
+  expect(input.process).not.toHaveBeenCalled();
+});
+
 it('refuses a different retained recording and a native provider bind refusal', async () => {
   const input = setup();
   input.authority.readAudio.mockReturnValueOnce('file:///cache/another-take.m4a');

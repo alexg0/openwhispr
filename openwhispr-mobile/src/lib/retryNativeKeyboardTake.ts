@@ -67,9 +67,17 @@ export async function retryNativeKeyboardTake(input: {
   if (!audioUri || (row.audioUrl && audioUri !== row.audioUrl))
     throw new Error('The original recording is unavailable.');
 
-  const ordinal = input.cloudFallback
-    ? authority.registerRetryWithContext?.(row.id, JSON.stringify(context))
-    : authority.registerRetry(row.id);
+  let ordinal: number | undefined;
+  try {
+    ordinal = input.cloudFallback
+      ? authority.registerRetryWithContext?.(row.id, JSON.stringify(context))
+      : authority.registerRetry(row.id);
+  } catch {
+    // The authority refuses a second send while an earlier attempt may still be answered.
+    throw new Error(
+      'An earlier attempt has not been confirmed as failed yet. Its result will be recovered without sending the recording again.',
+    );
+  }
   if (ordinal === undefined) throw new Error('The retry settings could not be saved.');
   authority.bindProvider(row.id, ordinal, provider);
   let processed: DictationProcessingResult;

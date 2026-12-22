@@ -521,7 +521,10 @@ struct TakeAuthorityTests {
     try relaunched.declareUnits(takeID: "competing-completions", ordinal: 0, units: ["whole"])
     try relaunched.declareUnits(takeID: "competing-completions", ordinal: competingRetry, units: ["whole"])
     try relaunched.admit(takeID: "competing-completions", ordinal: 0, transferID: "original-whole", unit: "whole", purpose: .cloudTranscribe) {}
-    try relaunched.admit(takeID: "competing-completions", ordinal: competingRetry, transferID: "retry-whole", unit: "whole") {}
+    do {
+      try relaunched.admit(takeID: "competing-completions", ordinal: competingRetry, transferID: "retry-whole", unit: "whole") {}
+      preconditionFailure("A retry was sent while the original's delivery was unknown")
+    } catch TakeAuthority.AuthorityError.blocked {}
     let originalCompletion = try JSONSerialization.data(withJSONObject: ["status": 200, "body": Data("{\"text\":\"we met monday\"}".utf8).base64EncodedString()])
     try relaunched.retainCompletion(takeID: "competing-completions", ordinal: 0, transferID: "original-whole", completion: originalCompletion)
     _ = try relaunched.recordRecoveredSuccess(takeID: "competing-completions", ordinal: 0, transferIDs: ["original-whole"], payload: corrected)
@@ -858,13 +861,17 @@ struct TakeAuthorityTests {
     try relaunched.bindAttemptProvider(takeID: "provider-confirmed-failure", ordinal: 0, provider: .byok)
     try relaunched.declareUnits(takeID: "provider-confirmed-failure", ordinal: 0, units: ["whole"])
     try relaunched.admit(takeID: "provider-confirmed-failure", ordinal: 0, transferID: "provider-failure", unit: "whole") {}
-    let failureRetry = try relaunched.registerRetry(takeID: "provider-confirmed-failure")
-    _ = try relaunched.recordVerdict(takeID: "provider-confirmed-failure", ordinal: failureRetry, verdict: .success(corrected))
+    do {
+      _ = try relaunched.registerRetry(takeID: "provider-confirmed-failure")
+      preconditionFailure("A retry was registered while the provider's delivery was unknown")
+    } catch TakeAuthority.AuthorityError.blocked {}
     do {
       _ = try relaunched.recordVerdict(takeID: "provider-confirmed-failure", ordinal: 0, verdict: .failure)
       preconditionFailure("An unresolved provider transfer was called a failure")
     } catch TakeAuthority.AuthorityError.blocked {}
     try relaunched.retainCompletion(takeID: "provider-confirmed-failure", ordinal: 0, transferID: "provider-failure", completion: providerCompletion(401, "{}"))
+    let failureRetry = try relaunched.registerRetry(takeID: "provider-confirmed-failure")
+    _ = try relaunched.recordVerdict(takeID: "provider-confirmed-failure", ordinal: failureRetry, verdict: .success(corrected))
     let releasedFailure = try relaunched.recordVerdict(takeID: "provider-confirmed-failure", ordinal: 0, verdict: .failure)
     precondition(releasedFailure == failureRetry, "A confirmed provider failure did not release the next attempt")
     _ = try relaunched.createTake(id: "provider-version")

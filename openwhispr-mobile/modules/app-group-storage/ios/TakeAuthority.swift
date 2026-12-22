@@ -780,6 +780,16 @@ public final class TakeAuthority {
 
   // Only the first attempt, or the one Automatic registered as the live capture's own local
   // continuation, may be the take's initial insertion or copy; an ordinary Retry is History-only.
+  // True while an attempt has admitted audio whose delivery is not known to have failed.
+  private static func hasUnresolvedTransfer(_ attempt: Attempt) -> Bool {
+    guard attempt.state == .pending, !attempt.transfers.isEmpty else { return false }
+    switch attempt.provider {
+    case .cloud: return classifyCloud(attempt) != .failure
+    case .byok: return classifyProvider(attempt) != .failure
+    case .local, nil: return false
+    }
+  }
+
   private static func mayDeliverInitially(_ take: Take, _ ordinal: Int) -> Bool {
     ordinal == 0 || take.attempts[ordinal].automaticContinuation == true
   }
@@ -792,6 +802,9 @@ public final class TakeAuthority {
             !state.takes[index].attempts.contains(where: { $0.state == .success || $0.state == .silence }) else {
         throw AuthorityError.blocked
       }
+      // An earlier attempt that sent audio and has no confirmed outcome may still be answered, so a
+      // new attempt would send the same audio twice; only a classified failure or an unsent attempt clears the way.
+      guard !state.takes[index].attempts.contains(where: Self.hasUnresolvedTransfer) else { throw AuthorityError.blocked }
       let ordinal = state.takes[index].attempts.count
       state.takes[index].attempts.append(Attempt(ordinal: ordinal, state: .pending, transfers: [], context: context,
                                                       automaticContinuation: continuation ? true : nil))
@@ -890,7 +903,7 @@ public final class TakeAuthority {
       }
       guard !take.cancelled, !state.covers(take), take.winnerOrdinal == nil, take.attempts[ordinal].state == .pending,
             take.attempts[ordinal].expectedUnits?.contains(unit) == true,
-            !take.attempts.prefix(ordinal).contains(where: { $0.state == .success || $0.state == .silence }) else {
+            !take.attempts.prefix(ordinal).contains(where: { $0.state == .success || $0.state == .silence || Self.hasUnresolvedTransfer($0) }) else {
         throw AuthorityError.blocked
       }
       guard try authorize() else { throw AuthorityError.blocked }
