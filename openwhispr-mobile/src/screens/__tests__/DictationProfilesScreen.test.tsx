@@ -209,6 +209,18 @@ describe('DictationProfilesScreen — fields the request sets itself', () => {
     expect(mockUpdateConfig).not.toHaveBeenCalled();
   });
 
+  it('refuses reasoning_effort in the cleanup JSON of an Anthropic model', async () => {
+    render(<DictationProfilesScreen />);
+    fireEvent.press(screen.getByLabelText('Edit Online'));
+    fireEvent.press(screen.getByLabelText('Cleanup model Anthropic claude-haiku-5-5'));
+    fireEvent.changeText(screen.getByLabelText('Custom JSON'), '{"Reasoning_Effort": "high"}');
+    expect(screen.getByText(/This request sets "Reasoning_Effort" itself/)).toBeTruthy();
+    await act(async () => {
+      fireEvent.press(screen.getByText('Save Profile'));
+    });
+    expect(mockUpdateConfig).not.toHaveBeenCalled();
+  });
+
   it('refuses a thinking switch for a Claude model whose request sets its own', async () => {
     render(<DictationProfilesScreen />);
     fireEvent.press(screen.getByLabelText('Edit Online'));

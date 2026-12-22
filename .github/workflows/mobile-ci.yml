@@ -145,6 +145,7 @@ jobs:
           bash openwhispr-mobile/modules/app-group-storage/tests/run-legacy-handoff-winner-tests.sh
           bash openwhispr-mobile/modules/app-group-storage/tests/run-legacy-direct-winner-tests.sh
           bash openwhispr-mobile/modules/app-group-storage/tests/run-native-retained-audio-tests.sh
+          bash openwhispr-mobile/modules/app-group-storage/tests/run-kept-audio-files-tests.sh
           bash openwhispr-mobile/modules/app-group-storage/tests/run-initial-delivery-tests.sh
           bash openwhispr-mobile/modules/app-group-storage/tests/run-initial-copy-tests.sh
           bash openwhispr-mobile/modules/app-group-storage/tests/run-native-clipboard-delivery-tests.sh

@@ -185,7 +185,8 @@ function KeepAudioSettings(): React.JSX.Element {
         />
       </SettingsSection>
       <SectionFooter>
-        Recordings never leave the phone. iOS can remove cached audio sooner when storage runs low.
+        A kept recording stays on this phone for 7 days and is erased with its transcript. Online
+        dictation still sends audio to its provider.
       </SectionFooter>
     </>
   );

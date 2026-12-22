@@ -1,27 +1,42 @@
 import { StorageService } from '../services/storage/StorageService';
 import { useConfigStore } from '../store/useConfigStore';
-import { deleteManagedTranscriptAudio, retainTranscriptAudio } from './transcriptAudio';
+import {
+  deleteManagedTranscriptAudio,
+  extensionForAudio,
+  plannedTranscriptAudioUri,
+  retainTranscriptAudio,
+} from './transcriptAudio';
 
 export const KEPT_AUDIO_MS = 7 * 24 * 60 * 60 * 1000;
 
 export interface KeptTakeAudio {
   id: string;
-  uri: string;
+  /** Unset for a native copy, which is addressed by id. */
+  uri?: string;
   expiresAt: number;
+  /** Written before the copy starts, so a crash leaves a file the index already names. */
+  pending?: boolean;
 }
 
-// The index is separate from History rows: a native take's row is checked byte for byte against its
-// winner, and the take's own recording is released by the ownership proof, so a kept copy is
-// another file this index alone owns.
+// The index is separate from History rows: a native take's recording is released by its ownership
+// proof, so a kept copy is another file this index alone owns. Index changes run one at a time on
+// a fresh read, and an erasure that lands while a copy is being made cancels that copy.
+let queue: Promise<unknown> = Promise.resolve();
+function serial<T>(operation: () => Promise<T>): Promise<T> {
+  const run = queue.then(operation, operation);
+  queue = run.catch(() => undefined);
+  return run;
+}
+
+const copying = new Set<string>();
+
 function read(): KeptTakeAudio[] {
   try {
     const parsed: unknown = StorageService.loadKeptTakeAudio();
     return Array.isArray(parsed)
       ? parsed.filter(
           (entry): entry is KeptTakeAudio =>
-            typeof entry?.id === 'string' &&
-            typeof entry.uri === 'string' &&
-            Number.isFinite(entry.expiresAt),
+            typeof entry?.id === 'string' && Number.isFinite(entry.expiresAt),
         )
       : [];
   } catch {
@@ -38,59 +53,142 @@ export function listKeptTakeAudio(): KeptTakeAudio[] {
 }
 
 export function keptTakeAudioFor(id: string, now = Date.now()): KeptTakeAudio | undefined {
-  return read().find((entry) => entry.id === id && entry.expiresAt > now);
+  return read().find((entry) => entry.id === id && !entry.pending && entry.expiresAt > now);
 }
 
-/** Copies a settled take's recording aside; the source is left for its own owner to release. */
+// Loaded on use: the native module is absent outside iOS and in suites that never touch audio.
+function nativeFiles() {
+  try {
+    const { AppGroupStorage } =
+      require('../../modules/app-group-storage/src') as typeof import('../../modules/app-group-storage/src');
+    return AppGroupStorage.keptAudio?.available() ? AppGroupStorage.keptAudio : null;
+  } catch {
+    return null;
+  }
+}
+
+async function removeCopy(entry: KeptTakeAudio): Promise<boolean> {
+  try {
+    const native = nativeFiles();
+    if (native) return await native.erase(entry.id);
+    await deleteManagedTranscriptAudio(entry.uri);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Entries whose file could not be removed; they stay listed as already expired and are retried. */
+async function erase(entries: KeptTakeAudio[]): Promise<KeptTakeAudio[]> {
+  const stuck: KeptTakeAudio[] = [];
+  for (const entry of entries) {
+    if (!(await removeCopy(entry))) stuck.push({ ...entry, pending: false, expiresAt: 0 });
+  }
+  return stuck;
+}
+
+/**
+ * Copies a take's recording aside; the source is left for its own owner to release. `mayKeep` is
+ * the take's ownership check, read before the copy and again once it exists, so a Clear, a delete
+ * or an account change that lands meanwhile leaves no copy behind.
+ */
 export async function keepTakeAudio(input: {
   id: string;
   sourceUri: string;
   fileName?: string;
   mimeType?: string;
+  mayKeep?: () => boolean;
   now?: number;
 }): Promise<void> {
+  if (input.mayKeep && !input.mayKeep()) return;
   const now = input.now ?? Date.now();
-  const uri = await retainTranscriptAudio(input.sourceUri, {
+  const names = {
     transcriptId: `kept-${input.id}`,
     audioFileName: input.fileName,
     audioMimeType: input.mimeType,
-    keepSource: true,
-    copyManaged: true,
-  });
-  write([
-    ...read().filter((entry) => entry.id !== input.id),
-    { id: input.id, uri, expiresAt: now + KEPT_AUDIO_MS },
-  ]);
-}
-
-async function erase(entries: KeptTakeAudio[]): Promise<KeptTakeAudio[]> {
-  const stuck: KeptTakeAudio[] = [];
-  for (const entry of entries) {
+  };
+  const native = nativeFiles();
+  const plannedUri = native ? undefined : plannedTranscriptAudioUri(input.sourceUri, names);
+  copying.add(input.id);
+  try {
+    await serial(async () => {
+      write([
+        ...read().filter((entry) => entry.id !== input.id),
+        { id: input.id, uri: plannedUri, expiresAt: now + KEPT_AUDIO_MS, pending: true },
+      ]);
+    });
+    let uri: string | undefined;
+    let copyFailed = false;
     try {
-      await deleteManagedTranscriptAudio(entry.uri);
+      uri = native
+        ? await native.keep(
+            input.id,
+            input.sourceUri,
+            extensionForAudio({
+              audioUrl: input.sourceUri,
+              audioFileName: input.fileName,
+              audioMimeType: input.mimeType,
+            }),
+          )
+        : await retainTranscriptAudio(input.sourceUri, {
+            ...names,
+            keepSource: true,
+            copyManaged: true,
+          });
     } catch {
-      stuck.push(entry);
+      copyFailed = true;
     }
+    await serial(async () => {
+      const entries = read();
+      const entry = entries.find((candidate) => candidate.id === input.id);
+      const cancelled =
+        copyFailed || (input.mayKeep ? !input.mayKeep() : false);
+      if (!entry) {
+        // An erasure took the entry while the copy ran; the file it made goes too.
+        if (!copyFailed) await removeCopy({ id: input.id, uri, expiresAt: 0 });
+        return;
+      }
+      const others = entries.filter((candidate) => candidate.id !== input.id);
+      if (cancelled) {
+        write([...others, ...(await erase([{ ...entry, uri: uri ?? entry.uri }]))]);
+        return;
+      }
+      write([...others, { id: input.id, uri: uri ?? entry.uri, expiresAt: entry.expiresAt }]);
+    });
+  } finally {
+    copying.delete(input.id);
   }
-  return stuck;
 }
 
-/** Deletes every copy past its seven days; one that can't be erased stays listed for the next sweep. */
+/**
+ * Deletes every copy past its seven days, every one a crash left half-made, and every one an
+ * earlier erasure could not remove; a copy that still can't be erased stays listed for the next
+ * sweep.
+ */
 export async function sweepKeptTakeAudio(now = Date.now()): Promise<void> {
-  const entries = read();
-  const expired = entries.filter((entry) => entry.expiresAt <= now);
-  if (expired.length === 0) return;
-  const stuck = await erase(expired);
-  write([...entries.filter((entry) => entry.expiresAt > now), ...stuck]);
+  await serial(async () => {
+    const doomed = read().filter(
+      (entry) => entry.expiresAt <= now || (entry.pending && !copying.has(entry.id)),
+    );
+    if (doomed.length === 0) return;
+    const stuck = await erase(doomed);
+    write([...read().filter((entry) => !doomed.some((gone) => gone.id === entry.id)), ...stuck]);
+  });
 }
 
-/** Deletes the copies of the given takes, or of every take when none are named (Clear). */
-export async function eraseKeptTakeAudio(ids?: readonly string[]): Promise<void> {
-  const entries = read();
-  const doomed = entries.filter((entry) => !ids || ids.includes(entry.id));
-  if (doomed.length === 0) return;
-  const stuck = await erase(doomed);
-  write([...entries.filter((entry) => !doomed.includes(entry)), ...stuck]);
+/**
+ * Deletes the copies of the given takes, or of every take when none are named (Clear). Resolves
+ * to whether every copy is gone; one that could not be erased stays listed for the next sweep.
+ */
+export async function eraseKeptTakeAudio(ids?: readonly string[]): Promise<boolean> {
+  return serial(async () => {
+    const entries = read();
+    const doomed = entries.filter((entry) => !ids || ids.includes(entry.id));
+    if (doomed.length === 0) return true;
+    const stuck = await erase(doomed);
+    write([...entries.filter((entry) => !doomed.includes(entry)), ...stuck]);
+    return stuck.length === 0;
+  });
 }
 
 export function keepsSuccessfulAudio(): boolean {

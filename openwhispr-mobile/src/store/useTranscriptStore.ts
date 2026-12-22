@@ -1,5 +1,11 @@
 import { isProviderJobActive, withActiveProviderJob } from '@/lib/providerJobActivity';
-import { eraseKeptTakeAudio, listKeptTakeAudio, sweepKeptTakeAudio } from '../lib/keptTakeAudio';
+import {
+  eraseKeptTakeAudio,
+  keepsSuccessfulAudio,
+  keepTakeAudio,
+  listKeptTakeAudio,
+  sweepKeptTakeAudio,
+} from '../lib/keptTakeAudio';
 import { APP_GROUP_KEYS, AppGroupStorage } from '../../modules/app-group-storage/src';
 import { create } from 'zustand';
 import { Platform } from 'react-native';
@@ -351,10 +357,28 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
     if (!get().isLoaded) throw new Error('Transcript history is unavailable. Try again.');
   };
 
+  // A confirmed dictation keeps a copy only when its take asked for one: app Home and keyboard
+  // takes carry the flag in their context, and a keyboard winner from before the flag existed has
+  // no context and follows the setting.
+  const keepWinnerAudio = async (id: string): Promise<void> => {
+    try {
+      const raw = AppGroupStorage.takeAuthority.readContext(id);
+      const wanted = raw ? decodeNativeTakeContext(raw).keepAudio === true : keepsSuccessfulAudio();
+      if (!wanted) return;
+      const sourceUri = await AppGroupStorage.takeAuthority.readAudio(id);
+      if (!sourceUri) return;
+      const accountKey = currentAccountKey();
+      await keepTakeAudio({ id, sourceUri, mayKeep: () => mayReadTake(id, accountKey) });
+    } catch {
+      // A copy that can't be made never holds up the winner's own release.
+    }
+  };
+
   const releaseWinnerAudio = async (id: string): Promise<void> => {
     try {
       const winner = AppGroupStorage.takeAuthority.readWinner(id);
       if (!winner || (!winner.historyAcknowledged && !winner.silent)) return;
+      if (!winner.silent) await keepWinnerAudio(id);
       await releaseVerifiedWinnerAudio(AppGroupStorage.takeAuthority, id, winner.version);
     } catch (error) {
       if (__DEV__) console.warn('[transcripts] could not release retained take audio:', error);
@@ -689,7 +713,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         }
       }
       await sweepKeptTakeAudio().catch(() => undefined);
-      for (const kept of listKeptTakeAudio()) keepUris.push(kept.uri);
+      for (const kept of listKeptTakeAudio()) if (kept.uri) keepUris.push(kept.uri);
       const pendingJobId = activeKeyboardJobId;
       const pendingAudio =
         pendingJobId && AppGroupStorage.getItem(`keyboard_upload_audio.${pendingJobId}`);
@@ -1257,9 +1281,14 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           });
         });
         await deleteAudioBestEffort(audioUrlToDelete, 'failed to release deleted transcript audio');
-        await eraseKeptTakeAudio([id]).catch(() => undefined);
+        const keptCopyErased = await eraseKeptTakeAudio([id]).catch(() => false);
         if (deletedCloudId) {
           requestTranscriptionSync();
+        }
+        if (!keptCopyErased) {
+          throw new Error(
+            'The kept recording could not be erased yet; the next app start retries.',
+          );
         }
       } catch (error) {
         set({ error: (error as Error).message, isLoading: false });
@@ -1289,7 +1318,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           }
           historyEpoch += 1;
           await StorageService.clearTranscripts();
-          await eraseKeptTakeAudio().catch(() => undefined);
+          if (!(await eraseKeptTakeAudio().catch(() => false))) erasureIncomplete = true;
           if (deleteFromCloud) {
             const cloudIds = stored
               .map((row) => row.cloudId)
@@ -1313,7 +1342,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             // The proof reads History, so it runs only once the rows that named this audio are gone.
             try {
               if (historyErasureUnconfirmed) throw new Error('History was not cleared.');
-              erasureIncomplete = (await erasePendingVerifiedAudio()).length > 0;
+              if ((await erasePendingVerifiedAudio()).length > 0) erasureIncomplete = true;
             } catch (error) {
               erasureIncomplete = true;
               if (__DEV__) console.warn('[transcripts] could not erase covered audio:', error);
@@ -1393,6 +1422,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       if (remoteItems.length === 0) return;
       await ensureLoaded();
       const audioToDelete: string[] = [];
+      const tombstonedIds: string[] = [];
       await exclusive(async () => {
         if (expectedEpoch !== undefined && expectedEpoch !== historyEpoch) return;
         const pendingDeletes = getPendingDeleteCloudIds();
@@ -1448,6 +1478,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             for (const idx of findMatchingIndices(remote)) {
               const row = rows[idx];
               removedIndices.add(idx);
+              tombstonedIds.push(row.id);
               mutated = true;
               if (row.id === currentId) removedCurrent = true;
               if (row.audioUrl && !activeRetryAudioUris.has(row.audioUrl)) {
@@ -1537,6 +1568,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         }
       });
 
+      if (tombstonedIds.length > 0) await eraseKeptTakeAudio(tombstonedIds).catch(() => false);
       if (audioToDelete.length > 0) {
         await Promise.all(
           audioToDelete.map((uri) =>
@@ -1671,7 +1703,10 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           AppGroupStorage.takeAuthority.clear(JSON.stringify(stored));
         }
         await StorageService.clearTranscripts();
-        await eraseKeptTakeAudio().catch(() => undefined);
+        // A copy that can't be erased stays listed and the next load's sweep retries it.
+        const keptErased = await eraseKeptTakeAudio().catch(() => false);
+        if (!keptErased && __DEV__)
+          console.warn('[transcripts] kept audio of the previous account could not be erased yet');
         set({ transcripts: [], currentTranscript: null, isLoaded: true, error: null });
         if (Platform.OS === 'ios') {
           // The proof reads History, so it runs once the previous account's rows are gone.

@@ -147,11 +147,19 @@ describe('ProviderExecution Anthropic adapter', () => {
         MAX_TOKENS: 5,
         Temperature: 0.4,
         top_k: 3,
+        reasoning_effort: 'high',
+        Reasoning_Effort: 'high',
       },
     });
     const body = JSON.parse(String(requests[0]?.init.body));
     expect(body).toMatchObject({ thinking: { type: 'disabled' }, max_tokens: 16000, top_k: 3 });
-    for (const spelled of ['Thinking', 'MAX_TOKENS', 'Temperature']) {
+    for (const spelled of [
+      'Thinking',
+      'MAX_TOKENS',
+      'Temperature',
+      'reasoning_effort',
+      'Reasoning_Effort',
+    ]) {
       expect(body).not.toHaveProperty(spelled);
     }
   });

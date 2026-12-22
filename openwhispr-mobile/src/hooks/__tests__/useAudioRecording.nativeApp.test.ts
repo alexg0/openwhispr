@@ -2,7 +2,6 @@ import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { useAudioRecording } from '../useAudioRecording';
 import { transcribeAndCleanup } from '@/lib/transcribeAndCleanup';
 import { recordDictationCompleted } from '@/lib/productEvents';
-import { retainTranscriptAudio } from '@/lib/transcriptAudio';
 
 let mockListener:
   | ((event: {
@@ -150,8 +149,11 @@ jest.mock('@/lib/inferenceRouting', () => ({
   snapshotProfileJob: (...args: unknown[]) => mockSnapshotProfileJob(...args),
   getPickedLocalModel: () => null,
 }));
+let mockKeepAudio = true;
 jest.mock('@/store/useConfigStore', () => ({
-  useConfigStore: { getState: () => ({ config: { cleanupEnabled: true } }) },
+  useConfigStore: {
+    getState: () => ({ config: { cleanupEnabled: true, keepSuccessfulAudio: mockKeepAudio } }),
+  },
 }));
 jest.mock('@/lib/transcribeAndCleanup', () => ({
   transcribeAndCleanup: jest.fn(async () => ({
@@ -402,24 +404,32 @@ it('never offers Cloud when a native Offline take is missing its model', async (
   expect(prompt).not.toHaveBeenCalled();
 });
 
-// The captain chose seven-day retention of successful dictation audio (card "Keep audio from
-// successful takes?"): the native take's retained recording is copied aside before History
-// settles it.
-it('copies a native take’s retained recording aside before History acknowledges it', async () => {
-  const hook = renderHook(() =>
-    useAudioRecording({ recordsDictation: true, onComplete: mockComplete, onError: mockError }),
-  );
-  await act(async () => {
-    await hook.result.current.startRecording();
+describe('asking the store to keep a settled take’s recording', () => {
+  const flagged = () => JSON.parse(mockContextRaw).keepAudio;
+  const record = async (options: Record<string, unknown>) => {
+    const hook = renderHook(() =>
+      useAudioRecording({ onComplete: mockComplete, onError: mockError, ...options }),
+    );
+    await act(async () => {
+      await hook.result.current.startRecording();
+    });
+  };
+
+  it('marks an app Home dictation take while keeping is on', async () => {
+    mockKeepAudio = true;
+    await record({ recordsDictation: true, followsDictationProfile: true });
+    expect(flagged()).toBe(true);
   });
-  await act(async () => {
-    await hook.result.current.stopRecording();
+
+  it('leaves the mark off once the person turned keeping off', async () => {
+    mockKeepAudio = false;
+    await record({ recordsDictation: true, followsDictationProfile: true });
+    expect(flagged()).toBeUndefined();
   });
-  expect(jest.mocked(retainTranscriptAudio)).toHaveBeenCalledWith(
-    'file:///retained.wav',
-    expect.objectContaining({ transcriptId: 'kept-1731000000000-app', keepSource: true }),
-  );
-  expect(jest.mocked(retainTranscriptAudio).mock.invocationCallOrder[0]).toBeLessThan(
-    mockSaveWinner.mock.invocationCallOrder[0],
-  );
+
+  it('leaves a note dictation unmarked', async () => {
+    mockKeepAudio = true;
+    await record({ recordsDictation: true });
+    expect(flagged()).toBeUndefined();
+  });
 });

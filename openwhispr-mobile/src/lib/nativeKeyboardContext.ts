@@ -19,6 +19,9 @@ export interface NativeTakeContext {
   cloudFallbackConsent?: boolean;
   // The dictation profile an app or keyboard take runs with; upload takes never carry one.
   profile?: ResolvedProfile;
+  // Set when the person's keep-recent-recordings setting was on as an app Home or keyboard take
+  // began; the store copies the recording aside when it settles the winner. Uploads never carry it.
+  keepAudio?: true;
 }
 
 export type NativeKeyboardContext = NativeTakeContext & { source: 'keyboard' };
@@ -49,6 +52,7 @@ export function decodeNativeTakeContext(raw: string): NativeTakeContext {
       typeof value.cleanupEnabled !== 'boolean' ||
       (value.profile !== undefined &&
         (value.source === 'upload' || sanitizeResolvedProfile(value.profile) === undefined)) ||
+      (value.keepAudio !== undefined && (value.keepAudio !== true || value.source === 'upload')) ||
       (value.usageId !== undefined &&
         (typeof value.usageId !== 'string' || !value.usageId || value.usageId.length > 128)) ||
       (identity !== null &&
@@ -72,6 +76,7 @@ export function decodeNativeTakeContext(raw: string): NativeTakeContext {
       usageIdentity: owner && { userId: owner.userId, isAnonymous: owner.isAnonymous },
       ...(typeof value.usageId === 'string' ? { usageId: value.usageId } : {}),
       ...(value.cloudFallbackConsent === true ? { cloudFallbackConsent: true } : {}),
+      ...(value.keepAudio === true ? { keepAudio: true as const } : {}),
       ...(value.profile !== undefined
         ? { profile: sanitizeResolvedProfile(value.profile) as ResolvedProfile }
         : {}),
@@ -141,5 +146,6 @@ export function encodeNativeKeyboardContext(
     },
     ...(input.usageId === undefined ? {} : { usageId: input.usageId }),
     ...(input.profile ? { profile: input.profile } : {}),
+    ...(input.keepAudio ? { keepAudio: true } : {}),
   } satisfies NativeKeyboardContext);
 }

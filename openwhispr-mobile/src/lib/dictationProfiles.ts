@@ -200,7 +200,13 @@ export function cleanupOwnedKeys(request: {
 }): string[] {
   const temperature = !request.takesTemperature || request.ownTemperature ? ['temperature'] : [];
   if (request.anthropic) {
-    return ['max_tokens', ...(request.thinkingSwitch ? ['thinking'] : []), ...temperature];
+    // The Messages API takes `output_config.effort`; a top-level `reasoning_effort` is another adapter's field.
+    return [
+      'max_tokens',
+      'reasoning_effort',
+      ...(request.thinkingSwitch ? ['thinking'] : []),
+      ...temperature,
+    ];
   }
   return [...(request.reasoningEffort ? ['reasoning_effort'] : []), ...temperature];
 }

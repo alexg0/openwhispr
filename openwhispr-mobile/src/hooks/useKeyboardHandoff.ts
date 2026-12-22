@@ -14,6 +14,7 @@ import { useKeyboardRecoveryStore } from '@/store/useKeyboardRecoveryStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 import { useTranscriptStore } from '@/store/useTranscriptStore';
 import { releaseWinnerAudio } from '@/lib/releaseWinnerAudio';
+import { keepsSuccessfulAudio, keepTakeAudio } from '@/lib/keptTakeAudio';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useConfigStore } from '@/store/useConfigStore';
 import { getPickedLocalModel } from '@/lib/inferenceRouting';
@@ -290,6 +291,7 @@ export function useKeyboardHandoff(
           cleanupEnabled:
             profileCleanup !== false && (useConfigStore.getState().config?.cleanupEnabled ?? true),
           ...(profile ? { profile } : {}),
+          ...(keepsSuccessfulAudio() ? { keepAudio: true as const } : {}),
           usageIdentity: identity
             ? { userId: identity.userId, isAnonymous: identity.isAnonymous }
             : null,
@@ -1462,6 +1464,15 @@ export function useKeyboardHandoff(
             });
           }
           await Clipboard.setStringAsync(finalText);
+
+          if (retainedAudioUrl && keepsSuccessfulAudio()) {
+            await keepTakeAudio({
+              id: transcriptId,
+              sourceUri: retainedAudioUrl,
+              fileName,
+              mimeType,
+            }).catch(() => undefined);
+          }
 
           // Once the keyboard has the text, a failed history save must not keep the
           // recovery entry: its retry would repeat paid cleanup and insert the text again.

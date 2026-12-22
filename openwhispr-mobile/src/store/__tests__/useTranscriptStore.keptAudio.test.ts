@@ -30,6 +30,16 @@ jest.mock('expo-file-system/legacy', () => {
   };
 });
 const mockKeptStore: { entries: unknown } = { entries: [] };
+const mockTake: { context: string | null; audio: string | null } = { context: null, audio: null };
+const mockRelease = jest.fn(async () => undefined);
+jest.mock('@/lib/releaseWinnerAudio', () => ({
+  releaseWinnerAudio: (...args: unknown[]) => mockRelease(...(args as [])),
+}));
+jest.mock('@/lib/historyWinner', () => ({
+  saveHistoryWinner: jest.fn(async (_authority: unknown, id: string) => [
+    { id, text: 'Hello', provider: 'cloud', createdAt: 1, updatedAt: 1 },
+  ]),
+}));
 
 jest.mock('../../../modules/app-group-storage/src', () => ({
   AppGroupStorage: {
@@ -38,6 +48,10 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
     removeItem: jest.fn(),
     takeAuthority: {
       clear: jest.fn(),
+      readWinner: () => ({ historyAcknowledged: true, silent: false, version: 'v1' }),
+      readContext: () => mockTake.context,
+      readAudio: () => mockTake.audio,
+      isLegacyUnattributed: () => false,
       cancel: jest.fn(),
       erasePendingAudio: jest.fn(async () => []),
       listLive: () => [],
@@ -55,7 +69,9 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
 jest.mock('../../../modules/audio-tools/src', () => ({
   AudioTools: { isAvailable: () => false, cleanup: jest.fn(async () => undefined) },
 }));
+jest.mock('../../../modules/background-uploader/src', () => ({ BackgroundUploader: {} }));
 jest.mock('@/lib/keyboardInferenceRoute', () => ({
+  ...jest.requireActual('@/lib/keyboardInferenceRoute'),
   listPendingProviderRecoveryJobs: () => [],
   clearKeyboardProviderRecovery: jest.fn(),
 }));
@@ -111,14 +127,14 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { existsSync, rmSync, writeFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { keepTakeAudio, listKeptTakeAudio } from '@/lib/keptTakeAudio';
+import { eraseKeptTakeAudio } from '@/lib/keptTakeAudio';
+import { encodeNativeAppContext } from '@/lib/nativeKeyboardContext';
 import { useTranscriptStore } from '../useTranscriptStore';
 
-// The captain chose to keep successful dictation audio for seven days; Clear and a deleted row
-// must take the kept copy with them.
 async function keep(id: string): Promise<string> {
   writeFileSync(fileURLToPath(`${FileSystem.cacheDirectory}${id}.m4a`), `audio ${id}`);
   await keepTakeAudio({ id, sourceUri: `${FileSystem.cacheDirectory}${id}.m4a` });
-  return listKeptTakeAudio().find((entry) => entry.id === id)!.uri;
+  return listKeptTakeAudio().find((entry) => entry.id === id)!.uri!;
 }
 
 afterAll(() => rmSync(fileURLToPath(FileSystem.cacheDirectory!), { recursive: true, force: true }));
@@ -167,7 +183,78 @@ describe('kept dictation audio in History', () => {
     const [old] = listKeptTakeAudio();
     useTranscriptStore.setState({ isLoaded: false });
     await useTranscriptStore.getState().loadTranscripts();
-    expect(existsSync(fileURLToPath(old.uri))).toBe(false);
+    expect(existsSync(fileURLToPath(old.uri!))).toBe(false);
+    expect(listKeptTakeAudio()).toEqual([]);
+  });
+
+  describe('a settled winner', () => {
+    const contextFor = (keepAudio: boolean) =>
+      encodeNativeAppContext({
+        route: { provider: 'cloud' } as never,
+        language: null,
+        localModel: null,
+        cleanupEnabled: true,
+        usageIdentity: null,
+        ...(keepAudio ? { keepAudio: true as const } : {}),
+      });
+    const recordingOf = (id: string) => {
+      const file = `${FileSystem.cacheDirectory}${id}.m4a`;
+      writeFileSync(fileURLToPath(file), `audio ${id}`);
+      return file;
+    };
+
+    it('keeps its recording before releasing it when its take asked for a copy', async () => {
+      mockTake.context = contextFor(true);
+      mockTake.audio = recordingOf('1766300000000-kk');
+      await useTranscriptStore.getState().saveTakeWinner('1766300000000-kk');
+      expect(listKeptTakeAudio().map((entry) => entry.id)).toEqual(['1766300000000-kk']);
+      expect(mockRelease).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps nothing when its take did not ask for a copy', async () => {
+      mockTake.context = contextFor(false);
+      mockTake.audio = recordingOf('1766300000000-nn');
+      await useTranscriptStore.getState().saveTakeWinner('1766300000000-nn');
+      expect(listKeptTakeAudio()).toEqual([]);
+      expect(mockRelease).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('Clear reports a kept recording it could not erase', async () => {
+    await keep('1766300000000-ss');
+    const real = jest.mocked(FileSystem.deleteAsync).getMockImplementation()!;
+    jest.mocked(FileSystem.deleteAsync).mockImplementation(async (uri, options) => {
+      if (uri.includes('kept-')) throw new Error('busy');
+      return real(uri, options);
+    });
+    try {
+      await expect(useTranscriptStore.getState().clearTranscripts()).rejects.toThrow(
+        'some recovery data could not be erased',
+      );
+    } finally {
+      jest.mocked(FileSystem.deleteAsync).mockImplementation(real);
+    }
+    expect(listKeptTakeAudio().map((entry) => entry.id)).toEqual(['1766300000000-ss']);
+    await eraseKeptTakeAudio();
+  });
+
+  it('a cloud tombstone deletes the row’s kept recording', async () => {
+    await useTranscriptStore.getState().addTranscript({
+      id: '1766300000000-tt',
+      text: 'Gone',
+      provider: 'cloud',
+      jobId: 'tt',
+    });
+    const kept = await keep('1766300000000-tt');
+    await useTranscriptStore.getState().applySyncedTranscriptions([
+      {
+        id: 'cloud-tt',
+        client_transcription_id: '1766300000000-tt',
+        text: 'Gone',
+        deleted_at: new Date().toISOString(),
+      } as never,
+    ]);
+    expect(existsSync(fileURLToPath(kept))).toBe(false);
     expect(listKeptTakeAudio()).toEqual([]);
   });
 });

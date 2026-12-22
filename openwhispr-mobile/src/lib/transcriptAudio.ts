@@ -270,6 +270,19 @@ export function extensionForAudio(input: {
   return extension && /^[a-z0-9]{1,8}$/.test(extension) ? extension : 'm4a';
 }
 
+/** Where retainTranscriptAudio puts a recording, known before the copy so an index can name it first. */
+export function plannedTranscriptAudioUri(
+  sourceUri: string,
+  input: { transcriptId: string; audioFileName?: string | null; audioMimeType?: string | null },
+): string {
+  const extension = extensionForAudio({
+    audioUrl: sourceUri,
+    audioFileName: input.audioFileName,
+    audioMimeType: input.audioMimeType,
+  });
+  return `${TRANSCRIPT_AUDIO_DIR}${sanitizePathPart(input.transcriptId)}.${extension}`;
+}
+
 export async function retainTranscriptAudio(
   sourceUri: string,
   input: {
@@ -295,13 +308,7 @@ export async function retainTranscriptAudio(
   }
 
   await FileSystem.makeDirectoryAsync(TRANSCRIPT_AUDIO_DIR, { intermediates: true });
-  const extension = extensionForAudio({
-    audioUrl: sourceUri,
-    audioFileName: input.audioFileName,
-    audioMimeType: input.audioMimeType,
-  });
-  const fileName = `${sanitizePathPart(input.transcriptId)}.${extension}`;
-  const destinationUri = `${TRANSCRIPT_AUDIO_DIR}${fileName}`;
+  const destinationUri = plannedTranscriptAudioUri(sourceUri, input);
 
   await FileSystem.copyAsync({ from: sourceUri, to: destinationUri });
   // The keyboard outbox owns its source until History has persisted the retry row.

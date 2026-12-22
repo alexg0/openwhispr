@@ -342,6 +342,33 @@ public class AppGroupStorageModule: Module {
       }
     }
 
+    AsyncFunction("keepTakeAudioCopy") { (id: String, source: String, ext: String, promise: Promise) in
+      DispatchQueue.global(qos: .utility).async {
+        do {
+          guard let url = URL(string: source), url.isFileURL,
+                let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            throw KeptAudioFiles.KeptAudioError.invalidPath
+          }
+          promise.resolve(try KeptAudioFiles(applicationSupport: support).keep(id: id, source: url, extension: ext).absoluteString)
+        } catch {
+          promise.reject("KEPT_AUDIO_UNAVAILABLE", "Unable to keep the recording.")
+        }
+      }
+    }
+
+    AsyncFunction("eraseKeptTakeAudioCopy") { (id: String, promise: Promise) in
+      DispatchQueue.global(qos: .utility).async {
+        do {
+          guard let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            throw KeptAudioFiles.KeptAudioError.invalidPath
+          }
+          promise.resolve(try KeptAudioFiles(applicationSupport: support).erase(id: id))
+        } catch {
+          promise.reject("KEPT_AUDIO_UNAVAILABLE", "Unable to erase the kept recording.")
+        }
+      }
+    }
+
     AsyncFunction("beginVerifiedAudioErasure") { (id: String, version: String?, history: String, revision: String, promise: Promise) in
       DispatchQueue.global(qos: .userInitiated).async {
         do {

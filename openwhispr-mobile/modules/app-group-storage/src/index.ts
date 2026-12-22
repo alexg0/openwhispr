@@ -28,6 +28,8 @@ interface AppGroupStorageModule {
     extension: string,
     preserveSource: boolean,
   ): Promise<string>;
+  keepTakeAudioCopy?(id: string, source: string, extension: string): Promise<string>;
+  eraseKeptTakeAudioCopy?(id: string): Promise<boolean>;
   beginVerifiedAudioErasure?(
     id: string,
     version: string | null,
@@ -205,6 +207,20 @@ const NativeModuleEvents = NativeModule
   : null;
 
 export const AppGroupStorage = {
+  /** Seven-day dictation copies, kept where iOS never purges and backups never reach; absent off iOS. */
+  keptAudio: {
+    available(): boolean {
+      return Boolean(NativeModule?.keepTakeAudioCopy && NativeModule.eraseKeptTakeAudioCopy);
+    },
+    keep(id: string, source: string, extension: string): Promise<string> {
+      if (!NativeModule?.keepTakeAudioCopy) throw new Error('Kept audio is unavailable.');
+      return NativeModule.keepTakeAudioCopy(id, source, extension);
+    },
+    erase(id: string): Promise<boolean> {
+      if (!NativeModule?.eraseKeptTakeAudioCopy) throw new Error('Kept audio is unavailable.');
+      return NativeModule.eraseKeptTakeAudioCopy(id);
+    },
+  },
   takeAuthority: {
     create(id: string): number {
       if (!NativeModule?.createTakeRecord) throw new Error('Take authority is unavailable.');

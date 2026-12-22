@@ -1,11 +1,17 @@
-// The captain chose to keep successful dictation audio on the phone for seven days (card
-// "Keep audio from successful takes?"); deleting after that and on Clear is part of the choice.
 const mockKeptStore: { entries: unknown } = { entries: [] };
 jest.mock('../../services/storage/StorageService', () => ({
   StorageService: {
     loadKeptTakeAudio: () => mockKeptStore.entries,
     saveKeptTakeAudio: (entries: unknown[]) => {
       mockKeptStore.entries = entries;
+    },
+  },
+}));
+const mockNative: { adapter: unknown } = { adapter: undefined };
+jest.mock('../../../modules/app-group-storage/src', () => ({
+  AppGroupStorage: {
+    get keptAudio() {
+      return mockNative.adapter;
     },
   },
 }));
@@ -56,6 +62,7 @@ function recording(name: string): string {
 
 beforeEach(() => {
   mockKeptStore.entries = [];
+  mockNative.adapter = undefined;
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
@@ -64,7 +71,7 @@ test('A kept take leaves its own copy and its source untouched', async () => {
   await keepTakeAudio({ id: takeId, sourceUri: source, fileName: 'take.m4a', now: 1000 });
   const [kept] = listKeptTakeAudio();
   expect(kept.expiresAt).toBe(1000 + 7 * DAY);
-  expect(readFileSync(fileURLToPath(kept.uri), 'utf8')).toBe('audio of take-source.m4a');
+  expect(readFileSync(fileURLToPath(kept.uri!), 'utf8')).toBe('audio of take-source.m4a');
   expect(existsSync(fileURLToPath(source))).toBe(true);
 });
 
@@ -75,8 +82,8 @@ test('A kept take that lives in the managed folder is still copied, so releasing
   await keepTakeAudio({ id: takeId, sourceUri: managed, now: 1000 });
   rmSync(fileURLToPath(managed));
   const [kept] = listKeptTakeAudio();
-  expect(kept.uri).not.toContain(`/${takeId}.m4a`);
-  expect(readFileSync(fileURLToPath(kept.uri), 'utf8')).toBe('managed take');
+  expect(kept.uri!).not.toContain(`/${takeId}.m4a`);
+  expect(readFileSync(fileURLToPath(kept.uri!), 'utf8')).toBe('managed take');
 });
 
 test('The sweep deletes a copy once seven days have passed and keeps a younger one', async () => {
@@ -84,9 +91,9 @@ test('The sweep deletes a copy once seven days have passed and keeps a younger o
   await keepTakeAudio({ id: 'young', sourceUri: recording('young.m4a'), now: 3 * DAY });
   const [old] = listKeptTakeAudio();
   await sweepKeptTakeAudio(KEPT_AUDIO_MS - 1);
-  expect(existsSync(fileURLToPath(old.uri))).toBe(true);
+  expect(existsSync(fileURLToPath(old.uri!))).toBe(true);
   await sweepKeptTakeAudio(KEPT_AUDIO_MS);
-  expect(existsSync(fileURLToPath(old.uri))).toBe(false);
+  expect(existsSync(fileURLToPath(old.uri!))).toBe(false);
   expect(listKeptTakeAudio().map((entry) => entry.id)).toEqual(['young']);
   expect(keptTakeAudioFor('old', KEPT_AUDIO_MS)).toBeUndefined();
 });
@@ -105,9 +112,92 @@ test('Clear deletes every kept copy and one deleted row deletes only its own', a
   await keepTakeAudio({ id: 'b', sourceUri: recording('b.m4a'), now: 0 });
   const [a, b] = listKeptTakeAudio();
   await eraseKeptTakeAudio(['a']);
-  expect(existsSync(fileURLToPath(a.uri))).toBe(false);
-  expect(existsSync(fileURLToPath(b.uri))).toBe(true);
+  expect(existsSync(fileURLToPath(a.uri!))).toBe(false);
+  expect(existsSync(fileURLToPath(b.uri!))).toBe(true);
   await eraseKeptTakeAudio();
-  expect(existsSync(fileURLToPath(b.uri))).toBe(false);
+  expect(existsSync(fileURLToPath(b.uri!))).toBe(false);
   expect(listKeptTakeAudio()).toEqual([]);
+});
+
+test('A Clear that lands while a copy is being made leaves no copy and no entry', async () => {
+  const source = recording('racing.m4a');
+  const copying = keepTakeAudio({ id: 'racing', sourceUri: source, now: 0 });
+  await eraseKeptTakeAudio();
+  await copying;
+  expect(listKeptTakeAudio()).toEqual([]);
+  expect(existsSync(`${root}transcript-audio/kept-racing.m4a`)).toBe(false);
+});
+
+test('A take that lost its ownership while the copy ran is erased, not registered', async () => {
+  let owned = true;
+  const copying = keepTakeAudio({
+    id: 'moved',
+    sourceUri: recording('moved.m4a'),
+    now: 0,
+    mayKeep: () => owned,
+  });
+  owned = false;
+  await copying;
+  expect(listKeptTakeAudio()).toEqual([]);
+  expect(existsSync(`${root}transcript-audio/kept-moved.m4a`)).toBe(false);
+});
+
+test('A copy left half-made by a crash is erased by the next sweep', async () => {
+  const uri = `${FileSystem.cacheDirectory}transcript-audio/kept-crashed.m4a`;
+  await FileSystem.makeDirectoryAsync(`${FileSystem.cacheDirectory}transcript-audio/`);
+  writeFileSync(fileURLToPath(uri), 'half a copy');
+  mockKeptStore.entries = [{ id: 'crashed', uri, expiresAt: 7 * DAY, pending: true }];
+  expect(keptTakeAudioFor('crashed', 1)).toBeUndefined();
+  await sweepKeptTakeAudio(1);
+  expect(existsSync(fileURLToPath(uri))).toBe(false);
+  expect(listKeptTakeAudio()).toEqual([]);
+});
+
+test('Clear reports a copy it could not erase and keeps it listed for the next sweep', async () => {
+  await keepTakeAudio({ id: 'stubborn', sourceUri: recording('stubborn.m4a'), now: 0 });
+  jest.mocked(FileSystem.deleteAsync).mockRejectedValueOnce(new Error('busy'));
+  await expect(eraseKeptTakeAudio()).resolves.toBe(false);
+  expect(listKeptTakeAudio().map((entry) => entry.id)).toEqual(['stubborn']);
+  expect(keptTakeAudioFor('stubborn', 1)).toBeUndefined();
+  await sweepKeptTakeAudio(1);
+  expect(listKeptTakeAudio()).toEqual([]);
+});
+
+describe('with the phone’s protected folder', () => {
+  const folder = (id: string) => `${root}native-${id}.m4a`;
+  const adapter = (eraseFails = false) => ({
+    available: () => true,
+    keep: jest.fn(async (id: string, source: string) => {
+      writeFileSync(folder(id), readFileSync(fileURLToPath(source)));
+      return `file://${folder(id)}`;
+    }),
+    erase: jest.fn(async (id: string) => {
+      if (eraseFails) return false;
+      rmSync(folder(id), { force: true });
+      return true;
+    }),
+  });
+
+  test('a kept take is copied and erased by its id, never through the cache folder', async () => {
+    const native = adapter();
+    mockNative.adapter = native;
+    await keepTakeAudio({ id: 'n1', sourceUri: recording('n1.m4a'), now: 0 });
+    expect(native.keep).toHaveBeenCalledWith('n1', expect.stringContaining('n1.m4a'), 'm4a');
+    expect(existsSync(folder('n1'))).toBe(true);
+    await eraseKeptTakeAudio(['n1']);
+    expect(native.erase).toHaveBeenCalledWith('n1');
+    expect(existsSync(folder('n1'))).toBe(false);
+    expect(listKeptTakeAudio()).toEqual([]);
+  });
+
+  test('a copy the folder could not erase stays listed and is retried by the sweep', async () => {
+    mockNative.adapter = adapter(true);
+    await keepTakeAudio({ id: 'n2', sourceUri: recording('n2.m4a'), now: 0 });
+    await expect(eraseKeptTakeAudio()).resolves.toBe(false);
+    expect(listKeptTakeAudio().map((entry) => entry.id)).toEqual(['n2']);
+    mockNative.adapter = adapter();
+    await sweepKeptTakeAudio(1);
+    expect(listKeptTakeAudio()).toEqual([]);
+    expect(existsSync(folder('n2'))).toBe(false);
+  });
 });

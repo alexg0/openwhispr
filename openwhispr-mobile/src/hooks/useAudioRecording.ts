@@ -348,6 +348,9 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
             profileCleanup !== false &&
             (useConfigStore.getState().config?.cleanupEnabled ?? true),
           ...(profile ? { profile } : {}),
+          ...(options.followsDictationProfile && keepsSuccessfulAudio()
+            ? { keepAudio: true as const }
+            : {}),
           usageIdentity: productContext.identity && {
             userId: productContext.identity.userId,
             isAnonymous: productContext.identity.isAnonymous,
@@ -531,15 +534,6 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
             shouldCancel: () => !mayWrite() || options.shouldCancel?.() === true,
           }),
         saveWinner: (id) => useTranscriptStore.getState().saveTakeWinner(id),
-        keepAudio: async (audioUri) => {
-          if (!keepsSuccessfulAudio()) return;
-          await keepTakeAudio({
-            id: job.id,
-            sourceUri: audioUri,
-            fileName: event.fileName,
-            mimeType: event.mimeType,
-          });
-        },
         onFailed: (row, mayWriteRow) => addFailedTranscript(row, { mayWrite: mayWriteRow }),
         isCurrent: () => mountedRef.current && nativeRef.current === job && mayWrite(),
         mayWrite,
@@ -932,7 +926,7 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
       return;
     }
 
-    if (keepsSuccessfulAudio()) {
+    if (options.followsDictationProfile && keepsSuccessfulAudio()) {
       await keepTakeAudio({
         id: retained.id,
         sourceUri: retained.audioUrl,

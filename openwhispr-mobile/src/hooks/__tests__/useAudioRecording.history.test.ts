@@ -47,6 +47,7 @@ jest.mock('@/store/useTranscriptStore', () => ({
 jest.mock('@/lib/inferenceRouting', () => ({
   snapshotTranscriptionJob: () => ({ provider: 'local' }),
   snapshotTextInference: () => ({}),
+  snapshotProfileJob: () => undefined,
 }));
 
 jest.mock('@/lib/transcribeAndCleanup', () => ({ transcribeAndCleanup: jest.fn() }));
@@ -60,6 +61,8 @@ jest.mock('@/lib/speechActivity', () => ({
 jest.mock('@/lib/transcriptAudio', () => ({
   retainTranscriptAudio: jest.fn(async () => 'file:///docs/transcript-audio/test-id.wav'),
   deleteManagedTranscriptAudio: jest.fn(async () => undefined),
+  plannedTranscriptAudioUri: () => 'file:///docs/transcript-audio/kept-test-id.wav',
+  extensionForAudio: () => 'wav',
 }));
 jest.mock('@/lib/usageLimitError', () => ({ isUsageLimitError: jest.fn(() => false) }));
 jest.mock('@/lib/transcriptionLanguage', () => ({
@@ -592,8 +595,6 @@ it('falls back to elapsed recording time when speech analysis returns null or ze
   }
 });
 
-// The captain chose seven-day retention of successful dictation audio (card "Keep audio from
-// successful takes?"), switchable in Settings.
 describe('keeping a successful recording for seven days', () => {
   const keptCopies = () =>
     jest
@@ -606,11 +607,17 @@ describe('keeping a successful recording for seven days', () => {
 
   it('copies the recording aside before History takes the transcript', async () => {
     mockTranscribe.mockResolvedValue(transcribed('Call Maria at noon.'));
-    await recordAndStop({ saveToHistory: true });
+    await recordAndStop({ saveToHistory: true, followsDictationProfile: true });
     expect(keptCopies()).toHaveLength(1);
     expect(jest.mocked(retainTranscriptAudio).mock.invocationCallOrder.at(-1)).toBeLessThan(
       mockAddTranscript.mock.invocationCallOrder[0],
     );
+  });
+
+  it('keeps no copy of a note dictation', async () => {
+    mockTranscribe.mockResolvedValue(transcribed('Call Maria at noon.'));
+    await recordAndStop({ saveToHistory: true });
+    expect(keptCopies()).toHaveLength(0);
   });
 
   it('keeps no copy once the person turned keeping off', async () => {
