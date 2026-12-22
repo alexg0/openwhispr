@@ -62,16 +62,34 @@ enum DarwinStopRequestOutcome: Equatable {
 // holds a stop request stamped at or after the clip began. If the flag arrives
 // before its timestamp finishes propagating across cfprefsd, wait rather than
 // deleting the request.
+//
+// The keyboard's Stop also names the take it showed, as "<stop stamp>:<take id>"
+// in keyboard_stop_requested_take, so it never stops a newer take that started
+// between two of its polls. The binding counts only beside the stop stamp it was
+// written with: Cancel, the hotkey and the app write stops without a take and
+// leave an earlier binding in place, which must not hold their stop back.
 enum DarwinStopRequest {
   static func evaluate(
-    stopRequested: String?, stopRequestedAtMs: String?, clipStartedAtMs: Int64
+    stopRequested: String?, stopRequestedAtMs: String?, clipStartedAtMs: Int64,
+    stopRequestedTake: String? = nil, clipTakeID: String? = nil
   ) -> DarwinStopRequestOutcome {
     guard stopRequested == "1" else { return .none }
     guard let stopRequestedAtMs, let requestedAtMs = Int64(stopRequestedAtMs), requestedAtMs > 0
     else {
       return .waitingForStamp
     }
+    if let named = takeNamed(by: stopRequestedTake, stopRequestedAtMs: stopRequestedAtMs),
+       let clipTakeID, named != clipTakeID {
+      return .stale
+    }
     return requestedAtMs >= clipStartedAtMs ? .stop : .stale
+  }
+
+  private static func takeNamed(by binding: String?, stopRequestedAtMs: String) -> String? {
+    guard let binding, let separator = binding.firstIndex(of: ":"),
+          binding[..<separator] == stopRequestedAtMs else { return nil }
+    let takeID = binding[binding.index(after: separator)...]
+    return takeID.isEmpty ? nil : String(takeID)
   }
 }
 
