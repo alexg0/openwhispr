@@ -201,3 +201,76 @@ describe('with the phone’s protected folder', () => {
     expect(existsSync(folder('n2'))).toBe(false);
   });
 });
+
+describe('Clear, the History sweep and a copy that publishes late', () => {
+  const folder = (id: string) => `${root}barrier-${id}.m4a`;
+  function gatedAdapter() {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let eraseFailures = 0;
+    const adapter = {
+      available: () => true,
+      keep: jest.fn(async (id: string, source: string) => {
+        await gate;
+        writeFileSync(folder(id), readFileSync(fileURLToPath(source)));
+        return `file://${folder(id)}`;
+      }),
+      erase: jest.fn(async (id: string) => {
+        if (eraseFailures > 0) {
+          eraseFailures -= 1;
+          return false;
+        }
+        rmSync(folder(id), { force: true });
+        return true;
+      }),
+    };
+    return {
+      adapter,
+      release: () => release(),
+      failNextErases: (count: number) => {
+        eraseFailures = count;
+      },
+    };
+  }
+
+  test('the sweep leaves a Cleared in-flight copy to its writer, which erases what it publishes', async () => {
+    const { adapter, release } = gatedAdapter();
+    mockNative.adapter = adapter;
+    const keeping = keepTakeAudio({ id: 'b1', sourceUri: recording('b1.m4a'), now: 0 });
+    await expect(eraseKeptTakeAudio()).resolves.toBe(false);
+    await sweepKeptTakeAudio(8 * DAY);
+    expect(adapter.erase).not.toHaveBeenCalled();
+    expect(listKeptTakeAudio().map((entry) => entry.id)).toEqual(['b1']);
+    release();
+    await keeping;
+    expect(existsSync(folder('b1'))).toBe(false);
+    expect(listKeptTakeAudio()).toEqual([]);
+  });
+
+  test('a published copy whose unlink fails stays listed and a later sweep removes it', async () => {
+    const { adapter, release, failNextErases } = gatedAdapter();
+    mockNative.adapter = adapter;
+    const keeping = keepTakeAudio({ id: 'b2', sourceUri: recording('b2.m4a'), now: 0 });
+    await eraseKeptTakeAudio();
+    failNextErases(1);
+    release();
+    await keeping;
+    expect(existsSync(folder('b2'))).toBe(true);
+    expect(listKeptTakeAudio().map((entry) => entry.id)).toEqual(['b2']);
+    await sweepKeptTakeAudio(1);
+    expect(existsSync(folder('b2'))).toBe(false);
+    expect(listKeptTakeAudio()).toEqual([]);
+  });
+
+  test('after a restart the entry Clear left for a copy that died is erased by the first sweep', async () => {
+    const native = gatedAdapter();
+    mockNative.adapter = native.adapter;
+    writeFileSync(folder('b3'), 'published before the process stopped');
+    mockKeptStore.entries = [{ id: 'b3', expiresAt: 0, pending: true }];
+    await sweepKeptTakeAudio(1);
+    expect(existsSync(folder('b3'))).toBe(false);
+    expect(listKeptTakeAudio()).toEqual([]);
+  });
+});

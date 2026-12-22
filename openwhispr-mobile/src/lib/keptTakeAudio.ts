@@ -146,7 +146,13 @@ export async function keepTakeAudio(input: {
         copyFailed || cancelledCopies.has(input.id) || (input.mayKeep ? !input.mayKeep() : false);
       if (!entry) {
         // An erasure took the entry while the copy ran; the file it made goes too.
-        if (!copyFailed) await removeCopy({ id: input.id, uri, expiresAt: 0 });
+        if (!copyFailed && !(await removeCopy({ id: input.id, uri, expiresAt: 0 }))) {
+          // The file outlived its record; list it again so the next sweep retries the unlink.
+          write([
+            ...read().filter((candidate) => candidate.id !== input.id),
+            { id: input.id, uri, expiresAt: 0 },
+          ]);
+        }
         return;
       }
       if (cancelled) {
@@ -172,8 +178,11 @@ export async function keepTakeAudio(input: {
  */
 export async function sweepKeptTakeAudio(now = Date.now()): Promise<void> {
   await serial(async () => {
+    // A copy this process is still making belongs to its writer, which publishes or erases it;
+    // after a restart nothing is copying, so its leftover entry is swept like any other.
     const doomed = read().filter(
-      (entry) => entry.expiresAt <= now || (entry.pending && !copying.has(entry.id)),
+      (entry) =>
+        !copying.has(entry.id) && (entry.expiresAt <= now || (entry.pending && !copying.has(entry.id))),
     );
     if (doomed.length === 0) return;
     const stuck = await erase(doomed);
