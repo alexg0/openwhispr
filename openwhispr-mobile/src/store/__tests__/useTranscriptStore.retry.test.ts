@@ -2140,6 +2140,7 @@ describe('Try with another profile', () => {
     ).rejects.toThrow('deleted before the comparison');
     expect(mockTranscribeAndCleanup).not.toHaveBeenCalled();
     expect(mockTakeCancel).toHaveBeenCalledWith(owner.created[0]);
+    expect(mockErasePendingAudio).toHaveBeenCalled();
   });
 
   it('lets a second comparison run after the first one succeeded, while its take is still live', async () => {

@@ -1151,7 +1151,9 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             );
           }
           const epoch = keptAudioEpoch();
-          const { id: comparedId, outcome } = await compareWithProfileTake({
+          // An abandoned comparison cancels its take; its copy of the recording goes with the next
+          // verified erasure, which must not wait for a restart.
+          const settledComparison = await compareWithProfileTake({
             row: current,
             sourceAudio,
             job: profileJob,
@@ -1187,7 +1189,11 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             saveWinner: get().saveTakeWinner,
             onFailed: (row, mayWriteRow) =>
               get().addFailedTranscript(row, { mayWrite: mayWriteRow }),
+          }).catch(async (error: unknown) => {
+            await erasePendingVerifiedAudio().catch(() => []);
+            throw error;
           });
+          const { id: comparedId, outcome } = settledComparison;
           if (outcome === 'silent') throw new Error('No speech detected.');
           const saved = get().transcripts.find((t) => t.id === comparedId);
           if (!saved || saved.status !== 'completed')
