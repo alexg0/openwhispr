@@ -36,7 +36,9 @@ export function scriptsIn(text: string): Set<string> {
 
 /** Whether `text` has a letter in none of the scripts above, which no check here can follow. */
 export function hasUnlistedScript(text: string): boolean {
-  return (text.match(/\p{L}/gu) ?? []).some((letter) => !SCRIPT_TESTS.some(([, test]) => test.test(letter)));
+  return (text.match(/\p{L}/gu) ?? []).some(
+    (letter) => !SCRIPT_TESTS.some(([, test]) => test.test(letter)),
+  );
 }
 
 export function baseLanguage(code: string): string {
