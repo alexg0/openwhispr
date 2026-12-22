@@ -459,6 +459,15 @@ extension DirectDictationTests {
         rawText: switched,
         cleaned: "We should probably leave early because tomorrow afternoon we are all going to the movies with every friend on the team."),
       false, "apple cleanup: translating a same-script clause inside a sentence rejected")
+    // Intent (OPEN-72): Japanese that loses its kana to a Chinese rendering keeps its Han, and the
+    // keyboard rejects it as the app does; the prolonged sound mark is no script of its own.
+    let japanese = "コーヒーを飲みながら明日の会議の資料を読みました"
+    expect(
+      DirectAppleCleanup.keepsLanguage(rawText: japanese, cleaned: "コーヒーを飲みながら、明日の会議の資料を読みました。"),
+      true, "apple cleanup: Japanese punctuated and otherwise unchanged is kept")
+    expect(
+      DirectAppleCleanup.keepsLanguage(rawText: japanese, cleaned: "喝咖啡 明日 会议 资料 读"),
+      false, "apple cleanup: Japanese rendered with Han only is rejected")
     // Intent (reviewer): the keyboard checks recognized scripts as the app does; one Cyrillic word
     // is too few for a language, but dropping it still loses text of the take.
     let oneForeignWord = "we should finish the quarterly report before the end of the week сервер"

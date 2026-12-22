@@ -38,10 +38,16 @@ const SCRIPT_TESTS = SCRIPT_NAMES.map(
   (name) => [name, new RegExp(`\\p{Script=${name}}`, 'u')] as const,
 );
 
+// The prolonged sound mark (ー) is a letter of no script, which kana words use constantly; counting it
+// unlisted would leave every Japanese take with one unchecked. SpokenLanguage.swift skips it too.
+const PROLONGED_SOUND_MARKS = /[\u30FC\uFF70]/gu;
+const lettersOf = (text: string): string[] =>
+  text.replace(PROLONGED_SOUND_MARKS, '').match(/\p{L}/gu) ?? [];
+
 /** The scripts that have at least one letter in `text`. */
 export function scriptsIn(text: string): Set<string> {
   const found = new Set<string>();
-  for (const letter of text.match(/\p{L}/gu) ?? []) {
+  for (const letter of lettersOf(text)) {
     const script = SCRIPT_TESTS.find(([, test]) => test.test(letter));
     if (script) found.add(script[0]);
   }
@@ -50,9 +56,7 @@ export function scriptsIn(text: string): Set<string> {
 
 /** Whether `text` has a letter in none of the scripts above, which no check here can follow. */
 export function hasUnlistedScript(text: string): boolean {
-  return (text.match(/\p{L}/gu) ?? []).some(
-    (letter) => !SCRIPT_TESTS.some(([, test]) => test.test(letter)),
-  );
+  return lettersOf(text).some((letter) => !SCRIPT_TESTS.some(([, test]) => test.test(letter)));
 }
 
 export function baseLanguage(code: string): string {

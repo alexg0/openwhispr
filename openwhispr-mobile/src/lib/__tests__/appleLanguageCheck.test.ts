@@ -100,6 +100,27 @@ describe('after cleaning', () => {
     ).toEqual({ ok: false, reason: 'language_changed', detail: 'de' });
   });
 
+  // Intent (OPEN-72): the keyboard's Swift check and this one tell kana from Han the same way.
+  it('flags Japanese that lost its kana, and does not leave a prolonged sound mark unchecked', () => {
+    const raw = 'コーヒーを飲みながら明日の会議の資料を読みました';
+    expect(
+      replyKeepsLanguage({
+        raw,
+        reply: '喝咖啡 明日 会议 资料 读',
+        rawLanguages: ['ja'],
+        replyLanguages: ['ja'],
+      }),
+    ).toEqual({ ok: false, reason: 'script_missing', detail: 'Katakana' });
+    expect(
+      replyKeepsLanguage({
+        raw,
+        reply: 'コーヒーを飲みながら、明日の会議の資料を読みました。',
+        rawLanguages: ['ja'],
+        replyLanguages: ['ja'],
+      }),
+    ).toEqual({ ok: true });
+  });
+
   it('flags a mixed Russian and English take that lost its Cyrillic', () => {
     expect(
       replyKeepsLanguage({

@@ -52,8 +52,22 @@ enum SpokenLanguage {
 
   // The listed scripts that have at least one letter in the text. A reply that drops one of a
   // take's scripts has translated part of it, whatever language the recognizer then names.
+  // Hiragana, Katakana and Han are told apart here, as the app's check tells them apart: Japanese
+  // that loses its kana to a Chinese rendering keeps its Han and must still fail. The prolonged
+  // sound mark belongs to no script of its own, and the app's check skips it the same way.
+  private static let kanaAndHan: [(id: Int, ranges: [ClosedRange<UInt32>])] = [
+    (1000, [0x3040...0x309F]),
+    (1001, [0x30A0...0x30FB, 0x30FD...0x30FF, 0x31F0...0x31FF]),
+    (1002, [0x3400...0x4DBF, 0x4E00...0x9FFF]),
+  ]
   static func scripts(in text: String) -> Set<Int> {
-    Set(text.unicodeScalars.compactMap { scriptIndex(of: $0) })
+    Set(text.unicodeScalars.compactMap { scalar -> Int? in
+      guard scalar.properties.isAlphabetic, scalar.value != 0x30FC else { return nil }
+      if let fine = kanaAndHan.first(where: { $0.ranges.contains { $0.contains(scalar.value) } }) {
+        return fine.id
+      }
+      return scriptIndex(of: scalar)
+    })
   }
 
   // Empty when unsure of any part, or when a letter belongs to a script this can't tell apart. A list can be partial: it misses switches within one script
