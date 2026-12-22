@@ -20,6 +20,10 @@ struct DirectDictationRecord: Codable, Equatable {
   var text: String?
   var originalText: String?
   var cleanupApplied: Bool?
+  /// The transcribe request asked /api/transcribe for one-step cleanup. False when cleanup ran as
+  /// its own pass (custom prompt) or not at all, so a `cleanupApplied` of false is only a fallback
+  /// when this is true. Nil on a Local take and on records from before it existed.
+  var oneStepCleanupRequested: Bool?
   /// "cloud", "openai" (the user's own key), or the Local model's raw value ("openwhispr-ribbon-1", "parakeet-v2", "parakeet-v3",
   /// "parakeet-110m").
   /// Records written before Local existed have none and are Cloud takes.
@@ -117,7 +121,8 @@ final class DirectDictationStore {
   func complete(
     jobId: String, text: String, originalText: String?, cleanupApplied: Bool?, translatedTo: String?,
     translationFailed: Bool, durationMs: Int, preserveAudio: Bool = false,
-    transcribeMs: Int? = nil, cleanupMs: Int? = nil, translateMs: Int? = nil
+    transcribeMs: Int? = nil, cleanupMs: Int? = nil, translateMs: Int? = nil,
+    oneStepCleanupRequested: Bool? = nil
   ) throws {
     guard var record = record(jobId: jobId) else { throw CocoaError(.fileReadNoSuchFile) }
     record.status = .completed
@@ -127,6 +132,7 @@ final class DirectDictationStore {
     record.text = text
     record.originalText = originalText
     record.cleanupApplied = cleanupApplied
+    record.oneStepCleanupRequested = oneStepCleanupRequested
     record.translatedTo = translatedTo
     record.translationFailed = translationFailed
     record.transcribeMs = transcribeMs

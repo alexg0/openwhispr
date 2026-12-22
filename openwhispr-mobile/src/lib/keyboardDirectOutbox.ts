@@ -29,7 +29,7 @@ import {
   type AddTranscriptInput,
   type FailedTranscriptInput,
 } from '@/store/useTranscriptStore';
-import type { KeyboardStyleRule, KeyboardTone, TranscriptionProvider } from '@/types';
+import type { KeyboardStyleRule, KeyboardTone, RunRecord, TranscriptionProvider } from '@/types';
 import { AppGroupStorage } from '../../modules/app-group-storage/src';
 
 /** The keyboard's folder in the App Group container (DirectDictationStore.folderName). */
@@ -83,6 +83,8 @@ interface DirectDictationRecord {
   text?: string | null;
   originalText?: string | null;
   cleanupApplied?: boolean | null;
+  /** The keyboard asked /api/transcribe for one-step cleanup; absent on Local takes and older records. */
+  oneStepCleanupRequested?: boolean | null;
   /**
    * "cloud", "openai", "openwhispr-ribbon-1", "parakeet-v2", "parakeet-v3" or "parakeet-110m"; none
    * on records from before Local existed.
@@ -180,6 +182,7 @@ function isAssistantTake(record: DirectDictationRecord): boolean {
   return record.engine === 'assistant';
 }
 
+<<<<<<< HEAD
 function styleRuleFromRecord(
   record: DirectDictationRecord,
   resolveById?: (ruleId: string) => KeyboardStyleRule | null,
@@ -223,6 +226,17 @@ function openAICleanupFailed(record: DirectDictationRecord): boolean {
     record.cleanupApplied === false &&
     record.styleRule?.mode !== 'raw'
   );
+}
+
+// A transcript that came back uncleaned is a fallback only when the keyboard asked the transcribe
+// request for cleanup: with a custom prompt it never does, and cleans in a pass of its own.
+function runRecord(record: DirectDictationRecord): RunRecord | undefined {
+  if (record.oneStepCleanupRequested !== true || record.cleanupApplied !== false) return undefined;
+  return {
+    fallbacks: [
+      { stage: 'transcription', reason: 'Combined transcription and cleanup was unavailable.' },
+    ],
+  };
 }
 
 function durationSeconds(record: DirectDictationRecord): number | undefined {
@@ -369,6 +383,7 @@ export async function drainKeyboardDirectOutbox(
           ...(provider === 'local' ? { localOnly: true } : {}),
           requestContext: 'keyboard',
           keyboardTone: (record.tone ?? 'default') as KeyboardTone,
+          ...(provider === 'cloud' && runRecord(record) ? { run: runRecord(record) } : {}),
           translatedTo: record.translatedTo ?? undefined,
           cleanupWarning:
             record.translationFailed && record.translationTarget
