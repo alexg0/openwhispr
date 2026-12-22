@@ -94,6 +94,7 @@ describe('KeyboardSettingsScreen — keyboard typing', () => {
     ['menu-es', 'es'],
     ['menu-fr', 'fr'],
     ['menu-ru', 'ru'],
+    ['menu-uk', 'uk'],
   ] as const)('writes the typing language picked with %s', (testID, language) => {
     render(<KeyboardSettingsScreen />);
     fireEvent.press(screen.getByTestId(testID));
@@ -140,6 +141,19 @@ describe('KeyboardSettingsScreen — keyboard typing', () => {
     expect(screen.getByText(note)).toBeTruthy();
 
     mockConfig = { defaultMode: 'cloud', keyboardTypingLanguage: 'en', keyboardTypingLayout: null };
+    rerender(<KeyboardSettingsScreen />);
+    expect(screen.queryByText(note)).toBeNull();
+  });
+
+  // Ukrainian draws Apple's Ukrainian ЙЦУКЕН rows whatever the layout setting, as Russian does.
+  it('says under Layout that Ukrainian types on ЙЦУКЕН, and only for Ukrainian', () => {
+    const note = 'Ukrainian always types on ЙЦУКЕН; this layout is for the other languages';
+    mockConfig = { defaultMode: 'cloud', keyboardTypingLanguage: 'uk', keyboardTypingLayout: null };
+    const { rerender } = render(<KeyboardSettingsScreen />);
+    expect(screen.getByLabelText('Typing language: Українська')).toBeTruthy();
+    expect(screen.getByText(note)).toBeTruthy();
+
+    mockConfig = { defaultMode: 'cloud', keyboardTypingLanguage: 'ru', keyboardTypingLayout: null };
     rerender(<KeyboardSettingsScreen />);
     expect(screen.queryByText(note)).toBeNull();
   });

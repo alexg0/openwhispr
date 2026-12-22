@@ -7,6 +7,7 @@ enum TypingLanguage: String, CaseIterable {
   case spanish = "es"
   case french = "fr"
   case russian = "ru"
+  case ukrainian = "uk"
 
   /// The primary BCP-47 language subtag ("fr-CA" → "fr", "frr-DE" → "frr").
   static func from(identifier: String) -> TypingLanguage? {
@@ -25,11 +26,11 @@ enum TypingLanguage: String, CaseIterable {
     return .english
   }
 
-  /// The Latin layout this language usually has. Russian draws its own rows whatever the
-  /// layout (`drawsLatinLayout`); QWERTY is what it keeps for the Latin languages.
+  /// The Latin layout this language usually has. Russian and Ukrainian draw their own rows
+  /// whatever the layout (`drawsLatinLayout`); QWERTY is what they keep for the Latin languages.
   var defaultLayout: KeyLayoutKind {
     switch self {
-    case .english, .spanish, .russian: return .qwerty
+    case .english, .spanish, .russian, .ukrainian: return .qwerty
     case .german: return .qwertz
     case .french: return .azerty
     }
@@ -50,9 +51,9 @@ enum TypingLanguage: String, CaseIterable {
   }
 
   /// Whether the keyboard draws the chosen QWERTY, QWERTZ or AZERTY rows for this language.
-  /// Russian has its ЙЦУКЕН rows on every layout setting, and keeps the setting for the Latin
-  /// languages.
-  var drawsLatinLayout: Bool { self != .russian }
+  /// Russian and Ukrainian have their ЙЦУКЕН rows on every layout setting, and keep the setting
+  /// for the Latin languages.
+  var drawsLatinLayout: Bool { self != .russian && self != .ukrainian }
 
   /// Whether the word list files a word under its letters without their accents (ñ aside):
   /// the Spanish and French keyboards have no accent keys, so "ete" is how "été" is typed.
@@ -79,12 +80,34 @@ enum TypingLanguage: String, CaseIterable {
 
   var elisions: Set<String> { self == .french ? TypingLanguage.frenchElisions : [] }
 
+  /// The apostrophe the word list writes words with: in Ukrainian the modifier letter ʼ
+  /// (U+02BC) that Apple's Ukrainian key types, inside words ("мʼясо", "обʼєкт"); in the
+  /// others the straight one, which a smart quote ’ stands for.
+  var apostrophe: Character { self == .ukrainian ? KeyRows.ukrainianApostrophe : "'" }
+
+  /// Whether `character` is an apostrophe a word typed in this language may hold: ' and the
+  /// smart quote ’ it becomes, and in Ukrainian also ʼ, the one its key types.
+  func isApostrophe(_ character: Character) -> Bool {
+    character == "'" || character == "\u{2019}" || (self == .ukrainian && character == KeyRows.ukrainianApostrophe)
+  }
+
+  /// A typed word with its apostrophes written as the word list writes them.
+  func withLexiconApostrophes(_ word: String) -> String {
+    switch self {
+    case .ukrainian:
+      guard word.contains(where: { $0 == "'" || $0 == "\u{2019}" }) else { return word }
+      return String(word.map { $0 == "'" || $0 == "\u{2019}" ? KeyRows.ukrainianApostrophe : $0 })
+    default:
+      return word.contains("\u{2019}") ? word.replacingOccurrences(of: "\u{2019}", with: "'") : word
+    }
+  }
+
   /// The quotation marks the suggestion bar offers around a quoted word.
   var quotes: (open: String, close: String) {
     switch self {
     case .english: return ("\u{201C}", "\u{201D}")
     case .german: return ("\u{201E}", "\u{201C}")
-    case .spanish, .french, .russian: return ("\u{00AB}", "\u{00BB}")
+    case .spanish, .french, .russian, .ukrainian: return ("\u{00AB}", "\u{00BB}")
     }
   }
 }
@@ -102,7 +125,8 @@ enum KeyLayoutKind: String, CaseIterable {
 /// German has umlaut keys on any layout but the one named for lacking them (ß is always typed
 /// by holding s) and Spanish an ñ key after the home row. French has no accent keys; its
 /// AZERTY has an apostrophe key after n, for the elisions ("l'", "qu'") French is full of.
-/// Russian is ЙЦУКЕН on any layout, ё typed by holding е and ъ by holding ь.
+/// Russian is ЙЦУКЕН on any layout, ё typed by holding е and ъ by holding ь. Ukrainian is its
+/// own ЙЦУКЕН on any layout, every letter on a key of its own and an apostrophe key after є.
 enum KeyRows {
   static func letters(language: TypingLanguage, layout: KeyLayoutKind) -> [[Character]] {
     let top: [Character], home: [Character]
@@ -121,11 +145,23 @@ enum KeyRows {
       if layout == .azerty { bottom.append(KeyRows.apostrophe) }
       return [top, home, bottom]
     case .russian: return russian
+    case .ukrainian: return ukrainian
     }
   }
 
   /// Apple's Russian rows: eleven keys on the top two, nine beside shift and delete.
   static let russian: [[Character]] = [Array("йцукенгшщзх"), Array("фывапролджэ"), Array("ячсмитьбю")]
+
+  /// Apple's Ukrainian rows: twelve keys on the top two, ї after х and є after ж with
+  /// the apostrophe beside it, and ten beside shift and delete, ending in ґ. Ukrainian has
+  /// none of ы, э, ъ and ё, and nothing is held on its letters.
+  static let ukrainian: [[Character]] = [
+    Array("йцукенгшщзхї"), Array("фівапролджє") + [ukrainianApostrophe], Array("ячсмитьбюґ"),
+  ]
+
+  /// What Apple's Ukrainian apostrophe key types: the modifier letter ʼ (U+02BC), which
+  /// Unicode recommends for the Ukrainian apostrophe since it is part of the word.
+  static let ukrainianApostrophe: Character = "\u{02BC}"
 
   /// The one key on the letter rows that is no letter (French AZERTY).
   static let apostrophe: Character = "'"
@@ -151,6 +187,8 @@ enum KeyRows {
     case .french: first = ["a": "àâæ", "c": "ç", "e": "éèêë", "i": "îï", "o": "ôœ", "u": "ùûü", "y": "ÿ"]
     // The only letters missing from the Russian rows; nothing else is held there.
     case .russian: return ["е": ["ё"], "ь": ["ъ"]][letter] ?? []
+    // Ukrainian holds nothing on its letters; its apostrophe key offers the other apostrophes.
+    case .ukrainian: return letter == ukrainianApostrophe ? Array("'\u{2019}\u{2018}`") : []
     default: first = [:]
     }
     let leading = Array(first[letter] ?? "")

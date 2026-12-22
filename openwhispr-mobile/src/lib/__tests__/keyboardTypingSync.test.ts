@@ -163,6 +163,23 @@ describe('startKeyboardTypingSync', () => {
     stopAgain();
   });
 
+  // Ukrainian is picked from the keyboard's own menu too, so the app keeps it the same way.
+  it('mirrors and adopts Ukrainian', async () => {
+    setConfig({ keyboardTypingLanguage: 'uk' });
+    const stop = startKeyboardTypingSync();
+    await settle();
+    expect(store.keyboard_typing_language).toBe('uk');
+    stop();
+
+    setConfig({ keyboardTypingLanguage: null });
+    store.keyboard_typing_language = 'uk';
+    const stopAgain = startKeyboardTypingSync();
+    await settle();
+    expect(useConfigStore.getState().config?.keyboardTypingLanguage).toBe('uk');
+    expect(store.keyboard_typing_language).toBe('uk');
+    stopAgain();
+  });
+
   it('adopts a language the keyboard wrote while config had none', async () => {
     store.keyboard_typing_language = 'de';
     const stop = startKeyboardTypingSync();

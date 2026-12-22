@@ -6,9 +6,10 @@ extension TypingTests {
     let latinPrefixes = ["", "q", "t", "th", "s", "sc", "a", "e", "i", "l", "n", "ñ", "qu", "un", "be", "wh", "ge", "ei", "zu", "x", "xqzj"]
       .map { TypingLexicon.key(of: $0) }
     let russianPrefixes = ["", "п", "пр", "с", "в", "не", "ч", "хор", "ъь"].map { TypingLexicon.key(of: $0) }
+    let ukrainianPrefixes = ["", "п", "пр", "с", "в", "не", "ч", "хор", "пам", "мʼ", "ї", "ґґщ"].map { TypingLexicon.key(of: $0) }
     for language in TypingLanguage.allCases {
-      let prefixes = language.drawsLatinLayout ? latinPrefixes : russianPrefixes
-      // Russian draws the same rows on every layout setting.
+      let prefixes = language.drawsLatinLayout ? latinPrefixes : language == .russian ? russianPrefixes : ukrainianPrefixes
+      // Russian and Ukrainian draw the same rows on every layout setting.
       for layout in KeyLayoutKind.allCases where language.drawsLatinLayout || layout == language.defaultLayout {
         let environment = BenchEnvironment(plugin: plugin, language: language, layout: layout, split: "dev")
         let lexicon = environment.lexicon()
@@ -21,7 +22,7 @@ extension TypingTests {
         case .german: sampleWord = "der"
         case .spanish: sampleWord = "el"
         case .french: sampleWord = "l'"
-        case .russian: sampleWord = "в"
+        case .russian, .ukrainian: sampleWord = "в"
         }
         let previous: [Int?] = [nil, TypingLexicon.sentenceStart, lexicon.id(of: sampleWord)]
         let halfWidth = Double(geometry.keySize.width) * 0.3, halfHeight = Double(geometry.keySize.height) * 0.3
@@ -56,9 +57,9 @@ extension TypingTests {
         model.parameters = HitTargetParameters()
 
         // Between two keys the expected letter wins; without a word to go on the nearer key does.
-        // u and i after q; in Russian о and л after "хор" ("хорошо").
+        // u and i after q; in Russian and Ukrainian о and л after "хор" ("хорошо", "хороший").
         let (expected, nearer, leadIn, unknown) = language.drawsLatinLayout
-          ? ("u", "i", "q", "xqzj") : ("о", "л", "хор", "ъь")
+          ? ("u", "i", "q", "xqzj") : ("о", "л", "хор", language == .russian ? "ъь" : "ґґщ")
         let expectedCode = TypingLexicon.key(of: expected)[0], nearerCode = TypingLexicon.key(of: nearer)[0]
         guard let u = geometry.centresByCode[expectedCode], let i = geometry.centresByCode[nearerCode] else { continue }
         // The top-left key: a on AZERTY, й on ЙЦУКЕН, q elsewhere.

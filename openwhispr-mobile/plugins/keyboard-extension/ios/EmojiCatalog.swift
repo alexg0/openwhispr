@@ -46,6 +46,14 @@ enum EmojiCategoryID: String, CaseIterable {
     case (.objects, .russian): return "Предметы"
     case (.symbols, .russian): return "Символы"
     case (.flags, .russian): return "Флаги"
+    case (.smileys, .ukrainian): return "Смайлики та люди"
+    case (.animals, .ukrainian): return "Тварини та природа"
+    case (.food, .ukrainian): return "Їжа та напої"
+    case (.activity, .ukrainian): return "Заняття"
+    case (.travel, .ukrainian): return "Подорожі та місця"
+    case (.objects, .ukrainian): return "Предмети"
+    case (.symbols, .ukrainian): return "Символи"
+    case (.flags, .ukrainian): return "Прапори"
     }
   }
 }

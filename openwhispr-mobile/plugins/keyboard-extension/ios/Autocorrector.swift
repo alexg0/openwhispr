@@ -138,7 +138,7 @@ struct AutocorrectParameters {
     switch language {
     case .english: return
     case .german: break
-    case .spanish, .french, .russian:
+    case .spanish, .french, .russian, .ukrainian:
       missedLetter = 2.1
       lowerCaseForCapitalised = 0.9
       soundAlikeSubstitution = 1.4
@@ -164,7 +164,7 @@ struct AutocorrectParameters {
       rareRealWordLead = 1.6
       inflectedCeiling = language == .spanish ? -8.8 : -8.2
       if language == .spanish { otherFormMargin = 1.0 }
-      if language == .russian {
+      if language == .russian || language == .ukrainian {
         // Every noun, adjective and verb inflects, so a word typed right is often a form the
         // word list lacks: unknown words are left alone more readily, long ones most.
         unknownWord = -8.0
@@ -261,7 +261,7 @@ final class Autocorrector {
   /// The user turned down a correction of this word; however it is capitalised next time,
   /// it stays as typed.
   func keepAsTyped(_ word: String) {
-    keptAsTyped.insert(word.replacingOccurrences(of: "\u{2019}", with: "'").lowercased())
+    keptAsTyped.insert(language.withLexiconApostrophes(word).lowercased())
   }
 
   init(lexicon: TypingLexicon, language: TypingLanguage, geometry: KeyGeometry) {
@@ -414,8 +414,9 @@ final class Autocorrector {
     let shape = CaseShape(of: typed)
 
     // The typed word itself. Smart quotes turn "'" into "\u{2019}"; match against the
-    // lexicon's straight apostrophes so "aujourd’hui" and "don’t" stay known.
-    let normalizedTyped = typed.contains("\u{2019}") ? typed.replacingOccurrences(of: "\u{2019}", with: "'") : typed
+    // lexicon's apostrophes so "aujourd’hui" and "don’t" stay known, and Ukrainian "м'ясо"
+    // is the word list's "мʼясо".
+    let normalizedTyped = language.withLexiconApostrophes(typed)
     let sameKey = lexicon.allIDs(forKey: key)
     var typedScore: Double
     var typedID: Int?
@@ -435,7 +436,7 @@ final class Autocorrector {
       return result
     }
     // "group's", "dogs'": a known word with a possessive is a known word.
-    let apostrophes = typed.filter { $0 == "'" || $0 == "\u{2019}" }.count
+    let apostrophes = typed.filter(language.isApostrophe).count
     if typedID == nil, apostrophes > 0 {
       for suffix in ["'s", "\u{2019}s", "'", "\u{2019}"] where typed.hasSuffix(suffix) {
         let stem = String(typed.dropLast(suffix.count))
@@ -444,6 +445,11 @@ final class Autocorrector {
           return result
         }
       }
+    }
+    // Ukrainian: ʼ anywhere but before я, ю, є or ї is a slip off є or ї ("моʼ" for "моє").
+    if typedID == nil, language == .ukrainian, let reading = strayApostropheReading(of: typed, after: previousID) {
+      result.replacement = reading
+      return result
     }
     // Learned and system-supplied words only stand in where the lexicon has nothing under
     // this spelling. iOS's own word list (contacts, replacements) can carry entries like "i",
@@ -478,7 +484,7 @@ final class Autocorrector {
     let keepsHeldLetters = typedID != nil && key.contains { geometry.heldLetters.values.contains($0) }
     let keepsAccents = typedID != nil && (keepsHeldLetters || lexicon.hasAccents(typed))
     let learnedAsTyped = learned.word(forKey: key).map {
-      $0.replacingOccurrences(of: "\u{2019}", with: "'").lowercased() == typedLower
+      language.withLexiconApostrophes($0).lowercased() == typedLower
     } ?? false
     // A capital mid-sentence on a word that is a noun says which was meant: "Ware" is not "wäre".
     let typedNoun = capitalisedMidSentence && typedForms.contains(where: hasCapital)
@@ -542,11 +548,12 @@ final class Autocorrector {
     let typedAccents = lexicon.hasAccents(typed) ? accentedLetters(of: typedLower) : []
     let sameKeyMargin = holdsUmlauts
       ? parameters.heldUmlautMargin : parameters.sameKeyMargin
+    let keptApostrophes = deliberateApostrophes(in: typed, count: apostrophes)
     var scored: [Candidate] = []
     scored.reserveCapacity(found.count)
     for (id, hit) in found where !typedForms.contains(id) {
       // An apostrophe the user typed is never taken away.
-      if apostrophes > 0, !lexicon.utf8(id).contains(0x27) { continue }
+      if keptApostrophes > 0, !hasApostrophe(id) { continue }
       if keepsAccents, hit.edits == 0 { continue }
       if holdsUmlauts, hit.edits == 0, !sameKey.contains(id) {
         if learnedAsTyped || (typedNoun && !hasCapital(id)) || isOldSpelling(id) { continue }
@@ -844,6 +851,57 @@ final class Autocorrector {
     }))
   }
 
+  /// The apostrophes of a typed word that a correction keeps, of the `count` it has. In
+  /// Ukrainian only one before я, ю, є or ї is written on purpose ("мʼясо"): anywhere else it
+  /// is a slip off є or ї, the keys beside and above it ("моʼ" for "моє").
+  private func deliberateApostrophes(in typed: String, count: Int) -> Int {
+    guard language == .ukrainian, count > 0 else { return count }
+    var kept = 0
+    var afterApostrophe = false
+    for character in typed {
+      if afterApostrophe, Autocorrector.followsApostrophe(character) { kept += 1 }
+      afterApostrophe = language.isApostrophe(character)
+    }
+    return kept
+  }
+
+  private static func followsApostrophe(_ character: Character) -> Bool {
+    "яюєїЯЮЄЇ".contains(character)
+  }
+
+  /// Ukrainian: the word with each ʼ its key typed where Ukrainian writes none read as є or
+  /// ї, whichever of the two words the list has is likelier after the word before. Keys leave
+  /// ʼ out, so the search below sees "моʼ" as "мо", too short for an edit.
+  private func strayApostropheReading(of typed: String, after previousID: Int?) -> String? {
+    let characters = Array(typed)
+    let stray = characters.indices.filter { index in
+      characters[index] == KeyRows.ukrainianApostrophe
+        && !(index + 1 < characters.count && Autocorrector.followsApostrophe(characters[index + 1]))
+    }
+    guard !stray.isEmpty else { return nil }
+    var best: (word: String, mass: Double)?
+    for letter: Character in ["є", "ї"] {
+      var reading = characters
+      for index in stray { reading[index] = letter }
+      let word = String(reading)
+      let lower = word.lowercased()
+      for id in lexicon.ids(forKey: lexicon.key(of: word)) where lexicon.word(id).lowercased() == lower {
+        let mass = lexicon.probability(ofWordsIn: id..<(id + 1), after: previousID)
+        if mass > best?.mass ?? 0 { best = (word, mass) }
+      }
+    }
+    return best?.word
+  }
+
+  /// Whether the word list writes the word with an apostrophe.
+  private func hasApostrophe(_ id: Int) -> Bool {
+    let bytes = lexicon.utf8(id)
+    guard language == .ukrainian else { return bytes.contains(0x27) }
+    // ʼ is CA BC in UTF-8; BC alone is also the second byte of Cyrillic letters such as м.
+    for index in bytes.indices.dropFirst() where bytes[index] == 0xBC && bytes[index - 1] == 0xCA { return true }
+    return false
+  }
+
   /// Typed with shift held, a word still counts as typed: "Sie" for "sie", "HELLO" for "hello".
   private func matchesAsTyped(_ typed: String, form: String, shape: CaseShape, sentenceStart: Bool) -> Bool {
     if form == typed { return true }
@@ -859,7 +917,7 @@ final class Autocorrector {
 
   // MARK: Candidate search
 
-  private static let vowels: Set<UInt16> = Set("aeiouyäöüаеёиоуыэюя".utf16)
+  private static let vowels: Set<UInt16> = Set("aeiouyäöüаеёиоуыэюяєії".utf16)
 
   private func substitutionCost(
     typed: UInt16, intended: UInt16, at position: Int, spatial: SpatialInfo?
@@ -897,8 +955,9 @@ final class Autocorrector {
   /// ("nesesario", "dirije", "estremo"); German b/p, d/t, g/k, f/v, ä/e, s/z, s/ß, c/k, i/y
   /// ("verteitigt", "Nachvolger", "Beweiß"); French s/x, c/s/z, g/j, d/t, c/k/q, m/n, i/y
   /// ("bijous", "bizard"); Russian о/а and е/и, which sound alike unstressed, and the
-  /// consonants that do at the end of a word ("сабака", "медвед"). Typed code << 16 | intended
-  /// code, both ways.
+  /// consonants that do at the end of a word ("сабака", "медвед"); Ukrainian е/и, which do
+  /// unstressed, и/і and і/ї, which Russian writes alike, г/ґ, since ґ is often written г, and
+  /// з/с in prefixes ("розказати"). Typed code << 16 | intended code, both ways.
   private static func soundAlikePairs(_ language: TypingLanguage) -> Set<UInt32> {
     let pairs: [String]
     switch language {
@@ -907,6 +966,7 @@ final class Autocorrector {
     case .spanish: pairs = ["bv", "cs", "sz", "cz", "gj", "sx", "iy", "ck", "kq", "mn"]
     case .french: pairs = ["sx", "cs", "sz", "gj", "dt", "ck", "kq", "mn", "iy"]
     case .russian: pairs = ["оа", "еи", "бп", "дт", "гк", "вф", "зс", "жш"]
+    case .ukrainian: pairs = ["еи", "иі", "ії", "гґ", "зс"]
     }
     var result = Set<UInt32>()
     for pair in pairs {
@@ -1255,6 +1315,7 @@ final class Autocorrector {
     case .spanish: return Set("aeouy".utf16)
     case .french: return Set("ay".utf16)
     case .russian: return Set("авикосуя".utf16)
+    case .ukrainian: return Set("авзійоуя".utf16)
     }
   }
 
@@ -1270,9 +1331,12 @@ final class Autocorrector {
   // Russian case, number and verb endings, ё written е as the folded keys have it.
   private static let russianEndings = ["а", "я", "ы", "и", "у", "ю", "е", "о", "ь", "ой", "ей", "ом", "ем", "ам", "ям", "ах", "ях", "ами", "ями", "ов", "ев", "ью", "ый", "ий", "ая", "яя", "ое", "ее", "ые", "ие", "ого", "его", "ому", "ему", "ую", "юю", "ым", "им", "ых", "их", "ыми", "ими", "ть", "л", "ла", "ло", "ли", "ет", "ут", "ют", "ит", "ат", "ят", "ешь", "ишь", "ете", "ите", "ся", "сь", "ться", "лся", "лась", "лось", "лись", "ние", "ния", "нию", "нием", "ость", "ости"]
 
+  // Ukrainian case, number and verb endings.
+  private static let ukrainianEndings = ["а", "я", "и", "і", "у", "ю", "о", "е", "є", "ї", "ь", "ом", "ем", "єм", "ам", "ям", "ах", "ях", "ами", "ями", "ів", "їв", "ей", "ою", "ею", "єю", "ові", "еві", "ий", "ій", "ого", "ього", "ому", "ьому", "ої", "ую", "юю", "им", "ім", "их", "іх", "ими", "іми", "ти", "ть", "в", "ла", "ло", "ли", "єш", "еш", "иш", "ить", "ять", "уть", "ють", "ать", "емо", "имо", "ємо", "ете", "ите", "єте", "ся", "сь", "тися", "вся", "лася", "лося", "лися", "ння", "нням", "нні", "ість", "ості", "істю"]
+
   private static let endings: [TypingLanguage: [String]] = [
     .english: englishEndings, .german: germanEndings, .spanish: spanishEndings, .french: frenchEndings,
-    .russian: russianEndings,
+    .russian: russianEndings, .ukrainian: ukrainianEndings,
   ]
   private static let endingKeys: [TypingLanguage: Set<[UInt16]>] = endings.mapValues { Set($0.map { Array($0.utf16) }) }
 
@@ -1538,7 +1602,8 @@ enum CaseShape {
   case lower, capitalised, upper, mixed
 
   init(of word: String) {
-    let letters = word.filter(\.isLetter)
+    // Ukrainian's ʼ is a letter to Unicode, one with no case.
+    let letters = word.filter { $0.isLetter && $0 != KeyRows.ukrainianApostrophe }
     guard let first = letters.first else {
       self = .lower
       return

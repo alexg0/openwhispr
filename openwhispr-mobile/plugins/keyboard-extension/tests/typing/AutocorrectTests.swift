@@ -14,7 +14,9 @@ extension TypingTests {
     runDocumentAndLearningTests(plugin: plugin)
     runSessionTests(BenchEnvironment(plugin: plugin, language: .english, layout: .qwerty, split: "dev"))
     // The keyboard asks for the word list to be read ahead as it appears.
-    let commonWords: [TypingLanguage: String] = [.english: "the", .german: "der", .spanish: "que", .french: "que", .russian: "что"]
+    let commonWords: [TypingLanguage: String] = [
+      .english: "the", .german: "der", .spanish: "que", .french: "que", .russian: "что", .ukrainian: "що",
+    ]
     for language in TypingLanguage.allCases {
       let lexicon = BenchEnvironment(plugin: plugin, language: language, layout: .qwerty, split: "dev").lexicon()
       check("\(language.rawValue) lexicon accepts the read-ahead hint", lexicon.prefetch())

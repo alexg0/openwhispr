@@ -24,6 +24,7 @@ export const KEYBOARD_TYPING_LANGUAGES: { value: KeyboardTypingLanguage; label: 
   { value: 'es', label: 'Español' },
   { value: 'fr', label: 'Français' },
   { value: 'ru', label: 'Русский' },
+  { value: 'uk', label: 'Українська' },
   { value: 'fr_CH', label: 'Français (Suisse)' },
   { value: 'other', label: 'Other (no typing help)' },
 ];

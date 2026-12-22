@@ -70,9 +70,10 @@ enum AutocorrectBench {
 
     // Real misspellings, mid-sentence with no usable word before them.
     var right = 0, total = 0, unchanged = 0, missing = 0
-    // Russian has no list of real misspellings (see tools/build-benchmarks.py).
+    // Russian and Ukrainian have no list of real misspellings (see tools/build-benchmarks.py).
     let lists = environment.language == .german
-      ? ["misspellings", "misspellings-common"] : environment.language == .russian ? [] : ["misspellings"]
+      ? ["misspellings", "misspellings-common"]
+      : environment.language.drawsLatinLayout ? ["misspellings"] : []
     for list in lists {
       right = 0; total = 0; unchanged = 0; missing = 0
       for line in environment.lines("\(list).\(language).\(environment.split).tsv") {
@@ -215,7 +216,8 @@ enum TapSentencesBench {
         for ch in chars {
           let lower = String(ch).lowercased()
           let isUpper = ch.isLetter && ch.isUppercase
-          let codes = lexicon.key(of: lower)
+          // Ukrainian's ʼ is tapped on its own key, though the word's key leaves it out.
+          let codes = ch == KeyRows.ukrainianApostrophe ? [UInt16(0x2BC)] : lexicon.key(of: lower)
           if ch.isLetter, codes.count == 1, let code = codes.first, let centre = geometry.centresByCode[code] {
             let point = CGPoint(
               x: Double(centre.x) + sigma * generator.gaussian(),
@@ -227,7 +229,10 @@ enum TapSentencesBench {
 
             let ctx = session.nextLetterContext()
             let prevID = ctx.sentenceStart ? TypingLexicon.sentenceStart : ctx.previous.flatMap { lexicon.id(of: $0) }
-            let dynCode = targets.letter(at: point, prefix: lexicon.key(of: ctx.prefix), previousID: prevID) ?? fixedCode
+            let afterApostrophe = ctx.prefix.last.map(environment.language.isApostrophe) ?? false
+            let dynCode = targets.letter(
+              at: point, prefix: lexicon.key(of: ctx.prefix), previousID: prevID, afterApostrophe: afterApostrophe
+            ) ?? fixedCode
             let dynChar = UnicodeScalar(dynCode).map { isUpper ? String(Character($0)).uppercased() : String(Character($0)) } ?? String(ch)
             dynamicDoc += dynChar
             document.apply(session.insert(dynChar, at: passSpatialPoints ? point : nil))

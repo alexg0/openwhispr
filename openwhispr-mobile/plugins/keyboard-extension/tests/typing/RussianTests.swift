@@ -23,7 +23,7 @@ extension TypingTests {
     check("ru: holding е offers ё", KeyRows.accents(for: "е", hasDedicatedUmlauts: false, language: .russian) == ["ё"])
     check("ru: holding ь offers ъ", KeyRows.accents(for: "ь", hasDedicatedUmlauts: false, language: .russian) == ["ъ"])
     check("ru: a Russian device types Russian", TypingLanguage.preferred(from: ["ru-RU", "en-US"]) == .russian)
-    check("ru: only Russian draws rows of its own", TypingLanguage.allCases.filter { !$0.drawsLatinLayout } == [.russian])
+    check("ru: only Russian and Ukrainian draw rows of their own", TypingLanguage.allCases.filter { !$0.drawsLatinLayout } == [.russian, .ukrainian])
     check("ru: keys file ё under е", TypingLexicon.key(of: "Ещё", folding: true) == Array("еще".utf16)
       && TypingLexicon.key(of: "ЁЖ", folding: true) == Array("еж".utf16))
     check("ru: й keeps its own key, never folded to и", TypingLexicon.key(of: "мой", folding: true) == Array("мой".utf16)

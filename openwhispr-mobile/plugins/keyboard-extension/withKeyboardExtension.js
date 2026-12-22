@@ -35,6 +35,7 @@ const RESOURCE_FILES = [
   'lexicon-es.bin',
   'lexicon-fr.bin',
   'lexicon-ru.bin',
+  'lexicon-uk.bin',
   'emoji.bin',
 ];
 // Copied from ios/ into the generated project and wired into the keyboard target. `source`

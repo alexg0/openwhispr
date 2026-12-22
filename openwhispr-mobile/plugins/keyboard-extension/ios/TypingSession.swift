@@ -128,7 +128,11 @@ final class TypingSession {
     character.isLetter || character == "'" || character == "\u{2019}"
   }
 
-  private static func isApostrophe(_ character: Character) -> Bool { character == "'" || character == "\u{2019}" }
+  /// Ukrainian's ʼ (U+02BC) is a letter to `isWordCharacter` already, and an apostrophe here
+  /// because `TypingLexicon.key(of:)` leaves it out as it does the others.
+  private static func isApostrophe(_ character: Character) -> Bool {
+    character == "'" || character == "\u{2019}" || character == KeyRows.ukrainianApostrophe
+  }
 
   /// The word being typed: the run of letters and apostrophes before the cursor, from after
   /// the last French elision in it ("l'ami" → "ami"), which is a word of its own.
@@ -410,7 +414,7 @@ final class TypingSession {
     guard slice.contains(where: { $0 != nil }) else { return nil }
     var aligned: [CGPoint?] = []
     aligned.reserveCapacity(charCount)
-    for (ch, pt) in zip(typed, slice) where ch != "'" && ch != "\u{2019}" {
+    for (ch, pt) in zip(typed, slice) where !TypingSession.isApostrophe(ch) {
       aligned.append(pt)
     }
     return aligned
