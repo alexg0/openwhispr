@@ -1,12 +1,4 @@
-import { AppleLLM } from '../../modules/apple-llm/src';
-import { OFFLINE_CLEANUP_PROMPT, renderCleanupPrompt } from '@/lib/dictationProfiles';
-import {
-  baseLanguage,
-  classifySampleResult,
-  gateAppleCleanup,
-  verifyAppleReply,
-  type SampleOutcome,
-} from '@/lib/appleLanguageCheck';
+import { baseLanguage } from '@/lib/appleLanguageCheck';
 
 // Unpunctuated, lower-case speech with a filler, the shape cleanup is meant to fix.
 export const SAMPLE_TAKES: Record<string, string> = {
@@ -28,28 +20,11 @@ export const SAMPLE_TAKES: Record<string, string> = {
 };
 
 export type LanguageTestResult =
-  | { outcome: SampleOutcome; sample: string; reply?: string }
-  | { outcome: 'unsupported_language' | 'unverified_language'; sample: string; language?: string }
+  | { outcome: 'raw'; sample: string }
   | { outcome: 'no_sample' };
 
+/** Default cleanup types the recognizer's text, so the sample is not sent to Apple's model. */
 export async function runAppleLanguageTest(code: string): Promise<LanguageTestResult> {
   const sample = SAMPLE_TAKES[baseLanguage(code)];
-  if (!sample) return { outcome: 'no_sample' };
-  try {
-    const gate = await gateAppleCleanup(sample);
-    if (!gate.ok) {
-      return gate.reason === 'unsupported_language'
-        ? { outcome: 'unsupported_language', sample, language: gate.detail }
-        : { outcome: 'unverified_language', sample };
-    }
-    const result = await AppleLLM.generateText({
-      instructions: '',
-      prompt: renderCleanupPrompt(OFFLINE_CLEANUP_PROMPT, sample),
-    });
-    const reply = result.text.trim();
-    const verdict = await verifyAppleReply(sample, reply, gate.languages);
-    return { outcome: classifySampleResult({ sample, reply, verdict }), sample, reply };
-  } catch {
-    return { outcome: 'refused', sample };
-  }
+  return sample ? { outcome: 'raw', sample } : { outcome: 'no_sample' };
 }

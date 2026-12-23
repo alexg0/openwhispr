@@ -101,6 +101,11 @@ export const DEFAULT_DICTATION_PROFILES: readonly DictationProfile[] = [
   },
 ];
 
+/** A cleanup prompt the user did not write: unset, or the built-in Offline prompt. */
+export function isDefaultProfileCleanupPrompt(prompt: string | undefined): boolean {
+  return !prompt?.trim() || prompt === OFFLINE_CLEANUP_PROMPT;
+}
+
 export const OFFLINE_PROFILE_ID = 'offline';
 
 /**

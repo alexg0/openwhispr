@@ -129,17 +129,13 @@ describe('Automatic cleanup stage', () => {
   });
 
   it('falls back at once, with no retry, when there is no network', async () => {
-    mockReason
-      .mockRejectedValueOnce(providerFailure('PROVIDER_NETWORK_ERROR'))
-      .mockResolvedValueOnce({ text: CLEAN, model: 'apple' });
+    mockReason.mockRejectedValueOnce(providerFailure('PROVIDER_NETWORK_ERROR'));
 
     const result = await dictate('automatic');
 
-    expect(mockReason).toHaveBeenCalledTimes(2);
-    expect(mockReason.mock.calls[1][0]).toMatchObject({
-      inferenceRoute: { mode: 'local', modelId: 'apple-fm' },
-    });
-    expect(result.text).toBe(CLEAN);
+    // Offline's default cleanup types the recognizer's text, so no second request runs.
+    expect(mockReason).toHaveBeenCalledTimes(1);
+    expect(result.text).toBe(RAW);
     expect(result.transcription.run?.fallbacks).toEqual([
       { stage: 'cleanup', reason: 'Used Offline cleanup because no network.' },
     ]);
@@ -155,15 +151,12 @@ describe('Automatic cleanup stage', () => {
       'the online model timed out',
     ],
   ])('retries once on %s and then falls back', async (_name, failure, because) => {
-    mockReason
-      .mockRejectedValueOnce(failure)
-      .mockRejectedValueOnce(failure)
-      .mockResolvedValueOnce({ text: CLEAN, model: 'apple' });
+    mockReason.mockRejectedValueOnce(failure).mockRejectedValueOnce(failure);
 
     const result = await dictate('automatic');
 
-    expect(mockReason).toHaveBeenCalledTimes(3);
-    expect(result.text).toBe(CLEAN);
+    expect(mockReason).toHaveBeenCalledTimes(2);
+    expect(result.text).toBe(RAW);
     expect(result.transcription.run?.fallbacks).toEqual([
       { stage: 'cleanup', reason: `Used Offline cleanup because ${because}.` },
     ]);
@@ -210,15 +203,12 @@ describe('Keyboard tone beside a profile', () => {
   });
 
   it('keeps the profile text, with no second hosted request, after Automatic fell back', async () => {
-    mockReason
-      .mockRejectedValueOnce(providerFailure('PROVIDER_NETWORK_ERROR'))
-      .mockResolvedValueOnce({ text: PROFILE_OUTPUT, model: 'apple' });
+    mockReason.mockRejectedValueOnce(providerFailure('PROVIDER_NETWORK_ERROR'));
 
     const result = await dictate('automatic', false, 'formal');
 
-    expect(mockReason).toHaveBeenCalledTimes(2);
-    expect(mockReason.mock.calls[1][0]).toMatchObject({ inferenceRoute: { mode: 'local' } });
-    expect(result.text).toBe(PROFILE_OUTPUT);
+    expect(mockReason).toHaveBeenCalledTimes(1);
+    expect(result.text).toBe(RAW);
   });
 
   it('keeps the profile text when the tone pass fails', async () => {
@@ -292,7 +282,6 @@ describe('Offline profile', () => {
     const original = globalThis.fetch;
     globalThis.fetch = fetchSpy as never;
     mockTranscribe.mockResolvedValue({ text: RAW, provider: 'local', duration: 1 });
-    mockReason.mockResolvedValue({ text: CLEAN, model: 'apple' });
     try {
       const result = await dictate('offline');
 
@@ -300,14 +289,43 @@ describe('Offline profile', () => {
         provider: 'local',
         localModel: 'parakeet-v3',
       });
-      expect(mockReason.mock.calls[0][0]).toMatchObject({
-        inferenceRoute: { mode: 'local', modelId: 'apple-fm' },
-      });
+      expect(mockReason).not.toHaveBeenCalled();
       expect(fetchSpy).not.toHaveBeenCalled();
-      expect(result.text).toBe(CLEAN);
+      expect(result.text).toBe(RAW);
     } finally {
       globalThis.fetch = original;
     }
+  });
+});
+
+describe('Apple cleanup with a prompt the user wrote', () => {
+  it('still runs on Apple Intelligence, unlike the built-in default prompt', async () => {
+    const { DEFAULT_DICTATION_PROFILES } = jest.requireActual('../dictationProfiles');
+    const offline = DEFAULT_DICTATION_PROFILES.find((p: { id: string }) => p.id === 'offline');
+    mockConfig = {
+      cleanupEnabled: true,
+      inference: { dictation: { mode: 'openwhispr' }, cleanup: { mode: 'openwhispr' } },
+      dictationProfiles: { activeId: 'mine', profiles: [] },
+    };
+    const job = snapshotNamedProfileJob(
+      { ...offline, id: 'mine', builtIn: false, cleanup: { prompt: 'Fix commas only.' } },
+      true,
+    );
+    mockTranscribe.mockResolvedValue({ text: RAW, provider: 'local', duration: 1 });
+    mockReason.mockResolvedValue({ text: RAW, model: 'apple' });
+
+    const pending = transcribeAndCleanup({
+      ...job!,
+      audioUri: 'file://take.wav',
+      requestContext: 'recording',
+    });
+    await jest.runAllTimersAsync();
+    await pending;
+
+    expect(mockReason).toHaveBeenCalledTimes(1);
+    expect(mockReason.mock.calls[0][0]).toMatchObject({
+      inferenceRoute: { mode: 'local', modelId: 'apple-fm' },
+    });
   });
 });
 

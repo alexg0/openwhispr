@@ -189,6 +189,9 @@ function buildAppleCleanupConfig(
   local: boolean,
 ): KeyboardAppleCleanupConfig | null {
   if (!canUseKeyboardAppleCleanup(inputs)) return null;
+  // The built-in Offline prompt is the default cleanup, which types the recognizer's text (the app
+  // does the same); only a prompt the user wrote reaches Apple's model.
+  if (inputs.profileCleanupPrompt) return null;
   const required = !local || inputs.customCleanupPrompt;
   if (required && !inputs.supportsAppleCleanup) return null;
 

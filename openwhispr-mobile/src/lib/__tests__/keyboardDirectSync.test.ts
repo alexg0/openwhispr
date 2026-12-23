@@ -1095,16 +1095,11 @@ describe('the Offline profile prompt in the keyboard cleanup', () => {
     toneApplies: false,
   };
 
-  it('carries the Offline profile prompt, not the global custom prompt, and keeps the language check', () => {
+  it('types the recognizer text for the built-in Offline prompt, whatever the global custom prompt', () => {
     const config = buildKeyboardDirectConfig(
       inputs({ ...base, profileCleanupPrompt: OFFLINE, customCleanupPrompt: false }),
     );
-    const text = config.appleCleanup?.instructions ?? '';
-    expect(text).toContain('Clean this dictation. Keep every name.');
-    expect(text).toContain('The transcript is in the next message.');
-    expect(text).not.toContain('${output}');
-    expect(text).toContain('Kubernetes');
-    expect(config.appleCleanup).not.toHaveProperty('customPrompt');
+    expect(config.appleCleanup).toBeNull();
   });
 
   it('without a profile prompt keeps the generic cleanup instructions', () => {

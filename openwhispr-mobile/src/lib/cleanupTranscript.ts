@@ -49,6 +49,7 @@ import {
   verifyAppleReply,
 } from './appleLanguageCheck';
 import { classifyFailure, retriesBeforeFallback } from './profileFallback';
+import { isDefaultProfileCleanupPrompt } from './dictationProfiles';
 
 // Only 'keyboard' and 'recording' are dictation, where the prompt is told the assistant's name.
 type DictationCleanupContext = 'keyboard' | 'recording';
@@ -328,6 +329,9 @@ export async function cleanupTranscript(
       dictionary = capDictionaryForLocalGguf(dictionary);
     } else {
       isAppleOnDevice = true;
+      // Apple's default cleanup can drop a spoken clause without any check seeing it, so a profile
+      // on the default prompt types the recognizer's text; only a prompt the user wrote runs.
+      if (options.profile && isDefaultProfileCleanupPrompt(options.profile.prompt)) return rawText;
       // Tones are a Cloud option, and one can translate on Apple's model. A recovered keyboard job
       // brings its saved tone here whatever the route.
       request.tone = undefined;

@@ -193,9 +193,10 @@ describe('fail-on-send journey', () => {
   it('Offline transcribes and cleans on this phone with nothing sent', async () => {
     const result = await run('offline');
 
-    expect(result.text).toBe('We meet on Tuesday.');
+    // Default Offline cleanup types the recognizer's text, so Apple's model is never asked.
+    expect(result.text).toBe('um so we meet on tuesday');
     expect(mockLocalTranscribe).toHaveBeenCalledTimes(1);
-    expect(mockApple).toHaveBeenCalledTimes(1);
+    expect(mockApple).not.toHaveBeenCalled();
     expect(sends).toEqual([]);
     expect(policyReads).toEqual([]);
   });
@@ -203,9 +204,9 @@ describe('fail-on-send journey', () => {
   it('Automatic with every send failing finishes on the phone', async () => {
     const result = await run('automatic');
 
-    expect(result.text).toBe('We meet on Tuesday.');
+    expect(result.text).toBe('um so we meet on tuesday');
     expect(mockLocalTranscribe).toHaveBeenCalledTimes(1);
-    expect(mockApple).toHaveBeenCalledTimes(1);
+    expect(mockApple).not.toHaveBeenCalled();
     expect(result.transcription.run?.fallbacks?.map((f) => f.stage)).toEqual([
       'transcription',
       'cleanup',
@@ -348,7 +349,7 @@ describe('fail-on-send journey', () => {
       0,
       expect.objectContaining({
         kind: 'success',
-        payload: expect.stringContaining('We meet on Tuesday.'),
+        payload: expect.stringContaining('um so we meet on tuesday'),
       }),
     );
     expect(insert).toHaveBeenCalledWith('We meet on Tuesday.');

@@ -5,18 +5,11 @@ import { AppleLLM } from '../../modules/apple-llm/src';
 import { runAppleLanguageTest, type LanguageTestResult } from '@/lib/appleLanguageTest';
 
 const OUTCOME_TEXT: Record<LanguageTestResult['outcome'], string> = {
-  cleaned: 'Cleaned',
-  unchanged: 'Unchanged',
-  other_language: 'Replied in another language',
-  refused: 'Refused',
-  script_missing: 'Dropped some of the text',
-  unverified_reply: "The reply couldn't be checked against the language",
-  unsupported_language: "Not cleaned: Apple Intelligence doesn't support this language",
-  unverified_language: 'Not cleaned: the language could not be confirmed',
+  raw: "Typed as recognized: default cleanup doesn't rewrite your words",
   no_sample: 'No sample text for this language',
 };
 
-/** What Apple Intelligence says about one picked language, with a Test that runs one cleanup. */
+/** What Apple Intelligence says about one picked language, with a Test that says how default cleanup treats it. */
 export function AppleLanguageSupport({ code }: { code: string }): React.JSX.Element | null {
   const [supported, setSupported] = useState<boolean | undefined>(undefined);
   const [testing, setTesting] = useState(false);
