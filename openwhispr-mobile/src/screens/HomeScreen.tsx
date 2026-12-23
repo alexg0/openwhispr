@@ -34,6 +34,7 @@ import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 import { useModelDownloadStore } from '@/store/useModelDownloadStore';
 import { useUsageStore } from '@/store/useUsageStore';
 import { useConfigStore } from '@/store/useConfigStore';
+import { eligibleTryWithProfiles } from '@/lib/tryWithProfiles';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useHandoffStore } from '@/store/useHandoffStore';
 import { useAppInit } from '@/hooks/useAppInit';
@@ -402,9 +403,10 @@ export default function HomeScreen() {
     }
   };
 
-  const handleRetryTranscript = async (id: string) => {
+  const handleRetryTranscript = async (id: string, profileId?: string) => {
     if (retryingTranscriptIds[id]) return;
     if (
+      !profileId &&
       transcripts.find((transcript) => transcript.id === id)?.provider === 'cloud' &&
       accountRequiredForCloud(user)
     ) {
@@ -414,7 +416,7 @@ export default function HomeScreen() {
 
     setRetryingTranscriptIds((current) => ({ ...current, [id]: true }));
     try {
-      await retryTranscript(id);
+      await retryTranscript(id, profileId ? { profileId } : undefined);
       safeHaptics('success');
     } catch (error) {
       Alert.alert(
@@ -428,6 +430,19 @@ export default function HomeScreen() {
         return next;
       });
     }
+  };
+
+  const handleTryWith = (transcript: Transcript) => {
+    const id = transcript.id;
+    Alert.alert('Try with…', 'Run this recording through another profile.', [
+      ...eligibleTryWithProfiles(transcript).map((profile) => ({
+        text: profile.name,
+        onPress: () => {
+          handleRetryTranscript(id, profile.id).catch(() => undefined);
+        },
+      })),
+      { text: 'Cancel', style: 'cancel' as const },
+    ]);
   };
 
   useEffect(() => {
@@ -740,6 +755,7 @@ export default function HomeScreen() {
                           onRetry={() =>
                             handleRetryTranscript(transcript.id).catch(() => undefined)
                           }
+                          onTryWith={() => handleTryWith(transcript)}
                           onDelete={() => handleDeleteTranscript(transcript.id)}
                         />
                       </React.Fragment>
@@ -986,6 +1002,7 @@ function HistoryRow({
   onOpen,
   onCopy,
   onRetry,
+  onTryWith,
   onDelete,
 }: {
   transcript: Transcript;
@@ -993,10 +1010,13 @@ function HistoryRow({
   onOpen: () => void;
   onCopy: () => void;
   onRetry: () => void;
+  onTryWith: () => void;
   onDelete: () => void;
 }) {
   const { palette } = useThemePalette();
   const isFailed = transcript.status === 'failed';
+  // Only a recording still held and a profile that may run it offer a separate result.
+  const canTryWith = !isRetrying && eligibleTryWithProfiles(transcript).length > 0;
   return (
     <SwipeableCard
       inset
@@ -1038,6 +1058,19 @@ function HistoryRow({
               {transcript.text}
             </Text>
           )}
+          {canTryWith ? (
+            <Pressable
+              onPress={(e) => {
+                e.stopPropagation();
+                onTryWith();
+              }}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel="Try with another profile"
+            >
+              <Text className="mt-1 text-xs font-semibold text-brand">Try with…</Text>
+            </Pressable>
+          ) : null}
         </View>
         {isFailed ? (
           <Pressable

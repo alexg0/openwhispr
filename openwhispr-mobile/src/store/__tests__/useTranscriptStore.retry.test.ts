@@ -1265,6 +1265,62 @@ describe('recovering a retry that was killed mid-request', () => {
     await useTranscriptStore.getState().loadTranscripts();
     expect(useTranscriptStore.getState().transcripts.map((row) => row.id)).toEqual(['t1']);
   });
+
+  it('settles a comparison response that returned before a restart as its own row, leaving the original', async () => {
+    mockGetTranscripts.mockResolvedValueOnce([original()]);
+    mockListPendingProviderRecoveryJobs.mockReturnValue([
+      {
+        jobId: 'job-1-compare-1700000000000',
+        route,
+        requestContext: 'recording',
+        result: { text: 'compared words', route },
+        audioUri: 'file://docs/transcript-audio/kept-t1.m4a',
+      },
+    ]);
+    await useTranscriptStore.getState().loadTranscripts();
+    const rows = useTranscriptStore.getState().transcripts;
+    expect(rows.map((row) => row.id).sort()).toEqual(['job-1-compare-1700000000000', 't1']);
+    expect(rows.find((row) => row.id === 't1')).toMatchObject({
+      status: 'failed',
+      audioUrl: 'file://docs/transcript-audio/t1.m4a',
+    });
+    expect(rows.find((row) => row.id === 'job-1-compare-1700000000000')).toMatchObject({
+      status: 'completed',
+      text: 'compared words',
+    });
+    expect(rows.find((row) => row.id === 'job-1-compare-1700000000000')?.audioUrl).toBeUndefined();
+    expect(mockClearKeyboardProviderRecovery).toHaveBeenCalledWith('job-1-compare-1700000000000');
+  });
+
+  it('publishes no comparison response whose recording was deleted before the restart', async () => {
+    mockGetTranscripts.mockResolvedValueOnce([]);
+    mockListPendingProviderRecoveryJobs.mockReturnValue([
+      {
+        jobId: 'job-1-compare-1700000000000',
+        route,
+        requestContext: 'recording',
+        result: { text: 'compared words', route },
+      },
+    ]);
+    await useTranscriptStore.getState().loadTranscripts();
+    expect(useTranscriptStore.getState().transcripts).toEqual([]);
+    expect(mockClearKeyboardProviderRecovery).toHaveBeenCalledWith('job-1-compare-1700000000000');
+  });
+
+  it('drops an interrupted comparison without adopting the copy it read', async () => {
+    mockGetTranscripts.mockResolvedValueOnce([original()]);
+    mockListPendingProviderRecoveryJobs.mockReturnValue([
+      {
+        jobId: 'job-1-compare-1700000000000',
+        route,
+        requestContext: 'recording',
+        audioUri: 'file://docs/transcript-audio/kept-t1.m4a',
+      },
+    ]);
+    await useTranscriptStore.getState().loadTranscripts();
+    expect(useTranscriptStore.getState().transcripts.map((row) => row.id)).toEqual(['t1']);
+    expect(mockClearKeyboardProviderRecovery).toHaveBeenCalledWith('job-1-compare-1700000000000');
+  });
 });
 
 describe('retry destination in Bring Your Own Key mode', () => {
@@ -1720,6 +1776,7 @@ describe('clearing history', () => {
   });
 });
 
+// OPEN-6: "Try with…" reruns a saved take through another dictation profile.
 describe('a legacy History retry that releases its last source', () => {
   // OPEN-72: a keyboard row is a known dictation. A legacy 'recording' row is not: note dictations
   // carry the same tag, so it keeps nothing below.
@@ -1770,7 +1827,7 @@ describe('a legacy History retry that releases its last source', () => {
   );
 
   // OPEN-72: a row that never recorded where it came from may be a file or keyboard take.
-  it('keeps no copy of a row whose source is unknown', async () => {
+  it('keeps no copy of a row whose source is unknown, and offers it no Try with', async () => {
     const row = failedTranscript({ requestContext: undefined, jobId: undefined });
     useTranscriptStore.setState({ transcripts: [row] });
     const descriptor = Object.getOwnPropertyDescriptor(Platform, 'OS')!;
@@ -1781,11 +1838,209 @@ describe('a legacy History retry that releases its last source', () => {
       Object.defineProperty(Platform, 'OS', descriptor);
     }
     expect(mockSaveKeptTakeAudio).not.toHaveBeenCalled();
+    const { tryWithProfileIssue } =
+      jest.requireActual<typeof import('@/lib/tryWithProfiles')>('@/lib/tryWithProfiles');
+    expect(tryWithProfileIssue({ ...row, requestContext: undefined }, undefined)).toBe(
+      'Try with another profile is available for app dictations only.',
+    );
   });
 });
 
-describe('an ordinary Retry already underway', () => {
-  it('tells the cleanup pass to stop once its row is deleted', async () => {
+// An in-memory stand-in for the native take owner, with the shape the comparison drives: a take of
+// its own, its context, one winner, and the acknowledgement History gives it.
+function installFakeTakeAuthority(): {
+  created: string[];
+  contexts: Map<string, string>;
+  winners: Map<
+    string,
+    {
+      ordinal: number;
+      version: string;
+      silent: boolean;
+      historyAcknowledged: boolean;
+      payload?: string;
+    }
+  >;
+  live: string[];
+} {
+  const contexts = new Map<string, string>();
+  const winners = new Map<
+    string,
+    {
+      ordinal: number;
+      version: string;
+      silent: boolean;
+      historyAcknowledged: boolean;
+      payload?: string;
+    }
+  >();
+  const created: string[] = [];
+  const live: string[] = [];
+  const authority = (
+    jest.requireMock('../../../modules/app-group-storage/src') as {
+      AppGroupStorage: { takeAuthority: Record<string, unknown> };
+    }
+  ).AppGroupStorage.takeAuthority;
+  Object.assign(authority, {
+    createWithContext: jest.fn((id: string, raw: string) => {
+      contexts.set(id, raw);
+      created.push(id);
+      live.push(id);
+      return 0;
+    }),
+    readContext: jest.fn((id: string) => contexts.get(id) ?? null),
+    listLive: jest.fn(() => [...live]),
+    cancel: mockTakeCancel,
+    retainAudio: jest.fn(async (id: string) => `file://docs/transcript-audio/${id}.m4a`),
+    registerContinuation: jest.fn(() => 1),
+    registerRetry: jest.fn(() => 1),
+    bindProvider: jest.fn(),
+    classifyCloud: jest.fn(() => 'pending'),
+    classifyProvider: jest.fn(() => 'pending'),
+    recordVerdict: jest.fn(
+      (id: string, ordinal: number, verdict: { kind: string; payload?: string }) => {
+        if (verdict.kind === 'success')
+          winners.set(id, {
+            ordinal,
+            version: `w-${id}`,
+            silent: false,
+            historyAcknowledged: false,
+            payload: verdict.payload,
+          });
+        return ordinal;
+      },
+    ),
+    recordRecoveredSuccess: jest.fn(
+      (id: string, ordinal: number, _ids: string[], payload: string) => {
+        winners.set(id, {
+          ordinal,
+          version: `w-${id}`,
+          silent: false,
+          historyAcknowledged: false,
+          payload,
+        });
+        return ordinal;
+      },
+    ),
+    readWinner: jest.fn((id: string) => winners.get(id) ?? null),
+    acknowledgeHistory: jest.fn((id: string) => {
+      const winner = winners.get(id);
+      if (winner) winners.set(id, { ...winner, historyAcknowledged: true });
+    }),
+    beginVerifiedAudioErasure: jest.fn(async () => ({})),
+    finishVerifiedAudioErasure: jest.fn(async () => true),
+    copyAppInitial: jest.fn(async () => true),
+    claimAppDelivery: jest.fn((id: string) => {
+      const index = live.indexOf(id);
+      if (index >= 0) live.splice(index, 1);
+      return 'claimed';
+    }),
+  });
+  // History reads back what it saved, as the real store does.
+  mockSaveTranscripts.mockImplementation(async (rows: Transcript[]) => {
+    mockGetTranscripts.mockResolvedValue(rows);
+  });
+  return { created, contexts, winners, live };
+}
+
+describe('Try with another profile', () => {
+  let owner: ReturnType<typeof installFakeTakeAuthority>;
+  beforeEach(() => {
+    owner = installFakeTakeAuthority();
+    keepsAppRecording();
+    mockTranscribeAndCleanup.mockResolvedValue({
+      text: 'clean transcript',
+      originalText: 'raw transcript',
+      transcription: {
+        text: 'raw transcript',
+        duration: 3,
+        provider: 'cloud',
+        guardedTransferIds: ['transfer-1'],
+      },
+      cleanupApplied: true,
+      fusedCleanup: false,
+    });
+  });
+  const appRecording = (): Transcript =>
+    failedTranscript({ requestContext: 'recording', keyboardTone: undefined });
+  // Only the kept-audio index says a row is a Home dictation, so a profile rerun reads its entry.
+  const keepsAppRecording = (): void => {
+    mockLoadKeptTakeAudio.mockReturnValue([
+      { id: 't1', uri: appRecording().audioUrl!, expiresAt: Date.now() + 60_000 },
+    ]);
+  };
+
+  it('reruns an app recording through Offline: local speech, Apple cleanup, its prompt', async () => {
+    useTranscriptStore.setState({ transcripts: [appRecording()] });
+    await useTranscriptStore.getState().retryTranscript('t1', { profileId: 'offline' });
+    expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: 'local',
+        localModel: 'parakeet-v3',
+        cleanupRoute: { mode: 'local', scope: 'cleanup', modelId: 'apple-fm' },
+        profile: expect.objectContaining({
+          cleanupOptions: expect.objectContaining({ prompt: expect.stringContaining('${output}') }),
+        }),
+      }),
+      expect.anything(),
+    );
+  });
+
+  it('refuses a profile that does not exist and sends nothing', async () => {
+    useTranscriptStore.setState({ transcripts: [appRecording()] });
+    await expect(
+      useTranscriptStore.getState().retryTranscript('t1', { profileId: 'gone' }),
+    ).rejects.toThrow('no longer exists');
+    expect(mockTranscribeAndCleanup).not.toHaveBeenCalled();
+  });
+
+  it('keeps a keyboard take on its own route', async () => {
+    useTranscriptStore.setState({
+      transcripts: [failedTranscript({ takeTracked: true } as Partial<Transcript>)],
+    });
+    await expect(
+      useTranscriptStore.getState().retryTranscript('t1', { profileId: 'online' }),
+    ).rejects.toThrow('app dictations only');
+    expect(mockTranscribeAndCleanup).not.toHaveBeenCalled();
+  });
+
+  it('keeps an Offline rerun off every server: no analytics event, flagged local-only', async () => {
+    useTranscriptStore.setState({ transcripts: [appRecording()] });
+    mockTranscribeAndCleanup.mockResolvedValueOnce({
+      text: 'We met Monday.',
+      originalText: 'we met monday',
+      cleanupApplied: true,
+      fusedCleanup: false,
+      transcription: { text: 'We met Monday.', provider: 'local', duration: 2 },
+    });
+    const saved = await useTranscriptStore
+      .getState()
+      .retryTranscript('t1', { profileId: 'offline' });
+    expect(saved.localOnly).toBe(true);
+    expect(mockLogTranscriptionCompleted).not.toHaveBeenCalled();
+  });
+
+  it('sends a comparison under its own durable job id, never the Retry id a restart would settle onto the row', async () => {
+    useTranscriptStore.setState({ transcripts: [appRecording()] });
+    mockTranscribeAndCleanup.mockResolvedValueOnce({
+      text: 'We met Monday.',
+      originalText: 'we met monday',
+      cleanupApplied: true,
+      fusedCleanup: false,
+      transcription: {
+        text: 'We met Monday.',
+        provider: 'cloud',
+        duration: 2,
+        guardedTransferIds: ['transfer-1'],
+      },
+    });
+    await useTranscriptStore.getState().retryTranscript('t1', { profileId: 'online' });
+    const sent = mockTranscribeAndCleanup.mock.calls.at(-1)![0] as { jobId: string };
+    expect(sent.jobId).toMatch(/-compare-\d+$/);
+    expect(sent.jobId).not.toMatch(/-retry-/);
+  });
+
+  it('tells an ordinary Retry already underway to stop sending once its row is deleted', async () => {
     useTranscriptStore.setState({ transcripts: [failedTranscript()] });
     const seen: boolean[] = [];
     mockTranscribeAndCleanup.mockImplementationOnce(
@@ -1801,5 +2056,655 @@ describe('an ordinary Retry already underway', () => {
       .retryTranscript('t1')
       .catch(() => undefined);
     expect(seen).toEqual([false, true]);
+  });
+
+  it('tells the cleanup pass to stop once the compared recording is gone, so no unfinished comparison sends', async () => {
+    useTranscriptStore.setState({ transcripts: [appRecording()] });
+    let seen: boolean[] = [];
+    mockTranscribeAndCleanup.mockImplementationOnce(
+      async (_request: unknown, lifecycle?: { shouldCancel?: () => boolean }) => {
+        seen.push(lifecycle?.shouldCancel?.() === true);
+        useTranscriptStore.setState({ transcripts: [] });
+        seen.push(lifecycle?.shouldCancel?.() === true);
+        throw new Error('stopped');
+      },
+    );
+    await useTranscriptStore
+      .getState()
+      .retryTranscript('t1', { profileId: 'online' })
+      .catch(() => undefined);
+    expect(seen).toEqual([false, true]);
+  });
+
+  it('saves, reports and syncs nothing when Clear removed the source mid-rerun, and leaves its kept copy to the index', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(Platform, 'OS')!;
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+    useTranscriptStore.setState({ transcripts: [appRecording()] });
+    mockTranscribeAndCleanup.mockImplementationOnce(async () => {
+      useTranscriptStore.setState({ transcripts: [] });
+      return {
+        text: 'We met Monday.',
+        originalText: 'we met monday',
+        cleanupApplied: true,
+        fusedCleanup: false,
+        transcription: {
+          text: 'We met Monday.',
+          provider: 'cloud',
+          duration: 2,
+          guardedTransferIds: ['transfer-1'],
+        },
+      };
+    });
+    try {
+      await useTranscriptStore.getState().retryTranscript('t1', { profileId: 'online' });
+    } finally {
+      Object.defineProperty(Platform, 'OS', descriptor);
+    }
+    expect(useTranscriptStore.getState().transcripts).toEqual([]);
+    expect(mockLogTranscriptionCompleted).not.toHaveBeenCalled();
+    // The kept copy belongs to the index, which erases it, never the rerun.
+    expect(mockDeleteManagedTranscriptAudio).not.toHaveBeenCalled();
+  });
+
+  it('never deletes the kept copy of a cleared source, however many reruns were running', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(Platform, 'OS')!;
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+    const row = appRecording();
+    useTranscriptStore.setState({ transcripts: [row], isLoaded: true });
+    const releases: Array<() => void> = [];
+    const result = {
+      text: 'We met Monday.',
+      originalText: 'we met monday',
+      cleanupApplied: true,
+      fusedCleanup: false,
+      transcription: {
+        text: 'We met Monday.',
+        provider: 'cloud',
+        duration: 2,
+        guardedTransferIds: ['transfer-1'],
+      },
+    };
+    mockTranscribeAndCleanup.mockImplementation(
+      () => new Promise((resolve) => releases.push(() => resolve(result))),
+    );
+    try {
+      const first = useTranscriptStore.getState().retryTranscript('t1', { profileId: 'online' });
+      const second = useTranscriptStore.getState().retryTranscript('t1', { profileId: 'online' });
+      await jest.requireActual<typeof import('timers/promises')>('timers/promises').setImmediate();
+      expect(releases).toHaveLength(2);
+      await useTranscriptStore.getState().clearTranscripts();
+      // Clear removes the row's own file once; a rerun reading the kept copy never adds a delete.
+      expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledTimes(1);
+      releases[0]();
+      await first;
+      releases[1]();
+      await second;
+      expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(Platform, 'OS', descriptor);
+    }
+  });
+
+  it('adds the rerun as its own row and leaves the recording row and its audio for Retry', async () => {
+    const original = { ...appRecording(), clientTranscriptionId: 'recording-t1', retryCount: 2 };
+    useTranscriptStore.setState({ transcripts: [original] });
+    mockTranscribeAndCleanup.mockResolvedValueOnce({
+      text: 'We met Monday.',
+      originalText: 'we met monday',
+      cleanupApplied: true,
+      fusedCleanup: false,
+      transcription: { text: 'We met Monday.', provider: 'local', duration: 2 },
+    });
+    const added = await useTranscriptStore
+      .getState()
+      .retryTranscript('t1', { profileId: 'offline' });
+    const rows = useTranscriptStore.getState().transcripts;
+    expect(rows).toHaveLength(2);
+    expect(rows.find((row) => row.id === 't1')).toEqual(original);
+    expect(added.id).not.toBe('t1');
+    expect(added.clientTranscriptionId).not.toBe('recording-t1');
+    expect(added.status).toBe('completed');
+    expect(mockDeleteManagedTranscriptAudio).not.toHaveBeenCalled();
+  });
+
+  it('sends a comparison as a guarded take of its own, for Cloud and for BYOK alike', async () => {
+    useTranscriptStore.setState({ transcripts: [appRecording()] });
+    await useTranscriptStore.getState().retryTranscript('t1', { profileId: 'online' });
+    const sent = mockTranscribeAndCleanup.mock.calls.at(-1)![0] as {
+      jobId: string;
+      guardedTake?: { takeId: string; attempt: number };
+    };
+    expect(owner.created).toEqual([sent.jobId]);
+    expect(sent.guardedTake).toMatchObject({ takeId: sent.jobId, attempt: 0 });
+  });
+
+  it('does not send the recording again while an earlier comparison of it is still unsettled', async () => {
+    useTranscriptStore.setState({ transcripts: [appRecording()] });
+    owner.live.push('job-1-compare-1731000000000');
+    await expect(
+      useTranscriptStore.getState().retryTranscript('t1', { profileId: 'online' }),
+    ).rejects.toThrow('earlier comparison');
+    expect(mockTranscribeAndCleanup).not.toHaveBeenCalled();
+    expect(owner.created).toEqual([]);
+  });
+
+  it('sends nothing and leaves no live placeholder when the recording is deleted while its copy is made', async () => {
+    useTranscriptStore.setState({ transcripts: [appRecording()] });
+    const authority = (
+      jest.requireMock('../../../modules/app-group-storage/src') as {
+        AppGroupStorage: { takeAuthority: { retainAudio: jest.Mock } };
+      }
+    ).AppGroupStorage.takeAuthority;
+    authority.retainAudio.mockImplementationOnce(async (id: string) => {
+      useTranscriptStore.setState({ transcripts: [] });
+      return `file://docs/transcript-audio/${id}.m4a`;
+    });
+    mockTakeCancel.mockClear();
+    await expect(
+      useTranscriptStore.getState().retryTranscript('t1', { profileId: 'online' }),
+    ).rejects.toThrow('deleted before the comparison');
+    expect(mockTranscribeAndCleanup).not.toHaveBeenCalled();
+    expect(mockTakeCancel).toHaveBeenCalledWith(owner.created[0]);
+    expect(mockErasePendingAudio).toHaveBeenCalled();
+  });
+
+  it('lets a second comparison run after the first one succeeded, while its take is still live', async () => {
+    useTranscriptStore.setState({ transcripts: [appRecording()] });
+    const clock = jest.spyOn(Date, 'now');
+    clock.mockReturnValue(1731000000000);
+    await useTranscriptStore.getState().retryTranscript('t1', { profileId: 'online' });
+    const [first] = owner.created;
+    // The owner keeps a settled take live until its audio release finishes.
+    owner.live.push(first);
+    expect(owner.winners.get(first)?.historyAcknowledged).toBe(true);
+    clock.mockReturnValue(1731000005000);
+    await useTranscriptStore.getState().retryTranscript('t1', { profileId: 'offline' });
+    clock.mockRestore();
+    expect(owner.created).toEqual([first, 'job-1-compare-1731000005000']);
+  });
+
+  it('asks the owner to keep no audio for a comparison, so the recording keeps its own seven days', async () => {
+    useTranscriptStore.setState({ transcripts: [appRecording()] });
+    await useTranscriptStore.getState().retryTranscript('t1', { profileId: 'online' });
+    const { decodeNativeTakeContext } = jest.requireActual<
+      typeof import('@/lib/nativeKeyboardContext')
+    >('@/lib/nativeKeyboardContext');
+    expect(
+      decodeNativeTakeContext(owner.contexts.get(owner.created[0])!).keepAudio,
+    ).toBeUndefined();
+  });
+
+  it('cancels a restarted comparison whose recording was cleared, and publishes nothing', async () => {
+    useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+    mockGetTranscripts.mockResolvedValue([]);
+    owner.live.push('job-1-compare-1731000000000');
+    owner.contexts.set(
+      'job-1-compare-1731000000000',
+      jest
+        .requireActual<typeof import('@/lib/nativeKeyboardContext')>('@/lib/nativeKeyboardContext')
+        .encodeNativeAppContext({
+          route: { provider: 'cloud' },
+          language: null,
+          localModel: null,
+          cleanupEnabled: true,
+          usageIdentity: null,
+        }),
+    );
+    owner.winners.set('job-1-compare-1731000000000', {
+      ordinal: 0,
+      version: 'w-1',
+      silent: false,
+      historyAcknowledged: false,
+      payload: '{}',
+    });
+    const cancel = jest.fn();
+    (
+      jest.requireMock('../../../modules/app-group-storage/src') as {
+        AppGroupStorage: { takeAuthority: Record<string, unknown> };
+      }
+    ).AppGroupStorage.takeAuthority.cancel = cancel;
+    await useTranscriptStore.getState().loadTranscripts();
+    expect(cancel).toHaveBeenCalledWith('job-1-compare-1731000000000');
+    expect(useTranscriptStore.getState().transcripts).toEqual([]);
+  });
+
+  describe('when the compared recording is deleted', () => {
+    const takeId = 'job-1-compare-1731000000000';
+    const placeholder = (): Transcript =>
+      ({
+        ...appRecording(),
+        id: takeId,
+        jobId: takeId,
+        status: 'failed',
+        takeTracked: true,
+      }) as Transcript;
+    const asIos = async (run: () => Promise<void>): Promise<void> => {
+      const descriptor = Object.getOwnPropertyDescriptor(Platform, 'OS')!;
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' });
+      try {
+        await run();
+      } finally {
+        Object.defineProperty(Platform, 'OS', descriptor);
+      }
+    };
+
+    it('cancels the unfinished comparison takes and drops their rows before the verified erasure', async () => {
+      await asIos(async () => {
+        useTranscriptStore.setState({
+          transcripts: [appRecording(), placeholder()],
+          isLoaded: true,
+        });
+        owner.live.push(takeId);
+        mockTakeCancel.mockClear();
+        const order: string[] = [];
+        mockSaveTranscripts.mockImplementation(async (rows: Transcript[]) => {
+          order.push(`save:${rows.map((row) => row.id).join(',')}`);
+        });
+        mockErasePendingAudio.mockImplementationOnce(async () => {
+          order.push('erase');
+          return [];
+        });
+        await useTranscriptStore.getState().deleteTranscript('t1');
+        expect(mockTakeCancel).toHaveBeenCalledWith('t1');
+        expect(mockTakeCancel).toHaveBeenCalledWith(takeId);
+        expect(order).toEqual(['save:', 'erase']);
+        expect(useTranscriptStore.getState().transcripts).toEqual([]);
+      });
+    });
+
+    it('keeps an already saved comparison and its take, so it survives the next History load', async () => {
+      await asIos(async () => {
+        const saved = {
+          ...placeholder(),
+          status: 'completed',
+          text: 'Saved comparison',
+        } as Transcript;
+        useTranscriptStore.setState({ transcripts: [appRecording(), saved], isLoaded: true });
+        owner.live.push(takeId);
+        mockTakeCancel.mockClear();
+        let persisted: Transcript[] = [];
+        mockSaveTranscripts.mockImplementation(async (rows: Transcript[]) => {
+          persisted = rows;
+        });
+        await useTranscriptStore.getState().deleteTranscript('t1');
+        expect(mockTakeCancel).toHaveBeenCalledWith('t1');
+        expect(mockTakeCancel).not.toHaveBeenCalledWith(takeId);
+        expect(mockTakeCancel.mock.invocationCallOrder[0]).toBeLessThan(
+          mockErasePendingAudio.mock.invocationCallOrder[0],
+        );
+        expect(persisted.map((row) => row.id)).toEqual([takeId]);
+        useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+        mockGetTranscripts.mockResolvedValue(persisted);
+        await useTranscriptStore.getState().loadTranscripts();
+        expect(useTranscriptStore.getState().transcripts.map((row) => row.id)).toEqual([takeId]);
+      });
+    });
+
+    it('does not call the erasure confirmed when a comparison take could not be cancelled', async () => {
+      await asIos(async () => {
+        useTranscriptStore.setState({
+          transcripts: [appRecording(), placeholder()],
+          isLoaded: true,
+        });
+        owner.live.push(takeId);
+        mockTakeCancel.mockImplementation((id: string) => {
+          if (id === takeId) throw new Error('owner refused');
+        });
+        mockErasePendingAudio.mockResolvedValue([]);
+        try {
+          await useTranscriptStore.getState().deleteTranscript('t1');
+          expect(useTranscriptStore.getState().error).toMatch(/could not be confirmed erased/);
+          expect(useTranscriptStore.getState().erasureNotice).toBeTruthy();
+        } finally {
+          mockTakeCancel.mockReset();
+        }
+      });
+    });
+
+    it('cancels the unfinished comparison and removes its placeholder when the cloud tombstones the recording', async () => {
+      await asIos(async () => {
+        useTranscriptStore.setState({
+          transcripts: [{ ...appRecording(), cloudId: 'c1' } as Transcript, placeholder()],
+          isLoaded: true,
+        });
+        owner.live.push(takeId);
+        mockTakeCancel.mockClear();
+        let persisted: Transcript[] | undefined;
+        mockSaveTranscripts.mockImplementation(async (rows: Transcript[]) => {
+          persisted = rows;
+        });
+        await useTranscriptStore.getState().applySyncedTranscriptions([
+          {
+            id: 'c1',
+            deleted_at: '2026-01-01T00:00:00Z',
+          } as never,
+        ]);
+        expect(mockTakeCancel).toHaveBeenCalledWith(takeId);
+        expect(persisted).toEqual([]);
+        expect(useTranscriptStore.getState().transcripts).toEqual([]);
+      });
+    });
+
+    it('does not call a tombstone erasure confirmed when the comparison take could not be cancelled', async () => {
+      await asIos(async () => {
+        useTranscriptStore.setState({
+          transcripts: [{ ...appRecording(), cloudId: 'c1' } as Transcript, placeholder()],
+          isLoaded: true,
+        });
+        owner.live.push(takeId);
+        mockTakeCancel.mockImplementation(() => {
+          throw new Error('owner refused');
+        });
+        mockErasePendingAudio.mockResolvedValue([]);
+        try {
+          await useTranscriptStore
+            .getState()
+            .applySyncedTranscriptions([{ id: 'c1', deleted_at: '2026-01-01T00:00:00Z' } as never]);
+          expect(useTranscriptStore.getState().erasureNotice).toBeTruthy();
+        } finally {
+          mockTakeCancel.mockReset();
+        }
+      });
+    });
+
+    it('surfaces a refused erasure of the deleted recording and retries it when History next loads', async () => {
+      await asIos(async () => {
+        useTranscriptStore.setState({ transcripts: [appRecording()], isLoaded: true });
+        mockErasePendingAudio.mockResolvedValueOnce(['kept-t1.m4a']);
+        await useTranscriptStore.getState().deleteTranscript('t1');
+        expect(useTranscriptStore.getState().error).toMatch(/could not be confirmed erased/);
+        expect(useTranscriptStore.getState().erasureNotice).toMatch(
+          /could not be removed or confirmed erased/,
+        );
+        mockErasePendingAudio.mockClear();
+        mockGetTranscripts.mockResolvedValue([]);
+        useTranscriptStore.setState({ isLoaded: false });
+        await useTranscriptStore.getState().loadTranscripts();
+        expect(mockErasePendingAudio).toHaveBeenCalledTimes(1);
+        expect(useTranscriptStore.getState().erasureNotice).toBeNull();
+      });
+    });
+
+    it('removes the cancelled comparison row from persisted History when History loads', async () => {
+      useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+      mockGetTranscripts.mockResolvedValue([placeholder()]);
+      owner.live.push(takeId);
+      owner.contexts.set(
+        takeId,
+        jest
+          .requireActual<
+            typeof import('@/lib/nativeKeyboardContext')
+          >('@/lib/nativeKeyboardContext')
+          .encodeNativeAppContext({
+            route: { provider: 'cloud' },
+            language: null,
+            localModel: null,
+            cleanupEnabled: true,
+            usageIdentity: null,
+          }),
+      );
+      mockSaveTranscripts.mockClear();
+      mockErasePendingAudio.mockClear();
+      await useTranscriptStore.getState().loadTranscripts();
+      expect(mockSaveTranscripts).toHaveBeenCalledWith([]);
+      expect(mockSaveTranscripts.mock.invocationCallOrder[0]).toBeLessThan(
+        mockErasePendingAudio.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('refuses Retry of an unfinished comparison and sends nothing', async () => {
+      useTranscriptStore.setState({ transcripts: [placeholder()], isLoaded: true });
+      await expect(useTranscriptStore.getState().retryTranscript(takeId)).rejects.toThrow(
+        'was deleted',
+      );
+      expect(mockTranscribeAndCleanup).not.toHaveBeenCalled();
+    });
+  });
+
+  it('leaves a saved comparison alone when its recording is deleted', async () => {
+    const id = 'job-1-compare-1731000000000';
+    useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+    mockGetTranscripts.mockResolvedValue([
+      {
+        id,
+        jobId: id,
+        text: 'We met Monday.',
+        status: 'completed',
+        createdAt: 1731000000000,
+        updatedAt: 1731000000000,
+        provider: 'cloud',
+        takeTracked: true,
+        takeWinnerVersion: 'w-1',
+        retryCount: 0,
+      },
+    ]);
+    owner.contexts.set(
+      id,
+      jest
+        .requireActual<typeof import('@/lib/nativeKeyboardContext')>('@/lib/nativeKeyboardContext')
+        .encodeNativeAppContext({
+          route: { provider: 'cloud' },
+          language: null,
+          localModel: null,
+          cleanupEnabled: true,
+          usageIdentity: null,
+        }),
+    );
+    owner.live.push(id);
+    owner.winners.set(id, {
+      ordinal: 0,
+      version: 'w-1',
+      silent: false,
+      historyAcknowledged: true,
+      payload: '{}',
+    });
+    const cancel = jest.fn();
+    (
+      jest.requireMock('../../../modules/app-group-storage/src') as {
+        AppGroupStorage: { takeAuthority: Record<string, unknown> };
+      }
+    ).AppGroupStorage.takeAuthority.cancel = cancel;
+    await useTranscriptStore.getState().loadTranscripts();
+    expect(cancel).not.toHaveBeenCalled();
+    expect(useTranscriptStore.getState().transcripts.map((row) => row.id)).toEqual([id]);
+  });
+
+  it('does not let a failed comparison row carry a recovery past its deleted recording at restart', async () => {
+    const id = 'job-1-compare-1731000000000';
+    useTranscriptStore.setState({ transcripts: [], isLoaded: false });
+    mockGetTranscripts.mockResolvedValue([
+      failedTranscript({ id, jobId: id, requestContext: 'recording', takeTracked: true }),
+    ]);
+    owner.contexts.set(
+      id,
+      jest
+        .requireActual<typeof import('@/lib/nativeKeyboardContext')>('@/lib/nativeKeyboardContext')
+        .encodeNativeAppContext({
+          route: { provider: 'cloud' },
+          language: null,
+          localModel: null,
+          cleanupEnabled: true,
+          usageIdentity: null,
+        }),
+    );
+    owner.live.push(id);
+    owner.winners.set(id, {
+      ordinal: 0,
+      version: 'w-1',
+      silent: false,
+      historyAcknowledged: false,
+      payload: '{}',
+    });
+    const cancel = jest.fn();
+    (
+      jest.requireMock('../../../modules/app-group-storage/src') as {
+        AppGroupStorage: { takeAuthority: Record<string, unknown> };
+      }
+    ).AppGroupStorage.takeAuthority.cancel = cancel;
+    await useTranscriptStore.getState().loadTranscripts();
+    expect(cancel).toHaveBeenCalledWith(id);
+    expect(
+      useTranscriptStore.getState().transcripts.filter((row) => row.status === 'completed'),
+    ).toEqual([]);
+  });
+
+  it('does not publish a recovery that began before its recording was deleted', async () => {
+    const id = 'job-1-compare-1731000000000';
+    useTranscriptStore.setState({
+      isLoaded: true,
+      transcripts: [
+        failedTranscript({ id, jobId: id, requestContext: 'recording', takeTracked: true }),
+      ],
+    });
+    owner.contexts.set(
+      id,
+      jest
+        .requireActual<typeof import('@/lib/nativeKeyboardContext')>('@/lib/nativeKeyboardContext')
+        .encodeNativeAppContext({
+          route: { provider: 'cloud' },
+          language: null,
+          localModel: null,
+          cleanupEnabled: true,
+          usageIdentity: null,
+        }),
+    );
+    owner.live.push(id);
+    owner.winners.set(id, {
+      ordinal: 0,
+      version: 'w-1',
+      silent: false,
+      historyAcknowledged: false,
+      payload: '{}',
+    });
+    const cancel = jest.fn();
+    (
+      jest.requireMock('../../../modules/app-group-storage/src') as {
+        AppGroupStorage: { takeAuthority: Record<string, unknown> };
+      }
+    ).AppGroupStorage.takeAuthority.cancel = cancel;
+    await expect(useTranscriptStore.getState().saveTakeWinner(id)).resolves.toBe(false);
+    expect(cancel).toHaveBeenCalledWith(id);
+    expect(useTranscriptStore.getState().transcripts).toEqual([]);
+  });
+
+  it('writes no row when Clear removed the recording while the comparison was running', async () => {
+    useTranscriptStore.setState({ transcripts: [appRecording()] });
+    mockTranscribeAndCleanup.mockImplementationOnce(async () => {
+      useTranscriptStore.setState({ transcripts: [] });
+      return {
+        text: 'We met Monday.',
+        originalText: 'we met monday',
+        cleanupApplied: true,
+        fusedCleanup: false,
+        transcription: {
+          text: 'We met Monday.',
+          provider: 'cloud',
+          duration: 2,
+          guardedTransferIds: ['transfer-1'],
+        },
+      };
+    });
+    await useTranscriptStore
+      .getState()
+      .retryTranscript('t1', { profileId: 'online' })
+      .catch(() => undefined);
+    expect(useTranscriptStore.getState().transcripts).toEqual([]);
+    expect(mockLogTranscriptionCompleted).not.toHaveBeenCalled();
+  });
+
+  it('never sends a Local Mode recording through any profile, hybrid included', async () => {
+    mockProcessingModeState.activeMode = 'private';
+    useTranscriptStore.setState({ transcripts: [appRecording()] });
+    await expect(
+      useTranscriptStore.getState().retryTranscript('t1', { profileId: 'hybrid' }),
+    ).rejects.toThrow('unavailable in Local Mode');
+    expect(mockTranscribeAndCleanup).not.toHaveBeenCalled();
+  });
+
+  it('refuses an online profile for a take that stayed on this iPhone', async () => {
+    useTranscriptStore.setState({
+      transcripts: [failedTranscript({ requestContext: 'recording', localOnly: true })],
+    });
+    await expect(
+      useTranscriptStore.getState().retryTranscript('t1', { profileId: 'online' }),
+    ).rejects.toThrow('stays on this iPhone');
+    expect(mockTranscribeAndCleanup).not.toHaveBeenCalled();
+  });
+  // OPEN-71 finding 3: a settled take keeps its row; the rerun is a second, separate result.
+  describe('a settled take whose audio the kept-audio index holds', () => {
+    const KEPT_URI = 'file://kept/t1.m4a';
+    const settledTake = (): Transcript => ({
+      ...appRecording(),
+      status: 'completed',
+      text: 'Original words.',
+      errorMessage: undefined,
+      audioUrl: undefined,
+      takeTracked: true,
+      takeWinnerVersion: 'v1',
+    });
+    const keep = (): void => {
+      mockLoadKeptTakeAudio.mockReturnValue([
+        { id: 't1', uri: KEPT_URI, expiresAt: Date.now() + 60_000 },
+      ]);
+    };
+
+    it('adds its own row from the kept copy and leaves the take row, the owner and the copy alone', async () => {
+      keep();
+      const original = settledTake();
+      useTranscriptStore.setState({ transcripts: [original] });
+      mockTranscriptAudioExists.mockResolvedValue(true);
+      mockTranscribeAndCleanup.mockResolvedValueOnce({
+        text: 'We met Monday.',
+        originalText: 'we met monday',
+        cleanupApplied: true,
+        fusedCleanup: false,
+        transcription: { text: 'We met Monday.', provider: 'local', duration: 2 },
+      });
+      const added = await useTranscriptStore
+        .getState()
+        .retryTranscript('t1', { profileId: 'offline' });
+      expect(mockRetryNativeKeyboardTake).not.toHaveBeenCalled();
+      // An on-device run reads the kept copy, converting it to WAV.
+      expect(mockTranscodeToWav).toHaveBeenCalledWith(KEPT_URI);
+      expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
+        expect.objectContaining({ provider: 'local' }),
+        expect.anything(),
+      );
+      const rows = useTranscriptStore.getState().transcripts;
+      expect(rows).toHaveLength(2);
+      expect(rows.find((row) => row.id === 't1')).toEqual(original);
+      expect(added.id).not.toBe('t1');
+      // The comparison is a take of its own under the owner; the original take is never touched.
+      expect(added.id).toMatch(/^job-1-compare-\d+$/);
+      expect(added.takeTracked).toBe(true);
+      expect(owner.created).toEqual([added.id]);
+      expect(mockDeleteManagedTranscriptAudio).not.toHaveBeenCalled();
+    });
+
+    it('refuses once the kept copy is gone, sending nothing and leaving the row as it was', async () => {
+      mockLoadKeptTakeAudio.mockReturnValue([]);
+      const original = settledTake();
+      useTranscriptStore.setState({ transcripts: [original] });
+      await expect(
+        useTranscriptStore.getState().retryTranscript('t1', { profileId: 'offline' }),
+      ).rejects.toThrow('no longer kept');
+      expect(mockTranscribeAndCleanup).not.toHaveBeenCalled();
+      expect(mockRetryNativeKeyboardTake).not.toHaveBeenCalled();
+      expect(useTranscriptStore.getState().transcripts).toEqual([original]);
+    });
+
+    it('lists only the profiles that may run it: none without a copy, Offline only when it stayed local', () => {
+      const { eligibleTryWithProfiles } =
+        jest.requireActual<typeof import('@/lib/tryWithProfiles')>('@/lib/tryWithProfiles');
+      mockLoadKeptTakeAudio.mockReturnValue([]);
+      expect(eligibleTryWithProfiles(settledTake())).toEqual([]);
+      keep();
+      const names = (row: Transcript): string[] =>
+        eligibleTryWithProfiles(row).map((profile) => profile.id);
+      expect(names({ ...settledTake(), localOnly: true })).toEqual(['offline']);
+      expect(names(settledTake())).toContain('hybrid');
+      mockProcessingModeState.activeMode = 'private';
+      expect(names(settledTake())).toEqual([]);
+    });
   });
 });
