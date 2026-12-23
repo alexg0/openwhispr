@@ -197,7 +197,7 @@ jobs:
 
   ios-build:
     name: Mobile unsigned iOS build
-    needs: changes
+    needs: [changes, lockfile]
     if: needs.changes.outputs.mobile == 'true'
     # Compiles the generated app and its keyboard, share and activity extensions against the real
     # ExpoModulesCore and Apple SDK, which the macOS stand-in typecheck cannot reach.
