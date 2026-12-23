@@ -28,7 +28,11 @@ import {
   retriesBeforeFallback,
   type FailureKind,
 } from './profileFallback';
-import { OUTPUT_PLACEHOLDER, type ResolvedProfile } from './dictationProfiles';
+import {
+  isRawDefaultCleanupProfile,
+  OUTPUT_PLACEHOLDER,
+  type ResolvedProfile,
+} from './dictationProfiles';
 import { TONE_INSTRUCTIONS } from '@/services/agent/composerPrompt';
 import { resolveMobileInferenceRoute } from './mobileProviders';
 import { isUsageLimitError } from './usageLimitError';
@@ -357,8 +361,8 @@ function finishCleaned(
 }
 
 // A profile's cleanup stage. Automatic runs the online model first; a failure Offline can answer
-// runs this stage again on Apple Intelligence with the Offline prompt. Every reason, including a
-// language check that kept the raw text, goes in the run record.
+// runs this stage again, which types the recognizer's text when the stage has the default prompt.
+// Every reason, including a language check that kept the raw text, goes in the run record.
 // Tone is configured apart from the profile's cleanup prompt. A hosted provider gets it as its own
 // tone-only pass over the profile's text, with a prompt built here so the global custom cleanup
 // prompt, which suppresses tones, never takes part. Cloud applies the tone inside the profile's
@@ -518,6 +522,7 @@ async function finishSerialTranscription(
   ) {
     return rawTranscriptResult(transcription);
   }
+  if (isRawDefaultCleanupProfile(request.profile)) return rawTranscriptResult(transcription);
   if (!request.profile?.cleanupOptions.prompt && (await skipsLocalModeCleanup(request))) {
     return rawTranscriptResult(transcription);
   }

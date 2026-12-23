@@ -129,8 +129,8 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
   const language = getPreferredTranscriptionLanguage() ?? null;
   const route = dictationRoute();
   const guest = requiresRealAccount(user);
-  // With the built-in Offline profile in effect the app cleans with its prompt and never the global
-  // custom one, so the global prompt neither routes nor words the keyboard's cleanup.
+  // A profile whose default cleanup types the recognizer's text takes no global custom prompt, so
+  // that prompt neither routes nor words the keyboard's cleanup.
   const profileCleanupPrompt = Platform.OS === 'ios' ? activeOfflineCleanupPrompt() : undefined;
   const customCleanupPromptText = profileCleanupPrompt ? undefined : getActiveCustomCleanupPrompt();
   const preferredLanguage = config?.preferredLanguage;

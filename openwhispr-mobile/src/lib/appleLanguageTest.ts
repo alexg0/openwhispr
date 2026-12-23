@@ -19,9 +19,7 @@ export const SAMPLE_TAKES: Record<string, string> = {
   ar: 'يعني أعتقد أنه يجب علينا نقل الاجتماع إلى بعد ظهر الخميس إذا كان ذلك مناسبا للجميع',
 };
 
-export type LanguageTestResult =
-  | { outcome: 'raw'; sample: string }
-  | { outcome: 'no_sample' };
+export type LanguageTestResult = { outcome: 'raw'; sample: string } | { outcome: 'no_sample' };
 
 /** Default cleanup types the recognizer's text, so the sample is not sent to Apple's model. */
 export async function runAppleLanguageTest(code: string): Promise<LanguageTestResult> {

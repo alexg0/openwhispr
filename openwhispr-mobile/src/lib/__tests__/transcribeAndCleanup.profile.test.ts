@@ -346,6 +346,20 @@ describe('Apple cleanup and the default prompt', () => {
     expect(result.text).toBe(RAW);
   });
 
+  it('types the recognizer text for an unset prompt even when AI Models cleanup is already On-Device', async () => {
+    mockReason.mockResolvedValue({ text: 'A model rewrote this.', model: 'apple' });
+    const job = savedOffline({});
+    mockConfig = {
+      ...mockConfig,
+      inference: { dictation: { mode: 'openwhispr' }, cleanup: { mode: 'local' } },
+    };
+
+    const result = await run(job);
+
+    expect(mockReason).not.toHaveBeenCalled();
+    expect(result.text).toBe(RAW);
+  });
+
   it('types the recognizer text when Apple Intelligence is unavailable and Text Edit is installed', async () => {
     mockReadiness.mockResolvedValue({ status: 'unavailable', tokenCounting: false });
     const spy = jest.spyOn(LocalCleanupModels, 'resolveLocalCleanupChoice').mockResolvedValue({

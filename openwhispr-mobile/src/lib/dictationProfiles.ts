@@ -309,6 +309,18 @@ export interface ResolvedProfile {
   fallback?: ResolvedProfile;
 }
 
+/**
+ * A profile whose own cleanup stage is on-device with the default prompt. Default cleanup types the
+ * recognizer's text, whatever the profile's speech stage or the AI Models cleanup pick.
+ */
+export function isRawDefaultCleanupProfile(resolved: ResolvedProfile | undefined): boolean {
+  return (
+    resolved?.cleanup?.mode === 'local' &&
+    resolved.cleanupEnabled !== false &&
+    isDefaultProfileCleanupPrompt(resolved.cleanupOptions.prompt)
+  );
+}
+
 /** Offline sends nothing to any server: both stages run on this iPhone, or cleanup is off. */
 export function isOfflineProfile(resolved: ResolvedProfile | undefined): boolean {
   if (!resolved || resolved.fallback) return false;

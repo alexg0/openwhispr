@@ -15,8 +15,7 @@ import type { CloudAccess } from '@/lib/inferenceModes';
 import {
   findDictationProfile,
   getActiveDictationProfile,
-  isDefaultProfileCleanupPrompt,
-  isOfflineProfile,
+  isRawDefaultCleanupProfile,
   OFFLINE_CLEANUP_PROMPT,
   resolveDictationProfile,
   type DictationProfile,
@@ -74,9 +73,7 @@ export function activeProfileNeedsApp(): boolean {
   // The built-in Offline profile dictates in place and the snapshot carries its prompt
   // (`activeOfflineCleanupPrompt`); the default prompt types the recognizer's text on both sides, so
   // only an edited prompt needs the app.
-  const ownPrompt =
-    cleanupOptions.prompt?.trim() &&
-    !(isOfflineProfile(resolved) && isDefaultProfileCleanupPrompt(cleanupOptions.prompt));
+  const ownPrompt = cleanupOptions.prompt?.trim() && !isRawDefaultCleanupProfile(resolved);
   return Boolean(
     (cleanupSends &&
       (ownPrompt ||
@@ -88,9 +85,9 @@ export function activeProfileNeedsApp(): boolean {
 }
 
 /**
- * The built-in Offline profile's cleanup prompt while that profile is in effect and cleanup runs.
- * The app cleans with this prompt, never the global custom one, so the keyboard's in-place cleanup
- * must carry the same text.
+ * Set while the active profile's own cleanup is on-device with the default prompt and cleanup runs.
+ * That cleanup types the recognizer's text and sends no prompt, in the app and in the keyboard; the
+ * global custom prompt neither routes nor words it. The value only marks the case.
  */
 export function activeOfflineCleanupPrompt(): string | undefined {
   const profiles = useConfigStore.getState().config?.dictationProfiles;
@@ -99,11 +96,7 @@ export function activeOfflineCleanupPrompt(): string | undefined {
   const resolved = resolveDictationProfile(profile, (id) => findDictationProfile(profiles, id));
   const sends =
     resolved.cleanupEnabled !== false && useConfigStore.getState().config?.cleanupEnabled !== false;
-  return sends &&
-    isOfflineProfile(resolved) &&
-    isDefaultProfileCleanupPrompt(resolved.cleanupOptions.prompt)
-    ? OFFLINE_CLEANUP_PROMPT
-    : undefined;
+  return sends && isRawDefaultCleanupProfile(resolved) ? OFFLINE_CLEANUP_PROMPT : undefined;
 }
 
 // Required lazily: the auth store loads the auth client, which routing doesn't otherwise need.

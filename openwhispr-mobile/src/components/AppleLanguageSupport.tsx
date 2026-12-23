@@ -5,7 +5,7 @@ import { AppleLLM } from '../../modules/apple-llm/src';
 import { runAppleLanguageTest, type LanguageTestResult } from '@/lib/appleLanguageTest';
 
 const OUTCOME_TEXT: Record<LanguageTestResult['outcome'], string> = {
-  raw: "Typed as recognized: default cleanup doesn't rewrite your words",
+  raw: "Offline profiles type the words as recognized: their default cleanup doesn't rewrite them",
   no_sample: 'No sample text for this language',
 };
 

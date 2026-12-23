@@ -560,6 +560,27 @@ describe('activeOfflineCleanupPrompt', () => {
     expect(activeOfflineCleanupPrompt()).toBe(OFFLINE_CLEANUP_PROMPT);
   });
 
+  it('marks a saved profile that inherits local speech with an Apple text stage as default cleanup', () => {
+    mockState.config = {
+      ...mockState.config,
+      inference: { dictation: { mode: 'local', modelId: 'parakeet-v3' } },
+      dictationProfiles: {
+        activeId: 'mine',
+        profiles: [
+          {
+            id: 'mine',
+            name: 'Mine',
+            speech: { kind: 'settings' },
+            text: { kind: 'apple' },
+            cleanup: {},
+          },
+        ],
+      },
+    };
+    expect(activeOfflineCleanupPrompt()).toBe(OFFLINE_CLEANUP_PROMPT);
+    expect(activeProfileNeedsApp()).toBe(false);
+  });
+
   it('is nothing for an Offline profile whose prompt the user wrote', () => {
     const { DEFAULT_DICTATION_PROFILES } = jest.requireActual('../dictationProfiles');
     const offline = DEFAULT_DICTATION_PROFILES.find((p: { id: string }) => p.id === 'offline');
