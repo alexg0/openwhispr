@@ -199,10 +199,11 @@ jobs:
     name: Mobile unsigned iOS build
     needs: [changes, lockfile]
     if: needs.changes.outputs.mobile == 'true'
+    # One architecture (the Intel runner's own) halves the compile; both would not finish in an hour.
     # Compiles the generated app and its keyboard, share and activity extensions against the real
     # ExpoModulesCore and Apple SDK, which the macOS stand-in typecheck cannot reach.
     runs-on: macos-26-intel
-    timeout-minutes: 60
+    timeout-minutes: 120
     defaults:
       run:
         working-directory: openwhispr-mobile
@@ -239,6 +240,7 @@ jobs:
           SCHEME="${WORKSPACE%.xcworkspace}"
           xcodebuild build -workspace "$WORKSPACE" -scheme "$SCHEME" -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" -quiet
 
   mobile-status:
