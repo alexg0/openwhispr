@@ -17,7 +17,7 @@ jest.mock('@/data/remote/transcriptionsApi', () => ({
 }));
 
 let mockHistoryEpoch = 1;
-const mockApplySyncedTranscriptions = jest.fn(async () => undefined);
+const mockApplySyncedTranscriptions = jest.fn(async (..._args: unknown[]) => true);
 jest.mock('@/store/useTranscriptStore', () => ({
   useTranscriptStore: {
     getState: () => ({
@@ -159,5 +159,27 @@ describe('pullTranscriptions', () => {
 
     expect(mockApplySyncedTranscriptions).not.toHaveBeenCalled();
     expect(mockSyncState.has(TRANSCRIPTIONS_CURSOR_KEY)).toBe(false);
+  });
+
+  // A tombstone the take owner refused is read again, not skipped by a cursor that
+  // a later row moved forward.
+  it('keeps the cursor behind a refused tombstone and advances it once the tombstone is applied', async () => {
+    mockSyncState.set(TRANSCRIPTIONS_CURSOR_KEY, '2026-12-05T13:00:00.000Z');
+    const tombstone = remoteRow({
+      id: 'cloud-gone',
+      client_transcription_id: 'client-gone',
+      deleted_at: '2026-12-05T14:00:00.000Z',
+      updated_at: '2026-12-05T14:00:00.000Z',
+    });
+    const later = remoteRow({ id: 'cloud-later', updated_at: '2026-12-05T15:00:00.000Z' });
+    mockFetchTranscriptions.mockResolvedValue([tombstone, later]);
+    mockApplySyncedTranscriptions.mockResolvedValueOnce(false);
+
+    await pullTranscriptions();
+    expect(mockSyncState.get(TRANSCRIPTIONS_CURSOR_KEY)).toBe('2026-12-05T13:00:00.000Z');
+
+    await pullTranscriptions();
+    expect(mockApplySyncedTranscriptions).toHaveBeenLastCalledWith([tombstone, later], 1);
+    expect(mockSyncState.get(TRANSCRIPTIONS_CURSOR_KEY)).toBe('2026-12-05T15:00:00.000Z');
   });
 });

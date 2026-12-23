@@ -1,3 +1,4 @@
+import { isOfflineProfile, validateCustomJson } from '@/lib/dictationProfiles';
 import * as FileSystem from 'expo-file-system/legacy';
 import { importDictionaryCandidates } from '@/lib/dictionaryCandidates';
 import {
@@ -303,6 +304,16 @@ const isTransientUploadStatus = (status: number): boolean => status >= 500 && st
 // costs only time; without it one network blip forces the user to re-dictate.
 // Retries are billing-safe: requests carry a clientTranscriptionId the server
 // upserts usage rows on.
+// Read immediately before every speech send, after the asynchronous route, key and file
+// preparation: a recording deleted meanwhile sends nothing, and the failure is never retried.
+export function assertSourceKept(sourceGone: (() => boolean) | undefined): void {
+  if (!sourceGone?.()) return;
+  throw Object.assign(new Error('The recording was deleted before it was sent.'), {
+    name: 'AbortError',
+    retryable: false,
+  });
+}
+
 const uploadWithRetry = async (
   upload: () => Promise<UploadHttpResponse>,
   label: string,
@@ -498,6 +509,18 @@ const isWavAudio = (request: Pick<TranscriptionRequest, 'audioUri' | 'fileName' 
   return extension === 'wav' || extension === 'wave';
 };
 
+function speechExtraParameters(request: TranscriptionRequest): {
+  extraParameters?: Record<string, unknown>;
+} {
+  const custom = validateCustomJson(request.profile?.speechOptions?.customJson);
+  return custom.ok && Object.keys(custom.value).length > 0 ? { extraParameters: custom.value } : {};
+}
+
+// Only a Retry names a job id of the form <job>-retry-<n>; ordinary Cloud dictation and the wand keep
+// their own transport.
+const isLegacyRetryJob = (jobId: string | undefined): boolean =>
+  !!jobId && /-retry-\d+$/.test(jobId);
+
 export class TranscriptionService {
   static isAudioFormatUnsupportedError(error: unknown): boolean {
     if (error instanceof TranscriptionApiError) {
@@ -599,6 +622,7 @@ export class TranscriptionService {
       clientTranscriptionId?: string;
       guardedTake?: TranscriptionRequest['guardedTake'];
       fusedCleanup?: boolean;
+      sourceGone?: () => boolean;
     } = {},
   ): Promise<TranscriptionResponse> {
     const auth = useAuthStore.getState();
@@ -725,6 +749,7 @@ export class TranscriptionService {
             sessionCookie,
             null,
             options.guardedTake,
+            options.sourceGone,
           );
         } catch (oggSplitError) {
           // Chained, multiplexed, or oversized-header Ogg-Opus files cannot be container-split;
@@ -741,6 +766,7 @@ export class TranscriptionService {
             sessionCookie,
             CLOUD_CHUNK_SECONDS,
             options.guardedTake,
+            options.sourceGone,
           );
         }
       }
@@ -753,6 +779,7 @@ export class TranscriptionService {
           sessionCookie,
           CLOUD_CHUNK_SECONDS,
           options.guardedTake,
+          options.sourceGone,
         );
       }
     }
@@ -768,61 +795,61 @@ export class TranscriptionService {
       fileSizeBytes !== undefined &&
       fileSizeBytes <= CLOUD_INPROCESS_UPLOAD_LIMIT;
     const useBackgroundSession =
-      BackgroundUploader.isAvailable() && (!preferInProcessUpload || !!options.guardedTake);
+      BackgroundUploader.isAvailable() &&
+      (!preferInProcessUpload || !!options.guardedTake || isLegacyRetryJob(parameters.jobId));
     if (options.guardedTake) {
       declareGuardedManifest(options.guardedTake, ['whole']);
     }
 
     const uploadStartedAt = Date.now();
-    const response = await uploadWithRetry(
-      () =>
-        useBackgroundSession
-          ? (() => {
-              const guarded = options.guardedTake;
-              const transferId = guarded ? randomUUID() : undefined;
-              if (guarded && !transferId)
-                throw Object.assign(new Error('Guarded transfer identity is unavailable.'), {
-                  retryable: false,
-                });
-              return BackgroundUploader.upload({
-                url: `${API_ENDPOINTS.OPENWHISPR_API}${endpointPath}`,
-                fileUri: audioUri,
-                fileFieldName: 'file',
-                fileMimeType: finalMimeType,
-                fileName: uploadFileName,
-                parameters,
-                timeoutSeconds,
-                headers,
-                guardedPurpose: guarded
-                  ? options.fusedCleanup
-                    ? 'cloudFused'
-                    : 'cloudTranscribe'
-                  : undefined,
-                guardedTake:
-                  guarded && transferId
-                    ? {
-                        takeId: guarded.takeId,
-                        attempt: guarded.attempt,
-                        transferId,
-                        unit: 'whole',
-                      }
-                    : undefined,
-              }).then((result) => ({ ...result, guardedTransferId: transferId }));
-            })()
-          : FileSystem.uploadAsync(`${API_ENDPOINTS.OPENWHISPR_API}${endpointPath}`, audioUri, {
-              httpMethod: 'POST',
-              uploadType: FileSystem.FileSystemUploadType.MULTIPART,
-              // uploadAsync defaults to a background NSURLSession on iOS — the
-              // exact lazily-scheduled transport this path exists to avoid
-              // (observed: 24s for a 163KB clip until the app was foregrounded).
-              sessionType: FileSystem.FileSystemSessionType.FOREGROUND,
-              fieldName: 'file',
-              mimeType: finalMimeType,
+    const response = await uploadWithRetry(() => {
+      assertSourceKept(options.sourceGone);
+      return useBackgroundSession
+        ? (() => {
+            const guarded = options.guardedTake;
+            const transferId = guarded ? randomUUID() : undefined;
+            if (guarded && !transferId)
+              throw Object.assign(new Error('Guarded transfer identity is unavailable.'), {
+                retryable: false,
+              });
+            return BackgroundUploader.upload({
+              url: `${API_ENDPOINTS.OPENWHISPR_API}${endpointPath}`,
+              fileUri: audioUri,
+              fileFieldName: 'file',
+              fileMimeType: finalMimeType,
+              fileName: uploadFileName,
               parameters,
+              timeoutSeconds,
               headers,
-            }),
-      endpointLabel,
-    );
+              guardedPurpose: guarded
+                ? options.fusedCleanup
+                  ? 'cloudFused'
+                  : 'cloudTranscribe'
+                : undefined,
+              guardedTake:
+                guarded && transferId
+                  ? {
+                      takeId: guarded.takeId,
+                      attempt: guarded.attempt,
+                      transferId,
+                      unit: 'whole',
+                    }
+                  : undefined,
+            }).then((result) => ({ ...result, guardedTransferId: transferId }));
+          })()
+        : FileSystem.uploadAsync(`${API_ENDPOINTS.OPENWHISPR_API}${endpointPath}`, audioUri, {
+            httpMethod: 'POST',
+            uploadType: FileSystem.FileSystemUploadType.MULTIPART,
+            // uploadAsync defaults to a background NSURLSession on iOS — the
+            // exact lazily-scheduled transport this path exists to avoid
+            // (observed: 24s for a 163KB clip until the app was foregrounded).
+            sessionType: FileSystem.FileSystemSessionType.FOREGROUND,
+            fieldName: 'file',
+            mimeType: finalMimeType,
+            parameters,
+            headers,
+          });
+    }, endpointLabel);
     const uploadMs = Date.now() - uploadStartedAt;
 
     // No speech is an expected outcome (silence, background noise), not a
@@ -994,6 +1021,7 @@ export class TranscriptionService {
     sessionCookie: string,
     chunkSeconds: number | null,
     guardedTake?: TranscriptionRequest['guardedTake'],
+    sourceGone?: () => boolean,
   ): Promise<TranscriptionResponse> {
     try {
       if (guardedTake) {
@@ -1024,18 +1052,17 @@ export class TranscriptionService {
               }
             : parameters;
           try {
-            const response = await uploadWithRetry(
-              () =>
-                this.uploadAudioFile(
-                  chunkUris[index],
-                  chunkMimeType,
-                  chunkParameters,
-                  sessionCookie,
-                  guardedTake,
-                  `chunk-${index}`,
-                ),
-              'transcribe',
-            );
+            const response = await uploadWithRetry(() => {
+              assertSourceKept(sourceGone);
+              return this.uploadAudioFile(
+                chunkUris[index],
+                chunkMimeType,
+                chunkParameters,
+                sessionCookie,
+                guardedTake,
+                `chunk-${index}`,
+              );
+            }, 'transcribe');
             if (response.guardedTransferId) transferIds[index] = response.guardedTransferId;
             const parsedChunk = parseChunkTranscription(response);
             if (parsedChunk === null) heardNoSpeech = true;
@@ -1106,7 +1133,11 @@ export class TranscriptionService {
         code: 'BG_UPLOAD_GUARD_UNAVAILABLE',
       });
     }
-    if (BackgroundUploader.isAvailable() && (!preferInProcessUpload || guardedTake)) {
+    // A job id is admitted natively at dispatch, which Expo's queued upload cannot be.
+    if (
+      BackgroundUploader.isAvailable() &&
+      (!preferInProcessUpload || guardedTake || isLegacyRetryJob(parameters.jobId))
+    ) {
       const transferId = guardedTake ? randomUUID() : undefined;
       if (guardedTake && !transferId)
         throw Object.assign(new Error('Guarded transfer identity is unavailable.'), {
@@ -1246,6 +1277,7 @@ export class TranscriptionService {
         candidate.jobId,
         {
           endpointPath: TRANSCRIBE_AND_CLEAN_ENDPOINT,
+          sourceGone: candidate.sourceGone,
           endpointLabel: 'transcribe-clean',
           extraParameters,
           timeoutSeconds: candidate.timeoutSeconds ?? FUSED_CLEANUP_TIMEOUT_SECONDS,
@@ -1283,7 +1315,14 @@ export class TranscriptionService {
   static async transcribe(request: TranscriptionRequest): Promise<TranscriptionResponse> {
     const { audioUri, provider, language } = request;
     // Words fixed in the keyboard since the app last looked help this take, not only the next.
-    if (isDictationContext(request.requestContext)) importDictionaryCandidates();
+    // An Offline take sends nothing, and an imported word is marked for sync; the next foreground import
+    // takes it. Local speech with remote cleanup (Hybrid) is not Offline, so it still learns. A take
+    // without a pinned profile is judged by its own snapshotted cleanup route, never by speech alone.
+    const offline = request.profile
+      ? isOfflineProfile(request.profile)
+      : provider === 'local' &&
+        (request.cleanupEnabled === false || request.cleanupRoute?.mode === 'local');
+    if (!offline && isDictationContext(request.requestContext)) importDictionaryCandidates();
     if (
       request.guardedTake &&
       provider !== 'cloud' &&
@@ -1311,6 +1350,7 @@ export class TranscriptionService {
           clientTranscriptionId: candidate.clientTranscriptionId,
           guardedTake: candidate.guardedTake,
           timeoutSeconds: candidate.timeoutSeconds,
+          sourceGone: candidate.sourceGone,
         },
       );
 
@@ -1392,13 +1432,18 @@ export class TranscriptionService {
             throw new Error('Sign in with the account that recorded this take to retry it.');
         };
         verifyIdentity();
+        const verifyBeforeSend = () => {
+          assertSourceKept(request.sourceGone);
+          verifyIdentity();
+        };
         const { guardedTransferId: retriedTransferId, ...result } = await transcribeWithProvider({
           route,
-          verifyIdentity,
+          verifyIdentity: verifyBeforeSend,
           audioUri,
           fileName: request.fileName,
           mimeType: request.mimeType,
           ...hints,
+          ...speechExtraParameters(request),
           routeSnapshot,
           ...(guardedTransfer ? { guardedTake: guardedTransfer } : {}),
         }).catch((error: unknown) => {

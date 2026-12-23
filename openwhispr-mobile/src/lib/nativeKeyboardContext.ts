@@ -3,6 +3,7 @@ import type { KeyboardTone } from '@/types';
 import { decodeKeyboardInferenceRoute } from '@/lib/keyboardInferenceRoute';
 import { KEYBOARD_TONES } from '@/lib/keyboardTone';
 import { isLocalModelKey, type LocalModelKey } from '@/lib/localModelCatalog';
+import { sanitizeResolvedProfile, type ResolvedProfile } from '@/lib/dictationProfiles';
 
 export interface NativeTakeContext {
   version: 1;
@@ -16,6 +17,11 @@ export interface NativeTakeContext {
   usageIdentity: { userId: string; isAnonymous: boolean } | null;
   usageId?: string;
   cloudFallbackConsent?: boolean;
+  // The dictation profile an app or keyboard take runs with; upload takes never carry one.
+  profile?: ResolvedProfile;
+  // Set when the person's keep-recent-recordings setting was on as an app Home or keyboard take
+  // began; the store copies the recording aside when it settles the winner. Uploads never carry it.
+  keepAudio?: true;
 }
 
 export type NativeKeyboardContext = NativeTakeContext & { source: 'keyboard' };
@@ -44,6 +50,9 @@ export function decodeNativeTakeContext(raw: string): NativeTakeContext {
       (value.localModel !== null &&
         (typeof value.localModel !== 'string' || !isLocalModelKey(value.localModel))) ||
       typeof value.cleanupEnabled !== 'boolean' ||
+      (value.profile !== undefined &&
+        (value.source === 'upload' || sanitizeResolvedProfile(value.profile) === undefined)) ||
+      (value.keepAudio !== undefined && (value.keepAudio !== true || value.source === 'upload')) ||
       (value.usageId !== undefined &&
         (typeof value.usageId !== 'string' || !value.usageId || value.usageId.length > 128)) ||
       (identity !== null &&
@@ -67,6 +76,10 @@ export function decodeNativeTakeContext(raw: string): NativeTakeContext {
       usageIdentity: owner && { userId: owner.userId, isAnonymous: owner.isAnonymous },
       ...(typeof value.usageId === 'string' ? { usageId: value.usageId } : {}),
       ...(value.cloudFallbackConsent === true ? { cloudFallbackConsent: true } : {}),
+      ...(value.keepAudio === true ? { keepAudio: true as const } : {}),
+      ...(value.profile !== undefined
+        ? { profile: sanitizeResolvedProfile(value.profile) as ResolvedProfile }
+        : {}),
     };
   } catch {
     throw new Error('The original recording settings are unavailable.');
@@ -132,5 +145,7 @@ export function encodeNativeKeyboardContext(
       isAnonymous: input.usageIdentity.isAnonymous,
     },
     ...(input.usageId === undefined ? {} : { usageId: input.usageId }),
+    ...(input.profile ? { profile: input.profile } : {}),
+    ...(input.keepAudio ? { keepAudio: true } : {}),
   } satisfies NativeKeyboardContext);
 }

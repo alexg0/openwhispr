@@ -2,11 +2,14 @@ import { DEFAULT_CLEANUP_PROMPT } from '@/config/prompts/registry';
 import languageRegistry from '@/config/languageRegistry.json';
 import { TONE_INSTRUCTIONS, TONE_PRIORITY_INSTRUCTION } from '@/services/agent/composerPrompt';
 import { sharedDictionaryHint } from '@/lib/sharedDictionaryHints';
-import type { ReasoningRequest } from '@/types';
+import { renderCleanupPrompt } from '@/lib/dictationProfiles';
+import type { ProfileCleanup, ReasoningRequest } from '@/types';
 
 export interface ProviderPrompt {
   systemPrompt: string;
   text: string;
+  /** A profile prompt: one user message, no system turn. */
+  userOnly?: boolean;
 }
 
 // Wording mirrors the server's getSystemPrompt (openwhispr-api lib/prompts.ts),
@@ -133,8 +136,20 @@ export function appendCleanupPromptSuffixes(
   return parts.join('\n\n');
 }
 
+// The profile prompt is sent whole as the user message. The dictionary joins it as a closing
+// paragraph, and neither the tone nor a language line does: tone is configured apart from cleanup.
+function buildProfilePrompt(request: ReasoningRequest, profile: ProfileCleanup): ProviderPrompt {
+  const words = request.customDictionary?.map((word) => word.trim()).filter(Boolean) ?? [];
+  const shared = request.sharedDictionary?.map((word) => word.trim()).filter(Boolean) ?? [];
+  const parts = [renderCleanupPrompt(profile.prompt, request.text)];
+  if (words.length) parts.push(DICTIONARY_PREFIX + words.join(', '));
+  if (shared.length) parts.push(sharedDictionaryHint(shared));
+  return { systemPrompt: '', text: parts.join('\n\n'), userOnly: true };
+}
+
 export function buildProviderPrompt(request: ReasoningRequest): ProviderPrompt {
   if (request.systemPrompt) return { systemPrompt: request.systemPrompt, text: request.text };
+  if (request.profile) return buildProfilePrompt(request, request.profile);
   const agentName = request.agentName?.trim() ?? '';
   const customPrompt = request.customPrompt?.trim() ? request.customPrompt : undefined;
   const template = customPrompt ?? DEFAULT_CLEANUP_PROMPT;

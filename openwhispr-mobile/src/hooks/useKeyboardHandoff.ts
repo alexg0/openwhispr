@@ -14,6 +14,7 @@ import { useKeyboardRecoveryStore } from '@/store/useKeyboardRecoveryStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 import { useTranscriptStore } from '@/store/useTranscriptStore';
 import { releaseWinnerAudio } from '@/lib/releaseWinnerAudio';
+import { keepsSuccessfulAudio, keepTakeAudio, keptAudioEpoch } from '@/lib/keptTakeAudio';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useConfigStore } from '@/store/useConfigStore';
 import { getPickedLocalModel } from '@/lib/inferenceRouting';
@@ -30,6 +31,9 @@ import {
 import { cleanupTranscript } from '@/lib/cleanupTranscript';
 import { prewarmLocalCleanup } from '@/lib/prewarmLocalCleanup';
 import { transcribeAndCleanup } from '@/lib/transcribeAndCleanup';
+import { runWithProfileFallback } from '@/lib/runWithProfileFallback';
+import { isOfflineProfile } from '@/lib/dictationProfiles';
+import type { TranscriptionRequest } from '@/types';
 import { snapshotKeyboardTone, readKeyboardToneSnapshot } from '@/lib/keyboardToneSync';
 import {
   snapshotKeyboardTranslation,
@@ -269,15 +273,25 @@ export function useKeyboardHandoff(
       translationTarget: string | null,
     ): void => {
       const identity = dictationCaptureRef.current?.context.identity;
+      // The profile's own stage choices travel in the context; they never ride in the route.
+      const {
+        profile,
+        localModel: profileModel,
+        cleanupEnabled: profileCleanup,
+        ...plainRoute
+      } = route;
       AppGroupStorage.takeAuthority.bindContext(
         jobId,
         encodeNativeKeyboardContext({
-          route,
+          route: plainRoute,
           tone,
           translationTarget,
           language: getPreferredTranscriptionLanguage() ?? null,
-          localModel: getPickedLocalModel('dictation') ?? null,
-          cleanupEnabled: useConfigStore.getState().config?.cleanupEnabled ?? true,
+          localModel: profileModel ?? getPickedLocalModel('dictation') ?? null,
+          cleanupEnabled:
+            profileCleanup !== false && (useConfigStore.getState().config?.cleanupEnabled ?? true),
+          ...(profile ? { profile } : {}),
+          ...(keepsSuccessfulAudio() ? { keepAudio: true as const } : {}),
           usageIdentity: identity
             ? { userId: identity.userId, isAnonymous: identity.isAnonymous }
             : null,
@@ -780,7 +794,7 @@ export function useKeyboardHandoff(
       const keyboardTone = snapshotKeyboardTone(jobId);
       const translationTarget = snapshotKeyboardTranslation(jobId, accountForJob());
       try {
-        const route = snapshotKeyboardInferenceRoute(jobId);
+        const route = snapshotKeyboardInferenceRoute(jobId, { assistant: !!agentJob });
         captureDictationForJob(jobId);
         bindKeyboardTakeContext(jobId, route, keyboardTone, translationTarget);
       } catch {
@@ -982,6 +996,7 @@ export function useKeyboardHandoff(
         }
         const provider = jobRoute.provider;
         const transcriptId = jobId;
+        let attemptOrdinal = 0;
         const settleNativeSilence = (): boolean => {
           if (!nativeContext) return false;
           const disposition =
@@ -1010,6 +1025,7 @@ export function useKeyboardHandoff(
           ? (nativeContext.translationTarget ?? undefined)
           : (readKeyboardTranslationSnapshot(jobId) ?? undefined);
         let retainedAudioUrl: string | null = null;
+        const keepEpoch = keptAudioEpoch();
 
         const flagNoSpeech = () => {
           releaseLocalRecordingHold(jobId);
@@ -1130,6 +1146,7 @@ export function useKeyboardHandoff(
             const failed = {
               id: transcriptId,
               ...(nativeContext ? { takeTracked: true } : {}),
+              ...(isOfflineProfile(nativeContext?.profile) ? { localOnly: true } : {}),
               audioUrl: retainedAudioUrl,
               audioFileName: fileName,
               audioMimeType: mimeType,
@@ -1239,7 +1256,28 @@ export function useKeyboardHandoff(
           if (nativeContext) AppGroupStorage.takeAuthority.bindProvider(jobId, 0, provider);
           let transcribeStartedAt = Date.now();
           let cleanupStartedAt = Date.now();
-          const processed = await transcribeAndCleanup(
+          const runKeyboardAttempt = async (
+            request: TranscriptionRequest,
+            callbacks: Parameters<typeof transcribeAndCleanup>[1],
+          ) => {
+            if (!nativeContext?.profile?.fallback || !request.guardedTake)
+              return transcribeAndCleanup(request, callbacks);
+            const attempt = await runWithProfileFallback({
+              id: jobId,
+              request: request as TranscriptionRequest & {
+                guardedTake: NonNullable<TranscriptionRequest['guardedTake']>;
+              },
+              profile: nativeContext.profile,
+              authority: AppGroupStorage.takeAuthority,
+              mayWrite: () => isCurrentJob(jobId),
+              process: (next) => transcribeAndCleanup(next, callbacks),
+              onFallbackAttempt: (next) => {
+                attemptOrdinal = next;
+              },
+            });
+            return attempt.result;
+          };
+          const processed = await runKeyboardAttempt(
             {
               audioUri: retainedAudioUrl,
               provider,
@@ -1256,6 +1294,7 @@ export function useKeyboardHandoff(
               purpose: 'dictation',
               localModel: nativeContext?.localModel,
               cleanupEnabled: nativeContext?.cleanupEnabled,
+              ...(nativeContext?.profile ? { profile: nativeContext.profile } : {}),
               guardedTake: nativeContext
                 ? { takeId: jobId, attempt: 0, usageIdentity: nativeContext.usageIdentity }
                 : undefined,
@@ -1381,6 +1420,7 @@ export function useKeyboardHandoff(
                 requestContext: 'keyboard',
                 keyboardTone,
                 translatedTo: processed.translatedTo,
+                ...(isOfflineProfile(nativeContext.profile) ? { localOnly: true } : {}),
                 createdAt: now,
                 updatedAt: now,
                 status: 'completed',
@@ -1389,10 +1429,11 @@ export function useKeyboardHandoff(
               (id) => useTranscriptStore.getState().saveTakeWinner(id),
               () => isCurrentJob(jobId),
               processed.transcription.guardedTransferIds,
+              attemptOrdinal,
             );
             if (result.copyError)
               console.warn('[keyboard-handoff] clipboard delivery refused:', result.copyError);
-            if (result.staged && captureContext) {
+            if (result.staged && captureContext && !isOfflineProfile(nativeContext.profile)) {
               recordDictationCompleted({
                 context: captureContext,
                 captureId: jobId,
@@ -1424,6 +1465,16 @@ export function useKeyboardHandoff(
             });
           }
           await Clipboard.setStringAsync(finalText);
+
+          if (retainedAudioUrl && keepsSuccessfulAudio()) {
+            await keepTakeAudio({
+              id: transcriptId,
+              sourceUri: retainedAudioUrl,
+              fileName,
+              mimeType,
+              mayKeep: () => keptAudioEpoch() === keepEpoch,
+            }).catch(() => undefined);
+          }
 
           // Once the keyboard has the text, a failed history save must not keep the
           // recovery entry: its retry would repeat paid cleanup and insert the text again.
@@ -1472,14 +1523,17 @@ export function useKeyboardHandoff(
               }
             }
             try {
+              const failedProvider = attemptOrdinal === 0 ? provider : 'local';
               const disposition =
-                provider === 'local'
+                failedProvider === 'local'
                   ? 'failure'
-                  : provider === 'cloud'
-                    ? AppGroupStorage.takeAuthority.classifyCloud(jobId, 0)
-                    : AppGroupStorage.takeAuthority.classifyProvider(jobId, 0);
+                  : failedProvider === 'cloud'
+                    ? AppGroupStorage.takeAuthority.classifyCloud(jobId, attemptOrdinal)
+                    : AppGroupStorage.takeAuthority.classifyProvider(jobId, attemptOrdinal);
               if (disposition === 'failure') {
-                AppGroupStorage.takeAuthority.recordVerdict(jobId, 0, { kind: 'failure' });
+                AppGroupStorage.takeAuthority.recordVerdict(jobId, attemptOrdinal, {
+                  kind: 'failure',
+                });
                 const winner = AppGroupStorage.takeAuthority.readWinner(jobId);
                 if (winner?.silent) {
                   await releaseWinnerAudio(
@@ -1565,7 +1619,8 @@ export function useKeyboardHandoff(
             const translationTarget = snapshotKeyboardTranslation(bgJobId, accountForJob());
             bgAgentJob = snapshotKeyboardAgentRequest(bgJobId);
             const route =
-              readKeyboardInferenceRoute(bgJobId) ?? snapshotKeyboardInferenceRoute(bgJobId);
+              readKeyboardInferenceRoute(bgJobId) ??
+              snapshotKeyboardInferenceRoute(bgJobId, { assistant: !!bgAgentJob });
             bindKeyboardTakeContext(bgJobId, route, tone, translationTarget);
           }
         } catch {

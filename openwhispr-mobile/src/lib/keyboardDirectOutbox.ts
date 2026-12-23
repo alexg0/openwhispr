@@ -7,6 +7,7 @@ import {
   eraseVerifiedDirectOutbox,
   eraseVerifiedDirectOutboxJob,
 } from '@/lib/eraseVerifiedDirectOutbox';
+import { keepsSuccessfulAudio, keepTakeAudio, keptAudioEpoch } from '@/lib/keptTakeAudio';
 import { releaseWinnerAudio } from '@/lib/releaseWinnerAudio';
 import { countSpokenWords } from '@/lib/wordCount';
 import { normalizeSpokenDurationMs } from '@/lib/dictationStats';
@@ -109,6 +110,16 @@ export interface OutboxDeps {
    * removed directly.
    */
   removeVerified?: (jobId: string) => Promise<void>;
+  /**
+   * Copies the recording of a legacy completion aside for the seven-day keep, before its files are
+   * removed. Resolves without a copy when the setting is off or the copy fails.
+   */
+  keepSource?: (input: {
+    jobId: string;
+    uri: string;
+    name: string;
+    mayKeep: () => boolean;
+  }) => Promise<void>;
 }
 
 export interface OutboxResult {
@@ -278,6 +289,21 @@ export async function drainKeyboardDirectOutbox(
         occurredAt,
         provider,
       });
+      // This job's files are the recording's last copy once they are removed below.
+      const audioName = ['m4a', 'wav']
+        .map((suffix) => `${record.jobId}.${suffix}`)
+        .find((candidate) => names.includes(candidate));
+      if (audioName && deps.keepSource) {
+        await deps
+          .keepSource({
+            jobId: record.jobId,
+            uri: files.uri(audioName),
+            name: audioName,
+            mayKeep: mayWrite,
+          })
+          .catch(() => undefined);
+        if (!mayWrite()) break;
+      }
       await removeJob(record.jobId);
       result.completed += 1;
       continue;
@@ -408,6 +434,16 @@ function defaultOutboxDeps(): OutboxDeps {
       useTranscriptStore.getState().addTranscript(input, mayWrite),
     addFailedTranscript: (input, mayWrite) =>
       useTranscriptStore.getState().addFailedTranscript(input, { mayWrite, keepSourceAudio: true }),
+    keepSource: async ({ jobId, uri, name, mayKeep }) => {
+      if (!keepsSuccessfulAudio()) return;
+      const epoch = keptAudioEpoch();
+      await keepTakeAudio({
+        id: jobId,
+        sourceUri: uri,
+        fileName: name,
+        mayKeep: () => mayKeep() && keptAudioEpoch() === epoch,
+      });
+    },
     wrapPcmAsWav: async (pcmName, wavName) => {
       const path = directFolderPath();
       return path

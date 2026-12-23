@@ -1,9 +1,19 @@
 import { isProviderJobActive, withActiveProviderJob } from '@/lib/providerJobActivity';
+import {
+  eraseKeptTakeAudio,
+  keepsSuccessfulAudio,
+  keepTakeAudio,
+  keptAudioEpoch,
+  keptTakeAudioFor,
+  listKeptTakeAudio,
+  sweepKeptTakeAudio,
+} from '../lib/keptTakeAudio';
 import { APP_GROUP_KEYS, AppGroupStorage } from '../../modules/app-group-storage/src';
 import { create } from 'zustand';
 import { Platform } from 'react-native';
 import { erasePendingVerifiedAudio } from '@/lib/erasePendingVerifiedAudio';
 import { eraseVerifiedDirectOutbox } from '@/lib/eraseVerifiedDirectOutbox';
+import { keepWinnerAudio } from '@/lib/keepWinnerAudio';
 import { releaseWinnerAudio as releaseVerifiedWinnerAudio } from '@/lib/releaseWinnerAudio';
 import {
   listPendingProviderRecoveryJobs,
@@ -83,6 +93,8 @@ interface TranscriptState {
   // list, so a write before the first read would replace history with one row.
   isLoaded: boolean;
   error: string | null;
+  /** Set while a deleted or expired recording's kept copy could not be erased; Home shows it. */
+  erasureNotice: string | null;
 
   loadTranscripts: () => Promise<void>;
   saveTakeWinner: (takeId: string) => Promise<boolean>;
@@ -102,7 +114,7 @@ interface TranscriptState {
   applySyncedTranscriptions: (
     remoteItems: RemoteTranscription[],
     expectedEpoch?: number,
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   markTranscriptionsSynced: (
     acks: TranscriptionSyncAck[],
     expectedAccountSwitchEpoch?: number,
@@ -125,8 +137,64 @@ const normalizeTranscript = (transcript: Transcript): Transcript => ({
   retryCount: transcript.retryCount ?? 0,
 });
 
-const RETRY_JOB_ID = /^(.+)-retry-\d+$/;
+const KEPT_COPY_NOTICE =
+  'A kept recording could not be erased yet. It stays on this iPhone and is tried again on the next start.';
+const RECORDING_ERASURE_NOTICE =
+  'A recording could not be removed or confirmed erased yet. Delete it again if it is still listed. A removal from another device is tried again at the next sync, and an erasure still pending at the next start.';
 
+// The verified erasure refuses what it cannot prove, and a refusal or a thrown error means a copy
+// may remain. The result is kept so the notice stays until a later pass confirms, and every pass
+// (History load, delete, clear, account switch) retries it.
+let recordingErasureOpen = false;
+// Rows a delete or sync tombstone could not remove yet. The unlink sweep cannot see such a live take,
+// so an empty sweep must not clear their notice; an id leaves only once History has stored the
+// removal, which the next pull replays for a tombstone and a second Delete repeats.
+const refusedTombstoneIds = new Set<string>();
+// Removal is owned by the native take authority, not by a record of this store: a row is dropped
+// only after the owner has cancelled its take (or, for a legacy row with no take of its own, dropped
+// its ids), so admission, retry and recovery refuse the removed take whatever this process does next.
+// A refusal keeps the row: a manual Delete reports it and is repeated by the person, and a sync
+// pull that met it is replayed because its cursor is not advanced.
+function removeTakeOwner(row: { id: string; jobId?: string; takeTracked?: boolean }): boolean {
+  const authority = AppGroupStorage.takeAuthority;
+  try {
+    try {
+      authority.cancel(row.id);
+    } catch (error) {
+      if (row.takeTracked && authority.listLive().includes(row.id)) throw error;
+    }
+    if (!row.takeTracked) {
+      authority.dropLegacy([row.id, row.jobId].filter((id): id is string => !!id));
+    }
+    return true;
+  } catch (error) {
+    if (__DEV__) console.warn('[transcripts] could not remove the take:', error);
+    return false;
+  }
+}
+async function eraseRecordingsConfirmed(): Promise<boolean> {
+  let confirmed: boolean;
+  try {
+    confirmed = (await erasePendingVerifiedAudio()).length === 0;
+  } catch (error) {
+    if (__DEV__) console.warn('[transcripts] could not erase covered audio:', error);
+    confirmed = false;
+  }
+  recordingErasureOpen = !confirmed;
+  return confirmed;
+}
+function erasureNoticeFor(keptCopyErased: boolean): string | null {
+  if (!keptCopyErased) return KEPT_COPY_NOTICE;
+  return recordingErasureOpen || refusedTombstoneIds.size > 0 ? RECORDING_ERASURE_NOTICE : null;
+}
+
+// A kept copy one recording could not erase stays announced until a full sweep confirms it: another
+// recording's refusal, retry or unconfirmed erasure only changes the recording notice around it.
+function keepingKeptCopyWarning(current: string | null, next: string | null): string | null {
+  return current === KEPT_COPY_NOTICE ? current : next;
+}
+
+const RETRY_JOB_ID = /^(.+)-retry-\d+$/;
 // The target a keyboard job was recorded with. Lazy: keyboardTranslationSync reaches back into the
 // stores this one is loaded beside.
 function keyboardTranslationTargetFor(jobId: string): string | undefined {
@@ -298,10 +366,24 @@ function retainActiveRetryAudio(uri: string): void {
   activeRetryAudioUris.set(uri, (activeRetryAudioUris.get(uri) ?? 0) + 1);
 }
 
-function releaseActiveRetryAudio(uri: string): void {
+// Audio a settled retry no longer needs but another read of the same file may. The file goes when
+// the last read lets go, since an earlier one finishing must not unlink what a second still reads.
+const audioToEraseAtLastRelease = new Set<string>();
+
+function eraseWhenUnused(uri: string | undefined): void {
+  if (uri) audioToEraseAtLastRelease.add(uri);
+}
+
+async function releaseActiveRetryAudio(uri: string): Promise<void> {
   const next = (activeRetryAudioUris.get(uri) ?? 0) - 1;
-  if (next > 0) activeRetryAudioUris.set(uri, next);
-  else activeRetryAudioUris.delete(uri);
+  if (next > 0) {
+    activeRetryAudioUris.set(uri, next);
+    return;
+  }
+  activeRetryAudioUris.delete(uri);
+  if (audioToEraseAtLastRelease.delete(uri)) {
+    await deleteAudioBestEffort(uri, 'failed to release retained audio');
+  }
 }
 
 // A raw transcript recovered after an interruption skips the steps that ran after it, translation
@@ -330,10 +412,16 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
     if (!get().isLoaded) throw new Error('Transcript history is unavailable. Try again.');
   };
 
+  const keepSettledWinnerAudio = (id: string): Promise<void> => {
+    const accountKey = currentAccountKey();
+    return keepWinnerAudio(id, { mayKeep: () => mayReadTake(id, accountKey) });
+  };
+
   const releaseWinnerAudio = async (id: string): Promise<void> => {
     try {
       const winner = AppGroupStorage.takeAuthority.readWinner(id);
       if (!winner || (!winner.historyAcknowledged && !winner.silent)) return;
+      if (!winner.silent) await keepSettledWinnerAudio(id);
       await releaseVerifiedWinnerAudio(AppGroupStorage.takeAuthority, id, winner.version);
     } catch (error) {
       if (__DEV__) console.warn('[transcripts] could not release retained take audio:', error);
@@ -635,11 +723,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         isLoaded: true,
       });
       if (Platform.OS === 'ios') {
-        try {
-          await erasePendingVerifiedAudio();
-        } catch (error) {
-          if (__DEV__) console.warn('[transcripts] could not erase covered audio:', error);
-        }
+        await eraseRecordingsConfirmed();
         try {
           await eraseVerifiedDirectOutbox();
         } catch (error) {
@@ -667,6 +751,9 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           keepUris.push(job.audioUri!);
         }
       }
+      const swept = await sweepKeptTakeAudio().catch(() => false);
+      set({ erasureNotice: erasureNoticeFor(swept) });
+      for (const kept of listKeptTakeAudio()) if (kept.uri) keepUris.push(kept.uri);
       const pendingJobId = activeKeyboardJobId;
       const pendingAudio =
         pendingJobId && AppGroupStorage.getItem(`keyboard_upload_audio.${pendingJobId}`);
@@ -704,6 +791,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
     isLoading: false,
     isLoaded: false,
     error: null,
+    erasureNotice: null,
 
     loadTranscripts: () => {
       inFlightLoad ??= exclusive(readHistory)
@@ -731,6 +819,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
                   },
                   finish: finishRecoveredTranscription,
                   saveWinner: get().saveTakeWinner,
+                  mayFinish: () => get().transcripts.some((item) => item.id === candidate.id),
                 });
               } catch (error) {
                 if (__DEV__) console.warn('[transcripts] could not settle recovered take:', error);
@@ -796,14 +885,13 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         });
         if (!saved) return;
         if (newTranscript.jobId) clearKeyboardProviderRecovery(newTranscript.jobId);
-        if (newTranscript.text.trim()) {
+        // A local-only take reaches no server: not analytics, not backup.
+        if (newTranscript.text.trim() && !newTranscript.localOnly) {
           logTranscriptionCompleted({
             source: newTranscript.requestContext ?? 'recording',
             provider: newTranscript.provider,
           });
-          if (!newTranscript.localOnly) {
-            requestTranscriptionSync();
-          }
+          requestTranscriptionSync();
         }
         // Release any retained copy (e.g. a previously-failed row with the same id
         // whose retry just succeeded) once the completed state is persisted.
@@ -901,7 +989,12 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             identity,
             initialized: auth.isInitialized,
             localOnlyMode: useProcessingModeStore.getState().activeMode === 'private',
-            process: transcribeAndCleanup,
+            process: (request) =>
+              transcribeAndCleanup(request, {
+                shouldCancel: () => !get().transcripts.some((row) => row.id === id),
+                sourceGone: () => !get().transcripts.some((row) => row.id === id),
+              }),
+            stillWanted: () => get().transcripts.some((row) => row.id === id),
             saveWinner: get().saveTakeWinner,
           });
           if (outcome === 'waiting') throw new Error('An earlier attempt is still settling.');
@@ -927,9 +1020,21 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           set({ isLoading: false });
         }
       }
-      if (!current.audioUrl) throw new Error('Audio file not found');
+      // A take the native owner settled has no file of its own; Retry reads the copy the kept-audio
+      // index holds, which exists only while Keep recent recordings kept it and until its 7-day expiry.
+      const keptSource = keptTakeAudioFor(id)?.uri;
+      const sourceAudio = keptSource ?? (current.takeTracked ? undefined : current.audioUrl);
+      if (!sourceAudio) {
+        throw new Error(
+          current.takeTracked
+            ? 'This recording is no longer kept on this iPhone.'
+            : 'Audio file not found',
+        );
+      }
+      // The kept copy belongs to the index, which alone erases it.
+      const ownsSource = !current.takeTracked && !keptSource;
 
-      if (!(await transcriptAudioExists(current.audioUrl))) {
+      if (!(await transcriptAudioExists(sourceAudio))) {
         const message = 'Audio file not found';
         await get().updateTranscript(id, {
           status: 'failed',
@@ -975,16 +1080,16 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       const retryClientTranscriptionId =
         current.clientTranscriptionId ?? current.jobId ?? retryJobId;
       const tempUris: string[] = [];
-      let audioUri = current.audioUrl;
+      let audioUri = sourceAudio;
       let fileName = current.audioFileName;
       let mimeType = current.audioMimeType;
       let transcodedDurationMs: number | undefined;
 
       set({ isLoading: true, error: null });
-      retainActiveRetryAudio(current.audioUrl);
+      retainActiveRetryAudio(sourceAudio);
       try {
         if (provider === 'local' && !isWavAudioFile(current) && AudioTools.isAvailable()) {
-          const transcoded = await AudioTools.transcodeToWav(current.audioUrl);
+          const transcoded = await AudioTools.transcodeToWav(sourceAudio);
           audioUri = transcoded.uri;
           fileName = `${id}-retry.wav`;
           mimeType = 'audio/wav';
@@ -992,38 +1097,45 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           tempUris.push(transcoded.uri);
         }
 
-        const processed = await transcribeAndCleanup({
-          audioUri,
-          provider,
-          inferenceRoute,
-          cleanupRoute:
-            textRoutes.cleanupRoute ??
-            (provider !== 'byok'
-              ? { mode: provider === 'local' ? 'local' : 'openwhispr', scope: 'cleanup' }
-              : undefined),
-          cleanupUnavailable:
-            textRoutes.cleanupUnavailable ??
-            (provider === 'byok' && !textRoutes.cleanupRoute
-              ? 'The original cleanup route is unavailable. Your raw transcript is saved.'
-              : undefined),
-          language:
-            current.requestContext === 'file'
-              ? getUploadAndMeetingLanguage()
-              : getPreferredTranscriptionLanguage(),
-          fileName,
-          mimeType,
-          jobId: retryJobId,
-          clientTranscriptionId: retryClientTranscriptionId,
-          requestContext: current.requestContext ?? 'recording',
-          // History holds dictations and uploads only; meetings are notes.
-          purpose: scope,
-          keyboardTone: current.requestContext === 'keyboard' ? current.keyboardTone : undefined,
-          // A keyboard Local take never translates: the take must not leave this iPhone.
-          translationTarget:
-            current.requestContext === 'keyboard' && !current.localOnly
-              ? current.translationTarget
-              : undefined,
-        });
+        const processed = await transcribeAndCleanup(
+          {
+            audioUri,
+            provider,
+            inferenceRoute,
+            cleanupRoute:
+              textRoutes.cleanupRoute ??
+              (provider !== 'byok'
+                ? { mode: provider === 'local' ? 'local' : 'openwhispr', scope: 'cleanup' }
+                : undefined),
+            cleanupUnavailable:
+              textRoutes.cleanupUnavailable ??
+              (provider === 'byok' && !textRoutes.cleanupRoute
+                ? 'The original cleanup route is unavailable. Your raw transcript is saved.'
+                : undefined),
+            language:
+              current.requestContext === 'file'
+                ? getUploadAndMeetingLanguage()
+                : getPreferredTranscriptionLanguage(),
+            fileName,
+            mimeType,
+            jobId: retryJobId,
+            clientTranscriptionId: retryClientTranscriptionId,
+            requestContext: current.requestContext ?? 'recording',
+            // History holds dictations and uploads only; meetings are notes.
+            purpose: scope,
+            keyboardTone: current.requestContext === 'keyboard' ? current.keyboardTone : undefined,
+            // A keyboard Local take never translates: the take must not leave this iPhone.
+            translationTarget:
+              current.requestContext === 'keyboard' && !current.localOnly
+                ? current.translationTarget
+                : undefined,
+          },
+          {
+            // A Retry already underway stops sending once its row has been deleted or tombstoned.
+            shouldCancel: () => !get().transcripts.some((row) => row.id === id),
+            sourceGone: () => !get().transcripts.some((row) => row.id === id),
+          },
+        );
 
         const spokenDurationMs =
           scope === 'dictation'
@@ -1054,6 +1166,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           retryCount,
           updatedAt: Date.now(),
         };
+        let persisted = false;
         await exclusive(async () => {
           const existing = get().transcripts;
           if (!existing.some((t) => t.id === id)) {
@@ -1063,19 +1176,42 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           const transcripts = existing.map((t) => (t.id === id ? updated : t));
           await StorageService.saveTranscripts(transcripts);
           set({ transcripts, isLoading: false });
+          persisted = true;
         });
-        if (updated.text.trim()) {
+        // Clear removed the source mid-run: nothing was saved, so nothing is reported or synced, and
+        // the audio Clear spared for the in-flight read is erased once no read still needs it.
+        if (!persisted) {
+          if (ownsSource) eraseWhenUnused(sourceAudio);
+          return updated;
+        }
+        if (updated.text.trim() && !updated.localOnly) {
           logTranscriptionCompleted({
             source: updated.requestContext ?? 'recording',
             provider: updated.provider,
           });
-          if (!updated.localOnly) {
-            requestTranscriptionSync();
-          }
+          requestTranscriptionSync();
         }
         // Release the retained audio once the completed state is persisted, the
         // same way a first-pass success does.
-        await deleteAudioBestEffort(current.audioUrl, 'failed to release retained audio');
+        if (ownsSource) {
+          // A successful retry of a legacy row releases its last source file; a dictation with the
+          // keep setting on is copied aside first, so its seven-day copy exists. Only a
+          // keyboard row is known to be a dictation: an older 'recording' row is the same tag for
+          // a Home dictation, a note's dictation and a meeting, and nothing on it says which, so
+          // it keeps nothing.
+          if (current.requestContext === 'keyboard' && keepsSuccessfulAudio()) {
+            const epoch = keptAudioEpoch();
+            await keepTakeAudio({
+              id,
+              sourceUri: sourceAudio,
+              fileName: current.audioFileName,
+              mimeType: current.audioMimeType,
+              mayKeep: () =>
+                keptAudioEpoch() === epoch && get().transcripts.some((t) => t.id === id),
+            }).catch(() => undefined);
+          }
+          eraseWhenUnused(sourceAudio);
+        }
         return updated;
       } catch (error) {
         const updated: Transcript = {
@@ -1109,12 +1245,10 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         });
         // If history was cleared while this retry ran, clearTranscripts() spared our audio
         // so the in-flight read wouldn't break; now that the retry has settled, delete it.
-        if (!rowStillExists) {
-          await deleteAudioBestEffort(current.audioUrl, 'failed to release cleared retry audio');
-        }
+        if (!rowStillExists && ownsSource) eraseWhenUnused(sourceAudio);
         throw error;
       } finally {
-        releaseActiveRetryAudio(current.audioUrl);
+        await releaseActiveRetryAudio(sourceAudio);
         // The row keeps its own audio and result, so the retry's recovery entry is
         // never needed once the retry settles.
         clearKeyboardProviderRecovery(retryJobId);
@@ -1147,21 +1281,35 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       try {
         await ensureLoaded();
         let deletedCloudId: string | undefined;
+        let clearedRefusal = false;
         let audioUrlToDelete: string | undefined;
+        let recordingsErased = true;
         await exclusive(async () => {
           const target = get().transcripts.find((t) => t.id === id);
           deletedCloudId = target?.cloudId;
           audioUrlToDelete = target?.audioUrl;
           const transcripts = get().transcripts.filter((t) => t.id !== id);
+          // The native owner stops the take before the row goes, so nothing can admit, retry or
+          // publish from a recording the user deleted; if it refuses, the row stays.
+          if (Platform.OS === 'ios' && target && !removeTakeOwner(target)) {
+            refusedTombstoneIds.add(id);
+            set({
+              erasureNotice: keepingKeptCopyWarning(get().erasureNotice, RECORDING_ERASURE_NOTICE),
+              isLoading: false,
+            });
+            throw new Error('The recording could not be removed. Try deleting it again.');
+          }
           await StorageService.saveTranscripts(transcripts);
+          clearedRefusal = refusedTombstoneIds.delete(id);
           if (deletedCloudId) {
             queueCloudTranscriptionDelete(deletedCloudId);
           }
           if (Platform.OS === 'ios') {
             try {
-              if (target) AppGroupStorage.takeAuthority.cancel(target.id);
-              await erasePendingVerifiedAudio();
+              recordingsErased = await eraseRecordingsConfirmed();
             } catch (cleanupError) {
+              recordingsErased = false;
+              recordingErasureOpen = true;
               if (__DEV__)
                 console.warn('[transcripts] could not erase deleted audio:', cleanupError);
             }
@@ -1176,8 +1324,27 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           });
         });
         await deleteAudioBestEffort(audioUrlToDelete, 'failed to release deleted transcript audio');
+        const keptCopyErased = await eraseKeptTakeAudio([id]).catch(() => false);
         if (deletedCloudId) {
           requestTranscriptionSync();
+        }
+        if (!keptCopyErased || !recordingsErased) {
+          set({
+            erasureNotice: keepingKeptCopyWarning(
+              get().erasureNotice,
+              erasureNoticeFor(keptCopyErased),
+            ),
+          });
+          throw new Error(
+            keptCopyErased
+              ? 'The recording could not be confirmed erased yet; it is tried again on the next start.'
+              : 'The kept recording could not be erased yet; the next app start retries.',
+          );
+        }
+        // Only the recording notice is recomputed: this Delete erased its own kept copy, not another
+        // recording's, whose warning stays until a sweep confirms it.
+        if (clearedRefusal && get().erasureNotice !== KEPT_COPY_NOTICE) {
+          set({ erasureNotice: erasureNoticeFor(true) });
         }
       } catch (error) {
         set({ error: (error as Error).message, isLoading: false });
@@ -1207,6 +1374,12 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           }
           historyEpoch += 1;
           await StorageService.clearTranscripts();
+          let keptCopyErased = true;
+          if (!(await eraseKeptTakeAudio().catch(() => false))) {
+            keptCopyErased = false;
+            erasureIncomplete = true;
+            set({ erasureNotice: KEPT_COPY_NOTICE });
+          }
           if (deleteFromCloud) {
             const cloudIds = stored
               .map((row) => row.cloudId)
@@ -1226,17 +1399,27 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           } catch {
             historyErasureUnconfirmed = true;
           }
+          // Only a stored clear retires the refusals; their rows are gone with it.
+          if (!historyErasureUnconfirmed) refusedTombstoneIds.clear();
           if (Platform.OS === 'ios') {
             // The proof reads History, so it runs only once the rows that named this audio are gone.
             try {
               if (historyErasureUnconfirmed) throw new Error('History was not cleared.');
-              erasureIncomplete = (await erasePendingVerifiedAudio()).length > 0;
+              if (!(await eraseRecordingsConfirmed())) erasureIncomplete = true;
             } catch (error) {
               erasureIncomplete = true;
+              recordingErasureOpen = true;
               if (__DEV__) console.warn('[transcripts] could not erase covered audio:', error);
             }
           }
-          set({ transcripts: [], currentTranscript: null, isLoaded: true });
+          set({
+            transcripts: [],
+            currentTranscript: null,
+            isLoaded: true,
+            ...(historyErasureUnconfirmed
+              ? {}
+              : { erasureNotice: erasureNoticeFor(keptCopyErased) }),
+          });
 
           try {
             const audioToDelete = new Set<string>();
@@ -1273,6 +1456,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             throw new Error('Failed to clear transcription history');
           }
           if (erasureIncomplete) {
+            if (recordingErasureOpen && !get().erasureNotice)
+              set({ erasureNotice: RECORDING_ERASURE_NOTICE });
             throw new Error('History was cleared, but some recovery data could not be erased.');
           }
         });
@@ -1307,9 +1492,12 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
     },
 
     applySyncedTranscriptions: async (remoteItems, expectedEpoch) => {
-      if (remoteItems.length === 0) return;
+      if (remoteItems.length === 0) return true;
       await ensureLoaded();
       const audioToDelete: string[] = [];
+      const tombstonedIds: string[] = [];
+      let removalRefused = false;
+      let clearedRefusal = false;
       await exclusive(async () => {
         if (expectedEpoch !== undefined && expectedEpoch !== historyEpoch) return;
         const pendingDeletes = getPendingDeleteCloudIds();
@@ -1357,6 +1545,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         };
 
         let mutated = false;
+        const removedRefusalIds: string[] = [];
         let removedCurrent = false;
         const currentId = get().currentTranscript?.id;
 
@@ -1364,7 +1553,15 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           if (remote.deleted_at) {
             for (const idx of findMatchingIndices(remote)) {
               const row = rows[idx];
+              // A row stays until its take's owner has accepted the removal; the next pass retries.
+              if (Platform.OS === 'ios' && !removeTakeOwner(row)) {
+                removalRefused = true;
+                refusedTombstoneIds.add(row.id);
+                continue;
+              }
+              removedRefusalIds.push(row.id);
               removedIndices.add(idx);
+              tombstonedIds.push(row.id);
               mutated = true;
               if (row.id === currentId) removedCurrent = true;
               if (row.audioUrl && !activeRetryAudioUris.has(row.audioUrl)) {
@@ -1447,6 +1644,9 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           const next =
             removedIndices.size > 0 ? rows.filter((_, idx) => !removedIndices.has(idx)) : rows;
           await StorageService.saveTranscripts(next);
+          for (const rowId of removedRefusalIds) {
+            clearedRefusal = refusedTombstoneIds.delete(rowId) || clearedRefusal;
+          }
           set({
             transcripts: next,
             ...(removedCurrent ? { currentTranscript: null } : {}),
@@ -1454,6 +1654,28 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         }
       });
 
+      if (
+        tombstonedIds.length > 0 &&
+        !(await eraseKeptTakeAudio(tombstonedIds).catch(() => false))
+      ) {
+        set({
+          error: 'A deleted recording could not be erased yet; it will be tried again.',
+          erasureNotice: KEPT_COPY_NOTICE,
+        });
+      }
+      if (removalRefused) {
+        set({
+          erasureNotice: keepingKeptCopyWarning(get().erasureNotice, RECORDING_ERASURE_NOTICE),
+        });
+      }
+      if (tombstonedIds.length > 0 && Platform.OS === 'ios') {
+        // The takes were removed at their owner before their rows went; this pass proves the erasure.
+        const erased = await eraseRecordingsConfirmed();
+        if (!erased && !get().erasureNotice) set({ erasureNotice: RECORDING_ERASURE_NOTICE });
+      }
+      if (clearedRefusal && get().erasureNotice === RECORDING_ERASURE_NOTICE) {
+        set({ erasureNotice: erasureNoticeFor(true) });
+      }
       if (audioToDelete.length > 0) {
         await Promise.all(
           audioToDelete.map((uri) =>
@@ -1461,6 +1683,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           ),
         );
       }
+      return !removalRefused;
     },
 
     markTranscriptionsSynced: async (acks, expectedAccountSwitchEpoch) => {
@@ -1588,15 +1811,23 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           AppGroupStorage.takeAuthority.clear(JSON.stringify(stored));
         }
         await StorageService.clearTranscripts();
-        set({ transcripts: [], currentTranscript: null, isLoaded: true, error: null });
+        refusedTombstoneIds.clear();
+        // A copy that can't be erased stays listed and the next load's sweep retries it.
+        const keptErased = await eraseKeptTakeAudio().catch(() => false);
+        // The next sweep retries it; until then the person is told, as Clear tells them.
+        set({
+          transcripts: [],
+          currentTranscript: null,
+          isLoaded: true,
+          erasureNotice: keptErased ? null : KEPT_COPY_NOTICE,
+          error: keptErased
+            ? null
+            : 'The previous account was cleared, but some recovery data could not be erased yet.',
+        });
         if (Platform.OS === 'ios') {
           // The proof reads History, so it runs once the previous account's rows are gone.
-          try {
-            await erasePendingVerifiedAudio();
-          } catch (error) {
-            if (__DEV__)
-              console.warn('[transcripts] could not erase audio on account switch:', error);
-          }
+          if (!(await eraseRecordingsConfirmed()) && !get().erasureNotice)
+            set({ erasureNotice: RECORDING_ERASURE_NOTICE });
         }
         const audioToDelete = new Set<string>();
         for (const row of stored) {

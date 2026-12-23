@@ -51,6 +51,12 @@ function inputs(overrides: Partial<KeyboardDirectInputs> = {}): KeyboardDirectIn
   };
 }
 
+const onCloud = {
+  onCloud: true,
+  dictionary: { personal: ['Kubernetes'], shared: ['Gizmo'] },
+  language: 'en',
+};
+
 describe('buildKeyboardDirectConfig', () => {
   it('carries the pause-audio choice only while the path is on', () => {
     expect(buildKeyboardDirectConfig(inputs({ pauseOtherAudio: true })).pauseOtherAudio).toBe(true);
@@ -107,12 +113,6 @@ describe('buildKeyboardDirectConfig', () => {
   });
 
   describe('assistant', () => {
-    const onCloud = {
-      onCloud: true,
-      dictionary: { personal: ['Kubernetes'], shared: ['Gizmo'] },
-      language: 'en',
-    };
-
     // The keyboard joins the parts as DirectAssistant.swift does; the result must be the prompt
     // the app's composer would send for the same field.
     function assemble(
@@ -296,6 +296,185 @@ describe('buildKeyboardDirectConfig', () => {
       buildKeyboardDirectConfig(inputs({ cloudTranscriptionAllowed: false, overWordLimit: true }))
         .disabledReason,
     ).toBe('policy');
+  });
+
+  // A profile's own prompt, effort, temperature or request JSON travel only through the app.
+  it('hands dictation to the app for a profile the keyboard cannot send, and keeps the wand in place', () => {
+    const base = { assistant: onCloud } as const;
+    const config = buildKeyboardDirectConfig(inputs({ ...base, profileNeedsApp: true }));
+    expect(config).toMatchObject({ enabled: true, dictationHandoff: true });
+    expect(config.assistant).not.toBeNull();
+    // Only the wand's own data is written: nothing the app's dictation would use.
+    expect(config.dictionary).toEqual({ personal: [], shared: [], prompt: '' });
+    expect(config).toMatchObject({
+      speechPrompt: '',
+      snippets: [],
+      cleanup: { enabled: false },
+      appleCleanup: null,
+      translation: { enabled: false },
+      pauseOtherAudio: false,
+    });
+    const plain = buildKeyboardDirectConfig(inputs({ ...base, profileNeedsApp: false }));
+    expect(plain.enabled).toBe(true);
+    expect(plain).not.toHaveProperty('dictationHandoff');
+  });
+
+  // A Cloud user whose profile picks Bring Your Own Key keeps the wand they had without a profile.
+  it('keeps the wand when a profile moves speech to a provider the keyboard cannot send', () => {
+    const cloud = {
+      provider: 'cloud',
+      cleanupMode: 'openwhispr',
+      cleanupUnavailable: false,
+    } as const;
+    const config = buildKeyboardDirectConfig(
+      inputs({
+        assistant: onCloud,
+        profileActive: true,
+        route: { provider: 'byok', cleanupMode: 'providers', cleanupUnavailable: false },
+        baseRoute: cloud,
+      }),
+    );
+    expect(config).toMatchObject({ enabled: true, dictationHandoff: true });
+    expect(config.assistant).not.toBeNull();
+  });
+
+  // A profile whose cleanup is None sends no cleanup. The keyboard applies that in place; the wand,
+  // which reads the same take with no profile, keeps its cleanup setting and stays on.
+  describe('a profile with cleanup off', () => {
+    const cloud = {
+      provider: 'cloud',
+      cleanupMode: 'openwhispr',
+      cleanupUnavailable: false,
+    } as const;
+    const cleanupOff = { ...cloud, cleanupUnavailable: true } as const;
+    const profileOff = (overrides: Partial<KeyboardDirectInputs> = {}): KeyboardDirectInputs =>
+      inputs({
+        assistant: onCloud,
+        profileActive: true,
+        route: cleanupOff,
+        baseRoute: cloud,
+        cleanupEnabled: false,
+        baseCleanupEnabled: true,
+        ...overrides,
+      });
+
+    it('dictates in place with no cleanup instead of handing the take to the app', () => {
+      const config = buildKeyboardDirectConfig(profileOff());
+      expect(config).toMatchObject({ enabled: true, disabledReason: null, engine: 'cloud' });
+      expect(config).not.toHaveProperty('dictationHandoff');
+      expect(config.cleanup.enabled).toBe(false);
+    });
+
+    // OPEN-72 finding 6: the wand reads the base cleanup setting, not the profile's. With the base
+    // cleanup on and its route unable to clean, the same take has no wand; with it off, the wand stays.
+    it('reads the base cleanup setting to decide the wand, whatever the profile says', () => {
+      const unableToClean = { ...cloud, cleanupMode: 'providers' } as const;
+      const handedOff = (baseCleanupEnabled: boolean) =>
+        buildKeyboardDirectConfig(
+          profileOff({
+            profileNeedsApp: true,
+            baseRoute: unableToClean,
+            baseCleanupEnabled,
+          }),
+        );
+      expect(handedOff(true).enabled).toBe(false);
+      expect(handedOff(false)).toMatchObject({ enabled: true });
+      expect(handedOff(false).assistant).not.toBeNull();
+    });
+
+    it('keeps the wand eligible from its own cleanup setting', () => {
+      expect(buildKeyboardDirectConfig(profileOff()).assistant).not.toBeNull();
+      expect(
+        buildKeyboardDirectConfig(profileOff({ baseCleanupEnabled: false })).assistant,
+      ).not.toBeNull();
+    });
+  });
+
+  // Settled choice 2: a profile never changes the wand or its launch. Offline runs a Local engine,
+  // which the keyboard's single-engine config cannot carry beside the wand's Cloud session.
+  describe('an Offline profile', () => {
+    const cloud = {
+      provider: 'cloud',
+      cleanupMode: 'openwhispr',
+      cleanupUnavailable: false,
+    } as const;
+    const offline = {
+      provider: 'local',
+      cleanupMode: 'local',
+      cleanupUnavailable: false,
+    } as const;
+    const parakeet = { engine: 'parakeet', version: 'v3' } as KeyboardDirectInputs['localEngine'];
+
+    it('dictates in place on the device and keeps the wand on OpenWhispr Cloud', () => {
+      const config = buildKeyboardDirectConfig(
+        inputs({
+          assistant: onCloud,
+          profileActive: true,
+          route: offline,
+          baseRoute: cloud,
+          localEngine: parakeet,
+        }),
+      );
+      expect(config).toMatchObject({ enabled: true, engine: 'local' });
+      expect(config).not.toHaveProperty('dictationHandoff');
+      expect(config.local).not.toBeNull();
+      expect(config.assistant).not.toBeNull();
+      expect(config.apiBaseUrl).toBe('https://api.openwhispr.com');
+    });
+
+    it('dictates in place on this iPhone when there is no wand to keep', () => {
+      const config = buildKeyboardDirectConfig(
+        inputs({
+          profileActive: true,
+          route: offline,
+          baseRoute: cloud,
+          localEngine: parakeet,
+        }),
+      );
+      expect(config).toMatchObject({ enabled: true, engine: 'local', assistant: null });
+      expect(config).not.toHaveProperty('dictationHandoff');
+      expect(config.local).not.toBeNull();
+    });
+
+    it('changes nothing for a Local Mode user whose base route is already Offline', () => {
+      const config = buildKeyboardDirectConfig(
+        inputs({
+          assistant: onCloud,
+          profileActive: true,
+          route: offline,
+          baseRoute: offline,
+          localEngine: parakeet,
+        }),
+      );
+      expect(config).toMatchObject({ enabled: true, engine: 'local', assistant: null });
+      expect(config).not.toHaveProperty('dictationHandoff');
+    });
+  });
+
+  it('keeps a user with no wand route without one when a profile is selected', () => {
+    const byok = { provider: 'byok', cleanupMode: 'providers', cleanupUnavailable: false } as const;
+    const config = buildKeyboardDirectConfig(
+      inputs({ assistant: onCloud, profileActive: true, route: byok, baseRoute: byok }),
+    );
+    expect(config).toMatchObject({ enabled: false, disabledReason: 'not_cloud', assistant: null });
+  });
+
+  it('turns the path off for a profile that needs the app when there is no wand to keep', () => {
+    const config = buildKeyboardDirectConfig(inputs({ profileNeedsApp: true }));
+    expect(config).toMatchObject({ enabled: false, disabledReason: 'custom_prompt', userId: null });
+    expect(config).not.toHaveProperty('dictationHandoff');
+  });
+
+  it('keeps a profile handoff from enabling a path another condition has turned off', () => {
+    const config = buildKeyboardDirectConfig(
+      inputs({ settingEnabled: false, assistant: onCloud, profileNeedsApp: true }),
+    );
+    expect(config).toMatchObject({
+      enabled: false,
+      disabledReason: 'setting_off',
+      assistant: null,
+    });
+    expect(config).not.toHaveProperty('dictationHandoff');
   });
 
   // Dictate in place takes a Cloud dictation that has a custom cleanup prompt.
@@ -897,5 +1076,34 @@ describe('startKeyboardDirectSync', () => {
     sync.stop();
     sync.change({ settingEnabled: false });
     expect(sync.written).toHaveLength(1);
+  });
+});
+
+describe('the Offline profile prompt in the keyboard cleanup', () => {
+  const localRoute: KeyboardDirectInputs['route'] = {
+    provider: 'local',
+    cleanupMode: 'local',
+    cleanupUnavailable: false,
+  };
+  const OFFLINE =
+    'Clean this dictation. Keep every name.\n\n<transcript>\n${output}\n</transcript>';
+  const base = {
+    route: localRoute,
+    localEngine: { engine: 'parakeet', version: 'ribbon-1' } as KeyboardDirectInputs['localEngine'],
+    appleIntelligenceEnabled: true,
+    supportsAppleCleanup: true,
+    toneApplies: false,
+  };
+
+  it('types the recognizer text for the built-in Offline prompt, whatever the global custom prompt', () => {
+    const config = buildKeyboardDirectConfig(
+      inputs({ ...base, profileCleanupPrompt: OFFLINE, customCleanupPrompt: false }),
+    );
+    expect(config.appleCleanup).toBeNull();
+  });
+
+  it('without a profile prompt keeps the generic cleanup instructions', () => {
+    const config = buildKeyboardDirectConfig(inputs({ ...base }));
+    expect(config.appleCleanup?.instructions).not.toContain('Keep every name.');
   });
 });

@@ -43,6 +43,13 @@ export interface KeyboardDirectConfig {
   version: 3;
   enabled: boolean;
   disabledReason: KeyboardDirectDisabledReason | null;
+  /**
+   * The active profile cannot be dictated under in the keyboard (it sets cleanup options or
+   * request JSON, or its route is one the keyboard cannot send), so the keyboard hands every
+   * dictation to the app, which runs the profile. Only the voice assistant's wand stays in place,
+   * on the route it has with no profile.
+   */
+  dictationHandoff?: true;
   engine: 'cloud' | 'local';
   /** Set only when the keyboard transcribes on this iPhone, so null whenever the path is off. */
   local: { model: KeyboardLocalModel; languageHint: string | null } | null;
@@ -97,10 +104,27 @@ export interface KeyboardDirectInputs {
     cleanupMode: 'openwhispr' | 'local' | 'providers' | null;
     cleanupUnavailable: boolean;
   } | null;
+  /** Cleanup as this take would run it: off when the active profile's cleanup is None. */
   cleanupEnabled: boolean;
+  /** Cleanup with no profile, which the wand's eligibility reads. */
+  baseCleanupEnabled?: boolean;
+  /**
+   * The active profile sets a cleanup prompt, effort, temperature or request JSON. The keyboard
+   * sends none of them, so such a take goes to the app, which runs it under the profile.
+   */
+  profileNeedsApp?: boolean;
+  /** A profile is in effect, so `route` is the profile's rather than the AI Models one. */
+  profileActive?: boolean;
+  /**
+   * The route the same dictation takes with no profile. The wand rides on it, never on a
+   * profile's speech or cleanup choice, so selecting a profile cannot switch the wand off.
+   */
+  baseRoute?: KeyboardDirectInputs['route'];
   customCleanupPrompt: boolean;
   /** Active custom cleanup prompt text, used when building Apple Intelligence instructions. */
   customCleanupPromptText?: string;
+  /** The built-in Offline profile's prompt, which the app runs instead of any global prompt. */
+  profileCleanupPrompt?: string;
   /**
    * Raw preferred cleanup language (preserving regional variants like `en-GB` or `zh-TW`),
    * matching `cleanupTranscript.ts`. Falls back to `language` when omitted.
@@ -163,6 +187,9 @@ function buildAppleCleanupConfig(
   local: boolean,
 ): KeyboardAppleCleanupConfig | null {
   if (!canUseKeyboardAppleCleanup(inputs)) return null;
+  // The built-in Offline prompt is the default cleanup, which types the recognizer's text (the app
+  // does the same); only a prompt the user wrote reaches Apple's model.
+  if (inputs.profileCleanupPrompt) return null;
   const required = !local || inputs.customCleanupPrompt;
   if (required && !inputs.supportsAppleCleanup) return null;
 
@@ -227,6 +254,7 @@ function localDisabledReason(inputs: KeyboardDirectInputs): KeyboardDirectDisabl
 
 function disabledReason(inputs: KeyboardDirectInputs): KeyboardDirectDisabledReason | null {
   if (!inputs.settingEnabled) return 'setting_off';
+  if (inputs.profileNeedsApp) return 'custom_prompt';
   if (isLocal(inputs)) return localDisabledReason(inputs);
   if (!inputs.userId || !inputs.hasSessionCookie) return 'signed_out';
   if (!sendsLikeTheApp(inputs)) return 'not_cloud';
@@ -237,22 +265,44 @@ function disabledReason(inputs: KeyboardDirectInputs): KeyboardDirectDisabledRea
 
 /** Pure: the first failing condition, in the spec's order, sets `disabledReason`. */
 export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): KeyboardDirectConfig {
-  const reason = disabledReason(inputs);
+  // A profile that the keyboard cannot dictate under hands dictation to the app (the keyboard still
+  // opens the app as it does for any handed-off take), but it says nothing about the wand: the wand keeps the eligibility the same take has with no profile.
+  const baseInputs: KeyboardDirectInputs = {
+    ...inputs,
+    profileNeedsApp: false,
+    cleanupEnabled: inputs.baseCleanupEnabled ?? inputs.cleanupEnabled,
+    route: inputs.baseRoute !== undefined ? inputs.baseRoute : inputs.route,
+  };
+  // An Offline profile dictates in place only while the keyboard can run it: a signed-in account, a
+  // Parakeet model the app downloaded, and no custom cleanup prompt the keyboard cannot run. Any
+  // other state hands dictation to the app, as `localDisabledReason` says. The wand keeps asking
+  // OpenWhispr Cloud either way (the snapshot carries both).
+  const wandRunsOnBase =
+    inputs.assistant.onCloud && !isLocal(baseInputs) && disabledReason(baseInputs) === null;
+  const profileHandsOff =
+    inputs.profileNeedsApp === true ||
+    (inputs.profileActive === true && disabledReason(inputs) !== null);
+  const profileOnly = profileHandsOff && wandRunsOnBase;
+  const reason = profileOnly ? null : disabledReason(inputs);
   const enabled = reason === null;
-  const local = isLocal(inputs);
+  // Nothing of a dictation the app runs is written: the wand needs the account and its own prompt.
+  const dictates = enabled && !profileOnly;
+  // A hand-off writes the Cloud engine the wand needs, whatever engine the profile names.
+  const local = isLocal(inputs) && !profileOnly;
   const engine = inputs.localEngine;
-  const appleCleanup = enabled ? buildAppleCleanupConfig(inputs, local) : null;
+  const appleCleanup = dictates ? buildAppleCleanupConfig(inputs, local) : null;
   // The keyboard translates through /api/reason only, so a route whose AI runs on the device or
   // with the user's own provider (eligible here with cleanup off) never sends its text there. A
   // Local snapshot never translates either, whatever the cleanup route: the keyboard sends nothing
   // for a Local take (Local Mode with Cloud cleanup included), so a selected target hands the take
   // to the app.
   const translates =
-    enabled && !local && inputs.translationApplies && inputs.route?.cleanupMode === 'openwhispr';
+    dictates && !local && inputs.translationApplies && inputs.route?.cleanupMode === 'openwhispr';
   // The assistant rides on the Cloud path's session and audio upload: a Local take never reaches
   // the network, and a provider or on-device assistant route is the app's to run.
-  const assists = enabled && !local && inputs.assistant.onCloud;
+  const assists = enabled && wandRunsOnBase;
   const serverCleanupEnabled =
+    dictates &&
     !local &&
     inputs.cleanupEnabled &&
     inputs.route?.cleanupMode === 'openwhispr' &&
@@ -265,9 +315,10 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
     version: 3,
     enabled,
     disabledReason: reason,
+    ...(profileOnly ? { dictationHandoff: true as const } : {}),
     engine: local ? 'local' : 'cloud',
     local:
-      enabled && local && engine?.engine === 'parakeet'
+      dictates && local && engine?.engine === 'parakeet'
         ? {
             model: localModelKeyForParakeetVersion(engine.version),
             languageHint: inputs.localLanguageHint,
@@ -288,9 +339,9 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
       agentName: customPrompt === null ? null : (inputs.cleanupAgentName ?? null),
     },
     appleCleanup,
-    dictionary: enabled ? inputs.dictionary : { personal: [], shared: [], prompt: '' },
-    speechPrompt: enabled ? inputs.speechPrompt : '',
-    snippets: enabled ? inputs.snippets : [],
+    dictionary: dictates ? inputs.dictionary : { personal: [], shared: [], prompt: '' },
+    speechPrompt: dictates ? inputs.speechPrompt : '',
+    snippets: dictates ? inputs.snippets : [],
     translation: { enabled: translates, prompt: translates ? DEFAULT_TRANSLATE_PROMPT : '' },
     assistant: assists
       ? {
@@ -301,7 +352,7 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
           }),
         }
       : null,
-    pauseOtherAudio: enabled && inputs.pauseOtherAudio,
+    pauseOtherAudio: dictates && inputs.pauseOtherAudio,
   };
 }
 

@@ -342,6 +342,33 @@ public class AppGroupStorageModule: Module {
       }
     }
 
+    AsyncFunction("keepTakeAudioCopy") { (id: String, source: String, ext: String, promise: Promise) in
+      DispatchQueue.global(qos: .utility).async {
+        do {
+          guard let url = URL(string: source), url.isFileURL,
+                let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            throw KeptAudioFiles.KeptAudioError.invalidPath
+          }
+          promise.resolve(try KeptAudioFiles(applicationSupport: support).keep(id: id, source: url, extension: ext).absoluteString)
+        } catch {
+          promise.reject("KEPT_AUDIO_UNAVAILABLE", "Unable to keep the recording.")
+        }
+      }
+    }
+
+    AsyncFunction("eraseKeptTakeAudioCopy") { (id: String, promise: Promise) in
+      DispatchQueue.global(qos: .utility).async {
+        do {
+          guard let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            throw KeptAudioFiles.KeptAudioError.invalidPath
+          }
+          promise.resolve(try KeptAudioFiles(applicationSupport: support).erase(id: id))
+        } catch {
+          promise.reject("KEPT_AUDIO_UNAVAILABLE", "Unable to erase the kept recording.")
+        }
+      }
+    }
+
     AsyncFunction("beginVerifiedAudioErasure") { (id: String, version: String?, history: String, revision: String, promise: Promise) in
       DispatchQueue.global(qos: .userInitiated).async {
         do {
@@ -420,8 +447,16 @@ public class AppGroupStorageModule: Module {
       try self.takeAuthority().cancel(takeID: id)
     }
 
+    Function("dropLegacyTakes") { (ids: [String]) throws in
+      try self.takeAuthority().dropLegacy(takeIDs: ids)
+    }
+
     Function("registerTakeRetry") { (id: String) throws -> Int in
       try self.takeAuthority().registerRetry(takeID: id)
+    }
+
+    Function("registerTakeContinuation") { (id: String) throws -> Int in
+      try self.takeAuthority().registerRetry(takeID: id, continuation: true)
     }
 
     Function("registerTakeRetryWithContext") { (id: String, context: String) throws -> Int in

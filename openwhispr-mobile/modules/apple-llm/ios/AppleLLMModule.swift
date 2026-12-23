@@ -96,9 +96,30 @@ public class AppleLLMModule: Module {
       promise.resolve(SpokenLanguage.names(in: text))
     }
 
+    AsyncFunction("detectLanguageCodes") { (text: String, promise: Promise) in
+      promise.resolve(SpokenLanguage.codes(in: text))
+    }
+
+    // Whether the model runs in a language, by BCP 47 code. The region is tried, then the language.
+    AsyncFunction("supportsLocale") { (identifier: String, promise: Promise) in
+      #if canImport(FoundationModels)
+      if #available(iOS 26.0, *) {
+        let locale = Locale(identifier: identifier)
+        let model = SystemLanguageModel.default
+        let languageOnly = locale.language.languageCode.map { Locale(identifier: $0.identifier) }
+        promise.resolve(
+          model.supportsLocale(locale) || languageOnly.map { model.supportsLocale($0) } ?? false)
+      } else {
+        promise.resolve(false)
+      }
+      #else
+      promise.resolve(false)
+      #endif
+    }
+
     AsyncFunction("countTokens") { (request: AppleLLMTokenCountRequest, promise: Promise) in
       #if canImport(FoundationModels)
-      guard #available(iOS 26.4, *) else {
+      guard #available(iOS 26.4, macOS 26.4, *) else {
         promise.resolve(nil)
         return
       }
@@ -201,7 +222,7 @@ public class AppleLLMModule: Module {
       "tokenCounting": false,
     ]
 
-    if #available(iOS 26.4, *) {
+    if #available(iOS 26.4, macOS 26.4, *) {
       payload["tokenCounting"] = true
     }
 

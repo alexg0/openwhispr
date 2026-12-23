@@ -5,6 +5,7 @@ import type {
   MobileInferenceScope,
 } from '@/lib/mobileProviders';
 import type { LocalModelKey } from '@/lib/localModelCatalog';
+import type { ResolvedProfile, StoredDictationProfiles } from '@/lib/dictationProfiles';
 
 export type ProcessingMode = 'cloud' | 'private' | 'providers';
 export type TranscriptionProvider = 'local' | 'cloud' | 'byok';
@@ -44,6 +45,8 @@ export interface UserConfig {
   notesLocalModeSplit?: boolean;
   defaultMode: ProcessingMode;
   cleanupEnabled?: boolean;
+  // A successful dictation's recording stays on this phone for seven days when this is not false.
+  keepSuccessfulAudio?: boolean;
   autoGenerateNoteTitle?: boolean;
   autoLearnCorrections?: boolean;
   preferredLanguage?: string;
@@ -54,6 +57,8 @@ export interface UserConfig {
   dictationLanguages?: string[];
   // The user's own words to the speech model, sent where its API takes a prompt.
   speechPrompt?: string;
+  // The profiles app dictation can run with and the one in use; absent keeps today's settings.
+  dictationProfiles?: StoredDictationProfiles;
   cloudBackupEnabled?: boolean;
   usageAnalyticsEnabled?: boolean;
   // Its own key, so dismissing the old notes-list voice card doesn't also hide this.
@@ -190,6 +195,15 @@ export interface ReasoningRequest {
   spokenLanguages?: string[];
   // Tells the Cloud route what the systemPrompt is for. Omitted for every other caller.
   purpose?: 'translation';
+  // A dictation profile's cleanup: its prompt is one user message, tone never joins it, and on
+  // Apple Intelligence the reply must keep the take's language and scripts. Ignored with systemPrompt.
+  profile?: ProfileCleanup;
+}
+
+export interface ProfileCleanup {
+  prompt: string;
+  reasoningEffort?: string;
+  customJson?: string;
 }
 
 export interface ReasoningResponse {
@@ -268,6 +282,10 @@ export interface TranscriptionRequest extends CleanupInferenceSnapshot {
   mimeType?: string;
   jobId?: string;
   clientTranscriptionId?: string;
+  /** Set by the take's owner when it moved the speech stage to the Offline model; goes in the run record. */
+  speechFallbackReason?: string;
+  /** True once the History row behind this request is gone; read immediately before each send. */
+  sourceGone?: () => boolean;
   guardedTake?: {
     takeId: string;
     attempt: number;
@@ -285,6 +303,9 @@ export interface TranscriptionRequest extends CleanupInferenceSnapshot {
   // Only set for keyboard dictation.
   translationTarget?: string;
   timeoutSeconds?: number;
+  // The dictation profile this take runs with, fixed at record start like its route. Absent for
+  // uploads, notes, chat and the keyboard assistant, which keep their own settings.
+  profile?: ResolvedProfile;
 }
 
 export interface TranscriptionResponse extends CleanupInferenceSnapshot {

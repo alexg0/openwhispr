@@ -27,14 +27,17 @@ class RedirectReceiver(http.server.BaseHTTPRequestHandler):
 
 def main():
     module = Path(__file__).resolve().parents[1]
+    app_group = module.parents[0] / "app-group-storage"
     with tempfile.TemporaryDirectory(prefix="provider-transport-") as output:
         executable = str(Path(output) / "tests")
         subprocess.run([
             "swiftc", "-swift-version", "5", "-o", executable,
+            str(app_group / "ios/TakeJournal.swift"),
+            str(app_group / "ios/TakeAuthority.swift"),
             str(module / "ios/ProviderRequestTransport.swift"),
             str(module / "ios/ProviderJobMetadata.swift"),
             str(module / "ios/ProviderRecoveryStore.swift"),
-            str(module / "tests/ProviderRequestTransportTests.swift"),
+            str(module / "tests/ProviderRequestTransportTests.swift"), "-lsqlite3",
         ], check=True)
         receiver = http.server.ThreadingHTTPServer(("127.0.0.1", 0), RedirectReceiver)
 

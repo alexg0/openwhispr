@@ -24,6 +24,7 @@ swiftc -swift-version 5 -parse-as-library \
   "$IOS/DirectDictationStore.swift" \
   "$IOS/DirectLocalTranscription.swift" \
   "$IOS/DirectAppleCleanup.swift" \
+  "$ROOT/modules/apple-llm/ios/SpokenLanguage.swift" \
   "$IOS/DirectDictation.swift" \
   "$IOS/DirectAudioRoute.swift" \
   "$IOS/KeyboardCredentialStore.swift" \

@@ -123,6 +123,57 @@ enum DirectAppleCleanup {
     return cleaned
   }
 
+  /// Apple's model sometimes translates speech it was not told the language of. The reply is kept
+  /// only when it speaks every language the transcript did and no other. When a language cannot be
+  /// named on either side nothing shows the reply kept it, since a same-script translation keeps
+  /// every script, so only an unchanged reply passes and the raw text is typed instead.
+  /// A custom prompt may ask for another language on purpose, so it is never held to this.
+  /// The reply must also keep every script the take had, however few words it held: the app's
+  /// check (`replyKeepsLanguage`) drops a reply that loses a script before it reads any language.
+  static func keepsLanguage(rawText: String, cleaned: String) -> Bool {
+    keepsLanguage(
+      rawText: rawText, cleaned: cleaned,
+      rawCodes: SpokenLanguage.codes(in: rawText), cleanedCodes: SpokenLanguage.codes(in: cleaned))
+  }
+
+  /// The decision on languages already named, so a partial list can be tested without a detector.
+  static func keepsLanguage(
+    rawText: String, cleaned: String, rawCodes: [String], cleanedCodes: [String]
+  ) -> Bool {
+    guard SpokenLanguage.scripts(in: rawText).isSubset(of: SpokenLanguage.scripts(in: cleaned)) else {
+      return false
+    }
+    let spoken = baseLanguages(rawCodes)
+    let replied = baseLanguages(cleanedCodes)
+    let unchanged = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+      == rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !spoken.isEmpty && !replied.isEmpty {
+      guard replied == spoken else { return false }
+      // The detector names languages, not passages. Fewer names than writing systems is a miss, and
+      // more names than writing systems means one script holds several languages: a changed reply
+      // could have translated a passage the list never placed. Only an unchanged reply is safe
+      // then, as in the app's `replyKeepsLanguage`.
+      // A take too short to hold a writing system by the detector's measure still has one language.
+      func partialCoverage(_ groups: Int, _ languages: Int) -> Bool {
+        groups > languages || languages > max(groups, 1)
+      }
+      // A take in more than one language or writing system is held to the same rule: the detector
+      // discards slices it is unsure of, so a deleted passage there can't be seen.
+      let partial =
+        partialCoverage(SpokenLanguage.spokenGroupCount(in: rawText) ?? 0, spoken.count)
+        || partialCoverage(SpokenLanguage.spokenGroupCount(in: cleaned) ?? 0, replied.count)
+        || spoken.count > 1 || replied.count > 1
+        || (SpokenLanguage.spokenGroupCount(in: rawText) ?? 0) > 1
+        || (SpokenLanguage.spokenGroupCount(in: cleaned) ?? 0) > 1
+      return !partial || unchanged
+    }
+    return unchanged
+  }
+
+  private static func baseLanguages(_ codes: [String]) -> Set<String> {
+    Set(codes.map { $0.split(separator: "-").first.map(String.init) ?? $0 })
+  }
+
   static func stripThinkingTags(_ text: String) -> String {
     var out = text
     if let regex = closedThinkRegex {

@@ -1,3 +1,4 @@
+import { DEFAULT_DICTATION_PROFILES, OFFLINE_CLEANUP_PROMPT } from '@/lib/dictationProfiles';
 const mockGetPolicy = jest.fn();
 jest.mock('@/services/providers/ProviderPolicy', () => ({
   getProviderPolicy: (): Promise<unknown> => mockGetPolicy(),
@@ -6,7 +7,11 @@ import {
   getInferenceSelection,
   getTranscriptionProvider,
   snapshotTranscriptionJob,
+  snapshotProfileJob,
+  getDictationLocalModel,
+  activeProfileNeedsApp,
   resolveMobileProviderRoute,
+  activeOfflineCleanupPrompt,
 } from '../inferenceRouting';
 const mockState = { config: { defaultMode: 'cloud', inference: {} } as Record<string, unknown> };
 const mockProcessing = { activeMode: 'cloud' };
@@ -28,6 +33,185 @@ describe('mobile inference routing', () => {
     mockProcessing.activeMode = 'cloud';
     mockUser = null;
   });
+  it('keeps a profile that only sets speech request JSON while both stages follow settings', () => {
+    mockState.config = {
+      defaultMode: 'cloud',
+      inference: {},
+      dictationProfiles: {
+        activeId: 'mine',
+        profiles: [
+          {
+            id: 'mine',
+            name: 'Mine',
+            speech: { kind: 'settings' },
+            text: { kind: 'settings' },
+            cleanup: {},
+            speechOptions: { customJson: '{"temperature": 0}' },
+          },
+        ],
+      },
+    };
+    expect(snapshotProfileJob(true)?.profile?.speechOptions).toEqual({
+      customJson: '{"temperature": 0}',
+    });
+  });
+
+  it('sends a profile that follows settings to the saved BYOK speech model with its speech JSON while cleanup stays Cloud', () => {
+    mockState.config = {
+      defaultMode: 'cloud',
+      inference: {
+        dictation: {
+          mode: 'providers',
+          providerId: 'groq',
+          modelId: 'whisper-large-v3-turbo',
+          credentialRef: 'provider.groq',
+        },
+        cleanup: { mode: 'openwhispr' },
+      },
+      dictationProfiles: {
+        activeId: 'mine',
+        profiles: [
+          {
+            id: 'mine',
+            name: 'Mine',
+            speech: { kind: 'settings' },
+            text: { kind: 'settings' },
+            cleanup: {},
+            speechOptions: { customJson: '{"temperature": 0.2}' },
+          },
+        ],
+      },
+    };
+    const job = snapshotProfileJob(true);
+    expect(job?.provider).toBe('byok');
+    expect(job?.inferenceRoute).toMatchObject({ providerId: 'groq', scope: 'dictation' });
+    expect(job?.cleanupRoute).toMatchObject({ mode: 'openwhispr', scope: 'cleanup' });
+    expect(job?.profile?.speechOptions).toEqual({ customJson: '{"temperature": 0.2}' });
+  });
+
+  it("runs dictation on the active profile's on-device model, not the AI Models pick, unless Local Mode", () => {
+    mockState.config = {
+      defaultMode: 'cloud',
+      inference: { dictation: { mode: 'local', modelId: 'whisper-base' } },
+      dictationProfiles: { activeId: 'offline', profiles: [] },
+    };
+    expect(getDictationLocalModel()).toBe('parakeet-v3');
+    mockProcessing.activeMode = 'private';
+    expect(getDictationLocalModel()).toBe('whisper-base');
+  });
+
+  it('reports a profile with its own prompt or request JSON as needing the app, never a plain one', () => {
+    const profiles = (extra: Record<string, unknown>): Record<string, unknown> => ({
+      defaultMode: 'cloud',
+      inference: {},
+      dictationProfiles: {
+        activeId: 'mine',
+        profiles: [
+          {
+            id: 'mine',
+            name: 'Mine',
+            speech: { kind: 'settings' },
+            text: { kind: 'settings' },
+            cleanup: {},
+            ...extra,
+          },
+        ],
+      },
+    });
+    mockState.config = profiles({});
+    expect(activeProfileNeedsApp()).toBe(false);
+    mockState.config = profiles({ cleanup: { prompt: 'Be terse: ${output}' } });
+    expect(activeProfileNeedsApp()).toBe(true);
+    mockState.config = profiles({ speechOptions: { customJson: '{"temperature": 0.2}' } });
+    expect(activeProfileNeedsApp()).toBe(true);
+    mockProcessing.activeMode = 'private';
+    expect(activeProfileNeedsApp()).toBe(false);
+  });
+
+  it('keeps in-place dictation on the keyboard when the only options belong to a stage that sends nothing', () => {
+    const only = (extra: Record<string, unknown>): Record<string, unknown> => ({
+      defaultMode: 'cloud',
+      inference: {},
+      dictationProfiles: {
+        activeId: 'mine',
+        profiles: [
+          {
+            id: 'mine',
+            name: 'Mine',
+            speech: { kind: 'settings' },
+            text: { kind: 'settings' },
+            cleanup: {},
+            ...extra,
+          },
+        ],
+      },
+    });
+    mockState.config = only({
+      text: { kind: 'none' },
+      cleanup: { prompt: 'Be terse: ${output}', temperature: 0.3 },
+    });
+    expect(activeProfileNeedsApp()).toBe(false);
+    mockState.config = only({
+      speech: { kind: 'local', modelId: 'parakeet-v3' },
+      speechOptions: { customJson: '{"temperature": 0.2}' },
+    });
+    expect(activeProfileNeedsApp()).toBe(false);
+    mockState.config = only({ cleanup: { temperature: 0.3 } });
+    expect(activeProfileNeedsApp()).toBe(true);
+  });
+
+  it('keeps dictation on the keyboard when global cleanup is off, the speech model is inherited from AI Models, or the Offline prompt is the built-in one', () => {
+    const mine = (extra: Record<string, unknown>, inference: Record<string, unknown> = {}) => ({
+      defaultMode: 'cloud',
+      inference,
+      dictationProfiles: {
+        activeId: 'mine',
+        profiles: [
+          {
+            id: 'mine',
+            name: 'Mine',
+            speech: { kind: 'settings' },
+            text: { kind: 'settings' },
+            cleanup: {},
+            ...extra,
+          },
+        ],
+      },
+    });
+    mockState.config = { ...mine({ cleanup: { prompt: 'Be terse: ${output}' } }) };
+    expect(activeProfileNeedsApp()).toBe(true);
+    mockState.config = {
+      ...mine({ cleanup: { prompt: 'Be terse: ${output}' } }),
+      cleanupEnabled: false,
+    };
+    expect(activeProfileNeedsApp()).toBe(false);
+    mockState.config = mine({ speechOptions: { customJson: '{"temperature": 0.2}' } });
+    expect(activeProfileNeedsApp()).toBe(true);
+    mockState.config = mine(
+      { speechOptions: { customJson: '{"temperature": 0.2}' } },
+      { dictation: { mode: 'local', modelId: 'parakeet-v3' } },
+    );
+    expect(activeProfileNeedsApp()).toBe(false);
+    mockState.config = {
+      defaultMode: 'cloud',
+      inference: {},
+      dictationProfiles: { activeId: 'offline', profiles: [] },
+    };
+    expect(activeProfileNeedsApp()).toBe(false);
+    const offline = DEFAULT_DICTATION_PROFILES.find((profile) => profile.id === 'offline')!;
+    mockState.config = {
+      defaultMode: 'cloud',
+      inference: {},
+      dictationProfiles: {
+        activeId: 'offline',
+        profiles: [
+          { ...offline, cleanup: { prompt: `${OFFLINE_CLEANUP_PROMPT}\nAlways be brief.` } },
+        ],
+      },
+    };
+    expect(activeProfileNeedsApp()).toBe(true);
+  });
+
   it('does not opt existing configuration into providers', () => {
     expect(getInferenceSelection('dictation')).toBeUndefined();
     expect(getTranscriptionProvider('dictation')).toBe('cloud');
@@ -336,4 +520,92 @@ it('preserves local cleanup modelId across Cloud, BYOK, and On-Device transcript
       });
     }
   }
+});
+
+// OPEN-72 finding 3: the keyboard cleans with exactly the prompt the app sends for the Offline profile.
+describe('activeOfflineCleanupPrompt', () => {
+  beforeEach(() => {
+    mockState.config = {
+      defaultMode: 'cloud',
+      inference: {},
+      dictationProfiles: { activeId: 'offline', profiles: [] },
+    };
+    mockProcessing.activeMode = 'cloud';
+  });
+
+  it('is the built-in Offline prompt while the Offline profile is active', () => {
+    expect(activeOfflineCleanupPrompt()).toBe(OFFLINE_CLEANUP_PROMPT);
+  });
+
+  it('is nothing when global cleanup is off', () => {
+    mockState.config = { ...mockState.config, cleanupEnabled: false };
+    expect(activeOfflineCleanupPrompt()).toBeUndefined();
+  });
+
+  it('is nothing in Local Mode, where the keyboard keeps its own prompt', () => {
+    mockProcessing.activeMode = 'private';
+    expect(activeOfflineCleanupPrompt()).toBeUndefined();
+  });
+
+  it('marks a saved Offline profile with no prompt as default cleanup too', () => {
+    const { DEFAULT_DICTATION_PROFILES } = jest.requireActual('../dictationProfiles');
+    const offline = DEFAULT_DICTATION_PROFILES.find((p: { id: string }) => p.id === 'offline');
+    mockState.config = {
+      ...mockState.config,
+      dictationProfiles: {
+        activeId: 'mine',
+        profiles: [{ ...offline, id: 'mine', builtIn: false, cleanup: {} }],
+      },
+    };
+    expect(activeOfflineCleanupPrompt()).toBe(OFFLINE_CLEANUP_PROMPT);
+  });
+
+  it('marks a saved profile that inherits local speech with an Apple text stage as default cleanup', () => {
+    mockState.config = {
+      ...mockState.config,
+      inference: { dictation: { mode: 'local', modelId: 'parakeet-v3' } },
+      dictationProfiles: {
+        activeId: 'mine',
+        profiles: [
+          {
+            id: 'mine',
+            name: 'Mine',
+            speech: { kind: 'settings' },
+            text: { kind: 'apple' },
+            cleanup: {},
+          },
+        ],
+      },
+    };
+    expect(activeOfflineCleanupPrompt()).toBe(OFFLINE_CLEANUP_PROMPT);
+    expect(activeProfileNeedsApp()).toBe(false);
+  });
+
+  it('is nothing for an Offline profile whose prompt the user wrote', () => {
+    const { DEFAULT_DICTATION_PROFILES } = jest.requireActual('../dictationProfiles');
+    const offline = DEFAULT_DICTATION_PROFILES.find((p: { id: string }) => p.id === 'offline');
+    mockState.config = {
+      ...mockState.config,
+      dictationProfiles: {
+        activeId: 'mine',
+        profiles: [
+          {
+            ...offline,
+            id: 'mine',
+            builtIn: false,
+            cleanup: { prompt: 'Fix commas only.\n\n${output}' },
+          },
+        ],
+      },
+    };
+    expect(activeOfflineCleanupPrompt()).toBeUndefined();
+  });
+
+  it('is nothing for a profile that is not Offline', () => {
+    mockState.config = {
+      ...mockState.config,
+      dictationProfiles: { activeId: 'none', profiles: [] },
+    };
+    expect(activeOfflineCleanupPrompt()).toBeUndefined();
+  });
 });

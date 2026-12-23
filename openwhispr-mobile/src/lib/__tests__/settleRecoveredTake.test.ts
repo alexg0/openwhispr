@@ -72,7 +72,7 @@ function setup() {
     identity: { userId: 'user-42', isAnonymous: false },
     localOnlyMode: false,
   }));
-  const finish = jest.fn(async (_request, recovered) => ({
+  const finish = jest.fn(async (_request: unknown, recovered: any, _lifecycle?: any) => ({
     text: recovered.transcription.text,
     originalText: recovered.transcription.originalText!,
     transcription: { ...recovered.transcription, run: { transcribeMs: 120, cleanupMs: 30 } },
@@ -96,6 +96,7 @@ it('settles the exact recovered upload and saves the native winner without copyi
   expect(input.finish).toHaveBeenCalledWith(
     expect.objectContaining({ requestContext: 'recording', cleanupEnabled: true }),
     expect.objectContaining({ fusedCleanup: true }),
+    expect.anything(),
   );
   const [id, ordinal, ids, payload] = input.authority.recordRecoveredSuccess.mock
     .calls[0] as unknown as [string, number, string[], string];
@@ -125,6 +126,7 @@ it('recovers a selected file under its captured upload scope', async () => {
   ).resolves.toBe('saved');
   expect(input.finish).toHaveBeenCalledWith(
     expect.objectContaining({ requestContext: 'file', purpose: 'upload', language: 'es' }),
+    expect.anything(),
     expect.anything(),
   );
 });
@@ -212,6 +214,20 @@ it('recovers an expressly approved Cloud fallback in On-Device mode without wide
   await expect(settleRecoveredTake({ ...input, ordinal: 1 })).resolves.toBe('waiting');
   expect(input.authority.recordRecoveredSuccess).not.toHaveBeenCalled();
 
+  // The consent is for the Cloud route alone, so a fallback that carries a profile is refused.
+  const withProfile = JSON.stringify({
+    ...JSON.parse(fallback),
+    profile: { profileId: 'hybrid', cleanupOptions: {} },
+  });
+  input.authority.listRecoveryAttempts.mockReturnValue([
+    { ...attempts[0], ordinal: 1, context: withProfile },
+  ]);
+  await expect(settleRecoveredTake({ ...input, ordinal: 1 })).resolves.toBe('waiting');
+  expect(input.authority.recordRecoveredSuccess).not.toHaveBeenCalled();
+  input.authority.listRecoveryAttempts.mockReturnValue([
+    { ...attempts[0], ordinal: 1, context: wrong },
+  ]);
+
   input.currentIdentity
     .mockReturnValueOnce({
       initialized: true,
@@ -236,4 +252,29 @@ it('does not save a provisional retry or an unclassified completion', async () =
   input.authority.readWinner.mockReturnValueOnce(null as never);
   await expect(settleRecoveredTake(input)).resolves.toBe('waiting');
   expect(input.saveWinner).not.toHaveBeenCalled();
+});
+
+it('runs no cleanup for a take whose recording was removed, before or during the pass', async () => {
+  const before = setup();
+  await expect(settleRecoveredTake({ ...before, mayFinish: () => false })).resolves.toBe('waiting');
+  expect(before.finish).not.toHaveBeenCalled();
+
+  const during = setup();
+  let present = true;
+  during.finish.mockImplementation(async (_request: unknown, recovered: any, lifecycle?: any) => {
+    present = false;
+    expect(lifecycle.shouldCancel?.()).toBe(true);
+    return {
+      text: recovered.transcription.text,
+      originalText: recovered.transcription.originalText!,
+      transcription: { ...recovered.transcription, run: {} },
+      cleanupApplied: false,
+      fusedCleanup: false,
+    };
+  });
+  await expect(settleRecoveredTake({ ...during, mayFinish: () => present })).resolves.toBe(
+    'waiting',
+  );
+  expect(during.authority.recordRecoveredSuccess).not.toHaveBeenCalled();
+  expect(during.saveWinner).not.toHaveBeenCalled();
 });

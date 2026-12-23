@@ -288,6 +288,12 @@ struct ProviderRequestTransportTests {
     guard case .network = classify(NSURLErrorSecureConnectionFailed) else {
       preconditionFailure("A handshake that fails for any reason, such as a dropped connection, must stay retryable")
     }
+    guard case .undelivered = classify(NSURLErrorNotConnectedToInternet) else {
+      preconditionFailure("A request that never left the device must be reported as undelivered")
+    }
+    guard case .network = classify(NSURLErrorNetworkConnectionLost) else {
+      preconditionFailure("A lost connection may have reached the server and must stay ambiguous")
+    }
     guard case .untrustedCertificate = classify(NSURLErrorServerCertificateHasBadDate) else {
       preconditionFailure("An expired certificate must be reported as untrusted")
     }

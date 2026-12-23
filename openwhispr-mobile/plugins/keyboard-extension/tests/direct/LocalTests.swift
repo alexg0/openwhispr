@@ -434,6 +434,102 @@ extension DirectDictationTests {
       "apple cleanup: duplicated output rejected"
     )
 
+    // Intent (user): offline cleanup keeps the source language; the keyboard holds Apple's reply to it.
+    let german = "ähm also ich wollte sagen dass das Meeting auf Freitag um drei ist"
+    expect(
+      DirectAppleCleanup.keepsLanguage(rawText: german, cleaned: "Ich wollte sagen, dass das Meeting am Freitag um drei ist."),
+      true, "apple cleanup: German reply to German speech kept")
+    expect(
+      DirectAppleCleanup.keepsLanguage(rawText: german, cleaned: "I wanted to say that the meeting is on Friday at three."),
+      false, "apple cleanup: an English translation of German speech rejected")
+    expect(
+      DirectAppleCleanup.keepsLanguage(
+        rawText: "so the deployment is done and everything looks fine но нам ещё нужно проверить логи на сервере",
+        cleaned: "So the deployment is done and everything looks fine, but we still need to check the server logs."),
+      false, "apple cleanup: translating the Russian half of mixed speech rejected")
+    let switched =
+      "we should probably leave early because mañana por la tarde vamos a ir al cine con todos los amigos del equipo"
+    expect(
+      DirectAppleCleanup.keepsLanguage(
+        rawText: switched,
+        cleaned: "We should probably leave early because mañana por la tarde vamos a ir al cine con todos los amigos del equipo."),
+      false, "apple cleanup: a changed same-script clause take stays raw, since the list cannot place every passage (OPEN-72)")
+    expect(
+      DirectAppleCleanup.keepsLanguage(
+        rawText: switched,
+        cleaned: "We should probably leave early because tomorrow afternoon we are all going to the movies with every friend on the team."),
+      false, "apple cleanup: translating a same-script clause inside a sentence rejected")
+    // Intent (OPEN-72): Japanese that loses its kana to a Chinese rendering keeps its Han, and the
+    // keyboard rejects it as the app does; the prolonged sound mark is no script of its own.
+    let japanese = "コーヒーを飲みながら明日の会議の資料を読みました"
+    expect(
+      DirectAppleCleanup.keepsLanguage(rawText: japanese, cleaned: "コーヒーを飲みながら、明日の会議の資料を読みました。"),
+      true, "apple cleanup: Japanese punctuated and otherwise unchanged is kept")
+    expect(
+      DirectAppleCleanup.keepsLanguage(rawText: japanese, cleaned: "喝咖啡 明日 会议 资料 读"),
+      false, "apple cleanup: Japanese rendered with Han only is rejected")
+    // Intent (OPEN-72): equal language lists that name fewer languages than the text has writing
+    // systems are partial, so only an unchanged reply passes, as in the app's check.
+    let mixedEnRu = "we should check the server logs tomorrow morning но нам ещё нужно проверить логи на сервере"
+    expect(
+      DirectAppleCleanup.keepsLanguage(
+        rawText: mixedEnRu, cleaned: "We should check the server logs tomorrow morning, но нам ещё нужно проверить логи на сервере.",
+        rawCodes: ["en"], cleanedCodes: ["en"]),
+      false, "apple cleanup: a partial language list does not vouch for changed text")
+    expect(
+      DirectAppleCleanup.keepsLanguage(
+        rawText: mixedEnRu, cleaned: mixedEnRu, rawCodes: ["en"], cleanedCodes: ["en"]),
+      true, "apple cleanup: a partial language list keeps unchanged text")
+    expect(
+      DirectAppleCleanup.keepsLanguage(
+        rawText: mixedEnRu, cleaned: "We should check the server logs tomorrow morning, но нам ещё нужно проверить логи на сервере.",
+        rawCodes: ["en", "ru"], cleanedCodes: ["en", "ru"]),
+      false, "apple cleanup: a changed take in two languages is typed raw, whatever the list says")
+    // Intent (OPEN-72): two languages in one script are more names than writing systems, so a
+    // changed reply could have translated one passage unseen; only an unchanged reply passes.
+    let mixedEnEs = "we should check the server logs tomorrow morning y luego necesitamos revisar los registros del servidor"
+    expect(
+      DirectAppleCleanup.keepsLanguage(
+        rawText: mixedEnEs, cleaned: "We should check the server logs tomorrow morning, and then we need to review the server logs.",
+        rawCodes: ["en", "es"], cleanedCodes: ["en", "es"]),
+      false, "apple cleanup: a changed same-script mixed take is kept raw")
+    expect(
+      DirectAppleCleanup.keepsLanguage(
+        rawText: mixedEnEs, cleaned: mixedEnEs, rawCodes: ["en", "es"], cleanedCodes: ["en", "es"]),
+      true, "apple cleanup: an unchanged same-script mixed take passes")
+    expect(
+      DirectAppleCleanup.keepsLanguage(
+        rawText: "ok thanks", cleaned: "OK, thanks.", rawCodes: ["en"], cleanedCodes: ["en"]),
+      true, "apple cleanup: a short one-language take is still cleaned")
+    // Intent (reviewer): the keyboard checks recognized scripts as the app does; one Cyrillic word
+    // is too few for a language, but dropping it still loses text of the take.
+    let oneForeignWord = "we should finish the quarterly report before the end of the week сервер"
+    expect(
+      DirectAppleCleanup.keepsLanguage(
+        rawText: oneForeignWord,
+        cleaned: "We should finish the quarterly report before the end of the week."),
+      false, "apple cleanup: a reply that drops a script the take had is rejected")
+    expect(
+      DirectAppleCleanup.keepsLanguage(
+        rawText: oneForeignWord,
+        cleaned: "We should finish the quarterly report before the end of the week, сервер."),
+      true, "apple cleanup: a reply that keeps every script passes")
+    expect(
+      DirectAppleCleanup.keepsLanguage(rawText: "ok", cleaned: "OK."),
+      false, "apple cleanup: a reply whose language cannot be verified is refused")
+    let withUnlistedScript = "we should finish the quarterly report before the end of the week ᏣᎳᎩ ᎦᏬᏂᎯᏍᏗ ᎤᎾᏙᏓᏆᏍᎬ"
+    expect(
+      DirectAppleCleanup.keepsLanguage(
+        rawText: withUnlistedScript,
+        cleaned: "We should finish the quarterly report before the end of the week. ᏣᎳᎩ ᎦᏬᏂᎯᏍᏗ ᎤᎾᏙᏓᏆᏍᎬ"),
+      false, "apple cleanup: text in a script that cannot be checked is refused when it changes")
+    expect(
+      DirectAppleCleanup.keepsLanguage(rawText: withUnlistedScript, cleaned: withUnlistedScript),
+      true, "apple cleanup: unchanged text in an unchecked script passes")
+    expect(
+      DirectAppleCleanup.keepsLanguage(rawText: "ok", cleaned: "ok"),
+      true, "apple cleanup: an unchanged reply needs no verification")
+
     let localOptionalApple = DirectDictationTests.localConfig(model: .ribbon1).replacingOccurrences(
       of: #""snippets":[{"trigger":"my email","replacement":"a@b.co"}]}"#,
       with: #""appleCleanup":{"instructions":"Clean up dictation.","required":false},"snippets":[{"trigger":"my email","replacement":"a@b.co"}]}"#
@@ -458,16 +554,16 @@ extension DirectDictationTests {
     localClean.transcriber.readyModel = .ribbon1
     localClean.record(seconds: 1)
     localClean.dictation.confirm()
-    localClean.transcriber.succeed("um send it to my email")
+    localClean.transcriber.succeed("um please send the meeting notes to my email address before the end of the day")
     expect(localClean.state, .transcribing, "local apple: stays transcribing during cleanup")
     expect(localClean.appleCleaner.calls.count, 1, "local apple: invokes cleaner")
     expect(localClean.appleCleaner.calls.first?.instructions, "Clean up dictation.", "local apple: passes instructions")
-    localClean.appleCleaner.succeed("Send it to my email.")
-    expect(localClean.texts, ["Send it to a@b.co."], "local apple: expands snippets after cleanup")
+    localClean.appleCleaner.succeed("Please send the meeting notes to my email address before the end of the day.")
+    expect(localClean.texts, ["Please send the meeting notes to a@b.co address before the end of the day."], "local apple: expands snippets after cleanup")
     expect(localClean.state, .idle, "local apple: returns to idle")
     let localRecord = localClean.store.record(jobId: "job-1")
     expect(localRecord?.cleanupApplied, true, "local apple: marks cleanupApplied true")
-    expect(localRecord?.originalText, "um send it to my email", "local apple: preserves raw originalText")
+    expect(localRecord?.originalText, "um please send the meeting notes to my email address before the end of the day", "local apple: preserves raw originalText")
     expect(localClean.networkCalls, 0, "local apple: zero network calls")
 
     // 3. Local Mode + optional Apple Intelligence when unavailable still works and inserts raw text.
@@ -508,7 +604,7 @@ extension DirectDictationTests {
     let bodyFile = cloudClean.transport.uploads.first?.file
     let bodyText = bodyFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
     expect(bodyText.contains("name=\"cleanup\""), false, "cloud apple: does not ask server for cleanup")
-    cloudClean.transport.uploads.first?.complete(200, #"{"text":"um can u send the report"}"#)
+    cloudClean.transport.uploads.first?.complete(200, #"{"text":"um can you send me the quarterly report before the meeting starts tomorrow morning"}"#)
     expect(cloudClean.transport.sends.count, 0, "cloud apple: never calls /api/reason")
     expect(cloudClean.appleCleaner.calls.count, 1, "cloud apple: runs Apple cleanup")
     expect(
@@ -516,8 +612,8 @@ extension DirectDictationTests {
       "Clean up cloud speech.\n\nApply formal tone.",
       "cloud apple: appends active tone instruction"
     )
-    cloudClean.appleCleaner.succeed("Could you please send the report?")
-    expect(cloudClean.texts, ["Could you please send the report?"], "cloud apple: types cleaned text")
+    cloudClean.appleCleaner.succeed("Could you please send me the quarterly report before the meeting starts tomorrow morning?")
+    expect(cloudClean.texts, ["Could you please send me the quarterly report before the meeting starts tomorrow morning?"], "cloud apple: types cleaned text")
     expect(cloudClean.store.record(jobId: "job-1")?.cleanupApplied, true, "cloud apple: marks cleanupApplied true")
 
     // Cloud + required Apple Intelligence stands down when unavailable.
@@ -593,14 +689,14 @@ extension DirectDictationTests {
     hiddenCleanup.transcriber.readyModel = .ribbon1
     hiddenCleanup.record(seconds: 1)
     hiddenCleanup.dictation.confirm()
-    hiddenCleanup.transcriber.succeed("um finish in background")
+    hiddenCleanup.transcriber.succeed("um we should finish this work in the background while the meeting is still going on")
     hiddenCleanup.dictation.keyboardWillDisappear()
     expect(hiddenCleanup.state, .transcribing, "apple cleanup hidden: stays transcribing")
-    hiddenCleanup.appleCleaner.succeed("Finish in background.")
+    hiddenCleanup.appleCleaner.succeed("We should finish this work in the background while the meeting is still going on.")
     expect(hiddenCleanup.texts, [], "apple cleanup hidden: nothing typed while hidden")
     expect(hiddenCleanup.dictation.hasHeldDictation, true, "apple cleanup hidden: holds cleaned text")
     hiddenCleanup.dictation.keyboardDidAppear()
-    expect(hiddenCleanup.texts, ["Finish in background."], "apple cleanup hidden: delivers on return")
+    expect(hiddenCleanup.texts, ["We should finish this work in the background while the meeting is still going on."], "apple cleanup hidden: delivers on return")
 
     // 9. Cloud Voice Assistant stays available (including Regenerate) even if Apple Intelligence is unavailable.
     let cloudWithAssistant = """
@@ -631,6 +727,52 @@ extension DirectDictationTests {
     }
     expect(cloudAssist.dictation.regenerateAssistant(sessionId: sessionId), nil, "cloud apple+assistant: regenerate succeeds while AI unavailable")
     expect(cloudAssist.transport.sends.count, 2, "cloud apple+assistant: regenerate sends second stream")
+
+    // 11. An Offline profile that dictates in place keeps the wand: the take records on the device
+    // and never uploads, while the assistant instruction asks the account's Cloud server.
+    let localWithWand = DirectDictationTests.localConfig(model: .ribbon1).replacingOccurrences(
+      of: #""snippets":[{"trigger":"my email","replacement":"a@b.co"}]}"#,
+      with: #""snippets":[{"trigger":"my email","replacement":"a@b.co"}],"assistant":{"prompt":{"prefix":"Compose text.","suffix":"","tones":{}}}}"#
+    )
+    let offlineWand = Harness()
+    defer { offlineWand.cleanup() }
+    offlineWand.configJSON = localWithWand
+    offlineWand.transcriber.readyModel = .ribbon1
+    expect(DirectDictationConfig.decode(localWithWand)?.assistant?.apiBaseURL?.host, "api.openwhispr.com", "offline wand: assistant carries the Cloud server")
+    expect(offlineWand.dictation.isEligible, true, "offline wand: dictation stays in place")
+    expect(offlineWand.dictation.canAssist, true, "offline wand: the wand stays available")
+    offlineWand.record(seconds: 1)
+    offlineWand.dictation.confirm()
+    offlineWand.transcriber.succeed("dictated offline")
+    expect(offlineWand.transport.uploads.count, 0, "offline wand: dictation never uploads")
+    expect(offlineWand.texts, ["dictated offline"], "offline wand: dictation typed in place")
+    expect(offlineWand.dictation.startAssistant(field: DirectAssistantField(), followUpOf: nil), nil, "offline wand: assistant starts")
+    offlineWand.capture.started()
+    offlineWand.feed(offlineWand.loud(seconds: 1))
+    offlineWand.dictation.confirm()
+    expect(offlineWand.transport.uploads.first?.request.url?.host, "api.openwhispr.com", "offline wand: the instruction is transcribed by the Cloud server")
+    offlineWand.transport.uploads.first?.complete(200, #"{"text":"write hello"}"#)
+    expect(offlineWand.transport.sends.first?.request.url?.path, "/api/agent/stream", "offline wand: streams to /api/agent/stream")
+    // 12. Cloud refusing the wand (a 401 on its upload) stops the wand only: on-device dictation
+    // keeps typing in place.
+    let refusedWand = Harness()
+    defer { refusedWand.cleanup() }
+    refusedWand.configJSON = localWithWand
+    refusedWand.transcriber.readyModel = .ribbon1
+    expect(refusedWand.dictation.startAssistant(field: DirectAssistantField(), followUpOf: nil), nil, "refused wand: assistant starts")
+    refusedWand.capture.started()
+    refusedWand.feed(refusedWand.loud(seconds: 1))
+    refusedWand.dictation.confirm()
+    refusedWand.transport.uploads.first?.complete(401, "")
+    expect(refusedWand.dictation.assistantNeedsSignIn, true, "refused wand: the wand asks to sign in again")
+    expect(refusedWand.dictation.isEligible, true, "refused wand: Offline dictation stays eligible")
+    refusedWand.record(seconds: 1)
+    refusedWand.dictation.confirm()
+    refusedWand.transcriber.succeed("still offline")
+    expect(refusedWand.texts, ["still offline"], "refused wand: Offline dictation still types in place")
+    expect(refusedWand.transport.uploads.count, 1, "refused wand: Offline dictation uploads nothing")
+    let noServer = localWithWand.replacingOccurrences(of: #""apiBaseUrl":"https://api.openwhispr.com""#, with: #""apiBaseUrl":"http://evil.example""#)
+    expect(DirectDictationConfig.decode(noServer)?.assistant == nil, true, "offline wand: an untrusted server carries no assistant")
 
     // 10. Held suspended Cloud take still uploads on insertHeld() if Apple Intelligence becomes unavailable, falling back to raw.
     let suspendedCloud = Harness()

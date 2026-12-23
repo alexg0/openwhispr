@@ -12,6 +12,7 @@ import { LOCAL_MODEL_TITLES, languageByCode, localModelLanguages } from '@/lib/l
 import type { LocalModelKey } from '@/lib/localModelCatalog';
 import { getPickedTranscriptionLanguages } from '@/lib/transcriptionLanguage';
 import { whisperTakesLanguage } from '@/lib/whisperLanguages';
+import { AppleLanguageSupport } from '@/components/AppleLanguageSupport';
 
 const ROW_HEIGHT = 52;
 
@@ -65,6 +66,7 @@ function PickedLanguages({ picked, onPrefer, onRemove }: PickedLanguagesProps) {
               <Text className="text-[17px] text-label">{language.label}</Text>
               <Text className="text-[13px] text-secondaryLabel">{onDeviceModels(code)}</Text>
               <Text className="text-[13px] text-secondaryLabel">{hostedModels(code)}</Text>
+              <AppleLanguageSupport code={code} />
             </View>
             {index === 0 ? (
               <Text className="text-[13px] font-semibold text-secondaryLabel">Preferred</Text>

@@ -62,6 +62,8 @@ struct DirectInsertion {
   let text: String
   let originalText: String?
   let tone: String
+  /// The take's own Offline decision (its winner's `localOnly`), so no correction to it is queued.
+  var localOnly: Bool = false
 }
 
 protocol DirectScheduler {
@@ -322,6 +324,7 @@ final class DirectDictation {
   private var resumeAudioDeadlineMs: Int64?
   private var inFlight: DirectCancellable?
   private var pathRefusal: RouteBlock?
+  private var wandRefusal: RouteBlock?
   private var keyboardVisible = true
   /// How long after a take ends it is typed by itself where the text before the cursor is
   /// unchanged, and offered on the pill anywhere else.
@@ -1455,9 +1458,12 @@ final class DirectDictation {
       let cleaned: String?
       switch result {
       case let .success(candidate):
-        cleaned = DirectAppleCleanup.validatedOutput(
+        let validated = DirectAppleCleanup.validatedOutput(
           rawText: raw, candidate: candidate, isCustomPrompt: spec.customPrompt
         )
+        cleaned = validated.flatMap {
+          spec.customPrompt || DirectAppleCleanup.keepsLanguage(rawText: raw, cleaned: $0) ? $0 : nil
+        }
       case .failure:
         cleaned = nil
       }
@@ -1593,7 +1599,7 @@ final class DirectDictation {
       userId: current.config.userId, documentID: current.documentID, contextBefore: current.contextBefore,
       atMs: deps.store.now()
     )
-    let result = ResultForInsertion(insertion: DirectInsertion(text: text, originalText: original, tone: completedRecord.tone),
+    let result = ResultForInsertion(insertion: DirectInsertion(text: text, originalText: original, tone: completedRecord.tone, localOnly: !completedRecord.isCloud),
                                     place: place, takeID: winner == nil ? nil : current.jobId,
                                     winnerVersion: winner?.version)
     let deliverNow = keyboardVisible
@@ -1634,7 +1640,7 @@ final class DirectDictation {
     abandon(current)
     job = nil
     if case let .cloud(context) = current.engine {
-      if turnOff { pathRefusal = routeBlock(config: context.config, cookie: context.cookie, failure: failure) }
+      if turnOff { recordRefusal(context, failure) }
       if current.assistant != nil { rememberHiddenAssistantFailure(failure, context: context) }
     }
     state = .failed(failure)
@@ -1676,7 +1682,26 @@ final class DirectDictation {
   }
 
   /// True after a 401 refused the direct path until the snapshot or credential changes.
-  var assistantNeedsSignIn: Bool { isPathRefused(forCapture: false) && pathRefusal?.failure == .signInAgain }
+  var assistantNeedsSignIn: Bool {
+    if isPathRefused(forCapture: false) && pathRefusal?.failure == .signInAgain { return true }
+    guard let wandRefusal else { return false }
+    if isBlocked(wandRefusal, json: deps.readConfigJSON()) { return true }
+    self.wandRefusal = nil
+    return false
+  }
+
+  /// A refusal by OpenWhispr Cloud. On a Cloud snapshot it turns the whole path off, since
+  /// dictation uses the same credential. On a Local snapshot only the assistant talks to Cloud,
+  /// so the refusal stops the wand and leaves on-device dictation running.
+  private func recordRefusal(_ context: DirectRequestContext, _ failure: DirectFailure) {
+    if case .local = context.config.engine {
+      if failure == .signInAgain {
+        wandRefusal = routeBlock(config: context.config, cookie: context.cookie, failure: failure)
+      }
+      return
+    }
+    pathRefusal = routeBlock(config: context.config, cookie: context.cookie, failure: failure)
+  }
 
   /// Keep the card in the keyboard process until dismissed or inserted, including while a
   /// revision is in flight. A controller's copy is never authoritative.
@@ -1797,9 +1822,14 @@ final class DirectDictation {
   }
 
   private func assistContext(forCapture: Bool = true) -> (DirectDictationConfig, String, DirectDictationConfig.Assistant)? {
-    guard !assistantNeedsSetup, let (config, cookie) = cloudContext(forCapture: forCapture),
-      let assistant = config.assistant
+    guard !assistantNeedsSetup, let config = currentConfig(forCapture: forCapture), let assistant = config.assistant,
+      let cookie = deps.readCookie(config.userId), !cookie.isEmpty
     else { return nil }
+    // A Cloud snapshot asks its own server, a Local one the assistant's (see Assistant.apiBaseURL).
+    switch config.engine {
+    case .cloud: break
+    case .local: guard assistant.apiBaseURL != nil else { return nil }
+    }
     return (config, cookie, assistant)
   }
 
@@ -1931,7 +1961,7 @@ final class DirectDictation {
       generation?.attempt = 1
       sendGeneration()
     case .unauthorized:
-      pathRefusal = routeBlock(config: current.context.config, cookie: current.context.cookie, failure: .signInAgain)
+      recordRefusal(current.context, .signInAgain)
       failGeneration(.signInAgain)
     case .policyBlocked:
       assistantRefusal = routeBlock(config: current.context.config, cookie: current.context.cookie)
@@ -1991,7 +2021,7 @@ final class DirectDictation {
   }
 
   private func eligibleContext(forCapture: Bool = true) -> (DirectDictationConfig, EligibleEngine)? {
-    guard let config = currentConfig(forCapture: forCapture) else {
+    guard let config = currentConfig(forCapture: forCapture), !config.dictationHandoff else {
       // Keep a loaded Local model across a transient capture cooldown; only drop it when
       // the snapshot itself no longer names a Local model or a non-capture refusal applies.
       if currentConfig(forCapture: false) == nil {

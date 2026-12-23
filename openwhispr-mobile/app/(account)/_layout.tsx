@@ -81,6 +81,10 @@ export default function AccountLayout() {
         options={{ title: 'Hardware Keyboard', headerLargeTitle: false }}
       />
       <Stack.Screen
+        name="dictation-profiles"
+        options={{ title: 'Dictation Profiles', headerLargeTitle: false }}
+      />
+      <Stack.Screen
         name="cleanup-prompt"
         options={{ title: 'Cleanup Prompt', headerLargeTitle: false }}
       />

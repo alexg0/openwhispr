@@ -1,7 +1,10 @@
 import type { TakeRecoveryAttempt, TakeWinner } from '../../modules/app-group-storage/src';
 import { decodeNativeTakeContext } from './nativeKeyboardContext';
 import { recoverNativeTranscription, recoveryTransferIds } from './recoverNativeTranscription';
-import type { DictationProcessingResult } from './transcribeAndCleanup';
+import type {
+  DictationProcessingLifecycle,
+  DictationProcessingResult,
+} from './transcribeAndCleanup';
 import type { Transcript, TranscriptionRequest, TranscriptionResponse } from '@/types';
 
 type Identity = { userId: string; isAnonymous: boolean } | null;
@@ -29,8 +32,11 @@ export async function settleRecoveredTake(input: {
   finish: (
     request: TranscriptionRequest,
     recovered: { transcription: TranscriptionResponse; fusedCleanup: boolean },
+    lifecycle: DictationProcessingLifecycle,
   ) => Promise<DictationProcessingResult>;
   saveWinner: (id: string) => Promise<boolean>;
+  /** False once whatever the take belongs to is gone; the cleanup pass then never starts. */
+  mayFinish?: () => boolean;
 }): Promise<'saved' | 'waiting'> {
   const { row, authority } = input;
   const rawContext = authority.readContext(row.id);
@@ -55,6 +61,7 @@ export async function settleRecoveredTake(input: {
       original.route.provider !== 'local' ||
       context.source !== original.source ||
       context.route.provider !== 'cloud' ||
+      context.profile !== undefined ||
       context.cloudFallbackConsent !== true ||
       context.usageIdentity?.userId !== original.usageIdentity?.userId ||
       context.usageIdentity?.isAnonymous !== original.usageIdentity?.isAnonymous)
@@ -99,6 +106,8 @@ export async function settleRecoveredTake(input: {
     purpose: context.source === 'upload' ? 'upload' : 'dictation',
     localModel: context.localModel,
     cleanupEnabled: context.cleanupEnabled,
+    // The options the take was captured with, so a retry or recovery never runs a different prompt.
+    ...(context.profile ? { profile: context.profile } : {}),
     keyboardTone: context.source === 'keyboard' ? context.tone : undefined,
     translationTarget:
       context.source === 'keyboard' ? (context.translationTarget ?? undefined) : undefined,
@@ -116,11 +125,14 @@ export async function settleRecoveredTake(input: {
     processingMs: recovered.processingMs,
     cleanupMs: recovered.cleanupMs,
   };
-  const processed = await input.finish(request, {
-    transcription,
-    fusedCleanup: recovered.fusedCleanup,
-  });
-  if (!sameIdentity()) return 'waiting';
+  const mayFinish = input.mayFinish ?? (() => true);
+  if (!mayFinish()) return 'waiting';
+  const processed = await input.finish(
+    request,
+    { transcription, fusedCleanup: recovered.fusedCleanup },
+    { shouldCancel: () => !mayFinish() },
+  );
+  if (!sameIdentity() || !mayFinish()) return 'waiting';
   const completed: Transcript = {
     ...row,
     takeTracked: true,

@@ -10,3 +10,5 @@ source "https://rubygems.org"
 #         globally so the plain `pod install` can load the plugin).
 gem "cocoapods", ">= 1.13", "!= 1.15.0", "!= 1.15.1"
 gem "cocoapods-spm"
+# Ruby 3.4 and later no longer ship nkf, which the generated Podfile loads through kconv.
+gem "nkf"

@@ -68,6 +68,9 @@ struct DirectDictationConfig: Equatable {
     let tones: [String: String]
     /// Tone id to its selection-rewrite sentence; empty on older snapshots (falls back to `tones`).
     var rewriteTones: [String: String] = [:]
+    /// The server the assistant asks, set only on a Local snapshot: the take there dictates on the
+    /// device, and the assistant, which has no on-device form, still runs on OpenWhispr Cloud.
+    var apiBaseURL: URL? = nil
   }
 
   let userId: String
@@ -83,6 +86,10 @@ struct DirectDictationConfig: Equatable {
   /// nil for snapshots written before the keyboard could run the assistant, and whenever the app
   /// keeps the assistant for itself.
   var assistant: Assistant? = nil
+  /// True when the app keeps every dictation (the active profile cannot be dictated under in the
+  /// keyboard: options only the app sends, or a route the keyboard cannot send) and the keyboard
+  /// may run just the voice assistant.
+  var dictationHandoff: Bool = false
   /// The user chose to dictate here while other audio plays: the take pauses it, and the
   /// keyboard asks iOS to resume it afterwards. False keeps the handoff, which mixes with it.
   var pausesOtherAudio = false
@@ -126,35 +133,51 @@ struct DirectDictationConfig: Equatable {
         prompt: raw.translation?.prompt ?? ""
       ),
       assistant: decodeAssistant(raw, engine: engine),
+      dictationHandoff: raw.dictationHandoff ?? false,
       pausesOtherAudio: raw.pauseOtherAudio ?? false,
       speechPrompt: raw.speechPrompt ?? ""
     )
   }
 
+  // The earlier Offline writer rendered the profile prompt with this line in its `<transcript>`
+  // block, so the block itself is the marker; a dictionary hint carrying the sentence is no block.
+  private static let retiredOfflineTranscriptBlock =
+    "\n\n<transcript>\nThe transcript is in the next message.\n</transcript>"
+
   private static func decodeAppleCleanup(_ raw: Raw) -> AppleCleanup? {
     guard let rawApple = raw.appleCleanup, let instructions = nonEmpty(rawApple.instructions) else {
       return nil
     }
+    let customPrompt = rawApple.customPrompt ?? false
+    // The built-in Offline profile's default cleanup types the recognizer's text. A snapshot an
+    // earlier build wrote still carries that profile's Apple block, recognizable by that transcript
+    // block, and must not clean before the app rewrites it.
+    if !customPrompt, instructions.contains(retiredOfflineTranscriptBlock) { return nil }
     let tones = (rawApple.tones ?? [:]).filter { !$0.value.isEmpty }
     return AppleCleanup(
       instructions: instructions,
       required: rawApple.required ?? false,
-      customPrompt: rawApple.customPrompt ?? false,
+      customPrompt: customPrompt,
       tones: tones
     )
   }
 
-  // Only a Cloud snapshot has a server to ask; a Local one never carries the assistant.
+  // A Cloud snapshot asks its own server. A Local snapshot carries the assistant only with a trusted
+  // server of its own to ask, since its dictation never reaches one.
   private static func decodeAssistant(_ raw: Raw, engine: Engine) -> Assistant? {
-    guard case .cloud = engine, let prompt = raw.assistant?.prompt, let prefix = nonEmpty(prompt.prefix) else {
-      return nil
+    guard let prompt = raw.assistant?.prompt, let prefix = nonEmpty(prompt.prefix) else { return nil }
+    var base: URL? = nil
+    if case .local = engine {
+      guard let url = raw.apiBaseUrl.flatMap(URL.init(string:)), isTrustedHost(url) else { return nil }
+      base = url
     }
     return Assistant(
       promptPrefix: prefix,
       rewritePromptPrefix: nonEmpty(prompt.rewritePrefix),
       promptSuffix: prompt.suffix ?? "",
       tones: prompt.tones ?? [:],
-      rewriteTones: (prompt.rewriteTones ?? [:]).filter { !$0.value.isEmpty }
+      rewriteTones: (prompt.rewriteTones ?? [:]).filter { !$0.value.isEmpty },
+      apiBaseURL: base
     )
   }
 
@@ -253,5 +276,6 @@ struct DirectDictationConfig: Equatable {
     let assistant: RawAssistant?
     let pauseOtherAudio: Bool?
     let speechPrompt: String?
+    let dictationHandoff: Bool?
   }
 }

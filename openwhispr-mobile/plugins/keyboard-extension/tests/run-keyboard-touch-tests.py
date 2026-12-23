@@ -36,6 +36,8 @@ def main():
         others = [Path(shutil.copy2(path, snapshot / path.name)) for path in others]
         authority_sources = plugin.parent.parent / "modules/app-group-storage/ios"
         others.extend(authority_sources / name for name in ("TakeJournal.swift", "TakeAuthority.swift", "NativeKeyboardDelivery.swift", "DirectCaptureLease.swift", "DirectCaptureAdmission.swift", "DirectCloudTransfer.swift", "DictionaryCandidateStore.swift"))
+        # The extension target compiles the spoken-language check beside the keyboard sources.
+        others.append(plugin.parent.parent / "modules/apple-llm/ios/SpokenLanguage.swift")
 
         def located(path):
             return f"#sourceLocation(file: {json.dumps(str(path), ensure_ascii=False)}, line: 1)\n"

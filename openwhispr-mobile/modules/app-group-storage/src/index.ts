@@ -22,12 +22,15 @@ interface AppGroupStorageModule {
   listLegacyRecoveryIDs?(): string[];
   listLiveTakes?(): string[];
   listBlockedTakes?(historyIds: string[]): string[];
+  dropLegacyTakes?(ids: string[]): void;
   retainTakeAudio?(
     id: string,
     source: string,
     extension: string,
     preserveSource: boolean,
   ): Promise<string>;
+  keepTakeAudioCopy?(id: string, source: string, extension: string): Promise<string>;
+  eraseKeptTakeAudioCopy?(id: string): Promise<boolean>;
   beginVerifiedAudioErasure?(
     id: string,
     version: string | null,
@@ -41,6 +44,7 @@ interface AppGroupStorageModule {
   cancelTake?(id: string): void;
   registerTakeRetry?(id: string): number;
   registerTakeRetryWithContext?(id: string, context: string): number;
+  registerTakeContinuation?(id: string): number;
   bindTakeProvider?(id: string, ordinal: number, provider: TakeAttemptProvider): void;
   declareTakeUnits?(id: string, ordinal: number, units: string[]): void;
   replaceTakeManifestAfterFallback?(
@@ -204,6 +208,20 @@ const NativeModuleEvents = NativeModule
   : null;
 
 export const AppGroupStorage = {
+  /** Seven-day dictation copies, kept where iOS never purges and backups never reach; absent off iOS. */
+  keptAudio: {
+    available(): boolean {
+      return Boolean(NativeModule?.keepTakeAudioCopy && NativeModule.eraseKeptTakeAudioCopy);
+    },
+    keep(id: string, source: string, extension: string): Promise<string> {
+      if (!NativeModule?.keepTakeAudioCopy) throw new Error('Kept audio is unavailable.');
+      return NativeModule.keepTakeAudioCopy(id, source, extension);
+    },
+    erase(id: string): Promise<boolean> {
+      if (!NativeModule?.eraseKeptTakeAudioCopy) throw new Error('Kept audio is unavailable.');
+      return NativeModule.eraseKeptTakeAudioCopy(id);
+    },
+  },
   takeAuthority: {
     create(id: string): number {
       if (!NativeModule?.createTakeRecord) throw new Error('Take authority is unavailable.');
@@ -268,6 +286,10 @@ export const AppGroupStorage = {
         throw new Error('Take authority is unavailable.');
       return NativeModule.migrateLegacyDirectWinner(id, userId);
     },
+    dropLegacy(ids: string[]): void {
+      if (!NativeModule?.dropLegacyTakes) throw new Error('Take authority is unavailable.');
+      NativeModule.dropLegacyTakes(ids);
+    },
     listBlocked(historyIds: string[] = []): string[] {
       if (!NativeModule?.listBlockedTakes) throw new Error('Take authority is unavailable.');
       return NativeModule.listBlockedTakes(historyIds);
@@ -315,6 +337,11 @@ export const AppGroupStorage = {
     registerRetry(id: string): number {
       if (!NativeModule?.registerTakeRetry) throw new Error('Take authority is unavailable.');
       return NativeModule.registerTakeRetry(id);
+    },
+    registerContinuation(id: string): number {
+      if (!NativeModule?.registerTakeContinuation)
+        throw new Error('Take authority is unavailable.');
+      return NativeModule.registerTakeContinuation(id);
     },
     registerRetryWithContext(id: string, context: string): number {
       if (!NativeModule?.registerTakeRetryWithContext)

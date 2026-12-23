@@ -411,6 +411,48 @@ struct TakeAuthorityTests {
     try authority.acknowledgeHistory(takeID: "keyboard-take-44", version: savedWinner.version)
     let acknowledged = try TakeAuthority(journal: TakeJournal(directory: directory)).winner(takeID: "keyboard-take-44")!
     precondition(acknowledged.version == savedWinner.version && acknowledged.payload == corrected && acknowledged.historyAcknowledged)
+    // Only Automatic's own continuation of the live capture may be inserted or copied; an ordinary Retry is History-only.
+    for (id, continuation) in [("app-retry-winner", false), ("app-fallback-winner", true)] {
+      _ = try authority.createTake(id: id)
+      try authority.bindAttemptProvider(takeID: id, ordinal: 0, provider: .cloud)
+      _ = try authority.recordVerdict(takeID: id, ordinal: 0, verdict: .failure)
+      let second = try authority.registerRetry(takeID: id, continuation: continuation)
+      _ = try authority.recordVerdict(takeID: id, ordinal: second, verdict: .success(corrected))
+      let won = try authority.winner(takeID: id)!
+      precondition(won.ordinal == 1, "The later attempt must win")
+      var delivered: Data?
+      do {
+        try authority.claimInitialDelivery(takeID: id, version: won.version, ownerIsCurrent: { true }) { delivered = $0 }
+        precondition(continuation && delivered == corrected, "An ordinary Retry winner was delivered")
+      } catch TakeAuthority.AuthorityError.blocked {
+        precondition(!continuation, "The automatic continuation was refused delivery")
+      }
+      var copied: Data?
+      do {
+        try authority.claimInitialCopy(takeID: id, version: won.version, ownerIsCurrent: { true }) { copied = $0 }
+        precondition(continuation && copied == corrected, "An ordinary Retry winner was copied")
+      } catch TakeAuthority.AuthorityError.blocked {
+        precondition(!continuation, "The automatic continuation was refused its copy")
+      }
+    }
+
+    // Insertion and copy are two guarded effects: the copy winning the race must not block insertion, nor the reverse.
+    for (id, copyFirst) in [("effects-copy-first", true), ("effects-insert-first", false)] {
+      _ = try authority.createTake(id: id)
+      _ = try authority.recordVerdict(takeID: id, ordinal: 0, verdict: .success(corrected))
+      let won = try authority.winner(takeID: id)!
+      try authority.stageInitialDelivery(takeID: id, version: won.version, ownerIsCurrent: { true }) { _ in }
+      var effects = [String]()
+      for effect in copyFirst ? ["copy", "deliver"] : ["deliver", "copy"] {
+        if effect == "copy" {
+          try authority.claimInitialCopy(takeID: id, version: won.version, ownerIsCurrent: { true }) { _ in effects.append(effect) }
+        } else {
+          try authority.claimInitialDelivery(takeID: id, version: won.version, ownerIsCurrent: { true }) { _ in effects.append(effect) }
+        }
+      }
+      precondition(effects.count == 2, "\(id) lost an effect to the other claim")
+    }
+
     _ = try authority.createTake(id: "active-capture")
     try authority.clear(verifiedActiveTakeID: "active-capture")
     let relaunched = TakeAuthority(journal: TakeJournal(directory: directory))
@@ -479,7 +521,10 @@ struct TakeAuthorityTests {
     try relaunched.declareUnits(takeID: "competing-completions", ordinal: 0, units: ["whole"])
     try relaunched.declareUnits(takeID: "competing-completions", ordinal: competingRetry, units: ["whole"])
     try relaunched.admit(takeID: "competing-completions", ordinal: 0, transferID: "original-whole", unit: "whole", purpose: .cloudTranscribe) {}
-    try relaunched.admit(takeID: "competing-completions", ordinal: competingRetry, transferID: "retry-whole", unit: "whole") {}
+    do {
+      try relaunched.admit(takeID: "competing-completions", ordinal: competingRetry, transferID: "retry-whole", unit: "whole") {}
+      preconditionFailure("A retry was sent while the original's delivery was unknown")
+    } catch TakeAuthority.AuthorityError.blocked {}
     let originalCompletion = try JSONSerialization.data(withJSONObject: ["status": 200, "body": Data("{\"text\":\"we met monday\"}".utf8).base64EncodedString()])
     try relaunched.retainCompletion(takeID: "competing-completions", ordinal: 0, transferID: "original-whole", completion: originalCompletion)
     _ = try relaunched.recordRecoveredSuccess(takeID: "competing-completions", ordinal: 0, transferIDs: ["original-whole"], payload: corrected)
@@ -816,13 +861,17 @@ struct TakeAuthorityTests {
     try relaunched.bindAttemptProvider(takeID: "provider-confirmed-failure", ordinal: 0, provider: .byok)
     try relaunched.declareUnits(takeID: "provider-confirmed-failure", ordinal: 0, units: ["whole"])
     try relaunched.admit(takeID: "provider-confirmed-failure", ordinal: 0, transferID: "provider-failure", unit: "whole") {}
-    let failureRetry = try relaunched.registerRetry(takeID: "provider-confirmed-failure")
-    _ = try relaunched.recordVerdict(takeID: "provider-confirmed-failure", ordinal: failureRetry, verdict: .success(corrected))
+    do {
+      _ = try relaunched.registerRetry(takeID: "provider-confirmed-failure")
+      preconditionFailure("A retry was registered while the provider's delivery was unknown")
+    } catch TakeAuthority.AuthorityError.blocked {}
     do {
       _ = try relaunched.recordVerdict(takeID: "provider-confirmed-failure", ordinal: 0, verdict: .failure)
       preconditionFailure("An unresolved provider transfer was called a failure")
     } catch TakeAuthority.AuthorityError.blocked {}
     try relaunched.retainCompletion(takeID: "provider-confirmed-failure", ordinal: 0, transferID: "provider-failure", completion: providerCompletion(401, "{}"))
+    let failureRetry = try relaunched.registerRetry(takeID: "provider-confirmed-failure")
+    _ = try relaunched.recordVerdict(takeID: "provider-confirmed-failure", ordinal: failureRetry, verdict: .success(corrected))
     let releasedFailure = try relaunched.recordVerdict(takeID: "provider-confirmed-failure", ordinal: 0, verdict: .failure)
     precondition(releasedFailure == failureRetry, "A confirmed provider failure did not release the next attempt")
     _ = try relaunched.createTake(id: "provider-version")
@@ -877,6 +926,45 @@ struct TakeAuthorityTests {
       _ = try relaunched.classifyProvider(takeID: "provider-chunks", ordinal: 0)
       preconditionFailure("A cancelled provider take remained classifiable")
     } catch TakeAuthority.AuthorityError.blocked {}
+    // A recording removed from History is cancelled before its row goes (OPEN-72): after a relaunch
+    // the native authority admits no transfer for it, so no request can start from its audio.
+    _ = try relaunched.createTake(id: "removed-before-send")
+    try relaunched.bindAttemptProvider(takeID: "removed-before-send", ordinal: 0, provider: .byok)
+    try relaunched.declareUnits(takeID: "removed-before-send", ordinal: 0, units: ["whole"])
+    try relaunched.cancel(takeID: "removed-before-send")
+    let afterRemoval = TakeAuthority(journal: TakeJournal(directory: directory))
+    var removedSends = 0
+    do {
+      try afterRemoval.admit(takeID: "removed-before-send", ordinal: 0, transferID: "after-removal", unit: "whole") { removedSends += 1 }
+      preconditionFailure("A removed recording admitted a transfer after relaunch")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    do {
+      try afterRemoval.declareUnits(takeID: "removed-before-send", ordinal: 0, units: ["whole", "more"])
+      preconditionFailure("A removed recording declared new transfer units")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    precondition(removedSends == 0, "A removed recording started a send")
+    // A legacy History row has no take of its own: removing it drops its ids at the owner, and
+    // after a relaunch neither its legacy Retry upload nor its recovery write is admitted, while an
+    // unrelated legacy job still is.
+    try relaunched.dropLegacy(takeIDs: ["legacy-removed", "legacy-removed-job"])
+    let afterLegacyRemoval = TakeAuthority(journal: TakeJournal(directory: directory))
+    var legacySends = 0
+    for job in ["legacy-removed-retry-1700000000000", "legacy-removed-job-retry-1700000000001", "legacy-removed"] {
+      do {
+        try afterLegacyRemoval.admitLegacyUpload(takeID: job) { legacySends += 1 }
+        preconditionFailure("A removed legacy recording admitted an upload: \(job)")
+      } catch TakeAuthority.AuthorityError.blocked {}
+      do {
+        try afterLegacyRemoval.writeLegacyRecovery(takeID: job) { legacySends += 1 }
+        preconditionFailure("A removed legacy recording admitted a recovery write: \(job)")
+      } catch TakeAuthority.AuthorityError.blocked {}
+    }
+    precondition(legacySends == 0, "A removed legacy recording started work")
+    let legacyBlocked = try afterLegacyRemoval.blockedTakeIDs()
+    precondition(legacyBlocked.contains("legacy-removed"), "A removed legacy row is not reported blocked")
+    var keptLegacySends = 0
+    try afterLegacyRemoval.admitLegacyUpload(takeID: "legacy-kept-retry-1700000000002") { keptLegacySends += 1 }
+    precondition(keptLegacySends == 1, "An unrelated legacy upload was refused")
     let clearedDirectory = directory.appendingPathComponent("provider-clear")
     try FileManager.default.createDirectory(at: clearedDirectory, withIntermediateDirectories: true)
     let clearedAuthority = TakeAuthority(journal: TakeJournal(directory: clearedDirectory))
@@ -926,6 +1014,62 @@ struct TakeAuthorityTests {
         preconditionFailure("An unknown transfer was automatically resent")
       } catch TakeAuthority.AuthorityError.duplicateTransfer {}
       precondition(!sent, "An unknown transfer reached the network again")
+    }
+
+    // An upload that never left the device (airplane mode) is a failure Automatic can answer;
+    // a lost connection or timeout may have reached the server, so it stays unclassified above.
+    for (id, provider, completion, classify) in [
+      ("cloud-offline", TakeAuthority.AttemptProvider.cloud,
+       try JSONSerialization.data(withJSONObject: ["status": 0, "body": "", "errorDomain": "NSURLErrorDomain", "errorCode": -1009]),
+       { try relaunched.classifyCloud(takeID: "cloud-offline", ordinal: 0) }),
+      ("provider-offline", TakeAuthority.AttemptProvider.byok,
+       try JSONSerialization.data(withJSONObject: ["version": 1, "errorCode": "PROVIDER_UNDELIVERED"]),
+       { try relaunched.classifyProvider(takeID: "provider-offline", ordinal: 0) })
+    ] {
+      _ = try relaunched.createTake(id: id)
+      try relaunched.bindAttemptProvider(takeID: id, ordinal: 0, provider: provider)
+      try relaunched.declareUnits(takeID: id, ordinal: 0, units: ["whole"])
+      try relaunched.admit(takeID: id, ordinal: 0, transferID: id + "-first", unit: "whole") {}
+      try relaunched.retainCompletion(takeID: id, ordinal: 0, transferID: id + "-first", completion: completion)
+      let disposition = try classify()
+      precondition(disposition == .failure, "\(id) was not classified as a failure")
+      _ = try relaunched.recordVerdict(takeID: id, ordinal: 0, verdict: .failure)
+      let fallback = try relaunched.registerRetry(takeID: id)
+      precondition(fallback == 1, "\(id) did not open a fallback attempt")
+    }
+
+    // A request the provider transport lost mid-flight may have reached the server: it stays unclassified.
+    _ = try relaunched.createTake(id: "provider-ambiguous")
+    try relaunched.bindAttemptProvider(takeID: "provider-ambiguous", ordinal: 0, provider: .byok)
+    try relaunched.declareUnits(takeID: "provider-ambiguous", ordinal: 0, units: ["whole"])
+    try relaunched.admit(takeID: "provider-ambiguous", ordinal: 0, transferID: "provider-ambiguous-first", unit: "whole") {}
+    try relaunched.retainCompletion(takeID: "provider-ambiguous", ordinal: 0, transferID: "provider-ambiguous-first",
+                                    completion: JSONSerialization.data(withJSONObject: ["version": 1, "errorCode": "PROVIDER_NETWORK_ERROR"]))
+    let ambiguous = try relaunched.classifyProvider(takeID: "provider-ambiguous", ordinal: 0)
+    precondition(ambiguous == .unclassified,
+                 "An ambiguous provider network error was counted as undelivered")
+    do {
+      _ = try relaunched.recordVerdict(takeID: "provider-ambiguous", ordinal: 0, verdict: .failure)
+      preconditionFailure("An ambiguous provider failure was recorded as a failure")
+    } catch TakeAuthority.AuthorityError.blocked {}
+
+    // Before admission nothing was sent, so the attempt may fail and open a fallback; once a transfer is admitted it may not.
+    for provider in [TakeAuthority.AttemptProvider.cloud, .byok] {
+      let id = "pre-admission-\(provider)"
+      _ = try relaunched.createTake(id: id)
+      try relaunched.bindAttemptProvider(takeID: id, ordinal: 0, provider: provider)
+      _ = try relaunched.recordVerdict(takeID: id, ordinal: 0, verdict: .failure)
+      let opened = try relaunched.registerRetry(takeID: id)
+      precondition(opened == 1, "\(id) did not open a fallback attempt")
+      let started = id + "-started"
+      _ = try relaunched.createTake(id: started)
+      try relaunched.bindAttemptProvider(takeID: started, ordinal: 0, provider: provider)
+      try relaunched.declareUnits(takeID: started, ordinal: 0, units: ["whole"])
+      try relaunched.admit(takeID: started, ordinal: 0, transferID: started + "-first", unit: "whole") {}
+      do {
+        _ = try relaunched.recordVerdict(takeID: started, ordinal: 0, verdict: .failure)
+        preconditionFailure("A started transfer without a response was recorded as a failure")
+      } catch TakeAuthority.AuthorityError.blocked {}
     }
 
     _ = try relaunched.createTake(id: "temporary-cloud-error")

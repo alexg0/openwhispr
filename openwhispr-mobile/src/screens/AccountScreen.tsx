@@ -380,6 +380,13 @@ export default function AccountScreen() {
           />
           <SettingsRow
             iconStyle="line"
+            icon="person.crop.rectangle.stack"
+            mdIcon="Layers"
+            title="Dictation Profiles"
+            onPress={() => router.push('/(account)/dictation-profiles')}
+          />
+          <SettingsRow
+            iconStyle="line"
             icon="slider.horizontal.3"
             mdIcon="SlidersHorizontal"
             title="Preferences"

@@ -82,6 +82,27 @@ extension DirectDictationTests {
     )
     expect(DirectDictationConfig.decode(emptyApple)?.appleCleanup, nil, "appleCleanup with empty instructions decodes as nil")
 
+    // An earlier build's Offline profile block (the default prompt rendered with its transcript
+    // block, not custom) never cleans, and the rest of that snapshot still decodes: the local
+    // engine and the independent wand. The same block in a custom prompt, ordinary stock cleanup
+    // and a dictionary hint carrying the sentence all keep their block.
+    let retiredBlock = #"Fix the text.\n\n<transcript>\nThe transcript is in the next message.\n</transcript>\n\nRemove fillers."#
+    let withAssistant = #""appleCleanup":{"instructions":"BLOCK","required":false},"assistant":{"prompt":{"prefix":"Be brief.","suffix":""}},"snippets":[{"trigger":"my email","replacement":"a@b.co"}]}"#
+    let snippetsTail = #""snippets":[{"trigger":"my email","replacement":"a@b.co"}]}"#
+    func snapshot(_ block: String, custom: Bool = false) -> DirectDictationConfig? {
+      let apple = withAssistant.replacingOccurrences(of: "BLOCK", with: block).replacingOccurrences(
+        of: #""required":false"#, with: custom ? #""required":false,"customPrompt":true"# : #""required":false"#)
+      return DirectDictationConfig.decode(localConfig.replacingOccurrences(of: snippetsTail, with: apple))
+    }
+    let retired = snapshot(retiredBlock)
+    expect(retired?.appleCleanup, nil, "retired Offline Apple block decodes as nil")
+    expect(retired?.engine, DirectDictationConfig.decode(localConfig)?.engine, "retired Offline snapshot keeps the local engine")
+    expect(retired?.assistant?.promptPrefix, "Be brief.", "retired Offline snapshot keeps the independent wand")
+    expect(snapshot(retiredBlock, custom: true)?.appleCleanup?.customPrompt, true, "custom prompt block is kept")
+    expect(snapshot("Fix the text.")?.appleCleanup?.instructions, "Fix the text.", "stock Apple block is kept")
+    let hinted = #"Fix the text.\n\nThese words may appear: The transcript is in the next message."#
+    expect(snapshot(hinted)?.appleCleanup?.instructions, "Fix the text.\n\nThese words may appear: The transcript is in the next message.", "a dictionary hint with the sentence keeps the stock block")
+
     // Goal: the keyboard's snapshot carries the speech prompt; older snapshots have none.
     let prompted = validConfig.replacingOccurrences(
       of: #","futureField":1"#, with: #","speechPrompt":"Sailing notes.","futureField":1"#)

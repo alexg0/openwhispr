@@ -54,12 +54,12 @@ enum DirectHistoryWinner {
   }
 
   static func deliver(takeID: String, version: String, authority: TakeAuthority,
-                      ownerIsCurrent: () throws -> Bool, insert: (String, String?, String) throws -> Void) throws {
+                      ownerIsCurrent: () throws -> Bool, insert: (String, String?, String, Bool) throws -> Void) throws {
     try authority.claimInitialDelivery(takeID: takeID, version: version, ownerIsCurrent: ownerIsCurrent) { data in
       guard let row = try JSONSerialization.jsonObject(with: data) as? [String: Any],
             row["id"] as? String == takeID, let text = row["text"] as? String, !text.isEmpty,
             let tone = row["keyboardTone"] as? String else { throw TakeAuthority.AuthorityError.invalidState }
-      try insert(text, row["originalText"] as? String, tone)
+      try insert(text, row["originalText"] as? String, tone, row["localOnly"] as? Bool == true)
     }
   }
 }

@@ -76,6 +76,9 @@ jest.mock('@/store/useUsageStore', () => {
 });
 
 jest.mock('@/lib/inferenceRouting', () => ({
+  snapshotProfileJob: jest.fn(() => undefined),
+  activeProfileNeedsApp: jest.fn(() => false),
+  activeOfflineCleanupPrompt: jest.fn((): string | undefined => undefined),
   snapshotTranscriptionJob: jest.fn(() => ({
     provider: 'cloud',
     cleanupRoute: { mode: 'openwhispr' },
@@ -176,6 +179,20 @@ describe('gatherKeyboardDirectInputs', () => {
       customCleanupPromptText: 'Use British spelling.',
       cleanupAgentName: 'Jarvis',
     });
+  });
+
+  // OPEN-72 finding 3: with the Offline profile's prompt in effect the global custom prompt must
+  // neither route nor word the keyboard's cleanup.
+  it("carries the Offline profile's prompt and sets the global custom prompt aside", () => {
+    const { activeOfflineCleanupPrompt } = jest.requireMock<{
+      activeOfflineCleanupPrompt: jest.Mock;
+    }>('@/lib/inferenceRouting');
+    activeOfflineCleanupPrompt.mockReturnValueOnce('Offline prompt ${output}');
+    jest.mocked(getActiveCustomCleanupPrompt).mockReturnValueOnce('Use British spelling.');
+    const gathered = gatherKeyboardDirectInputs();
+    expect(gathered.profileCleanupPrompt).toBe('Offline prompt ${output}');
+    expect(gathered.customCleanupPrompt).toBe(false);
+    expect(gathered.customCleanupPromptText).toBeUndefined();
   });
 
   it('passes language only when exactly one language is configured', () => {
@@ -286,6 +303,74 @@ describe('gatherKeyboardDirectInputs', () => {
       expect(gathered.customCleanupPromptText).toBeUndefined();
       expect(gathered.cleanupLanguage).toBeUndefined();
       expect(gathered.cleanupAgentName).toBeUndefined();
+    });
+  });
+
+  describe('active dictation profile', () => {
+    const { snapshotProfileJob } = jest.requireMock<{ snapshotProfileJob: jest.Mock }>(
+      '@/lib/inferenceRouting',
+    );
+    afterEach(() => snapshotProfileJob.mockReset().mockReturnValue(undefined));
+
+    it("passes the profile's need for the app to the keyboard's eligibility", () => {
+      const { activeProfileNeedsApp } = jest.requireMock<{ activeProfileNeedsApp: jest.Mock }>(
+        '@/lib/inferenceRouting',
+      );
+      activeProfileNeedsApp.mockReturnValueOnce(true);
+      expect(gatherKeyboardDirectInputs().profileNeedsApp).toBe(true);
+      expect(gatherKeyboardDirectInputs().profileNeedsApp).toBe(false);
+    });
+
+    // Offline must stay unable to reach a server: AI Models says Cloud here, the profile says this iPhone.
+    it('reports the profile route, so Offline is never a server route for the keyboard', () => {
+      snapshotProfileJob.mockReturnValue({
+        provider: 'local',
+        cleanupRoute: { mode: 'local', scope: 'cleanup' },
+      });
+      expect(gatherKeyboardDirectInputs().route).toEqual({
+        provider: 'local',
+        cleanupMode: 'local',
+        cleanupUnavailable: false,
+      });
+    });
+
+    it('reports a profile in effect with the route the same take has without it', () => {
+      snapshotProfileJob.mockReturnValue({
+        provider: 'byok',
+        cleanupRoute: { mode: 'providers' },
+      });
+      expect(gatherKeyboardDirectInputs()).toMatchObject({
+        profileActive: true,
+        route: { provider: 'byok', cleanupMode: 'providers' },
+        baseRoute: { provider: 'cloud', cleanupMode: 'openwhispr', cleanupUnavailable: false },
+      });
+      snapshotProfileJob.mockReturnValue(undefined);
+      expect(gatherKeyboardDirectInputs().profileActive).toBe(false);
+    });
+
+    it('reports cleanup off for a profile whose cleanup is None, and keeps the saved setting beside it', () => {
+      snapshotProfileJob.mockReturnValue({
+        provider: 'cloud',
+        cleanupEnabled: false,
+        cleanupUnavailable: 'Cleanup is off for this recording.',
+      });
+      expect(gatherKeyboardDirectInputs()).toMatchObject({
+        cleanupEnabled: false,
+        baseCleanupEnabled: true,
+      });
+      snapshotProfileJob.mockReturnValue(undefined);
+      expect(gatherKeyboardDirectInputs()).toMatchObject({
+        cleanupEnabled: true,
+        baseCleanupEnabled: true,
+      });
+    });
+
+    it("keeps today's route when no profile applies", () => {
+      expect(gatherKeyboardDirectInputs().route).toEqual({
+        provider: 'cloud',
+        cleanupMode: 'openwhispr',
+        cleanupUnavailable: false,
+      });
     });
   });
 });

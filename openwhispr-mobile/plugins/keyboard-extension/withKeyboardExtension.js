@@ -106,6 +106,12 @@ const EXTENSION_FILES = [
   { name: 'DirectTakeContext.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'DirectLocalTranscription.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'DirectAppleCleanup.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
+  {
+    name: 'SpokenLanguage.swift',
+    source: '../../../modules/apple-llm/ios/SpokenLanguage.swift',
+    fileType: 'sourcecode.swift',
+    phase: 'Sources',
+  },
   { name: 'MeetingCaptureLease.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'KeyboardParakeetTranscriber.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'KeyboardAppleCleanupRunner.swift', fileType: 'sourcecode.swift', phase: 'Sources' },

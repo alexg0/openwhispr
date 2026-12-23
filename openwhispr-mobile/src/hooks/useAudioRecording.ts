@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
+import { isOfflineProfile } from '@/lib/dictationProfiles';
 import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import { createTranscriptId, useTranscriptStore } from '../store/useTranscriptStore';
 import {
   snapshotTextInference,
+  snapshotProfileJob,
   snapshotTranscriptionJob,
   type TranscriptionJobRoute,
 } from '../lib/inferenceRouting';
@@ -49,10 +51,12 @@ import {
 import { useAudioRecorder } from 'expo-audio';
 import type { AppRecordingStoppedEvent } from '../../modules/app-group-storage/src';
 import type { NativeTakeContext } from '../lib/nativeKeyboardContext';
+import { withoutProfile } from '../lib/withoutProfile';
 import { getPickedLocalModel } from '../lib/inferenceRouting';
 import { useConfigStore } from '../store/useConfigStore';
 import { useProcessingModeStore } from '../store/useProcessingModeStore';
 import { processNativeAppTake } from '../lib/processNativeAppTake';
+import { keepsSuccessfulAudio, keepTakeAudio, keptAudioEpoch } from '../lib/keptTakeAudio';
 import { withActiveProviderJob } from '../lib/providerJobActivity';
 import { retryNativeKeyboardTake } from '../lib/retryNativeKeyboardTake';
 
@@ -61,7 +65,8 @@ const ACTIVE_DICTATION_REFUSAL = 'Another recording is already in progress.';
 let nextDictationLeaseId = 0;
 
 export interface UseAudioRecordingOptions {
-  onComplete?: (text: string, result?: { nativeCopied: boolean }) => void;
+  // localOnly: the take ran on Offline, so nothing about it may reach a server (usage included).
+  onComplete?: (text: string, result?: { nativeCopied: boolean; localOnly?: boolean }) => void;
   nativeDelivery?: 'copy' | 'insert';
   onError?: (error: Error) => void;
   allowsBackgroundRecording?: boolean;
@@ -95,6 +100,9 @@ export interface UseAudioRecordingOptions {
   // word count, never its words, toward the dashboard's first 200 words. A question to the chat,
   // a meeting or a voice sample is not dictation.
   recordsDictation?: boolean;
+  // Home dictation and the keyboard's dictation (both paths) follow the active dictation profile;
+  // a note's dictation, the wand, uploads and chat keep the routes of their own AI Models workflow.
+  followsDictationProfile?: boolean;
 }
 
 type RetainedRecordingAudio = {
@@ -317,15 +325,33 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
       if (nativeAppCapture) {
         const { encodeNativeAppContext, decodeNativeTakeContext } =
           require('../lib/nativeKeyboardContext') as typeof import('../lib/nativeKeyboardContext');
-        const route = cleanup
-          ? snapshotTranscriptionJob('dictation')
-          : { ...snapshotTranscriptionJob('dictation', []), cleanupUnavailable: CLEANUP_OFF };
+        const profileJob = options.followsDictationProfile
+          ? snapshotProfileJob(cleanup)
+          : undefined;
+        const {
+          profile,
+          localModel: profileModel,
+          cleanupEnabled: profileCleanup,
+          ...profileRoute
+        } = profileJob ?? {};
+        const route: TranscriptionJobRoute = profileJob
+          ? (profileRoute as TranscriptionJobRoute)
+          : cleanup
+            ? snapshotTranscriptionJob('dictation')
+            : { ...snapshotTranscriptionJob('dictation', []), cleanupUnavailable: CLEANUP_OFF };
         const productContext = captureDictationContext();
         const rawContext = encodeNativeAppContext({
           route,
           language: getPreferredTranscriptionLanguage() ?? null,
-          localModel: getPickedLocalModel('dictation') ?? null,
-          cleanupEnabled: cleanup && (useConfigStore.getState().config?.cleanupEnabled ?? true),
+          localModel: profileModel ?? getPickedLocalModel('dictation') ?? null,
+          cleanupEnabled:
+            cleanup &&
+            profileCleanup !== false &&
+            (useConfigStore.getState().config?.cleanupEnabled ?? true),
+          ...(profile ? { profile } : {}),
+          ...(options.followsDictationProfile && keepsSuccessfulAudio()
+            ? { keepAudio: true as const }
+            : {}),
           usageIdentity: productContext.identity && {
             userId: productContext.identity.userId,
             isAnonymous: productContext.identity.isAnonymous,
@@ -398,9 +424,11 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
         } catch {}
       }
 
-      jobRouteRef.current = cleanup
-        ? snapshotTranscriptionJob('dictation')
-        : { ...snapshotTranscriptionJob('dictation', []), cleanupUnavailable: CLEANUP_OFF };
+      jobRouteRef.current =
+        (options.followsDictationProfile ? snapshotProfileJob(cleanup) : undefined) ??
+        (cleanup
+          ? snapshotTranscriptionJob('dictation')
+          : { ...snapshotTranscriptionJob('dictation', []), cleanupUnavailable: CLEANUP_OFF });
       await recorder.prepareToRecordAsync(recorderOptions);
       if (!mountedRef.current) {
         throw new Error('Recording was abandoned before it started');
@@ -458,7 +486,9 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
         const fallback =
           job.context.route.provider === 'local'
             ? {
-                ...job.context,
+                // The consent covers the Cloud route alone: the pinned profile's own stages and
+                // prompt stay with the Offline attempt and never ride into this one.
+                ...withoutProfile(job.context),
                 route: cleanup
                   ? { provider: 'cloud' as const, ...snapshotTextInference('cloud') }
                   : { provider: 'cloud' as const, cleanupUnavailable: CLEANUP_OFF },
@@ -514,7 +544,10 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
         insert: (text) => {
           insertedText = text;
           setCurrentText(text);
-          options.onComplete?.(text, { nativeCopied: false });
+          options.onComplete?.(text, {
+            nativeCopied: false,
+            ...(isOfflineProfile(job.context.profile) ? { localOnly: true } : {}),
+          });
         },
       });
       if (outcome === 'silent') throw new Error(NO_SPEECH_ERROR_MESSAGE);
@@ -529,11 +562,19 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
           if (typeof row.text === 'string') {
             insertedText = row.text;
             setCurrentText(row.text);
-            options.onComplete?.(row.text, { nativeCopied: true });
+            options.onComplete?.(row.text, {
+              nativeCopied: true,
+              ...(isOfflineProfile(job.context.profile) ? { localOnly: true } : {}),
+            });
           }
         }
       }
-      if (outcome === 'delivered' && insertedText && job.productContext) {
+      if (
+        outcome === 'delivered' &&
+        insertedText &&
+        job.productContext &&
+        !isOfflineProfile(job.context.profile)
+      ) {
         const winner = AppGroupStorage.takeAuthority.readWinner(job.id);
         const row = winner?.payload
           ? (JSON.parse(winner.payload) as {
@@ -560,6 +601,7 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
           }
           if (
             job.context.route.provider === 'local' &&
+            !isOfflineProfile(job.context.profile) &&
             isLocalModelMissingError(error) &&
             options.onLocalModelMissing
           ) {
@@ -706,6 +748,7 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
         // can reuse it without re-recording.
         if (
           transcriptionProvider === 'local' &&
+          !isOfflineProfile(jobRouteRef.current.profile) &&
           isLocalModelMissingError(transcribeError) &&
           options.onLocalModelMissing
         ) {
@@ -807,6 +850,8 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
           ? { spokenDurationMs: retained.spokenDurationMs }
           : {}),
         provider,
+        // A failed Offline take keeps its restriction, or Retry would send the audio to a server.
+        ...(isOfflineProfile(jobRouteRef.current.profile) ? { localOnly: true } : {}),
         inferenceRoute: provider === 'byok' ? jobRouteRef.current.inferenceRoute : undefined,
         cleanupRoute: jobRouteRef.current.cleanupRoute,
         cleanupUnavailable: jobRouteRef.current.cleanupUnavailable,
@@ -829,6 +874,7 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
     retranscribe: boolean,
     captureContext: ProductEventsCaptureContext | null,
   ) => {
+    const keepEpoch = keptAudioEpoch();
     if (isCancelled()) {
       await discardRetainedAudio(retained);
       return;
@@ -865,7 +911,8 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
     if (!finalText.trim()) {
       throw new Error(NO_SPEECH_ERROR_MESSAGE);
     }
-    if (options.recordsDictation && captureContext) {
+    const offlineTake = isOfflineProfile(jobRouteRef.current.profile);
+    if (options.recordsDictation && captureContext && !offlineTake) {
       recordDictationCompleted({
         context: captureContext,
         captureId: clientTranscriptionId,
@@ -881,6 +928,16 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
       setCurrentText(finalText);
       options.onComplete?.(finalText);
       return;
+    }
+
+    if (options.followsDictationProfile && keepsSuccessfulAudio()) {
+      await keepTakeAudio({
+        id: retained.id,
+        sourceUri: retained.audioUrl,
+        fileName: retained.audioFileName,
+        mimeType: retained.audioMimeType,
+        mayKeep: () => keptAudioEpoch() === keepEpoch,
+      }).catch(() => undefined);
     }
 
     // The transcript is already paid for, so a history write failure must not lose it.
@@ -902,6 +959,7 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
       cleanupUnavailable: processedResult.transcription.cleanupUnavailable,
       cleanupWarning: processedResult.transcription.cleanupWarning,
       requestContext: 'recording',
+      ...(offlineTake ? { localOnly: true } : {}),
       jobId: retained.id,
       clientTranscriptionId,
     }).then(
@@ -910,7 +968,8 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
     );
 
     setCurrentText(finalText);
-    options.onComplete?.(finalText);
+    if (offlineTake) options.onComplete?.(finalText, { nativeCopied: false, localOnly: true });
+    else options.onComplete?.(finalText);
     if (!saved) options.onError?.(new Error('Your transcript could not be saved to history.'));
   };
 

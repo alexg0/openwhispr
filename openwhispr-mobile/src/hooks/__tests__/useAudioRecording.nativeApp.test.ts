@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { useAudioRecording } from '../useAudioRecording';
 import { transcribeAndCleanup } from '@/lib/transcribeAndCleanup';
+import { recordDictationCompleted } from '@/lib/productEvents';
 
 let mockListener:
   | ((event: {
@@ -66,6 +67,7 @@ const mockSaveWinner = jest.fn(async () => {
 const mockAddFailed = jest.fn(async (row: any) => {
   mockRows = [row];
 });
+const mockSnapshotProfileJob = jest.fn((..._args: unknown[]) => undefined);
 const mockComplete = jest.fn();
 const mockError = jest.fn();
 const mockStart = jest.fn(async () => true);
@@ -91,11 +93,24 @@ const mockAudio = {
   requestRecordingPermissionsAsync: jest.fn(async () => ({ granted: true })),
 };
 
+const mockKeptStore: { entries: unknown } = { entries: [] };
+jest.mock('@/services/storage/StorageService', () => ({
+  StorageService: {
+    loadKeptTakeAudio: () => mockKeptStore.entries,
+    saveKeptTakeAudio: (entries: unknown[]) => {
+      mockKeptStore.entries = entries;
+    },
+  },
+}));
+
 jest.mock('../../../modules/app-group-storage/src', () => ({
   AppGroupStorage: {
-    takeAuthority: mockAuthority,
-    startAppRecording: mockStart,
-    stopAppRecording: mockStop,
+    // A getter: the store's imports load this module before `mockAuthority` is assigned.
+    get takeAuthority() {
+      return mockAuthority;
+    },
+    startAppRecording: (...args: unknown[]) => (mockStart as any)(...args),
+    stopAppRecording: (...args: unknown[]) => (mockStop as any)(...args),
   },
   addAppRecordingStoppedListener: (fn: typeof mockListener) => {
     mockListener = fn;
@@ -134,10 +149,14 @@ jest.mock('@/store/useTranscriptStore', () => ({
 jest.mock('@/lib/inferenceRouting', () => ({
   snapshotTranscriptionJob: () => ({ provider: mockProvider }),
   snapshotTextInference: () => ({}),
+  snapshotProfileJob: (...args: unknown[]) => mockSnapshotProfileJob(...args),
   getPickedLocalModel: () => null,
 }));
+let mockKeepAudio = true;
 jest.mock('@/store/useConfigStore', () => ({
-  useConfigStore: { getState: () => ({ config: { cleanupEnabled: true } }) },
+  useConfigStore: {
+    getState: () => ({ config: { cleanupEnabled: true, keepSuccessfulAudio: mockKeepAudio } }),
+  },
 }));
 jest.mock('@/lib/transcribeAndCleanup', () => ({
   transcribeAndCleanup: jest.fn(async () => ({
@@ -187,6 +206,32 @@ beforeEach(() => {
   mockRows = [];
   mockProvider = 'cloud';
   mockContextRaw = '';
+});
+it('follows the active dictation profile only where the screen asks for it', async () => {
+  const noteDictation = renderHook(() =>
+    useAudioRecording({ recordsDictation: true, onComplete: mockComplete, onError: mockError }),
+  );
+  await act(async () => {
+    await noteDictation.result.current.startRecording();
+  });
+  expect(mockSnapshotProfileJob).not.toHaveBeenCalled();
+  await act(async () => {
+    await noteDictation.result.current.stopRecording();
+  });
+  noteDictation.unmount();
+
+  const home = renderHook(() =>
+    useAudioRecording({
+      recordsDictation: true,
+      followsDictationProfile: true,
+      onComplete: mockComplete,
+      onError: mockError,
+    }),
+  );
+  await act(async () => {
+    await home.result.current.startRecording();
+  });
+  expect(mockSnapshotProfileJob).toHaveBeenCalledTimes(1);
 });
 it('starts a native app take and delivers only after History acknowledges it', async () => {
   const hook = renderHook(() =>
@@ -304,4 +349,128 @@ it('commits Cancel for the active owner without transcribing the stopped file', 
   expect(mockAuthority.cancelAppCapture).toHaveBeenCalledWith('1731000000000-app');
   expect(mockAuthority.retainAudio).not.toHaveBeenCalled();
   expect(mockComplete).not.toHaveBeenCalled();
+});
+
+const OFFLINE_JOB = {
+  provider: 'local',
+  profile: {
+    profileId: 'offline',
+    dictation: { mode: 'local' },
+    cleanup: { mode: 'local' },
+    cleanupOptions: {},
+  },
+};
+
+it('keeps a native Offline take out of analytics and marks the result local-only', async () => {
+  mockProvider = 'local';
+  mockSnapshotProfileJob.mockReturnValueOnce(OFFLINE_JOB as never);
+  const hook = renderHook(() =>
+    useAudioRecording({
+      recordsDictation: true,
+      followsDictationProfile: true,
+      onComplete: mockComplete,
+      onError: mockError,
+    }),
+  );
+  await act(async () => {
+    await hook.result.current.startRecording();
+    await hook.result.current.stopRecording();
+  });
+  expect(mockComplete).toHaveBeenCalledWith('Hello world.', {
+    nativeCopied: false,
+    localOnly: true,
+  });
+  expect(jest.mocked(recordDictationCompleted)).not.toHaveBeenCalled();
+});
+
+it('never offers Cloud when a native Offline take is missing its model', async () => {
+  mockProvider = 'local';
+  mockSnapshotProfileJob.mockReturnValueOnce(OFFLINE_JOB as never);
+  mockTranscribe.mockRejectedValueOnce(
+    Object.assign(new Error('Model missing'), { code: 'LOCAL_MISSING' }),
+  );
+  const prompt = jest.fn();
+  const hook = renderHook(() =>
+    useAudioRecording({
+      recordsDictation: true,
+      followsDictationProfile: true,
+      onComplete: mockComplete,
+      onLocalModelMissing: prompt,
+      onError: mockError,
+    }),
+  );
+  await act(async () => {
+    await hook.result.current.startRecording();
+    await hook.result.current.stopRecording().catch(() => undefined);
+  });
+  expect(mockAddFailed).toHaveBeenCalled();
+  expect(prompt).not.toHaveBeenCalled();
+});
+
+it('runs a consented Cloud retry of a pinned profile take without that profile', async () => {
+  mockProvider = 'local';
+  mockSnapshotProfileJob.mockReturnValueOnce({
+    provider: 'local',
+    profile: {
+      profileId: 'hybrid',
+      dictation: { mode: 'local', modelId: 'parakeet-v3' },
+      cleanup: { mode: 'openwhispr' },
+      cleanupOptions: { prompt: 'Tidy: ${output}' },
+    },
+  } as never);
+  mockTranscribe.mockRejectedValueOnce(
+    Object.assign(new Error('Model missing'), { code: 'LOCAL_MISSING' }),
+  );
+  const prompt = jest.fn();
+  const hook = renderHook(() =>
+    useAudioRecording({
+      recordsDictation: true,
+      followsDictationProfile: true,
+      onComplete: mockComplete,
+      onLocalModelMissing: prompt,
+      onError: mockError,
+    }),
+  );
+  await act(async () => {
+    await hook.result.current.startRecording();
+    await hook.result.current.stopRecording();
+  });
+  expect(JSON.parse(mockContextRaw).profile).toMatchObject({ profileId: 'hybrid' });
+  await act(async () => {
+    prompt.mock.calls[0][0]();
+  });
+  await waitFor(() => expect(mockAuthority.registerRetryWithContext).toHaveBeenCalled());
+  const saved = JSON.parse((mockAuthority.registerRetryWithContext.mock.calls as any)[0][1]);
+  expect(saved.cloudFallbackConsent).toBe(true);
+  expect(saved.profile).toBeUndefined();
+});
+
+describe('asking the store to keep a settled take’s recording', () => {
+  const flagged = () => JSON.parse(mockContextRaw).keepAudio;
+  const record = async (options: Record<string, unknown>) => {
+    const hook = renderHook(() =>
+      useAudioRecording({ onComplete: mockComplete, onError: mockError, ...options }),
+    );
+    await act(async () => {
+      await hook.result.current.startRecording();
+    });
+  };
+
+  it('marks an app Home dictation take while keeping is on', async () => {
+    mockKeepAudio = true;
+    await record({ recordsDictation: true, followsDictationProfile: true });
+    expect(flagged()).toBe(true);
+  });
+
+  it('leaves the mark off once the person turned keeping off', async () => {
+    mockKeepAudio = false;
+    await record({ recordsDictation: true, followsDictationProfile: true });
+    expect(flagged()).toBeUndefined();
+  });
+
+  it('leaves a note dictation unmarked', async () => {
+    mockKeepAudio = true;
+    await record({ recordsDictation: true });
+    expect(flagged()).toBeUndefined();
+  });
 });

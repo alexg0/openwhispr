@@ -71,6 +71,15 @@ export class StorageService {
     localStorage.removeItem(STORAGE_KEYS.TRANSCRIPTS);
   }
 
+  static loadKeptTakeAudio(): unknown {
+    const json = localStorage.getItem(STORAGE_KEYS.KEPT_TAKE_AUDIO);
+    return json ? JSON.parse(json) : [];
+  }
+
+  static saveKeptTakeAudio(entries: unknown[]): void {
+    localStorage.setItem(STORAGE_KEYS.KEPT_TAKE_AUDIO, JSON.stringify(entries));
+  }
+
   // Agent sessions persist so keyboard regenerate survives an app kill. The
   // payload is small (few sessions, capped versions), so a single synchronous
   // localStorage blob is enough — no need for a relational table.

@@ -20,6 +20,10 @@ interface NativeAppleLLM {
   getSupportedLanguages?(): Promise<string[]>;
   // Same reason: absent on binaries built before it shipped.
   detectLanguages?(text: string): Promise<string[]>;
+  // Same reason: absent on binaries built before it shipped.
+  detectLanguageCodes?(text: string): Promise<string[]>;
+  // Same reason: absent on binaries built before it shipped.
+  supportsLocale?(identifier: string): Promise<boolean>;
   generateMeetingNotes(
     request: AppleLLMGenerateTextRequest,
   ): Promise<AppleLLMGenerateMeetingNotesResponse>;
@@ -85,6 +89,26 @@ export const AppleLLM = {
       return await NativeModule.detectLanguages(text);
     } catch {
       return [];
+    }
+  },
+
+  // Empty means unknown: no module, an old binary, or a language detection was not sure of.
+  async detectLanguageCodes(text: string): Promise<string[]> {
+    if (!NativeModule?.detectLanguageCodes) return [];
+    try {
+      return await NativeModule.detectLanguageCodes(text);
+    } catch {
+      return [];
+    }
+  },
+
+  // `undefined` means the model cannot say (no module or an old binary), which is not a no.
+  async supportsLocale(identifier: string): Promise<boolean | undefined> {
+    if (!NativeModule?.supportsLocale) return undefined;
+    try {
+      return await NativeModule.supportsLocale(identifier);
+    } catch {
+      return undefined;
     }
   },
 

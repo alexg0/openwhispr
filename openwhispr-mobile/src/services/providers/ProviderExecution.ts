@@ -33,6 +33,7 @@ import {
 } from './NativeProviderTransport';
 import type { GuardedUploadIdentity } from '../../../modules/background-uploader/src';
 import { randomUUID } from '../../lib/uuid';
+import { cleanupOwnedKeys, isSpeechOwnedKey } from '../../lib/dictationProfiles';
 
 type ProviderRoute = Extract<InferenceRoute, { mode: 'providers' }>;
 
@@ -45,6 +46,12 @@ export interface ProviderTextInput {
   messages?: Array<{ role: 'user' | 'assistant'; content: string }>;
   temperature?: number;
   maxTokens?: number;
+  /** Sends `text` as the only message: a profile prompt is one user message with no system turn. */
+  userOnly?: boolean;
+  /** OpenAI-compatible `reasoning_effort`; the Anthropic route turns thinking off instead. */
+  reasoningEffort?: string;
+  /** A profile's custom JSON, merged under the fields the app owns (see customBodyFields). */
+  extraBody?: Record<string, unknown>;
   signal?: AbortSignal;
 }
 
@@ -57,6 +64,8 @@ export interface ProviderTranscriptionInput {
   prompt?: string;
   languages?: string[];
   keywords?: string[];
+  /** A profile's speech custom JSON; only scalar values fit a multipart form, the rest are dropped. */
+  extraParameters?: Record<string, unknown>;
   routeSnapshot?: string;
   guardedTake?: GuardedUploadIdentity;
   verifyIdentity?: () => void;
@@ -320,6 +329,13 @@ function normalizeTransportFailure(error: unknown, providerId: string): Error {
   if (typeof nativeCode === 'string' && FINAL_NATIVE_FAILURES[nativeCode]) {
     return new ProviderExecutionError(nativeCode, FINAL_NATIVE_FAILURES[nativeCode]);
   }
+  if (nativeCode === 'PROVIDER_UNDELIVERED') {
+    return new ProviderExecutionError(
+      'PROVIDER_NETWORK_ERROR',
+      `Unable to reach ${providerDisplayName(providerId)}.`,
+      { retryable: true },
+    );
+  }
   if (nativeCode === 'PROVIDER_LOCAL_NETWORK_ERROR') {
     return new ProviderExecutionError(
       'PROVIDER_LOCAL_NETWORK_ERROR',
@@ -359,6 +375,30 @@ function nonEmptyText(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
+// Custom JSON may add fields but never replace the model, the text or the audio; validateCustomJson
+// refuses these when it is saved, and this drops them again so a stored value can't get through.
+const OWNED_BODY_FIELDS = new Set(['model', 'messages', 'input', 'file', 'stream', 'system']);
+
+// A temperature in custom JSON would bypass the model catalog's own rule for who takes one, so
+// cleanupOwnedKeys names it whenever the model takes none or the request carries its own.
+function withoutKeys(
+  fields: Record<string, unknown>,
+  keys: readonly string[],
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(fields).filter(([key]) => !keys.includes(key.toLowerCase())),
+  );
+}
+
+export function customBodyFields(
+  extra: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  if (!extra) return {};
+  return Object.fromEntries(
+    Object.entries(extra).filter(([key]) => !OWNED_BODY_FIELDS.has(key.toLowerCase())),
+  );
+}
+
 function requireText(text: string | null, providerId: string): string {
   if (text) return text;
   throw new ProviderExecutionError(
@@ -374,7 +414,7 @@ interface CatalogModelConfig {
   thinkingOff?: { type: string };
 }
 
-function catalogModelConfig(providerId: string, modelId: string): CatalogModelConfig {
+export function catalogModelConfig(providerId: string, modelId: string): CatalogModelConfig {
   const providers = modelCatalog.cloudProviders as Array<{
     id: string;
     models: Array<{ id: string } & Partial<CatalogModelConfig>>;
@@ -458,9 +498,19 @@ async function requestMessages(
       ...(apiKey ? { 'x-api-key': apiKey } : {}),
     },
     body: JSON.stringify({
+      ...withoutKeys(
+        customBodyFields(input.extraBody),
+        cleanupOwnedKeys({
+          anthropic: true,
+          thinkingSwitch: thinkingOff !== undefined,
+          reasoningEffort: false,
+          takesTemperature: false,
+          ownTemperature: false,
+        }),
+      ),
       model: route.modelId,
       max_tokens: input.maxTokens ?? ANTHROPIC_MAX_TOKENS,
-      system: input.systemPrompt,
+      ...(input.userOnly ? {} : { system: input.systemPrompt }),
       messages: [...(input.messages ?? []), { role: 'user', content: input.text }],
       ...(thinkingOff ? { thinking: thinkingOff } : {}),
     }),
@@ -554,8 +604,21 @@ async function requestChat(
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders(apiKey, endpoint) },
     body: JSON.stringify({
+      ...withoutKeys(
+        customBodyFields(input.extraBody),
+        cleanupOwnedKeys({
+          anthropic: false,
+          thinkingSwitch: false,
+          reasoningEffort: Boolean(input.reasoningEffort),
+          takesTemperature: modelConfig.supportsTemperature,
+          ownTemperature: input.temperature !== undefined,
+        }),
+      ),
       model: route.modelId,
-      messages: [{ role: 'system', content: input.systemPrompt }, ...conversation],
+      messages: input.userOnly
+        ? conversation
+        : [{ role: 'system', content: input.systemPrompt }, ...conversation],
+      ...(input.reasoningEffort ? { reasoning_effort: input.reasoningEffort } : {}),
       ...(input.temperature !== undefined && modelConfig.supportsTemperature
         ? { temperature: input.temperature }
         : {}),
@@ -580,7 +643,17 @@ async function transcribe(
     (isAzureOpenAIEndpoint(endpoint) && buildAzureTranscriptionUrl(endpoint, route.modelId)) ||
     buildApiUrl(endpoint, '/audio/transcriptions');
   const promptRouteKey = `${new URL(url).href}\0${route.modelId}`;
-  const baseParameters: Record<string, string> = { model: route.modelId };
+  const scalarExtras = Object.entries(customBodyFields(input.extraParameters)).flatMap(
+    ([key, value]): Array<[string, string]> =>
+      !isSpeechOwnedKey(key) &&
+      (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
+        ? [[key, String(value)]]
+        : [],
+  );
+  const baseParameters: Record<string, string> = {
+    ...Object.fromEntries(scalarExtras),
+    model: route.modelId,
+  };
   if (input.language && input.language !== 'auto') baseParameters.language = input.language;
   const promptToSend =
     input.prompt &&

@@ -34,7 +34,11 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
     setItem: (key: string, value: string) => mockStorage.set(key, value),
   },
 }));
-jest.mock('../inferenceRouting', () => ({ snapshotTranscriptionJob: jest.fn(() => mockRoute) }));
+jest.mock('../inferenceRouting', () => ({
+  snapshotTranscriptionJob: jest.fn(() => mockRoute),
+  snapshotProfileJob: jest.fn(() => undefined),
+  snapshotTextInference: jest.fn(() => ({ agentRoute: { mode: 'openwhispr', scope: 'agent' } })),
+}));
 beforeEach(() => {
   mockStorage.clear();
   mockJobIds.length = 0;
@@ -55,6 +59,29 @@ it('snapshots the voice assistant route with a keyboard recording', () => {
   }>('../inferenceRouting');
   snapshotKeyboardInferenceRoute('one');
   expect(snapshotTranscriptionJob).toHaveBeenCalledWith('dictation', ['cleanup', 'agent']);
+});
+
+// A profile names its own speech and cleanup stages, which AI Models must not override; the voice
+// assistant has no profile stage, so it still follows AI Models.
+it('snapshots the active profile route and keeps the voice assistant route from settings', () => {
+  const inferenceRouting = jest.requireMock<{
+    snapshotProfileJob: jest.Mock;
+    snapshotTranscriptionJob: jest.Mock;
+    snapshotTextInference: jest.Mock;
+  }>('../inferenceRouting');
+  const offline = {
+    provider: 'local',
+    localModel: 'parakeet-v3',
+    cleanupRoute: { mode: 'local', scope: 'cleanup' },
+    profile: { profileId: 'offline', cleanupOptions: {} },
+  };
+  inferenceRouting.snapshotProfileJob.mockReturnValueOnce(offline);
+  inferenceRouting.snapshotTranscriptionJob.mockClear();
+  const route = snapshotKeyboardInferenceRoute('one');
+  expect(route).toMatchObject({ ...offline, agentRoute: { mode: 'openwhispr', scope: 'agent' } });
+  expect(inferenceRouting.snapshotTextInference).toHaveBeenCalledWith('local', ['agent']);
+  expect(inferenceRouting.snapshotTranscriptionJob).not.toHaveBeenCalled();
+  expect(readKeyboardInferenceRoute('one')?.provider).toBe('local');
 });
 
 // Only a wand job reads the voice assistant's route; a dictation never does.
@@ -80,6 +107,27 @@ it.each([
   expect(route?.agentUnavailable).toBe(
     'The voice assistant is unavailable. Your raw transcript is saved.',
   );
+});
+
+it('ignores the active profile for a voice assistant recording', () => {
+  const inferenceRouting = jest.requireMock<{
+    snapshotProfileJob: jest.Mock;
+    snapshotTranscriptionJob: jest.Mock;
+  }>('../inferenceRouting');
+  inferenceRouting.snapshotProfileJob.mockClear();
+  inferenceRouting.snapshotProfileJob.mockReturnValue({
+    provider: 'local',
+    localModel: 'parakeet-v3',
+    profile: { profileId: 'offline', cleanupOptions: {} },
+  });
+  try {
+    const route = snapshotKeyboardInferenceRoute('wand', { assistant: true });
+    expect(inferenceRouting.snapshotProfileJob).not.toHaveBeenCalled();
+    expect(route).toEqual(expect.objectContaining({ provider: 'byok' }));
+    expect(route.profile).toBeUndefined();
+  } finally {
+    inferenceRouting.snapshotProfileJob.mockReturnValue(undefined);
+  }
 });
 
 it('still refuses a keyboard recording whose cleanup route no longer resolves', () => {

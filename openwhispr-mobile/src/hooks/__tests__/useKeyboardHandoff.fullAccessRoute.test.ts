@@ -1,3 +1,7 @@
+// The index of kept recordings is empty and readable; an unreadable one keeps nothing.
+jest.mock('@/services/storage/StorageService', () => ({
+  StorageService: { loadKeptTakeAudio: () => [], saveKeptTakeAudio: jest.fn() },
+}));
 jest.mock('@/lib/authClient', () => ({ getCachedSession: () => null }));
 jest.mock('@/lib/keyboardInferenceRoute', () => ({
   snapshotKeyboardInferenceRoute: jest.fn(),

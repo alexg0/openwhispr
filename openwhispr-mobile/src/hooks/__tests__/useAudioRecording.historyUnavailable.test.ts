@@ -2,6 +2,18 @@ import { act, renderHook } from '@testing-library/react-native';
 import { transcribeAndCleanup } from '@/lib/transcribeAndCleanup';
 import { useAudioRecording } from '../useAudioRecording';
 
+const mockKeptStore: { entries: unknown } = { entries: [] };
+jest.mock('../../../modules/app-group-storage/src', () => ({ AppGroupStorage: {} }));
+jest.mock('../../../modules/background-uploader/src', () => ({ BackgroundUploader: {} }));
+jest.mock('@/services/storage/StorageService', () => ({
+  StorageService: {
+    loadKeptTakeAudio: () => mockKeptStore.entries,
+    saveKeptTakeAudio: (entries: unknown[]) => {
+      mockKeptStore.entries = entries;
+    },
+  },
+}));
+
 jest.mock('expo-file-system/legacy', () => ({
   getInfoAsync: jest.fn(async () => ({ exists: true, size: 1024 })),
 }));

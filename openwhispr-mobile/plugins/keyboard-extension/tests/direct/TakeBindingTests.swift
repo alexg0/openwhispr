@@ -86,6 +86,28 @@ extension DirectDictationTests {
         expect(false, true, "binding refuses covered cleanup and translation")
       } catch TakeAuthority.AuthorityError.blocked {}
       expect(DirectBindingProtocol.starts, 0, "binding starts no covered request")
+
+      // A recording removed from History is cancelled natively first: even an authorized caller then
+      // cannot start the transfer, the cleanup or the translation for it (OPEN-72).
+      let removedID = "1795005602000-58CB9D95-0418-43A8-8705-5884A1F3DBE0"
+      try binding.capture.begin(takeID: removedID, context: context) {
+        try store.begin(jobId: removedID, userId: "u1", documentID: document, tone: "formal", engine: "cloud",
+                        translationTarget: nil, translationLabel: nil, takeTracked: true)
+      }
+      try binding.capture.started(takeID: removedID)
+      try binding.capture.stopped(takeID: removedID)
+      try binding.authority.cancel(takeID: removedID)
+      let removedContext = DirectRequestContext(config: config, jobId: removedID, tone: "formal", cookie: "session",
+                                                translationTarget: nil, translationLabel: nil)
+      do {
+        _ = try binding.upload(context: removedContext, request: request, body: body, transferID: "upload-3") { _, _ in }
+        expect(false, true, "binding refuses an upload after the recording was removed")
+      } catch {}
+      do {
+        _ = try binding.send(context: removedContext, request: request) { _, _ in }
+        expect(false, true, "binding refuses cleanup and translation after the recording was removed")
+      } catch {}
+      expect(DirectBindingProtocol.starts, 0, "binding starts no request for a removed recording")
     } catch {
       expect(false, true, "native direct binding: \(error)")
     }

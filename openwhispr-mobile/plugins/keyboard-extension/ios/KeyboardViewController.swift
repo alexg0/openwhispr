@@ -5842,8 +5842,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let judge = TakeFixJudge(isCommon: { !lexicon.ids(forKey: lexicon.key(of: $0)).isEmpty })
     let fixes = judge.fixes(raw: watch.raw, cleaned: watch.cleaned, edited: edited)
     guard !fixes.isEmpty else { return }
-    let account = DirectDictationConfig.decode(
-      KeyboardHandoffProvider.shared.sharedDefaults()?.string(forKey: "keyboard_direct_config"))?.userId
+    let config = DirectDictationConfig.decode(
+      KeyboardHandoffProvider.shared.sharedDefaults()?.string(forKey: "keyboard_direct_config"))
+    let account = config?.userId
     let now = Int64(Date().timeIntervalSince1970 * 1000)
     DictionaryCandidateStore.append(
       fixes.map {
@@ -5902,12 +5903,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     return needsLeadingSpace ? " " : ""
   }
 
-  private func insertTake(text: String, originalText: String?, tone: String) {
+  private func insertTake(text: String, originalText: String?, tone: String, localOnly: Bool) {
     let corrected = formatTranscription(text)
     let raw = originalText.map(formatTranscription) ?? ""
     endTakeWatch()
     let lead = insertSmartText(corrected)
-    startTakeWatch(cleaned: corrected, raw: raw.isEmpty ? corrected : raw)
+    // A private take starts no watch: the dictionary queue syncs, so no correction to it may join it.
+    if !localOnly { startTakeWatch(cleaned: corrected, raw: raw.isEmpty ? corrected : raw) }
     if let lead, !raw.isEmpty, raw != corrected, let documentID = currentDocumentID,
        let contextBefore = textDocumentProxy.documentContextBeforeInput {
       Self.lastTake = InsertedTake(documentID: documentID, lead: lead, corrected: corrected,
@@ -5922,7 +5924,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   @discardableResult
   private func consumePendingTranscriptIfAvailable(trigger: String) -> Bool {
     let guarded = KeyboardHandoffProvider.shared.consumeGuardedTranscript { pending in
-      self.insertTake(text: pending.text, originalText: pending.originalText, tone: pending.tone)
+      self.insertTake(text: pending.text, originalText: pending.originalText, tone: pending.tone,
+                      localOnly: pending.localOnly)
     }
     if guarded == .inserted {
       showTransientRecordState(title: "Inserted", systemImage: "checkmark", background: Palette.accent, duration: 1.1)
@@ -6358,7 +6361,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       self.pendingDirectLevel = 0
     }
     direct.onText = { [weak self] take in
-      self?.insertTake(text: take.text, originalText: take.originalText, tone: take.tone)
+      self?.insertTake(text: take.text, originalText: take.originalText, tone: take.tone, localOnly: take.localOnly)
     }
     direct.onAssistantResult = { [weak self] result in self?.handleDirectAssistantResult(result) }
     direct.onAssistantFailure = { [weak self] failure in self?.handleDirectAssistantFailure(failure) }

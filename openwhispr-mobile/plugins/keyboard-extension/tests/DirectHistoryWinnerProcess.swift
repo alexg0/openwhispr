@@ -42,18 +42,18 @@ struct DirectHistoryWinnerProcess {
     var inserted: [String] = []
     do {
       try DirectHistoryWinner.deliver(takeID: id, version: winner.version, authority: authority,
-                                      ownerIsCurrent: { false }) { text, _, _ in inserted.append(text) }
+                                      ownerIsCurrent: { false }) { text, _, _, _ in inserted.append(text) }
       preconditionFailure("A stale field received a direct result")
     } catch TakeAuthority.AuthorityError.blocked {}
     try DirectHistoryWinner.deliver(takeID: id, version: winner.version, authority: authority,
-                                    ownerIsCurrent: { true }) { text, raw, tone in
-      precondition(raw == "send the report tomorrow" && tone == "formal")
+                                    ownerIsCurrent: { true }) { text, raw, tone, localOnly in
+      precondition(raw == "send the report tomorrow" && tone == "formal" && !localOnly)
       inserted.append(text)
     }
     precondition(inserted == ["Send the report tomorrow."])
     do {
       try DirectHistoryWinner.deliver(takeID: id, version: winner.version, authority: authority,
-                                      ownerIsCurrent: { true }) { text, _, _ in inserted.append(text) }
+                                      ownerIsCurrent: { true }) { text, _, _, _ in inserted.append(text) }
       preconditionFailure("A direct result was inserted twice")
     } catch TakeAuthority.AuthorityError.blocked {}
     let localID = "1795005601000-58CB9D95-0418-43A8-8705-5884A1F3DBE0"
@@ -68,6 +68,12 @@ struct DirectHistoryWinnerProcess {
                  "The local winner lost its local-only route")
     precondition((localRow["run"] as? [String: Any])?["speechModel"] as? String == "parakeet-v2",
                  "The History row lost the model that ran locally")
+    var privateDeliveries: [Bool] = []
+    try DirectHistoryWinner.deliver(takeID: localID, version: local.version, authority: authority,
+                                    ownerIsCurrent: { true }) { _, _, _, localOnly in
+      privateDeliveries.append(localOnly)
+    }
+    precondition(privateDeliveries == [true], "A local winner reached the keyboard without its local-only decision")
     let silentID = "1795005602000-58CB9D95-0418-43A8-8705-5884A1F3DBE0"
     _ = try authority.createTake(id: silentID)
     try authority.bindAttemptProvider(takeID: silentID, ordinal: 0, provider: .cloud)
@@ -86,10 +92,32 @@ struct DirectHistoryWinnerProcess {
     _ = try authority.createTake(id: localSilentID)
     let localSilent = try DirectHistoryWinner.silence(takeID: localSilentID, local: true, authority: authority)
     precondition(localSilent?.silent == true, "A silent local take did not settle")
+    func commitLocalWinner(_ takeID: String) throws -> String {
+      _ = try authority.createTake(id: takeID)
+      try store.begin(jobId: takeID, userId: "account-1", documentID: document, tone: "raw", engine: "parakeet-v2",
+                      translationTarget: nil, translationLabel: nil)
+      try store.complete(jobId: takeID, text: "latest note", originalText: "latest note", cleanupApplied: nil,
+                         translatedTo: nil, translationFailed: false, durationMs: 1000, preserveAudio: true)
+      return try DirectHistoryWinner.commit(store.record(jobId: takeID)!, authority: authority, transferIDs: [])!.version
+    }
+    // Both takes below are the newest unclaimed winner when delivered, so only Clear can refuse the second.
+    let controlID = "1795005604000-58CB9D95-0418-43A8-8705-5884A1F3DBE0"
+    let controlVersion = try commitLocalWinner(controlID)
+    var controlInserted: [String] = []
+    try DirectHistoryWinner.deliver(takeID: controlID, version: controlVersion, authority: authority,
+                                    ownerIsCurrent: { true }) { text, _, _, _ in controlInserted.append(text) }
+    precondition(controlInserted == ["latest note"], "The latest unclaimed winner was not deliverable before Clear")
+    let clearedID = "1795005605000-58CB9D95-0418-43A8-8705-5884A1F3DBE0"
+    let clearedVersion = try commitLocalWinner(clearedID)
     try authority.clear(verifiedActiveTakeID: nil)
     do {
+      try DirectHistoryWinner.deliver(takeID: clearedID, version: clearedVersion, authority: authority,
+                                      ownerIsCurrent: { true }) { text, _, _, _ in inserted.append(text) }
+      preconditionFailure("A cleared latest unclaimed direct result was inserted")
+    } catch TakeAuthority.AuthorityError.blocked {}
+    do {
       try DirectHistoryWinner.deliver(takeID: localID, version: local.version, authority: authority,
-                                      ownerIsCurrent: { true }) { text, _, _ in inserted.append(text) }
+                                      ownerIsCurrent: { true }) { text, _, _, _ in inserted.append(text) }
       preconditionFailure("A cleared direct result was inserted")
     } catch TakeAuthority.AuthorityError.blocked {}
     precondition(inserted == ["Send the report tomorrow."])

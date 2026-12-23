@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(AppGroupStorage)
+import AppGroupStorage
+#endif
 
 struct ProviderTransportResponse {
   let status: Int
@@ -13,6 +16,8 @@ enum ProviderTransportError: Error {
   case invalidURL
   case cancelled
   case network
+  // Never left the device (no route, DNS or cellular data). A lost connection stays `.network`: the server may have the audio.
+  case undelivered
   case localNetwork
   case httpsRequired
   case backgroundExpired
@@ -29,6 +34,7 @@ enum ProviderTransportError: Error {
     case .invalidURL: return "PROVIDER_INVALID_URL"
     case .cancelled: return "PROVIDER_CANCELLED"
     case .network: return "PROVIDER_NETWORK_ERROR"
+    case .undelivered: return "PROVIDER_UNDELIVERED"
     case .localNetwork: return "PROVIDER_LOCAL_NETWORK_ERROR"
     case .httpsRequired: return "PROVIDER_HTTPS_REQUIRED"
     case .backgroundExpired: return "PROVIDER_BACKGROUND_EXPIRED"
@@ -46,7 +52,7 @@ enum ProviderTransportError: Error {
     case .invalidRequest: return "Invalid provider request."
     case .invalidURL: return "Use HTTPS or a private-network HTTP endpoint."
     case .cancelled: return "Provider request cancelled."
-    case .network: return "Unable to reach the provider. Check your connection and try again."
+    case .network, .undelivered: return "Unable to reach the provider. Check your connection and try again."
     case .localNetwork: return "Unable to reach the local server. Check Local Network permission in Settings and the server address."
     case .httpsRequired: return "iOS only allows this server over HTTPS. Use an HTTPS address."
     case .backgroundExpired: return "iOS stopped the request in the background."
@@ -207,7 +213,8 @@ final class ProviderRequestTransport: NSObject, URLSessionTaskDelegate {
     if error.code == NSURLErrorAppTransportSecurityRequiresSecureConnection { return .httpsRequired }
     if certificateErrorCodes.contains(error.code) { return .untrustedCertificate }
     if error.code == NSURLErrorTimedOut && elapsed >= resourceTimeout - 1 { return .timedOut }
-    return isPrivateHost(host) ? .localNetwork : .network
+    if isPrivateHost(host) { return .localNetwork }
+    return TakeAuthority.isUndeliveredTransportError(domain: error.domain, code: error.code) ? .undelivered : .network
   }
 
   private static func isPrivateHost(_ rawHost: String) -> Bool {

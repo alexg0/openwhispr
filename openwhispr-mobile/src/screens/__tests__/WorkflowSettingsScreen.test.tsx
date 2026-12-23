@@ -1697,3 +1697,21 @@ describe('Text Cleanup when local GGUF models are available', () => {
     }
   });
 });
+
+it('lets the person stop keeping successful dictation recordings from the Dictation page only', () => {
+  mockScope = 'dictation';
+  render(<WorkflowSettingsScreen />);
+  const keep = screen.getByLabelText('Keep recent recordings');
+  expect(
+    screen.getByText(
+      'A kept recording stays on this phone for 7 days and is erased with its transcript. Online dictation still sends audio to its provider.',
+    ),
+  ).toBeOnTheScreen();
+  expect(keep.props.value).toBe(true);
+  fireEvent(keep, 'valueChange', false);
+  expect(mockToggle).toHaveBeenCalledWith('keepSuccessfulAudio', false);
+  screen.unmount();
+  mockScope = 'cleanup';
+  render(<WorkflowSettingsScreen />);
+  expect(screen.queryByLabelText('Keep recent recordings')).toBeNull();
+});

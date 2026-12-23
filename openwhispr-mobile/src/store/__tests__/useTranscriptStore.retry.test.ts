@@ -4,9 +4,13 @@ const mockRetryNativeKeyboardTake = jest.fn();
 jest.mock('@/lib/retryNativeKeyboardTake', () => ({
   retryNativeKeyboardTake: (...args: unknown[]) => mockRetryNativeKeyboardTake(...args),
 }));
+jest.mock('../../../modules/background-uploader/src', () => ({
+  BackgroundUploader: { listProviderRecoveryJobIds: () => [] },
+}));
 const mockListPendingProviderRecoveryJobs = jest.fn((): unknown[] => []);
 const mockClearKeyboardProviderRecovery = jest.fn();
 jest.mock('@/lib/keyboardInferenceRoute', () => ({
+  ...jest.requireActual('@/lib/keyboardInferenceRoute'),
   listPendingProviderRecoveryJobs: mockListPendingProviderRecoveryJobs,
   clearKeyboardProviderRecovery: mockClearKeyboardProviderRecovery,
 }));
@@ -41,6 +45,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
       readWinner: mockTakeReadWinner,
       clear: mockTakeClear,
       cancel: mockTakeCancel,
+      dropLegacy: jest.fn(),
       erasePendingAudio: mockErasePendingAudio,
       eraseCoveredDirectOutbox: mockEraseCoveredDirectOutbox,
     },
@@ -58,6 +63,8 @@ const mockGetTranscripts = jest.fn();
 const mockClearTranscripts = jest.fn();
 const mockTranscribeAndCleanup = jest.fn();
 const mockAudioToolsCleanup = jest.fn();
+const mockLoadKeptTakeAudio = jest.fn((): unknown[] => []);
+const mockSaveKeptTakeAudio = jest.fn();
 const mockTranscodeToWav = jest.fn();
 const mockRetainTranscriptAudio = jest.fn();
 const mockTranscriptAudioExists = jest.fn();
@@ -79,6 +86,8 @@ jest.mock('@/services/storage/StorageService', () => ({
     getTranscripts: mockGetTranscripts,
     saveTranscripts: mockSaveTranscripts,
     clearTranscripts: mockClearTranscripts,
+    loadKeptTakeAudio: (): unknown[] => mockLoadKeptTakeAudio(),
+    saveKeptTakeAudio: (entries: unknown[]) => mockSaveKeptTakeAudio(entries),
   },
 }));
 
@@ -99,6 +108,9 @@ jest.mock('@/store/useConfigStore', () => ({
 jest.mock('@/lib/transcriptAudio', () => ({
   __esModule: true,
   retainTranscriptAudio: mockRetainTranscriptAudio,
+  plannedTranscriptAudioUri: (_source: string, input: { transcriptId: string }) =>
+    `file://docs/transcript-audio/${input.transcriptId}.m4a`,
+  extensionForAudio: () => 'm4a',
   transcriptAudioExists: mockTranscriptAudioExists,
   deleteManagedTranscriptAudio: mockDeleteManagedTranscriptAudio,
   garbageCollectTranscriptAudio: mockGarbageCollectTranscriptAudio,
@@ -114,7 +126,7 @@ jest.mock('@/store/useProcessingModeStore', () => ({
 }));
 
 jest.mock('@/store/useAuthStore', () => ({
-  useAuthStore: { getState: () => ({ user: null }) },
+  useAuthStore: { getState: () => ({ user: null, isInitialized: true }) },
 }));
 
 jest.mock('@/lib/appsflyer', () => ({
@@ -156,6 +168,11 @@ const failedTranscript = (overrides: Partial<Transcript> = {}): Transcript => ({
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockLoadKeptTakeAudio.mockReturnValue([]);
+  // The index is a persisted list: what one write stores, the next read returns.
+  mockSaveKeptTakeAudio.mockImplementation((entries: unknown[]) =>
+    mockLoadKeptTakeAudio.mockReturnValue(entries),
+  );
   mockListPendingProviderRecoveryJobs.mockReturnValue([]);
   mockAppGroupGetItem.mockReturnValue(null);
   mockTranslationSnapshot.mockReturnValue(null);
@@ -320,6 +337,7 @@ describe('useTranscriptStore retry support', () => {
         keyboardTone: 'formal',
         language: 'en',
       }),
+      expect.anything(),
     );
     expect(updated).toEqual(
       expect.objectContaining({
@@ -369,6 +387,7 @@ describe('useTranscriptStore retry support', () => {
 
     expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
       expect.objectContaining({ translationTarget: 'es' }),
+      expect.anything(),
     );
     expect(updated).toEqual(
       expect.objectContaining({
@@ -397,6 +416,7 @@ describe('useTranscriptStore retry support', () => {
 
     expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
       expect.objectContaining({ translationTarget: undefined }),
+      expect.anything(),
     );
   });
 
@@ -491,6 +511,7 @@ describe('useTranscriptStore retry support', () => {
 
     expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
       expect.objectContaining({ requestContext: 'file', language: 'ru' }),
+      expect.anything(),
     );
   });
 
@@ -519,6 +540,7 @@ describe('useTranscriptStore retry support', () => {
         requestContext: 'file',
         purpose: 'upload',
       }),
+      expect.anything(),
     );
     expect(mockAudioToolsCleanup).toHaveBeenCalledWith(['file://tmp/retry.wav']);
     expect(mockLogTranscriptionCompleted).toHaveBeenCalledWith({
@@ -657,6 +679,7 @@ describe('BYOK retry destination', () => {
     await useTranscriptStore.getState().retryTranscript('t1');
     expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
       expect.objectContaining({ provider: 'byok', inferenceRoute: route }),
+      expect.anything(),
     );
   });
   it('refuses a BYOK retry without its original route', async () => {
@@ -678,7 +701,10 @@ it('retains the cleanup route on failed rows and passes it unchanged to retry', 
     cleanupRoute,
   });
   await useTranscriptStore.getState().retryTranscript('stage-retry');
-  expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(expect.objectContaining({ cleanupRoute }));
+  expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
+    expect.objectContaining({ cleanupRoute }),
+    expect.anything(),
+  );
 });
 
 // Rows saved before dictation stopped taking the voice assistant's route still carry it.
@@ -709,6 +735,7 @@ it('retries a Cloud recording on-device after switching to private mode', async 
       provider: 'local',
       cleanupRoute: { mode: 'local', scope: 'cleanup' },
     }),
+    expect.anything(),
   );
 });
 
@@ -726,6 +753,7 @@ it('retries an upload in Local Mode on the route chosen for uploads', async () =
   expect(mockSnapshotTranscriptionJob).toHaveBeenCalledWith('upload');
   expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
     expect.objectContaining({ provider: 'cloud' }),
+    expect.anything(),
   );
 });
 
@@ -741,6 +769,7 @@ it('retries an On-Device recording on Cloud after switching to Cloud', async () 
       provider: 'cloud',
       cleanupRoute: { mode: 'openwhispr', scope: 'cleanup' },
     }),
+    expect.anything(),
   );
 });
 
@@ -776,6 +805,7 @@ describe('retries a local keyboard row on the device', () => {
           inferenceRoute: undefined,
           cleanupRoute: { mode: 'local', scope: 'cleanup' },
         }),
+        expect.anything(),
       );
     },
   );
@@ -796,6 +826,7 @@ describe('retries a local keyboard row on the device', () => {
     await useTranscriptStore.getState().retryTranscript('t1');
     expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
       expect.objectContaining({ provider: 'local', translationTarget: undefined }),
+      expect.anything(),
     );
   });
 
@@ -809,6 +840,7 @@ describe('retries a local keyboard row on the device', () => {
     expect(mockTranscribeAndCleanup).toHaveBeenCalledTimes(1);
     expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
       expect.objectContaining({ provider: 'local' }),
+      expect.anything(),
     );
     expect(useTranscriptStore.getState().transcripts[0]).toMatchObject({
       provider: 'local',
@@ -1266,6 +1298,7 @@ describe('retry destination in Bring Your Own Key mode', () => {
         cleanupRoute: undefined,
         cleanupUnavailable: currentRoute.cleanupUnavailable,
       }),
+      expect.anything(),
     );
   });
 
@@ -1281,6 +1314,7 @@ describe('retry destination in Bring Your Own Key mode', () => {
     expect(mockSnapshotTranscriptionJob).toHaveBeenCalledWith('upload');
     expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
       expect.objectContaining({ provider: 'cloud', inferenceRoute: undefined }),
+      expect.anything(),
     );
   });
 
@@ -1300,6 +1334,7 @@ describe('retry destination in Bring Your Own Key mode', () => {
     expect(mockSnapshotTranscriptionJob).not.toHaveBeenCalled();
     expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
       expect.objectContaining({ provider: 'byok', inferenceRoute: original }),
+      expect.anything(),
     );
   });
 
@@ -1317,6 +1352,7 @@ describe('retry destination in Bring Your Own Key mode', () => {
     await useTranscriptStore.getState().retryTranscript('t1');
     expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
       expect.objectContaining({ provider: 'cloud', inferenceRoute: undefined }),
+      expect.anything(),
     );
   });
 });
@@ -1681,5 +1717,89 @@ describe('clearing history', () => {
 
     const second = await useTranscriptStore.getState().retryTranscript('legacy-failed');
     expect(second.spokenDurationMs).toBe(2500);
+  });
+});
+
+describe('a legacy History retry that releases its last source', () => {
+  // OPEN-72: a keyboard row is a known dictation. A legacy 'recording' row is not: note dictations
+  // carry the same tag, so it keeps nothing below.
+  it.each(['keyboard'] as const)(
+    'keeps a known %s dictation for seven days before the source is erased',
+    async (requestContext) => {
+      const order: string[] = [];
+      mockRetainTranscriptAudio.mockImplementation(
+        (_uri: string, input: { transcriptId: string }) => {
+          order.push(`copy:${input.transcriptId}`);
+          return `file://docs/transcript-audio/${input.transcriptId}.m4a`;
+        },
+      );
+      mockDeleteManagedTranscriptAudio.mockImplementation(async () => {
+        order.push('erase');
+      });
+      const row = failedTranscript({ requestContext, jobId: undefined });
+      useTranscriptStore.setState({ transcripts: [row] });
+      const descriptor = Object.getOwnPropertyDescriptor(Platform, 'OS')!;
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+      try {
+        await useTranscriptStore.getState().retryTranscript('t1');
+      } finally {
+        Object.defineProperty(Platform, 'OS', descriptor);
+      }
+      expect(order).toEqual(['copy:kept-t1', 'erase']);
+      expect(mockSaveKeptTakeAudio).toHaveBeenCalledWith(
+        expect.arrayContaining([expect.objectContaining({ id: 't1' })]),
+      );
+    },
+  );
+
+  // OPEN-72: an upload never is a dictation, so its audio is not kept.
+  it.each(['file', 'recording'] as const)(
+    'keeps no copy of a legacy %s row after a successful Retry',
+    async (requestContext) => {
+      const row = failedTranscript({ requestContext, jobId: undefined });
+      useTranscriptStore.setState({ transcripts: [row] });
+      const descriptor = Object.getOwnPropertyDescriptor(Platform, 'OS')!;
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+      try {
+        await useTranscriptStore.getState().retryTranscript('t1');
+      } finally {
+        Object.defineProperty(Platform, 'OS', descriptor);
+      }
+      expect(mockSaveKeptTakeAudio).not.toHaveBeenCalled();
+    },
+  );
+
+  // OPEN-72: a row that never recorded where it came from may be a file or keyboard take.
+  it('keeps no copy of a row whose source is unknown', async () => {
+    const row = failedTranscript({ requestContext: undefined, jobId: undefined });
+    useTranscriptStore.setState({ transcripts: [row] });
+    const descriptor = Object.getOwnPropertyDescriptor(Platform, 'OS')!;
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+    try {
+      await useTranscriptStore.getState().retryTranscript('t1');
+    } finally {
+      Object.defineProperty(Platform, 'OS', descriptor);
+    }
+    expect(mockSaveKeptTakeAudio).not.toHaveBeenCalled();
+  });
+});
+
+describe('an ordinary Retry already underway', () => {
+  it('tells the cleanup pass to stop once its row is deleted', async () => {
+    useTranscriptStore.setState({ transcripts: [failedTranscript()] });
+    const seen: boolean[] = [];
+    mockTranscribeAndCleanup.mockImplementationOnce(
+      async (_request: unknown, lifecycle?: { shouldCancel?: () => boolean }) => {
+        seen.push(lifecycle?.shouldCancel?.() === true);
+        useTranscriptStore.setState({ transcripts: [] });
+        seen.push(lifecycle?.shouldCancel?.() === true);
+        throw new Error('stopped');
+      },
+    );
+    await useTranscriptStore
+      .getState()
+      .retryTranscript('t1')
+      .catch(() => undefined);
+    expect(seen).toEqual([false, true]);
   });
 });
