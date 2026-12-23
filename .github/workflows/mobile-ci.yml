@@ -221,6 +221,8 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Apply reviewed dependency patches
         run: node_modules/.bin/patch-package --error-on-fail
+      - name: Fetch the llama.rn native framework its install script would download
+        run: node node_modules/llama.rn/install/download-native-artifacts.js
       - name: Install CocoaPods with the Swift package plugin
         run: |
           bundle config set --local path vendor/bundle

@@ -119,7 +119,7 @@ public class AppleLLMModule: Module {
 
     AsyncFunction("countTokens") { (request: AppleLLMTokenCountRequest, promise: Promise) in
       #if canImport(FoundationModels)
-      guard #available(iOS 26.4, *) else {
+      guard #available(iOS 26.4, macOS 26.4, *) else {
         promise.resolve(nil)
         return
       }
@@ -222,7 +222,7 @@ public class AppleLLMModule: Module {
       "tokenCounting": false,
     ]
 
-    if #available(iOS 26.4, *) {
+    if #available(iOS 26.4, macOS 26.4, *) {
       payload["tokenCounting"] = true
     }
 
