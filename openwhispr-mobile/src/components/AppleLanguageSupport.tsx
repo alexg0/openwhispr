@@ -9,7 +9,7 @@ const OUTCOME_TEXT: Record<LanguageTestResult['outcome'], string> = {
   no_sample: 'No sample text for this language',
 };
 
-/** What Apple Intelligence says about one picked language, with a Test that says how default cleanup treats it. */
+/** What Apple Intelligence says about one picked language, with a preview that explains how default cleanup treats it. */
 export function AppleLanguageSupport({ code }: { code: string }): React.JSX.Element | null {
   const [supported, setSupported] = useState<boolean | undefined>(undefined);
   const [testing, setTesting] = useState(false);
@@ -43,7 +43,7 @@ export function AppleLanguageSupport({ code }: { code: string }): React.JSX.Elem
       ) : (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`Test Apple Intelligence cleanup for ${code}`}
+          accessibilityLabel={`Preview how default cleanup treats ${code}`}
           hitSlop={8}
           onPress={async () => {
             setTesting(true);
@@ -51,7 +51,7 @@ export function AppleLanguageSupport({ code }: { code: string }): React.JSX.Elem
             setTesting(false);
           }}
         >
-          <Text className="text-[13px] text-brand">Test</Text>
+          <Text className="text-[13px] text-brand">Preview</Text>
         </Pressable>
       )}
     </View>

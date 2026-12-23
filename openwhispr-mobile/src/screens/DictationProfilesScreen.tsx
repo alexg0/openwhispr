@@ -25,6 +25,7 @@ import {
   type ReasoningEffort,
   type StoredDictationProfiles,
   OFFLINE_PROFILE_ID,
+  isDefaultProfileCleanupPrompt,
 } from '@/lib/dictationProfiles';
 
 const SPEECH_CHOICES: { label: string; choice: SpeechChoice }[] = [
@@ -97,7 +98,9 @@ function describeChoice(profile: DictationProfile): string {
     profile.text.kind === 'settings'
       ? 'your cleanup model'
       : profile.text.kind === 'apple'
-        ? 'Apple Intelligence'
+        ? isDefaultProfileCleanupPrompt(profile.cleanup.prompt)
+          ? 'raw transcript (default cleanup)'
+          : 'Apple Intelligence'
         : profile.text.kind === 'none'
           ? 'no cleanup'
           : profile.text.modelId;

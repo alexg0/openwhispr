@@ -11,6 +11,7 @@ import { ProviderExecutionError } from '@/services/providers/ProviderExecution';
 import { getLocalReasoningReadiness } from '@/lib/localReasoning';
 import type { ReasoningRequest } from '@/types';
 import { AppleLLM } from '@/lib/appleLLM';
+import * as LocalCleanupModels from '@/services/reasoning/LocalCleanupModelService';
 import { buildProviderPrompt } from '@/services/reasoning/buildProviderPrompt';
 import { TONE_INSTRUCTIONS } from '@/services/agent/composerPrompt';
 
@@ -298,34 +299,72 @@ describe('Offline profile', () => {
   });
 });
 
-describe('Apple cleanup with a prompt the user wrote', () => {
-  it('still runs on Apple Intelligence, unlike the built-in default prompt', async () => {
-    const { DEFAULT_DICTATION_PROFILES } = jest.requireActual('../dictationProfiles');
-    const offline = DEFAULT_DICTATION_PROFILES.find((p: { id: string }) => p.id === 'offline');
+describe('Apple cleanup and the default prompt', () => {
+  const { DEFAULT_DICTATION_PROFILES, OUTPUT_PLACEHOLDER } =
+    jest.requireActual('../dictationProfiles');
+  const offline = DEFAULT_DICTATION_PROFILES.find((p: { id: string }) => p.id === 'offline');
+
+  function savedOffline(cleanup: { prompt?: string }) {
     mockConfig = {
       cleanupEnabled: true,
       inference: { dictation: { mode: 'openwhispr' }, cleanup: { mode: 'openwhispr' } },
       dictationProfiles: { activeId: 'mine', profiles: [] },
     };
-    const job = snapshotNamedProfileJob(
-      { ...offline, id: 'mine', builtIn: false, cleanup: { prompt: 'Fix commas only.' } },
-      true,
-    );
-    mockTranscribe.mockResolvedValue({ text: RAW, provider: 'local', duration: 1 });
-    mockReason.mockResolvedValue({ text: RAW, model: 'apple' });
+    return snapshotNamedProfileJob({ ...offline, id: 'mine', builtIn: false, cleanup }, true)!;
+  }
 
+  async function run(job: NonNullable<ReturnType<typeof snapshotNamedProfileJob>>) {
+    mockTranscribe.mockResolvedValue({ text: RAW, provider: 'local', duration: 1 });
     const pending = transcribeAndCleanup({
-      ...job!,
+      ...job,
       audioUri: 'file://take.wav',
       requestContext: 'recording',
     });
     await jest.runAllTimersAsync();
-    await pending;
+    return pending;
+  }
+
+  it('runs a prompt the user wrote on Apple Intelligence and types its reply', async () => {
+    const prompt = `Fix commas only.\n\n${OUTPUT_PLACEHOLDER}`;
+    mockReason.mockResolvedValue({ text: 'Um, so we should meet on Tuesday.', model: 'apple' });
+
+    const result = await run(savedOffline({ prompt }));
 
     expect(mockReason).toHaveBeenCalledTimes(1);
+    const sent = mockReason.mock.calls[0][0] as { profile: { prompt: string } };
+    expect(sent.profile.prompt).toContain('Fix commas only.');
     expect(mockReason.mock.calls[0][0]).toMatchObject({
       inferenceRoute: { mode: 'local', modelId: 'apple-fm' },
     });
+    expect(result.text).toBe('Um, so we should meet on Tuesday.');
+  });
+
+  it('types the recognizer text for a saved Offline profile whose prompt was never set', async () => {
+    const result = await run(savedOffline({}));
+
+    expect(mockReason).not.toHaveBeenCalled();
+    expect(result.text).toBe(RAW);
+  });
+
+  it('types the recognizer text when Apple Intelligence is unavailable and Text Edit is installed', async () => {
+    mockReadiness.mockResolvedValue({ status: 'unavailable', tokenCounting: false });
+    const spy = jest.spyOn(LocalCleanupModels, 'resolveLocalCleanupChoice').mockResolvedValue({
+      choice: { engine: 'openwhispr-gguf', modelId: 'text-edit' },
+      appleReadiness: { status: 'unavailable' },
+    } as never);
+    try {
+      mockConfig = {
+        cleanupEnabled: true,
+        inference: { dictation: { mode: 'openwhispr' }, cleanup: { mode: 'openwhispr' } },
+        dictationProfiles: { activeId: 'offline', profiles: [] },
+      };
+      const result = await run(snapshotNamedProfileJob(offline, true)!);
+
+      expect(mockReason).not.toHaveBeenCalled();
+      expect(result.text).toBe(RAW);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

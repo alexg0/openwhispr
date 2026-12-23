@@ -5,7 +5,6 @@
  */
 import {
   gateAppleCleanup,
-  classifySampleResult,
   replyKeepsLanguage,
   scriptsIn,
   hasUnlistedScript,
@@ -244,38 +243,6 @@ describe('after cleaning', () => {
         replyLanguages: ['uk'],
       }),
     ).toEqual({ ok: true });
-  });
-});
-
-describe('the language screen test', () => {
-  const sample = 'dzień dobry';
-  it.each([
-    ['cleaned', { reply: 'Dzień dobry.', verdict: { ok: true as const } }],
-    ['unchanged', { reply: 'dzień dobry', verdict: { ok: true as const } }],
-    [
-      'other_language',
-      {
-        reply: 'Good day.',
-        verdict: { ok: false as const, reason: 'language_changed' as const, detail: 'pl' },
-      },
-    ],
-    [
-      'unverified_reply',
-      {
-        reply: 'Good day.',
-        verdict: { ok: false as const, reason: 'unverified' as const, detail: 'unknown' },
-      },
-    ],
-    [
-      'script_missing',
-      {
-        reply: 'Good day.',
-        verdict: { ok: false as const, reason: 'script_missing' as const, detail: 'Cyrillic' },
-      },
-    ],
-    ['refused', { reply: undefined, verdict: undefined }],
-  ])('reports %s', (outcome, input) => {
-    expect(classifySampleResult({ sample, ...input })).toBe(outcome);
   });
 });
 

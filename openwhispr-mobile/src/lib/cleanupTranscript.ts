@@ -316,6 +316,10 @@ export async function cleanupTranscript(
   let isAppleOnDevice = false;
   let appleLanguages: string[] | undefined;
   if (inferenceRoute.mode === 'local') {
+    // Apple's default cleanup can drop a spoken clause without any check seeing it, so a profile
+    // on the default prompt types the recognizer's text, checked before any on-device model,
+    // Text Edit included, can be picked in Apple's place.
+    if (options.profile && isDefaultProfileCleanupPrompt(options.profile.prompt)) return rawText;
     const pickedCleanupModel = isLocalCleanupOptionKey(configuredRoute?.modelId)
       ? configuredRoute.modelId
       : undefined;
@@ -329,9 +333,6 @@ export async function cleanupTranscript(
       dictionary = capDictionaryForLocalGguf(dictionary);
     } else {
       isAppleOnDevice = true;
-      // Apple's default cleanup can drop a spoken clause without any check seeing it, so a profile
-      // on the default prompt types the recognizer's text; only a prompt the user wrote runs.
-      if (options.profile && isDefaultProfileCleanupPrompt(options.profile.prompt)) return rawText;
       // Tones are a Cloud option, and one can translate on Apple's model. A recovered keyboard job
       // brings its saved tone here whatever the route.
       request.tone = undefined;

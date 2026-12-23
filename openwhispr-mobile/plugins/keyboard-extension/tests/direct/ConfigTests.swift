@@ -82,6 +82,20 @@ extension DirectDictationTests {
     )
     expect(DirectDictationConfig.decode(emptyApple)?.appleCleanup, nil, "appleCleanup with empty instructions decodes as nil")
 
+    // An earlier build's Offline profile block (the default prompt, not custom) never cleans; the
+    // same words in a custom prompt, and ordinary stock cleanup, still decode.
+    let retiredOffline = localConfig.replacingOccurrences(
+      of: #""snippets":[{"trigger":"my email","replacement":"a@b.co"}]}"#,
+      with: #""appleCleanup":{"instructions":"Fix the text.\n\nThe transcript is in the next message.","required":false},"snippets":[{"trigger":"my email","replacement":"a@b.co"}]}"#
+    )
+    expect(DirectDictationConfig.decode(retiredOffline)?.appleCleanup, nil, "retired Offline Apple block decodes as nil")
+    let customSameWords = retiredOffline.replacingOccurrences(
+      of: #""required":false}"#, with: #""required":false,"customPrompt":true}"#)
+    expect(DirectDictationConfig.decode(customSameWords)?.appleCleanup?.customPrompt, true, "custom prompt block is kept")
+    let stockApple = retiredOffline.replacingOccurrences(
+      of: "\\n\\nThe transcript is in the next message.", with: "")
+    expect(DirectDictationConfig.decode(stockApple)?.appleCleanup?.instructions, "Fix the text.", "stock Apple block is kept")
+
     // Goal: the keyboard's snapshot carries the speech prompt; older snapshots have none.
     let prompted = validConfig.replacingOccurrences(
       of: #","futureField":1"#, with: #","speechPrompt":"Sailing notes.","futureField":1"#)

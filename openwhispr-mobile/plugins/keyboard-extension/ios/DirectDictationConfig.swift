@@ -139,15 +139,22 @@ struct DirectDictationConfig: Equatable {
     )
   }
 
+  private static let retiredOfflineProfileMarker = "The transcript is in the next message."
+
   private static func decodeAppleCleanup(_ raw: Raw) -> AppleCleanup? {
     guard let rawApple = raw.appleCleanup, let instructions = nonEmpty(rawApple.instructions) else {
       return nil
     }
+    let customPrompt = rawApple.customPrompt ?? false
+    // The built-in Offline profile's default cleanup types the recognizer's text. A snapshot an
+    // earlier build wrote still carries that profile's Apple block, recognizable by the note that
+    // replaces the transcript block, and must not clean before the app rewrites it.
+    if !customPrompt, instructions.contains(retiredOfflineProfileMarker) { return nil }
     let tones = (rawApple.tones ?? [:]).filter { !$0.value.isEmpty }
     return AppleCleanup(
       instructions: instructions,
       required: rawApple.required ?? false,
-      customPrompt: rawApple.customPrompt ?? false,
+      customPrompt: customPrompt,
       tones: tones
     )
   }

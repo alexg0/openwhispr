@@ -547,6 +547,39 @@ describe('activeOfflineCleanupPrompt', () => {
     expect(activeOfflineCleanupPrompt()).toBeUndefined();
   });
 
+  it('marks a saved Offline profile with no prompt as default cleanup too', () => {
+    const { DEFAULT_DICTATION_PROFILES } = jest.requireActual('../dictationProfiles');
+    const offline = DEFAULT_DICTATION_PROFILES.find((p: { id: string }) => p.id === 'offline');
+    mockState.config = {
+      ...mockState.config,
+      dictationProfiles: {
+        activeId: 'mine',
+        profiles: [{ ...offline, id: 'mine', builtIn: false, cleanup: {} }],
+      },
+    };
+    expect(activeOfflineCleanupPrompt()).toBe(OFFLINE_CLEANUP_PROMPT);
+  });
+
+  it('is nothing for an Offline profile whose prompt the user wrote', () => {
+    const { DEFAULT_DICTATION_PROFILES } = jest.requireActual('../dictationProfiles');
+    const offline = DEFAULT_DICTATION_PROFILES.find((p: { id: string }) => p.id === 'offline');
+    mockState.config = {
+      ...mockState.config,
+      dictationProfiles: {
+        activeId: 'mine',
+        profiles: [
+          {
+            ...offline,
+            id: 'mine',
+            builtIn: false,
+            cleanup: { prompt: 'Fix commas only.\n\n${output}' },
+          },
+        ],
+      },
+    };
+    expect(activeOfflineCleanupPrompt()).toBeUndefined();
+  });
+
   it('is nothing for a profile that is not Offline', () => {
     mockState.config = {
       ...mockState.config,

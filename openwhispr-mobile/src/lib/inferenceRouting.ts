@@ -15,6 +15,7 @@ import type { CloudAccess } from '@/lib/inferenceModes';
 import {
   findDictationProfile,
   getActiveDictationProfile,
+  isDefaultProfileCleanupPrompt,
   isOfflineProfile,
   OFFLINE_CLEANUP_PROMPT,
   resolveDictationProfile,
@@ -75,7 +76,7 @@ export function activeProfileNeedsApp(): boolean {
   // only an edited prompt needs the app.
   const ownPrompt =
     cleanupOptions.prompt?.trim() &&
-    !(isOfflineProfile(resolved) && cleanupOptions.prompt === OFFLINE_CLEANUP_PROMPT);
+    !(isOfflineProfile(resolved) && isDefaultProfileCleanupPrompt(cleanupOptions.prompt));
   return Boolean(
     (cleanupSends &&
       (ownPrompt ||
@@ -100,7 +101,7 @@ export function activeOfflineCleanupPrompt(): string | undefined {
     resolved.cleanupEnabled !== false && useConfigStore.getState().config?.cleanupEnabled !== false;
   return sends &&
     isOfflineProfile(resolved) &&
-    resolved.cleanupOptions.prompt === OFFLINE_CLEANUP_PROMPT
+    isDefaultProfileCleanupPrompt(resolved.cleanupOptions.prompt)
     ? OFFLINE_CLEANUP_PROMPT
     : undefined;
 }

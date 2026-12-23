@@ -298,7 +298,10 @@ describe('fail-on-send journey', () => {
       beginVerifiedAudioErasure: jest.fn(async () => ({})),
       finishVerifiedAudioErasure: jest.fn(async () => true),
       copyAppInitial: jest.fn(async () => true),
-      claimAppDelivery: jest.fn(() => 'We meet on Tuesday.'),
+      // Hands over what the saved winner holds, so the typed text can only be the recognizer's.
+      claimAppDelivery: jest.fn(
+        () => (JSON.parse((winner as { payload: string }).payload) as { text: string }).text,
+      ),
     };
     const saveWinner = jest.fn(async () => {
       winner = { ...(winner as object), historyAcknowledged: true };
@@ -352,6 +355,6 @@ describe('fail-on-send journey', () => {
         payload: expect.stringContaining('um so we meet on tuesday'),
       }),
     );
-    expect(insert).toHaveBeenCalledWith('We meet on Tuesday.');
+    expect(insert).toHaveBeenCalledWith('um so we meet on tuesday');
   });
 });
