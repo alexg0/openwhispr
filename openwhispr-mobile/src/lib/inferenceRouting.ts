@@ -70,9 +70,8 @@ export function activeProfileNeedsApp(): boolean {
   const speechSends = resolved.dictation
     ? resolved.dictation.mode !== 'local'
     : getTranscriptionProvider('dictation') !== 'local';
-  // The built-in Offline profile dictates in place and the snapshot carries its prompt
-  // (`activeOfflineCleanupPrompt`); the default prompt types the recognizer's text on both sides, so
-  // only an edited prompt needs the app.
+  // Default cleanup (the built-in or an unset prompt) types the recognizer's text on both sides and
+  // runs no prompt, so the profile stays in place; only an edited prompt needs the app.
   const ownPrompt = cleanupOptions.prompt?.trim() && !isRawDefaultCleanupProfile(resolved);
   return Boolean(
     (cleanupSends &&
