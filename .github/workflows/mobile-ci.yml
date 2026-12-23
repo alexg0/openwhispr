@@ -109,8 +109,8 @@ jobs:
     # macos-26-intel is the macos-latest image (macOS 26, same default Xcode) on x86_64; the test
     # scripts build for the host's architecture.
     runs-on: macos-26-intel
-    # The job takes 30 to 41 minutes on Intel (20 to 26 of them in the keyboard touch tests), against
-    # 13 on arm64. The limit is about 1.5 times the slowest run, since Intel runner speed varies.
+    # On Intel the job takes 30 to about 46 minutes (20 to 26 of them in the keyboard touch tests),
+    # against 13 on arm64; 60 leaves room for runners slower than those measured.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
