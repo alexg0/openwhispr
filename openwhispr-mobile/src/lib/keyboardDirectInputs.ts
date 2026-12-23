@@ -6,7 +6,12 @@ import { cloudAccessFor, workflowSelection, workflowSwitchedOff } from '@/lib/ai
 import { getClientVersionHeader } from '@/lib/apiClient';
 import { getDictationAgentName } from '@/lib/dictationAgent';
 import { buildDictationHintTiers, buildLlmDictionary } from '@/lib/dictationHints';
-import { snapshotTranscriptionJob } from '@/lib/inferenceRouting';
+import {
+  activeOfflineCleanupPrompt,
+  activeProfileNeedsApp,
+  snapshotProfileJob,
+  snapshotTranscriptionJob,
+} from '@/lib/inferenceRouting';
 import { getLocalReasoningReadiness, isAppleLocalIntelligenceEnabled } from '@/lib/localReasoning';
 import {
   hasResolvedKeyboardLocalEngine,
@@ -54,7 +59,25 @@ const INCLUDE_SNIPPET_TRIGGERS = true;
 // Never affects Cloud or Local Mode routes.
 let openAIAppleIntelligenceReady: boolean | null = null;
 
-export function dictationRoute(): KeyboardDirectInputs['route'] {
+// A profile whose route cannot be built (a provider not set up) is still the one in effect.
+function profileInEffect(): boolean {
+  try {
+    return snapshotProfileJob(true) !== undefined;
+  } catch {
+    return true;
+  }
+}
+
+// A profile whose cleanup is None sends nothing to cleanup, whatever AI Models says.
+function profileCleanupOff(): boolean {
+  try {
+    return snapshotProfileJob(true)?.cleanupEnabled === false;
+  } catch {
+    return false;
+  }
+}
+
+export function baseDictationRoute(): KeyboardDirectInputs['route'] {
   try {
     const job = snapshotTranscriptionJob('dictation', ['cleanup']);
     const openAI = keyboardOpenAIRoute(job);
@@ -75,6 +98,21 @@ export function dictationRoute(): KeyboardDirectInputs['route'] {
             },
           }
         : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function dictationRoute(): KeyboardDirectInputs['route'] {
+  try {
+    // The profile decides which provider a keyboard take would use, so Offline never reads as a
+    // server route here; it only changes the route, never when the keyboard opens the app.
+    const job = snapshotProfileJob(true) ?? snapshotTranscriptionJob('dictation', ['cleanup']);
+    return {
+      provider: job.provider,
+      cleanupMode: job.cleanupRoute?.mode ?? null,
+      cleanupUnavailable: Boolean(job.cleanupUnavailable),
     };
   } catch {
     // A Bring Your Own Key route that isn't set up: not something the keyboard can send.
@@ -120,7 +158,8 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
   const auth = useAuthStore.getState();
   const { user, sessionCookie } = auth;
   const { activeMode } = useProcessingModeStore.getState();
-  const cleanupEnabled = config?.cleanupEnabled ?? true;
+  const baseCleanupEnabled = config?.cleanupEnabled ?? true;
+  const cleanupEnabled = baseCleanupEnabled && !profileCleanupOff();
   const snippetState = useSnippetsStore.getState();
   const llm = buildLlmDictionary(INCLUDE_SNIPPET_TRIGGERS);
   const language = getPreferredTranscriptionLanguage() ?? null;
@@ -134,7 +173,10 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
       }
     : null;
   const guest = requiresRealAccount(user);
-  const customCleanupPromptText = getActiveCustomCleanupPrompt();
+  // A profile whose default cleanup types the recognizer's text takes no global custom prompt, so
+  // that prompt neither routes nor words the keyboard's cleanup.
+  const profileCleanupPrompt = Platform.OS === 'ios' ? activeOfflineCleanupPrompt() : undefined;
+  const customCleanupPromptText = profileCleanupPrompt ? undefined : getActiveCustomCleanupPrompt();
   const preferredLanguage = config?.preferredLanguage;
   const cleanupLanguage =
     preferredLanguage && preferredLanguage !== 'auto' ? preferredLanguage : null;
@@ -158,8 +200,13 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
     hasSessionCookie: Boolean(sessionCookie?.trim()),
     route,
     cleanupEnabled,
+    baseCleanupEnabled,
+    profileNeedsApp: activeProfileNeedsApp(),
+    profileActive: profileInEffect(),
+    baseRoute: baseDictationRoute(),
     customCleanupPrompt: customCleanupPromptText !== undefined,
     customCleanupPromptText: isIos ? customCleanupPromptText : undefined,
+    profileCleanupPrompt,
     cleanupLanguage: isIos ? cleanupLanguage : undefined,
     cleanupAgentName: isIos
       ? getDictationAgentName(config ?? { defaultMode: activeMode })

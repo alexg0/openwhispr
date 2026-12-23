@@ -8,6 +8,8 @@ import { useAudioRecording, type UseAudioRecordingOptions } from '../useAudioRec
 import { TranscriptionService } from '@/services/transcription/TranscriptionService';
 import { ReasoningService } from '@/services/reasoning/ReasoningService';
 
+jest.mock('../../../modules/app-group-storage/src', () => ({ AppGroupStorage: {} }));
+jest.mock('../../../modules/background-uploader/src', () => ({ BackgroundUploader: {} }));
 jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
 jest.mock('expo-file-system/legacy', () => ({
   getInfoAsync: jest.fn(async () => ({ exists: true, size: 1024 })),

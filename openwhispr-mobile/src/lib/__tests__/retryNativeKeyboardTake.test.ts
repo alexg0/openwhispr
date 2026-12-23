@@ -15,6 +15,7 @@ import {
   encodeNativeUploadContext,
 } from '../nativeKeyboardContext';
 import { retryNativeKeyboardTake } from '../retryNativeKeyboardTake';
+import { DEFAULT_DICTATION_PROFILES, resolveDictationProfile } from '../dictationProfiles';
 import type { Transcript } from '@/types';
 import type { TakeVerdict, TakeWinner } from '../../../modules/app-group-storage/src';
 
@@ -57,7 +58,7 @@ function setup() {
     readContext: jest.fn(() => context),
     readAudio: jest.fn(() => row.audioUrl!),
     registerRetry: jest.fn(() => 1),
-    registerRetryWithContext: jest.fn(() => 1),
+    registerRetryWithContext: jest.fn((_id: string, _context: string) => 1),
     bindProvider: jest.fn(),
     classifyCloud: jest.fn(() => 'pending'),
     classifyProvider: jest.fn(() => 'pending'),
@@ -211,6 +212,19 @@ it('persists the expressly approved app Cloud fallback before upload, without de
       cloudFallback: { ...fallback, usageId: 'another-usage-id' },
     }),
   ).rejects.toThrow('fallback settings');
+  // The consent is for the Cloud route alone, never for a pinned profile's own stages.
+  await expect(
+    retryNativeKeyboardTake({
+      ...input,
+      decodeContext: decodeNativeTakeContext,
+      cloudFallback: {
+        ...fallback,
+        profile: resolveDictationProfile(
+          DEFAULT_DICTATION_PROFILES.find((profile) => profile.id === 'offline')!,
+        ),
+      },
+    }),
+  ).rejects.toThrow('fallback settings');
 });
 
 it('keeps a later success provisional and does not save, copy or release it while the original is unresolved', async () => {
@@ -287,6 +301,18 @@ it('refuses an account change and an On-Device-only mode before registering or u
   expect(input.process).not.toHaveBeenCalled();
 });
 
+it('does not send the recording again while the authority holds an unconfirmed earlier attempt', async () => {
+  const input = setup();
+  input.authority.registerRetry.mockImplementation(() => {
+    throw new Error('blocked');
+  });
+  await expect(retryNativeKeyboardTake(input)).rejects.toThrow(
+    'without sending the recording again',
+  );
+  expect(input.authority.bindProvider).not.toHaveBeenCalled();
+  expect(input.process).not.toHaveBeenCalled();
+});
+
 it('refuses a different retained recording and a native provider bind refusal', async () => {
   const input = setup();
   input.authority.readAudio.mockReturnValueOnce('file:///cache/another-take.m4a');
@@ -331,4 +357,53 @@ it('settles only the native whole-take silence classification and holds it behin
   await expect(retryNativeKeyboardTake(input)).resolves.toBe('waiting');
   expect(input.authority.recordVerdict).toHaveBeenCalledWith('take-42', 1, { kind: 'silence' });
   expect(input.saveWinner).not.toHaveBeenCalled();
+});
+
+describe('retrying a saved app take under its pinned profile', () => {
+  const appContext = encodeNativeAppContext({
+    route: { provider: 'local' },
+    language: 'en',
+    localModel: 'parakeet-v3',
+    cleanupEnabled: true,
+    usageIdentity: { userId: 'user-42', isAnonymous: false },
+  });
+  const offline = resolveDictationProfile(
+    DEFAULT_DICTATION_PROFILES.find((profile) => profile.id === 'offline')!,
+  );
+  it('retries a captured profile take with the profile it was captured with', async () => {
+    const input = setup();
+    input.authority.readContext.mockReturnValue(
+      encodeNativeAppContext({
+        route: { provider: 'local', cleanupRoute: undefined },
+        language: 'en',
+        localModel: 'parakeet-v3',
+        cleanupEnabled: true,
+        profile: offline,
+        usageIdentity: { userId: 'user-42', isAnonymous: false },
+      }),
+    );
+    await retryNativeKeyboardTake({ ...input, decodeContext: decodeNativeTakeContext });
+    expect(input.process).toHaveBeenCalledWith(expect.objectContaining({ profile: offline }));
+  });
+});
+
+// OPEN-72 finding 1: a row deleted while Retry prepares must never reach the take authority or a send.
+it('registers no attempt and sends nothing when the recording is deleted before Retry starts', async () => {
+  const input = setup();
+  await expect(retryNativeKeyboardTake({ ...input, stillWanted: () => false })).rejects.toThrow(
+    'This recording was deleted.',
+  );
+  expect(input.authority.registerRetry).not.toHaveBeenCalled();
+  expect(input.authority.registerRetryWithContext).not.toHaveBeenCalled();
+  expect(input.process).not.toHaveBeenCalled();
+});
+
+it('sends nothing when the recording is deleted after the attempt registered', async () => {
+  const input = setup();
+  const wanted = jest.fn().mockReturnValueOnce(true).mockReturnValue(false);
+  await expect(retryNativeKeyboardTake({ ...input, stillWanted: wanted })).rejects.toThrow(
+    'This recording was deleted.',
+  );
+  expect(input.authority.registerRetry).toHaveBeenCalledTimes(1);
+  expect(input.process).not.toHaveBeenCalled();
 });

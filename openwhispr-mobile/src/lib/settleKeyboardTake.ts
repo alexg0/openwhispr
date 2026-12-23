@@ -14,16 +14,17 @@ export async function settleKeyboardTake(
   saveWinner: (id: string) => Promise<unknown>,
   isCurrent: () => boolean,
   transferIds?: string[],
+  ordinal = 0,
 ): Promise<{ staged: boolean; copyError?: unknown }> {
   const payload = JSON.stringify(row);
-  recordNativeSuccess(authority, row, 0, transferIds);
+  recordNativeSuccess(authority, row, ordinal, transferIds);
   const winner = authority.readWinner(row.id);
   if (!winner) return { staged: false };
   await saveWinner(row.id);
   const persisted = authority.readWinner(row.id);
   if (!persisted || persisted.version !== winner.version || !persisted.historyAcknowledged)
     throw new Error('History has not acknowledged the winning take.');
-  if (winner.ordinal !== 0 || winner.silent || winner.payload !== payload || !isCurrent())
+  if (winner.ordinal !== ordinal || winner.silent || winner.payload !== payload || !isCurrent())
     return { staged: false };
   authority.stageKeyboardDelivery(row.id, winner.version);
   try {

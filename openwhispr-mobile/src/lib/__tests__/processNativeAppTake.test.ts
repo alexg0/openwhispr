@@ -6,6 +6,7 @@ jest.mock('../releaseWinnerAudio', () => ({
 import { processNativeAppTake } from '../processNativeAppTake';
 import type { TakeVerdict, TakeWinner } from '../../../modules/app-group-storage/src';
 import type { NativeTakeContext } from '../nativeKeyboardContext';
+import { DEFAULT_DICTATION_PROFILES, resolveDictationProfile } from '../dictationProfiles';
 
 const context: NativeTakeContext = {
   version: 1,
@@ -22,6 +23,7 @@ function setup() {
   let winner: TakeWinner | null = null;
   const authority = {
     retainAudio: jest.fn(async () => 'file:///cache/retained.m4a'),
+    registerContinuation: jest.fn(() => 1),
     bindProvider: jest.fn(),
     classifyCloud: jest.fn(() => 'pending'),
     classifyProvider: jest.fn(() => 'pending'),
@@ -187,4 +189,106 @@ it('records a confirmed remote failure and offers its retained recording for Ret
     }),
     expect.any(Function),
   );
+});
+
+describe('Automatic speech fallback under the take authority', () => {
+  const automatic = resolveDictationProfile(
+    DEFAULT_DICTATION_PROFILES.find((profile) => profile.id === 'automatic')!,
+  );
+  const byokContext: NativeTakeContext = {
+    ...context,
+    route: { provider: 'byok', inferenceRoute: undefined },
+    profile: automatic,
+  };
+
+  it('ends the online attempt, runs a new local attempt and delivers its result', async () => {
+    const input = setup();
+    input.authority.classifyProvider.mockReturnValue('failure');
+    input.process
+      .mockRejectedValueOnce(
+        Object.assign(new Error('offline'), { code: 'PROVIDER_NETWORK_ERROR' }),
+      )
+      .mockResolvedValueOnce({
+        text: 'We met Monday.',
+        originalText: 'we met monday',
+        cleanupApplied: true,
+        fusedCleanup: false,
+        transcription: { text: 'We met Monday.', provider: 'local' as never, duration: 2, run: {} },
+      } as never);
+    await expect(
+      processNativeAppTake({ ...input, context: byokContext, analyze: jest.fn(async () => null) }),
+    ).resolves.toBe('delivered');
+    expect(input.authority.recordVerdict).toHaveBeenNthCalledWith(1, input.id, 0, {
+      kind: 'failure',
+    });
+    expect(input.authority.bindProvider).toHaveBeenLastCalledWith(input.id, 1, 'local');
+    expect(input.process).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        provider: 'local',
+        guardedTake: { takeId: input.id, attempt: 1, usageIdentity: context.usageIdentity },
+      }),
+    );
+    expect(input.authority.claimAppDelivery).toHaveBeenCalledWith(input.id, 'winner-42');
+    expect(input.insert).toHaveBeenCalledWith('We met Monday.');
+  });
+
+  it('falls back before admission, when the authority holds no transfer to classify', async () => {
+    const input = setup();
+    input.authority.classifyProvider.mockReturnValue('pending');
+    input.process
+      .mockRejectedValueOnce(Object.assign(new Error('policy'), { code: 'POLICY_UNRESOLVED' }))
+      .mockResolvedValueOnce({
+        text: 'We met Monday.',
+        originalText: 'we met monday',
+        cleanupApplied: true,
+        fusedCleanup: false,
+        transcription: { text: 'We met Monday.', provider: 'local' as never, duration: 2, run: {} },
+      } as never);
+    await expect(
+      processNativeAppTake({ ...input, context: byokContext, analyze: jest.fn(async () => null) }),
+    ).resolves.toBe('delivered');
+    expect(input.authority.recordVerdict).toHaveBeenNthCalledWith(1, input.id, 0, {
+      kind: 'failure',
+    });
+    expect(input.authority.registerContinuation).toHaveBeenCalledTimes(1);
+  });
+
+  it('never falls back on an ambiguous failure the authority leaves unclassified', async () => {
+    const input = setup();
+    input.authority.classifyProvider.mockReturnValue('unclassified');
+    input.process.mockRejectedValue(
+      Object.assign(new Error('lost connection'), { code: 'PROVIDER_NETWORK_ERROR' }),
+    );
+    await expect(
+      processNativeAppTake({ ...input, context: byokContext, analyze: jest.fn(async () => null) }),
+    ).rejects.toThrow('lost connection');
+    expect(input.authority.registerContinuation).not.toHaveBeenCalled();
+    expect(input.process).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the original failure when the authority cannot end the online attempt', async () => {
+    const input = setup();
+    input.authority.classifyProvider.mockReturnValue('pending');
+    input.authority.recordVerdict.mockImplementation(() => {
+      throw new Error('blocked');
+    });
+    input.process.mockRejectedValue(
+      Object.assign(new Error('offline'), { code: 'PROVIDER_NETWORK_ERROR' }),
+    );
+    await expect(
+      processNativeAppTake({ ...input, context: byokContext, analyze: jest.fn(async () => null) }),
+    ).rejects.toThrow('offline');
+    expect(input.authority.registerContinuation).not.toHaveBeenCalled();
+    expect(input.process).toHaveBeenCalledTimes(1);
+  });
+
+  it('never falls back on a refusal Offline could not answer', async () => {
+    const input = setup();
+    input.authority.classifyProvider.mockReturnValue('failure');
+    input.process.mockRejectedValue(Object.assign(new Error('bad'), { status: 400 }));
+    await expect(
+      processNativeAppTake({ ...input, context: byokContext, analyze: jest.fn(async () => null) }),
+    ).rejects.toThrow('bad');
+    expect(input.authority.registerContinuation).not.toHaveBeenCalled();
+  });
 });

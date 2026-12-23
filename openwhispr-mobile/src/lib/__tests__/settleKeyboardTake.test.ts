@@ -124,3 +124,25 @@ it('does not copy if the native stage refuses ownership', async () => {
   ).rejects.toThrow('owner changed');
   expect(operations).toEqual(['settle', 'history']);
 });
+
+// Automatic: the local attempt that took over is the winner, and it is delivered like any winner.
+it('stages and copies a fallback attempt that won under its own ordinal', async () => {
+  const { authority, operations, save } = rig();
+  const readWinner = authority.readWinner;
+  authority.readWinner = () => {
+    const winner = readWinner();
+    return winner && { ...winner, ordinal: 1 };
+  };
+  await expect(
+    settleKeyboardTake(authority, { ...row, provider: 'local' }, save, () => true, [], 1),
+  ).resolves.toEqual({ staged: true });
+  expect(operations).toEqual(['settle', 'history', 'stage', 'copy']);
+});
+
+it('does not deliver a winner from a different attempt than the one that finished', async () => {
+  const { authority, operations, save } = rig();
+  await expect(
+    settleKeyboardTake(authority, row, save, () => true, ['transfer-42'], 1),
+  ).resolves.toEqual({ staged: false });
+  expect(operations).toEqual(['settle', 'history']);
+});

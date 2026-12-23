@@ -133,3 +133,25 @@ it('captures the keyboard take settings and usage identity without its session c
     'The original keyboard recording settings are unavailable.',
   );
 });
+
+it('carries the dictation profile on a keyboard take and refuses one on an upload', () => {
+  const profile = {
+    profileId: 'offline',
+    dictation: { mode: 'local' as const },
+    cleanupOptions: { prompt: 'Clean ${output}' },
+  };
+  const encoded = encodeNativeKeyboardContext({
+    route: { provider: 'local' },
+    tone: 'default',
+    translationTarget: null,
+    language: null,
+    localModel: 'parakeet-v3',
+    cleanupEnabled: true,
+    usageIdentity: null,
+    profile,
+  });
+  expect(decodeNativeKeyboardContext(encoded).profile).toMatchObject({ profileId: 'offline' });
+  expect(() =>
+    decodeNativeTakeContext(JSON.stringify({ ...JSON.parse(encoded), source: 'upload' })),
+  ).toThrow();
+});

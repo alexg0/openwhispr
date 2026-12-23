@@ -12,6 +12,18 @@ import {
   createProductEventsCaptureRig,
 } from './helpers/productEventsCaptureRig';
 
+const mockKeptStore: { entries: unknown } = { entries: [] };
+jest.mock('../../../modules/app-group-storage/src', () => ({ AppGroupStorage: {} }));
+jest.mock('../../../modules/background-uploader/src', () => ({ BackgroundUploader: {} }));
+jest.mock('@/services/storage/StorageService', () => ({
+  StorageService: {
+    loadKeptTakeAudio: () => mockKeptStore.entries,
+    saveKeptTakeAudio: (entries: unknown[]) => {
+      mockKeptStore.entries = entries;
+    },
+  },
+}));
+
 jest.mock('expo-file-system/legacy', () => ({
   getInfoAsync: jest.fn(async () => ({ exists: true, size: 1024 })),
   deleteAsync: jest.fn(async () => undefined),
@@ -41,6 +53,7 @@ jest.mock('@/store/useTranscriptStore', () => ({
 jest.mock('@/lib/inferenceRouting', () => ({
   snapshotTranscriptionJob: () => ({ provider: 'local' }),
   snapshotTextInference: () => ({}),
+  snapshotProfileJob: () => undefined,
 }));
 
 jest.mock('@/lib/transcribeAndCleanup', () => ({ transcribeAndCleanup: jest.fn() }));

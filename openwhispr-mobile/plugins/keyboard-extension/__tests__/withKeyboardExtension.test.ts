@@ -388,6 +388,7 @@ const KEYBOARD_SOURCES = [
   'PinyinSession.swift',
   SHARED_AUTHORITY_SOURCES[3],
   'SnippetExpander.swift',
+  'SpokenLanguage.swift',
   'SuggestionBarView.swift',
   'SwipeDecoder.swift',
   SHARED_AUTHORITY_SOURCES[4],
@@ -544,6 +545,9 @@ describe('withKeyboardExtension helpers', () => {
       expect(fs.existsSync(path.join(shared, name))).toBe(true);
     }
     swiftFiles.push(...SHARED_AUTHORITY_SOURCES);
+    const language = path.join(__dirname, '../../../modules/apple-llm/ios/SpokenLanguage.swift');
+    expect(fs.existsSync(language)).toBe(true);
+    swiftFiles.push('SpokenLanguage.swift');
 
     expect(
       EXTENSION_FILES.filter((file: { phase: string }) => file.phase === 'Sources')

@@ -12,6 +12,14 @@ import { isLocalModelKey, type LocalModelKey } from '@/lib/localModelCatalog';
 import { isLocalCleanupOptionKey } from '@/lib/localCleanupCatalog';
 import { cloudAccessFor, unsetSelection, workflowSelection } from '@/lib/aiWorkflows';
 import type { CloudAccess } from '@/lib/inferenceModes';
+import {
+  findDictationProfile,
+  getActiveDictationProfile,
+  isRawDefaultCleanupProfile,
+  OFFLINE_CLEANUP_PROMPT,
+  resolveDictationProfile,
+  type DictationProfile,
+} from '@/lib/dictationProfiles';
 
 export type ProviderRoute = Extract<InferenceRoute, { mode: 'providers' }>;
 
@@ -25,6 +33,69 @@ export function getPickedLocalModel(scope: 'dictation' | 'upload'): LocalModelKe
   return selection?.mode === 'local' && isLocalModelKey(selection.modelId)
     ? selection.modelId
     : undefined;
+}
+
+/**
+ * The on-device speech model a dictation runs on: the active profile's own choice when it names
+ * one, else the AI Models pick. Local Mode ignores profiles, as `snapshotProfileJob` does.
+ */
+export function getDictationLocalModel(): LocalModelKey | undefined {
+  const profile = getActiveDictationProfile(useConfigStore.getState().config?.dictationProfiles);
+  if (profile && useProcessingModeStore.getState().activeMode !== 'private') {
+    const resolved = resolveDictationProfile(profile, (id) =>
+      findDictationProfile(useConfigStore.getState().config?.dictationProfiles, id),
+    );
+    if (resolved.localModel) return resolved.localModel;
+  }
+  return getPickedLocalModel('dictation');
+}
+
+/**
+ * True when the active profile asks for something only the app can send: its own cleanup prompt,
+ * effort or temperature, or request JSON for the speech model. The keyboard's direct path carries
+ * none of these, so it hands such a take to the app, where the profile runs as saved.
+ */
+export function activeProfileNeedsApp(): boolean {
+  const profile = getActiveDictationProfile(useConfigStore.getState().config?.dictationProfiles);
+  if (!profile || useProcessingModeStore.getState().activeMode === 'private') return false;
+  const resolved = resolveDictationProfile(profile, (id) =>
+    findDictationProfile(useConfigStore.getState().config?.dictationProfiles, id),
+  );
+  const { cleanupOptions, speechOptions } = resolved;
+  // Options of a stage that sends nothing are never sent, so they never take dictation from the
+  // keyboard: cleanup options with cleanup off (the profile's None or the global switch), and
+  // request JSON for an on-device speech model, whether the profile names it or inherits it.
+  const cleanupSends =
+    resolved.cleanupEnabled !== false && useConfigStore.getState().config?.cleanupEnabled !== false;
+  const speechSends = resolved.dictation
+    ? resolved.dictation.mode !== 'local'
+    : getTranscriptionProvider('dictation') !== 'local';
+  // Default cleanup (the built-in or an unset prompt) types the recognizer's text on both sides and
+  // runs no prompt, so the profile stays in place; only an edited prompt needs the app.
+  const ownPrompt = cleanupOptions.prompt?.trim() && !isRawDefaultCleanupProfile(resolved);
+  return Boolean(
+    (cleanupSends &&
+      (ownPrompt ||
+        cleanupOptions.reasoningEffort ||
+        cleanupOptions.temperature !== undefined ||
+        cleanupOptions.customJson)) ||
+      (speechSends && speechOptions?.customJson),
+  );
+}
+
+/**
+ * Set while the active profile's own cleanup is on-device with the default prompt and cleanup runs.
+ * That cleanup types the recognizer's text and sends no prompt, in the app and in the keyboard; the
+ * global custom prompt neither routes nor words it. The value only marks the case.
+ */
+export function activeOfflineCleanupPrompt(): string | undefined {
+  const profiles = useConfigStore.getState().config?.dictationProfiles;
+  const profile = getActiveDictationProfile(profiles);
+  if (!profile || useProcessingModeStore.getState().activeMode === 'private') return undefined;
+  const resolved = resolveDictationProfile(profile, (id) => findDictationProfile(profiles, id));
+  const sends =
+    resolved.cleanupEnabled !== false && useConfigStore.getState().config?.cleanupEnabled !== false;
+  return sends && isRawDefaultCleanupProfile(resolved) ? OFFLINE_CLEANUP_PROMPT : undefined;
 }
 
 // Required lazily: the auth store loads the auth client, which routing doesn't otherwise need.
@@ -104,7 +175,10 @@ export async function resolveMobileProviderRoute(
   return result.route;
 }
 
-export type TranscriptionJobRoute = Pick<TranscriptionRequest, 'provider' | 'inferenceRoute'> &
+export type TranscriptionJobRoute = Pick<
+  TranscriptionRequest,
+  'provider' | 'inferenceRoute' | 'profile' | 'localModel' | 'cleanupEnabled'
+> &
   TextInferenceSnapshot;
 
 type TextScope = 'cleanup' | 'agent';
@@ -193,4 +267,86 @@ export function snapshotTranscriptionJob(
     job.inferenceRoute = { ...result.route };
   }
   return job;
+}
+
+// The route an app dictation takes under the active profile, or undefined when there is none and
+// today's settings apply. Local Mode keeps its guarantee that dictation stays on this iPhone, so
+// no profile can send a take off it. A stage the profile leaves to settings (Custom) keeps
+// following AI Models.
+export function snapshotProfileJob(cleanup: boolean): TranscriptionJobRoute | undefined {
+  const profile = getActiveDictationProfile(useConfigStore.getState().config?.dictationProfiles);
+  if (!profile || useProcessingModeStore.getState().activeMode === 'private') return undefined;
+  return snapshotNamedProfileJob(profile, cleanup);
+}
+
+/** The job snapshot for one named profile. */
+export function snapshotNamedProfileJob(
+  profile: DictationProfile,
+  cleanup: boolean,
+): TranscriptionJobRoute | undefined {
+  const resolved = resolveDictationProfile(profile, (id) =>
+    findDictationProfile(useConfigStore.getState().config?.dictationProfiles, id),
+  );
+  if (
+    !resolved.dictation &&
+    !resolved.cleanup &&
+    !resolved.cleanupOptions.prompt &&
+    !resolved.speechOptions?.customJson &&
+    resolved.cleanupEnabled !== false
+  ) {
+    return undefined;
+  }
+  const speech = resolved.dictation;
+  // Only a stage the profile leaves to settings reads AI Models, so a profile that names its own
+  // speech never fails on an unrelated dictation selection.
+  const base = speech ? undefined : snapshotTranscriptionJob('dictation', []);
+  const provider: TranscriptionProvider =
+    speech?.mode === 'providers' ? 'byok' : speech?.mode === 'local' ? 'local' : base!.provider;
+  let inferenceRoute = base?.inferenceRoute;
+  if (speech?.mode === 'providers') {
+    const route = resolveMobileInferenceRoute({
+      scope: 'dictation',
+      selection: speech,
+      privateContent: false,
+      policy: { status: 'unmanaged' },
+    });
+    if (!route.ok) throw new Error('Complete provider setup in AI Models.');
+    inferenceRoute = route.route.mode === 'providers' ? { ...route.route } : undefined;
+  } else if (speech) {
+    inferenceRoute = undefined;
+  }
+  const text: TextInferenceSnapshot = {};
+  const cleanupSelection = resolved.cleanup;
+  if (cleanupSelection?.mode === 'providers') {
+    const route = resolveMobileInferenceRoute({
+      scope: 'cleanup',
+      selection: cleanupSelection,
+      privateContent: false,
+      policy: { status: 'unmanaged' },
+    });
+    if (route.ok) text.cleanupRoute = { ...route.route };
+    else
+      text.cleanupUnavailable =
+        'Complete cleanup provider setup in AI Models. Your raw transcript is saved.';
+  } else if (cleanupSelection?.mode === 'local') {
+    text.cleanupRoute = {
+      mode: 'local',
+      scope: 'cleanup',
+      ...(isLocalCleanupOptionKey(cleanupSelection.modelId)
+        ? { modelId: cleanupSelection.modelId }
+        : {}),
+    };
+  } else {
+    Object.assign(text, snapshotTextInference(provider));
+  }
+  const off = !cleanup || resolved.cleanupEnabled === false;
+  return {
+    provider,
+    ...(inferenceRoute ? { inferenceRoute } : {}),
+    ...text,
+    ...(off ? { cleanupUnavailable: 'Cleanup is off for this recording.' } : {}),
+    ...(resolved.localModel ? { localModel: resolved.localModel } : {}),
+    ...(off ? { cleanupEnabled: false } : {}),
+    profile: resolved,
+  };
 }

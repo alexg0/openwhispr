@@ -238,3 +238,18 @@ test('BYOK silence clears the recovery entry, since callers discard the audio', 
   ).rejects.toThrow('No speech detected');
   expect(mockClearRecovery).toHaveBeenCalledWith('recording-7');
 });
+
+test('a profile speech option reaches the provider request beside the BYOK route', async (): Promise<void> => {
+  await TranscriptionService.transcribe({
+    audioUri: 'file:///recording.wav',
+    provider: 'byok',
+    requestContext: 'recording',
+    inferenceRoute: mockProviderRoute,
+    profile: { speechOptions: { customJson: '{"temperature": 0.2, "response_format": "json"}' } },
+  } as TranscriptionRequest);
+
+  expect(mockTranscribeWithProvider.mock.calls[0]?.[0]).toMatchObject({
+    route: mockProviderRoute,
+    extraParameters: { temperature: 0.2, response_format: 'json' },
+  });
+});

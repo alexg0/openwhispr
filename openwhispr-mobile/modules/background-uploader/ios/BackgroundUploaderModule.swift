@@ -200,7 +200,10 @@ private final class UploadDelegate: NSObject, URLSessionDataDelegate, URLSession
       try? FileManager.default.removeItem(at: bodyFileUrl)
     }
     if let error {
-      upload.promise.reject("BG_UPLOAD_ERROR", error.localizedDescription)
+      // The same code the provider transport uses, so Automatic can tell "no network" from a failed upload.
+      let nsError = error as NSError
+      let undelivered = TakeAuthority.isUndeliveredTransportError(domain: nsError.domain, code: nsError.code)
+      upload.promise.reject(undelivered ? "PROVIDER_UNDELIVERED" : "BG_UPLOAD_ERROR", error.localizedDescription)
       return
     }
     let httpResponse = task.response as? HTTPURLResponse
@@ -641,6 +644,22 @@ public class BackgroundUploaderModule: Module {
         try TakeAuthority(journal: TakeJournal(directory: container)).admit(
           takeID: takeID, ordinal: ordinal, transferID: transferID, unit: unit, purpose: purpose
         ) {
+          UploadDelegate.shared.track(taskIdentifier: task.taskIdentifier, upload: pending)
+          task.resume()
+        }
+      } catch {
+        task.cancel()
+        try? FileManager.default.removeItem(at: bodyFileUrl)
+        promise.reject("BG_UPLOAD_GUARD_UNAVAILABLE", "The upload could not be safely admitted.")
+      }
+      return
+    }
+    if let jobID = request.parameters["jobId"], !jobID.isEmpty {
+      do {
+        guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: BackgroundUploaderConstants.appGroupId) else {
+          throw NSError(domain: "BackgroundUploader", code: 2)
+        }
+        try TakeAuthority(journal: TakeJournal(directory: container)).admitLegacyUpload(takeID: jobID) {
           UploadDelegate.shared.track(taskIdentifier: task.taskIdentifier, upload: pending)
           task.resume()
         }

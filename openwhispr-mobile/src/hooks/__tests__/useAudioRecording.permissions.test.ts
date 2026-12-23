@@ -5,6 +5,8 @@ import { isMicPermissionError } from '@/lib/permissions';
 // The recording path pulls in expo-sqlite-backed stores and the whole
 // transcription pipeline. None of it runs before the permission check, so mock
 // it away and keep these tests on the one branch Apple rejected us over.
+jest.mock('../../../modules/app-group-storage/src', () => ({ AppGroupStorage: {} }));
+jest.mock('../../../modules/background-uploader/src', () => ({ BackgroundUploader: {} }));
 jest.mock('expo-file-system/legacy', () => ({ getInfoAsync: jest.fn() }));
 
 // Meetings' capture lease reaches Sentry and the native module, neither of which loads under

@@ -10,6 +10,8 @@ enum NativeKeyboardDelivery {
     let text: String
     let originalText: String?
     let tone: String
+    /// The take's own Offline decision, written with its winner; never today's setting.
+    var localOnly: Bool = false
   }
 
   static let pendingKey = "keyboard_guarded_delivery"
@@ -51,7 +53,8 @@ enum NativeKeyboardDelivery {
         throw TakeAuthority.AuthorityError.invalidState
       }
       try insert(Content(text: text, originalText: object["originalText"] as? String,
-                         tone: object["keyboardTone"] as? String ?? "default"))
+                         tone: object["keyboardTone"] as? String ?? "default",
+                         localOnly: object["localOnly"] as? Bool == true))
       defaults.removeObject(forKey: pendingKey)
       guard defaults.synchronize(), defaults.data(forKey: pendingKey) == nil else {
         throw TakeAuthority.AuthorityError.invalidState

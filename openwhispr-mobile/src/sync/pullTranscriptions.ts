@@ -32,12 +32,16 @@ export async function pullTranscriptions(
   let maxUpdatedAtIso = since ?? '';
   let maxUpdatedAtMs = toEpochMs(since);
   let buffered: RemoteTranscription[] = [];
+  // A tombstone the take owner refused must be read again, so the cursor then stays where it was.
+  let replayNeeded = false;
 
   const flushBuffered = async (): Promise<void> => {
     if (buffered.length === 0) return;
     const batch = buffered;
     buffered = [];
-    await useTranscriptStore.getState().applySyncedTranscriptions(batch, startEpoch);
+    if (!(await useTranscriptStore.getState().applySyncedTranscriptions(batch, startEpoch))) {
+      replayNeeded = true;
+    }
     checkpoint();
   };
 
@@ -102,7 +106,11 @@ export async function pullTranscriptions(
 
   await flushBuffered();
   checkpoint();
-  if (maxUpdatedAtIso && useTranscriptStore.getState().getHistoryEpoch() === startEpoch) {
+  if (
+    maxUpdatedAtIso &&
+    !replayNeeded &&
+    useTranscriptStore.getState().getHistoryEpoch() === startEpoch
+  ) {
     notesRepository.setSyncState(TRANSCRIPTIONS_CURSOR_KEY, maxUpdatedAtIso);
   }
 }

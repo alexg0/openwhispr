@@ -354,8 +354,16 @@ enum DirectDictationRequests {
   }
 
   static func cloudBaseURL(_ context: DirectRequestContext) throws -> URL {
-    guard case let .cloud(apiBaseURL) = context.config.engine else { throw DirectRequestError.notCloud }
-    return apiBaseURL
+    switch context.config.engine {
+    case let .cloud(apiBaseURL):
+      return apiBaseURL
+    case .local:
+      // Only the assistant's instruction leaves a Local snapshot; its dictation never does.
+      guard context.isAssistantInstruction, let apiBaseURL = context.config.assistant?.apiBaseURL else {
+        throw DirectRequestError.notCloud
+      }
+      return apiBaseURL
+    }
   }
 
   private static func openAIRequest(_ context: DirectRequestContext, path: String, timeout: TimeInterval) throws -> URLRequest {

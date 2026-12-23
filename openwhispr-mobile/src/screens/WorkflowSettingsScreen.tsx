@@ -162,6 +162,36 @@ function WorkflowSwitchCard({
   );
 }
 
+function KeepAudioSettings(): React.JSX.Element {
+  const keep = useConfigStore((state) => state.config?.keepSuccessfulAudio !== false);
+  const toggleKeep = useConfigToggle('keepSuccessfulAudio');
+  return (
+    <>
+      <SettingsSection>
+        <SettingsRow
+          iconStyle="line"
+          icon="waveform"
+          mdIcon="AudioLines"
+          title="Keep recent recordings"
+          description="Keep each successful dictation's audio on this phone for 7 days, then delete it."
+          rightElement={
+            <SettingsSwitch
+              accessibilityLabel="Keep recent recordings"
+              value={keep}
+              onValueChange={toggleKeep}
+            />
+          }
+          showChevron={false}
+        />
+      </SettingsSection>
+      <SectionFooter>
+        A kept recording stays on this phone for 7 days and is erased with its transcript. Online
+        dictation still sends audio to its provider.
+      </SectionFooter>
+    </>
+  );
+}
+
 function CleanupSettings({ enabled }: { enabled: boolean }): React.JSX.Element {
   const toggleCleanup = useConfigToggle('cleanupEnabled');
   const hasCustomPrompt = useCustomPromptsStore(
@@ -837,6 +867,7 @@ function WorkflowSettings({ scope }: { scope: MobileInferenceScope }): React.JSX
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
       >
+        {scope === 'dictation' ? <KeepAudioSettings /> : null}
         {scope === 'cleanup' ? <CleanupSettings enabled={!workflowOff} /> : null}
         {scope === 'noteChat' ? <NoteChatSettings enabled={!workflowOff} /> : null}
         {scope === 'agent' ? <VoiceAssistantSettings enabled={!workflowOff} /> : null}

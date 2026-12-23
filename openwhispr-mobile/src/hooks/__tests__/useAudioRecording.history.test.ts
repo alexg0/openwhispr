@@ -6,6 +6,19 @@ import { analyzeSpeechActivity } from '@/lib/speechActivity';
 import { deleteManagedTranscriptAudio, retainTranscriptAudio } from '@/lib/transcriptAudio';
 import { isLocalModelMissingError } from '@/services/transcription/TranscriptionService';
 import { isUsageLimitError } from '@/lib/usageLimitError';
+import { useConfigStore } from '@/store/useConfigStore';
+
+const mockKeptStore: { entries: unknown } = { entries: [] };
+jest.mock('../../../modules/app-group-storage/src', () => ({ AppGroupStorage: {} }));
+jest.mock('../../../modules/background-uploader/src', () => ({ BackgroundUploader: {} }));
+jest.mock('@/services/storage/StorageService', () => ({
+  StorageService: {
+    loadKeptTakeAudio: () => mockKeptStore.entries,
+    saveKeptTakeAudio: (entries: unknown[]) => {
+      mockKeptStore.entries = entries;
+    },
+  },
+}));
 
 jest.mock('expo-file-system/legacy', () => ({
   getInfoAsync: jest.fn(async () => ({ exists: true, size: 1024 })),
@@ -36,6 +49,7 @@ jest.mock('@/store/useTranscriptStore', () => ({
 jest.mock('@/lib/inferenceRouting', () => ({
   snapshotTranscriptionJob: () => ({ provider: 'local' }),
   snapshotTextInference: () => ({}),
+  snapshotProfileJob: () => undefined,
 }));
 
 jest.mock('@/lib/transcribeAndCleanup', () => ({ transcribeAndCleanup: jest.fn() }));
@@ -49,6 +63,8 @@ jest.mock('@/lib/speechActivity', () => ({
 jest.mock('@/lib/transcriptAudio', () => ({
   retainTranscriptAudio: jest.fn(async () => 'file:///docs/transcript-audio/test-id.wav'),
   deleteManagedTranscriptAudio: jest.fn(async () => undefined),
+  plannedTranscriptAudioUri: () => 'file:///docs/transcript-audio/kept-test-id.wav',
+  extensionForAudio: () => 'wav',
 }));
 jest.mock('@/lib/usageLimitError', () => ({ isUsageLimitError: jest.fn(() => false) }));
 jest.mock('@/lib/transcriptionLanguage', () => ({
@@ -579,4 +595,48 @@ it('falls back to elapsed recording time when speech analysis returns null or ze
   } finally {
     nowSpy.mockRestore();
   }
+});
+
+describe('keeping a successful recording for seven days', () => {
+  const keptCopies = () =>
+    jest
+      .mocked(retainTranscriptAudio)
+      .mock.calls.filter(([, input]) => input.transcriptId === 'kept-test-id');
+
+  beforeEach(() => {
+    useConfigStore.setState({ config: null });
+  });
+
+  it('copies the recording aside before History takes the transcript', async () => {
+    mockTranscribe.mockResolvedValue(transcribed('Call Maria at noon.'));
+    await recordAndStop({ saveToHistory: true, followsDictationProfile: true });
+    expect(keptCopies()).toHaveLength(1);
+    expect(jest.mocked(retainTranscriptAudio).mock.invocationCallOrder.at(-1)).toBeLessThan(
+      mockAddTranscript.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('keeps no copy of a note dictation', async () => {
+    mockTranscribe.mockResolvedValue(transcribed('Call Maria at noon.'));
+    await recordAndStop({ saveToHistory: true });
+    expect(keptCopies()).toHaveLength(0);
+  });
+
+  it('keeps no copy once the person turned keeping off', async () => {
+    useConfigStore.setState({
+      config: { keepSuccessfulAudio: false } as ReturnType<
+        typeof useConfigStore.getState
+      >['config'],
+    });
+    mockTranscribe.mockResolvedValue(transcribed('Call Maria at noon.'));
+    await recordAndStop({ saveToHistory: true });
+    expect(keptCopies()).toHaveLength(0);
+    expect(mockAddTranscript).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps no copy of a take that failed', async () => {
+    mockTranscribe.mockRejectedValue(new Error('Network down'));
+    await recordAndStop({ saveToHistory: true });
+    expect(keptCopies()).toHaveLength(0);
+  });
 });
