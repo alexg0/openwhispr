@@ -167,6 +167,10 @@ node scripts/simulator.mjs axe tap --label Open --element-type Button
 
 On its first launch the app opens the development menu's introduction; `axe tap --label Continue` and then `axe tap --label Close` dismiss it.
 
+When a label matches more than one element, as some Settings rows do, tap by reference instead: `axe describe-ui --agent --view navigation` prints each element as a row starting with a reference such as `e25`, and a `snapshotID`; `axe tap --agent --ref e25 --snapshot-id <snapshotID>` taps that element.
+
+To use the OpenWhispr keyboard, add it in Settings → General → Keyboard → Keyboards → Add New Keyboard (search for OpenWhispr), focus a text field and tap the `Next keyboard` button. The keyboard runs in its own process, so `describe-ui` doesn't list its keys: find them in a screenshot and tap them with `-x`/`-y`, in points (screenshot pixels divided by the device's scale, 3 on the default device). Read what it typed from the text field's value in `describe-ui`.
+
 ## Reporting Bugs and Requesting Features
 
 Use the GitHub issue templates. For security issues, follow [SECURITY.md](./SECURITY.md) instead of opening a public issue.
