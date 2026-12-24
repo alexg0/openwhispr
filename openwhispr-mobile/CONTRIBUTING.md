@@ -129,6 +129,44 @@ The mobile test suite uses Jest. Run it locally with `npm test -- --runInBand`; 
 
 `npm run voice-samples` is a separate, on-demand run on a Mac that scores on-device voice to text and cleanup against your own recordings; see [`tools/voice-samples`](./tools/voice-samples/README.md). `npm run test:voice-samples` checks its scorer and needs Python 3. Its Swift engine pins the same FluidAudio version as `plugins/speaker-diarization`, so update the two together.
 
+## Driving the iOS Simulator
+
+`scripts/simulator.mjs` gives a check its own iOS simulator that can be tapped, typed into and read from the command line, with no Simulator window, nothing installed globally and no macOS Accessibility permission. Input, the accessibility tree and screenshots go through [AXe](https://github.com/cameroncooke/AXe) (GPL-3.0). The script downloads AXe at a pinned version into the simulator's home folder and checks it against its SHA-256 before first use; AXe is never committed or shipped with the app.
+
+The simulator lives in its home folder's own device set: `OPENWHISPR_SIMULATOR_HOME`, or by default a folder for this checkout under the system temporary folder. Xcode and Simulator don't list it, and `booted` reaches only it, so checks with different homes never share a simulator. Keep the home outside the project folder: Metro watches the project, and a booted simulator takes a few gigabytes.
+
+```bash
+node scripts/simulator.mjs up                    # create, boot and wait; prints the UDID
+node scripts/simulator.mjs check                 # type into Settings' search field and read it back
+node scripts/simulator.mjs axe describe-ui       # accessibility tree as JSON; --agent for compact rows
+node scripts/simulator.mjs axe tap --label Open  # tap by label, --value, --id or -x/-y points
+node scripts/simulator.mjs axe type 'Hello'      # type with the hardware keyboard
+node scripts/simulator.mjs axe tap --label r --element-type Button  # tap an on-screen key
+node scripts/simulator.mjs axe screenshot --output screen.png
+node scripts/simulator.mjs simctl listapps booted
+node scripts/simulator.mjs down                  # delete the simulator
+```
+
+`axe` runs any AXe command (`axe --help` lists them) on the home's simulator and adds `--udid`; `simctl` runs `xcrun simctl` on the home's device set. A first boot can take several minutes while macOS checks the simulator's processes. `down` deletes the simulator and then waits up to three minutes for AXe's input service, which stops by itself once idle. Delete the home folder to remove the AXe download too.
+
+To check a development build, build it for the simulator, start Metro, install the app, open its development-client link and confirm iOS's "Open in" prompt:
+
+```bash
+npm run prebuild:dev
+(cd ios && xcodebuild -workspace OpenWhispr.xcworkspace -scheme OpenWhispr -configuration Debug \
+  -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+  -derivedDataPath ~/Library/Developer/Xcode/DerivedData/OpenWhispr-simulator \
+  CODE_SIGNING_ALLOWED=NO build)
+OPENWHISPR_APP_ENV=development npx expo start --dev-client --port 8081  # in another terminal
+node scripts/simulator.mjs simctl install booted \
+  ~/Library/Developer/Xcode/DerivedData/OpenWhispr-simulator/Build/Products/Debug-iphonesimulator/OpenWhispr.app
+node scripts/simulator.mjs simctl openurl booted \
+  'exp+openwhispr-mobile://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A8081'
+node scripts/simulator.mjs axe tap --label Open --element-type Button
+```
+
+On its first launch the app opens the development menu's introduction; `axe tap --label Continue` and then `axe tap --label Close` dismiss it.
+
 ## Reporting Bugs and Requesting Features
 
 Use the GitHub issue templates. For security issues, follow [SECURITY.md](./SECURITY.md) instead of opening a public issue.
