@@ -156,7 +156,7 @@ npm run prebuild:dev
 (cd ios && xcodebuild -workspace OpenWhispr.xcworkspace -scheme OpenWhispr -configuration Debug \
   -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
   -derivedDataPath ~/Library/Developer/Xcode/DerivedData/OpenWhispr-simulator \
-  CODE_SIGNING_ALLOWED=NO build)
+  CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= build)
 OPENWHISPR_APP_ENV=development npx expo start --dev-client --port 8081  # in another terminal
 node scripts/simulator.mjs simctl install booted \
   ~/Library/Developer/Xcode/DerivedData/OpenWhispr-simulator/Build/Products/Debug-iphonesimulator/OpenWhispr.app
@@ -165,11 +165,17 @@ node scripts/simulator.mjs simctl openurl booted \
 node scripts/simulator.mjs axe tap --label Open --element-type Button
 ```
 
+These settings sign the app and its extensions ad hoc, as Xcode's Sign to Run Locally does, so the build needs no Apple account, signing certificate, provisioning profile or Keychain access. Leaving `DEVELOPMENT_TEAM` empty keeps Xcode from looking for the project's team. Ad-hoc signing embeds each target's entitlements in its binary under a placeholder team ID, and the simulator honors them: the app gets its keychain, which Expo SecureStore uses for onboarding progress, the sign-in session and provider keys, and the app and keyboard share their App Group. A build made with `CODE_SIGNING_ALLOWED=NO` carries no entitlements, so SecureStore fails and onboarding stops on its first screen with "Could not save your progress. Try again."
+
 On its first launch the app opens the development menu's introduction; `axe tap --label Continue` and then `axe tap --label Close` dismiss it.
 
 When a label matches more than one element, as some Settings rows do, tap by reference instead: `axe describe-ui --agent --view navigation` prints each element as a row starting with a reference such as `e25`, and a `snapshotID`; `axe tap --agent --ref e25 --snapshot-id <snapshotID>` taps that element.
 
 To use the OpenWhispr keyboard, add it in Settings → General → Keyboard → Keyboards → Add New Keyboard (search for OpenWhispr), focus a text field and tap the `Next keyboard` button. The keyboard runs in its own process, so `describe-ui` doesn't list its keys: find them in a screenshot and tap them with `-x`/`-y`, in points (screenshot pixels divided by the device's scale, 3 on the default device). Read what it typed from the text field's value in `describe-ui`.
+
+The keyboard dictates, and tells the app it is in use, only with Full Access: in the same Keyboards list, open OpenWhispr Dev and turn on Allow Full Access, then tap Allow. `describe-ui` doesn't list that switch, and a short tap at its point didn't turn it on; a press held for a quarter of a second did (`axe touch -x <x> -y <y> --down --up --delay 0.25`). With Full Access on, onboarding's "Switch to OpenWhispr" step moves on by itself once the OpenWhispr keyboard appears.
+
+The development client's floating Tools button can cover a button near the top right of the screen, such as onboarding's Skip, and `axe tap` then refuses to tap it; drag the Tools button aside with `axe swipe --start-x <x> --start-y <y> --end-x <x> --end-y <y> --duration 0.8`.
 
 ## Reporting Bugs and Requesting Features
 
