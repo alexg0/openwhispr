@@ -177,6 +177,21 @@ The keyboard dictates, and tells the app it is in use, only with Full Access: in
 
 The development client's floating Tools button can cover a button near the top right of the screen, such as onboarding's Skip, and `axe tap` then refuses to tap it; drag the Tools button aside with `axe swipe --start-x <x> --start-y <y> --end-x <x> --end-y <y> --duration 0.8`.
 
+### Dictating without the Mac's microphone or an account
+
+A simulator records from the Mac's own input. To dictate in one with neither that microphone nor an account, stage disposable speech and run a stand-in provider:
+
+```bash
+node scripts/simulator.mjs provider --log ~/provider-requests.jsonl  # in another terminal; prints its address
+node scripts/simulator.mjs speech 'Send the quarterly numbers to Dana by Friday.'
+node scripts/simulator.mjs speech --file take.m4a   # or a recording of your own
+node scripts/simulator.mjs speech --clear
+```
+
+`speech` has macOS `say` speak the text, or converts the file, into a 16 kHz mono WAV in the installed app's Library folder. While one is there, a Simulator build's warm mic, which records every take from the keyboard, a handoff or the app, plays it from the start of each take. It runs under a playback audio session and records the staged speech instead of the input node, so neither the app nor the simulator starts the Mac's input. Stage it before the app opens its microphone: a microphone already open keeps its input until it closes, after its idle time or when the app quits. Device builds leave the staged-speech microphone out (`modules/app-group-storage/ios/SimulatedMicrophone.swift`).
+
+`provider` answers on 127.0.0.1 as an OpenAI-compatible server. With the Custom dictation profile, open Account → AI Models and set Dictation, and Text Cleanup if you want cleanup requests, to Bring Your Own Key with the Custom provider, the printed server URL (`http://127.0.0.1:8790/v1`) and model ID `stand-in`, with no key. Transcriptions get `--transcript`, cleanup and other chat requests get `--reply` (the transcript unless set), and each request becomes one JSON line in the log: its path, its form fields or JSON body (the cleanup's system prompt included) and the uploaded audio's size and SHA-256; `--audio-dir` keeps the audio. A key is never written to the log, only whether one was sent. Ctrl-C stops it.
+
 ## Reporting Bugs and Requesting Features
 
 Use the GitHub issue templates. For security issues, follow [SECURITY.md](./SECURITY.md) instead of opening a public issue.
