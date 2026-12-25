@@ -64,6 +64,25 @@ it('keeps custom cleanup prompts as cleanup transforms with contextual instructi
   expect(prompt.text).toContain('<transcript>');
 });
 
+// Intent (OPEN-85): a profile puts tone at the marker or appends it, without rewriting transcript data.
+it('renders profile tone and transcript placeholders in one pass', () => {
+  const tone = 'Apply this tone: formal and polished.';
+  const request = { text: 'literal ${tone} and ${output}', tone: 'formal' as const };
+  const withMarker = buildProviderPrompt({
+    ...request,
+    profile: { prompt: 'Before ${tone} / ${output} after' },
+  });
+  expect(withMarker.text).toContain(`Before ${tone}`);
+  expect(withMarker.text).toContain('/ literal ${tone} and ${output} after');
+  const withoutMarker = buildProviderPrompt({ ...request, profile: { prompt: 'Text: ${output}' } });
+  expect(withoutMarker.text).toContain(`Text: literal \${tone} and \${output}\n\n${tone}`);
+  const defaultTone = buildProviderPrompt({
+    text: 'hello',
+    profile: { prompt: 'Text: ${output} ${tone}' },
+  });
+  expect(defaultTone.text).toBe('Text: hello ');
+});
+
 it('preserves explicit action prompts and raw input without adding cleanup instructions', () => {
   expect(
     buildProviderPrompt({

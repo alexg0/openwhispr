@@ -269,9 +269,13 @@ export function speechJsonProblem(text: string | undefined): string | undefined 
   return bad ? `"${bad[0]}" must be a text, number or true/false value.` : undefined;
 }
 
-/** Substitutes the transcript for `${output}` once, however many times the prompt names it. */
-export function renderCleanupPrompt(template: string, transcript: string): string {
-  return template.split(OUTPUT_PLACEHOLDER).join(transcript);
+/** Renders placeholders from the template without interpreting placeholder text in the transcript. */
+export function renderCleanupPrompt(template: string, transcript: string, tone = ''): string {
+  const hasTone = template.includes('${tone}');
+  const rendered = template.replace(/\$\{(output|tone)\}/g, (_match, key: string) =>
+    key === 'output' ? transcript : tone,
+  );
+  return !hasTone && tone ? `${rendered}\n\n${tone}` : rendered;
 }
 
 // A profile names a provider, never a key: the key is the one saved for that provider in AI Models.

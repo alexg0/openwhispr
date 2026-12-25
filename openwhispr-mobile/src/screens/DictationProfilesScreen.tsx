@@ -391,6 +391,10 @@ export default function DictationProfilesScreen(): React.JSX.Element {
             ) : null}
             {editableCleanup ? (
               <>
+                <Text className="text-[13px] text-secondaryLabel">
+                  {'${tone}'} inserts the selected keyboard tone for provider cleanup. If omitted, a
+                  non-default tone is appended. On-device cleanup does not use keyboard tone.
+                </Text>
                 <TextInput
                   accessibilityLabel="Cleanup prompt"
                   value={prompt}

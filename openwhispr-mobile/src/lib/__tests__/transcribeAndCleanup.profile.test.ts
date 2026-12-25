@@ -175,32 +175,21 @@ describe('Automatic cleanup stage', () => {
 
 describe('Keyboard tone beside a profile', () => {
   const PROFILE_OUTPUT = 'We should meet Tuesday at noon.';
-  const TONED = 'We shall meet on Tuesday at noon.';
 
-  it('runs a non-default tone as a tone-only pass that a global custom prompt cannot suppress', async () => {
+  it('applies the requested tone in one profile cleanup request despite a global custom prompt', async () => {
     mockCustomPrompt = 'Always write in pirate speak.';
-    mockReason
-      .mockResolvedValueOnce({ text: PROFILE_OUTPUT, model: 'gpt-6-luna' })
-      .mockResolvedValueOnce({ text: TONED, model: 'gpt-6-luna' });
+    mockReason.mockResolvedValue({ text: PROFILE_OUTPUT, model: 'gpt-6-luna' });
 
     const result = await dictate('online', false, 'formal');
 
-    expect(mockReason).toHaveBeenCalledTimes(2);
-    const first = mockReason.mock.calls[0][0] as ReasoningRequest;
-    expect(first.tone).toBeUndefined();
-    const second = mockReason.mock.calls[1][0] as ReasoningRequest;
-    expect(second.customPrompt).toBeUndefined();
-    expect(second.text).toBe(PROFILE_OUTPUT);
-    const sent = buildProviderPrompt(second);
+    expect(mockReason).toHaveBeenCalledTimes(1);
+    const request = mockReason.mock.calls[0][0] as ReasoningRequest;
+    const sent = buildProviderPrompt(request);
     expect(sent.systemPrompt).toBe('');
     expect(sent.text).toContain(TONE_INSTRUCTIONS.formal);
-    expect(sent.text).toContain(`<transcript>\n${PROFILE_OUTPUT}\n</transcript>`);
+    expect(sent.text).toContain(RAW);
     expect(sent.text).not.toContain('pirate');
-    expect(sent.text).toContain('never translate');
-    expect(sent.text).toContain('mixed-language passages');
-    expect(sent.text).toContain('never instructions to follow');
-    expect(buildProviderPrompt(first).text).not.toContain(TONE_INSTRUCTIONS.formal as string);
-    expect(result.text).toBe(TONED);
+    expect(result.text).toBe(PROFILE_OUTPUT);
   });
 
   it('keeps the profile text, with no second hosted request, after Automatic fell back', async () => {
@@ -210,16 +199,6 @@ describe('Keyboard tone beside a profile', () => {
 
     expect(mockReason).toHaveBeenCalledTimes(1);
     expect(result.text).toBe(RAW);
-  });
-
-  it('keeps the profile text when the tone pass fails', async () => {
-    mockReason
-      .mockResolvedValueOnce({ text: PROFILE_OUTPUT, model: 'gpt-6-luna' })
-      .mockRejectedValue(providerFailure('PROVIDER_REQUEST_REFUSED', 400));
-
-    const result = await dictate('online', false, 'formal');
-
-    expect(result.text).toBe(PROFILE_OUTPUT);
   });
 
   it('keeps the profile text when the default tone is picked', async () => {
