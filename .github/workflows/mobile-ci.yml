@@ -92,6 +92,9 @@ jobs:
       - name: Run tests
         if: matrix.check == 'tests'
         run: npm run test --ignore-scripts -- --ci --runInBand
+      - name: Run simulator stand-in provider tests
+        if: matrix.check == 'tests'
+        run: npm run test:simulator-provider
       - name: Bundle iOS
         if: matrix.check == 'bundles'
         run: node_modules/.bin/expo export --platform ios --max-workers 2 --output-dir "$RUNNER_TEMP/mobile-export"
@@ -175,6 +178,8 @@ jobs:
         run: sh openwhispr-mobile/scripts/test-keyboard-direct.sh
       - name: Run warm mic policy tests
         run: bash openwhispr-mobile/modules/app-group-storage/tests/run-warm-mic-policy-tests.sh
+      - name: Run simulated microphone tests
+        run: bash openwhispr-mobile/modules/app-group-storage/tests/run-simulated-microphone-tests.sh
       - name: Run native recording stop tests
         run: python3 openwhispr-mobile/modules/app-group-storage/tests/run-native-stop-tests.py
       - name: Run meeting capture lease tests

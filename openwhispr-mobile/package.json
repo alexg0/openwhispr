@@ -23,6 +23,7 @@
     "pretest": "npm rebuild better-sqlite3",
     "test": "jest",
     "test:security": "node --test scripts/__tests__/node-forge.test.js",
+    "test:simulator-provider": "node --test scripts/__tests__/simulator-provider.test.mjs",
     "test:watch": "jest --watch",
     "test:keyboard-capitalization": "sh scripts/test-keyboard-capitalization.sh",
     "test:keyboard-options": "sh scripts/test-keyboard-options.sh",

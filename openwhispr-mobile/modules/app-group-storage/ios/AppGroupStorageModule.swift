@@ -131,6 +131,10 @@ public class AppGroupStorageModule: Module {
   // stuck on "Activate" until the app was killed.
   private var lastInputBufferAtMs: Int64 = 0
   private var engineStartedAtMs: Int64 = 0
+  #if targetEnvironment(simulator)
+  // Set while the running engine taps staged speech instead of the input (SimulatedMicrophone.swift).
+  private var simulatedMicrophone: SimulatedMicrophone?
+  #endif
 
   private var meteringTimer: Timer?
   private var meteringTimerGeneration: UInt64 = 0
@@ -1506,6 +1510,7 @@ public class AppGroupStorageModule: Module {
       catch { logMarker("startAppRecording.cleanupFailed", extra: "\(error)") }
       return false
     }
+    beginSimulatedTake()
     startMeteringTimer()
     startKeepAliveHeartbeat()
     refreshKeepAliveHeartbeat()
@@ -1685,6 +1690,7 @@ public class AppGroupStorageModule: Module {
     latestAudioLevel = 0
     didLogFileWriteError = false
     audioStateLock.unlock()
+    beginSimulatedTake()
 
     setSharedRecordingState(active: true, ready: true, clearStopRequested: true, clearAudioLevel: true)
     setKeyboardStatus("recording")
@@ -2037,6 +2043,19 @@ public class AppGroupStorageModule: Module {
     logMarker("audioSession.route", extra: extra)
   }
 
+  private func captureSessionCategory(
+    mixesWithOthers: Bool
+  ) -> (AVAudioSession.Category, AVAudioSession.CategoryOptions) {
+    #if targetEnvironment(simulator)
+    // A record-capable session makes the simulator start the Mac's input device for the engine,
+    // even with the input node untouched. Staged speech needs no input (SimulatedMicrophone.swift).
+    if SimulatedMicrophone.isStaged() {
+      return (.playback, mixesWithOthers ? [.mixWithOthers] : [])
+    }
+    #endif
+    return (.playAndRecord, WarmMicPolicy.captureOptions(mixesWithOthers: mixesWithOthers))
+  }
+
   private func configureAudioSessionForCapture(mixesWithOthers: Bool = true, isCancelled: (() -> Bool)? = nil) throws {
     let session = AVAudioSession.sharedInstance()
     // .default (not .measurement) so iOS applies its normal input gain/AGC to
@@ -2045,11 +2064,8 @@ public class AppGroupStorageModule: Module {
     // that the speech-activity check discarded it as no-speech unless the user
     // nearly shouted. Keep .default: .bluetoothHighQualityRecording works with
     // no other mode.
-    try session.setCategory(
-      .playAndRecord,
-      mode: .default,
-      options: WarmMicPolicy.captureOptions(mixesWithOthers: mixesWithOthers)
-    )
+    let (category, options) = captureSessionCategory(mixesWithOthers: mixesWithOthers)
+    try session.setCategory(category, mode: .default, options: options)
 
     // During a cold launch handed off from another app — and equally during a
     // resume from suspension — the system audio session is still transitioning
@@ -2095,17 +2111,22 @@ public class AppGroupStorageModule: Module {
       if audioEngine.isRunning {
         logMarker("audioEngine.zombieRebuild", extra: "reason=\(reason)")
       }
-      audioEngine.inputNode.removeTap(onBus: 0)
-      audioEngine.stop()
-      self.audioEngine = nil
+      stopAudioEngine()
     }
 
     let engine = AVAudioEngine()
-    let inputNode = engine.inputNode
-    let inputFormat = inputNode.inputFormat(forBus: 0)
+    #if targetEnvironment(simulator)
+    simulatedMicrophone = SimulatedMicrophone.attachIfStaged(to: engine)
+    if simulatedMicrophone != nil {
+      logMarker("audioEngine.simulatedMicrophone", extra: "reason=\(reason)")
+    }
+    #endif
+    let inputNode = captureNode(of: engine)
+    let inputFormat = captureFormat(of: engine)
 
     guard inputFormat.channelCount > 0 else {
       logMarker("audioEngine.invalidInputFormat", extra: "reason=\(reason)")
+      clearSimulatedMicrophone()
       return false
     }
 
@@ -2128,9 +2149,40 @@ public class AppGroupStorageModule: Module {
       return true
     } catch {
       inputNode.removeTap(onBus: 0)
+      clearSimulatedMicrophone()
       logMarker("audioEngine.startFailed", extra: "reason=\(reason) error=\(error.localizedDescription)")
       return false
     }
+  }
+
+  /// The node the warm mic taps: the input, or in the Simulator the staged speech when there is some.
+  private func captureNode(of engine: AVAudioEngine) -> AVAudioNode {
+    #if targetEnvironment(simulator)
+    if let simulatedMicrophone { return simulatedMicrophone.node }
+    #endif
+    return engine.inputNode
+  }
+
+  private func captureFormat(of engine: AVAudioEngine) -> AVAudioFormat {
+    #if targetEnvironment(simulator)
+    if simulatedMicrophone != nil { return SimulatedMicrophone.format }
+    #endif
+    return engine.inputNode.inputFormat(forBus: 0)
+  }
+
+  private func clearSimulatedMicrophone() {
+    #if targetEnvironment(simulator)
+    simulatedMicrophone = nil
+    #endif
+  }
+
+  /// Plays the staged speech from its start for the take that just began. Nothing in device builds.
+  private func beginSimulatedTake() {
+    #if targetEnvironment(simulator)
+    if let frames = simulatedMicrophone?.beginTake() {
+      logMarker("simulatedMicrophone.take", extra: "frames=\(frames)")
+    }
+    #endif
   }
 
   private func isDarwinStartCancelled(trigger: String) -> Bool {
@@ -2212,9 +2264,10 @@ public class AppGroupStorageModule: Module {
 
   private func stopAudioEngine() {
     guard let audioEngine else { return }
-    audioEngine.inputNode.removeTap(onBus: 0)
+    captureNode(of: audioEngine).removeTap(onBus: 0)
     audioEngine.stop()
     self.audioEngine = nil
+    clearSimulatedMicrophone()
   }
 
   /// Only deactivating tells the paused app it may play again, so the warm mic is closed and
@@ -2264,7 +2317,7 @@ public class AppGroupStorageModule: Module {
       ])
     }
 
-    let inputFormat = audioEngine.inputNode.inputFormat(forBus: 0)
+    let inputFormat = captureFormat(of: audioEngine)
     let timestamp = Int(Date().timeIntervalSince1970 * 1000)
 
     if preferredRecordingFormat() == "m4a" {
