@@ -207,7 +207,35 @@ describe('Keyboard tone beside a profile', () => {
     const result = await dictate('online', false, 'default');
 
     expect(mockReason).toHaveBeenCalledTimes(1);
+    expect(buildProviderPrompt(mockReason.mock.calls[0][0] as ReasoningRequest).text).not.toContain(
+      'Apply this tone',
+    );
     expect(result.text).toBe(PROFILE_OUTPUT);
+  });
+
+  // Intent (OPEN-84): Cloud profile cleanup keeps its existing tone route.
+  it('passes the selected tone to a single Cloud profile cleanup request', async () => {
+    mockReason.mockResolvedValue({ text: PROFILE_OUTPUT, model: 'cloud' });
+    mockConfig = {
+      cleanupEnabled: true,
+      inference: { dictation: { mode: 'openwhispr' }, cleanup: { mode: 'openwhispr' } },
+      dictationProfiles: { activeId: 'online', profiles: [] },
+    };
+    const job = engineJob('online')!;
+    const pending = transcribeAndCleanup({
+      ...job,
+      cleanupRoute: { mode: 'openwhispr' },
+      audioUri: 'file://take.wav',
+      requestContext: 'keyboard',
+      keyboardTone: 'formal',
+    });
+    await jest.runAllTimersAsync();
+    await pending;
+    expect(mockReason).toHaveBeenCalledTimes(1);
+    expect(mockReason.mock.calls[0][0]).toMatchObject({
+      inferenceRoute: { mode: 'openwhispr' },
+      tone: 'formal',
+    });
   });
 
   it('skips cleanup entirely under the Raw tone', async () => {

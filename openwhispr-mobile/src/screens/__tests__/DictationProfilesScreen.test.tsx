@@ -92,6 +92,27 @@ describe('DictationProfilesScreen — models', () => {
   });
 });
 
+// Intent (OPEN-84): explain the rule that applies to the effective cleanup route.
+it('updates the tone guidance for markers and on-device cleanup', () => {
+  mockConfig = {
+    dictationProfiles: { activeId: 'online', profiles: [] },
+    inference: { cleanup: { mode: 'providers', providerId: 'openai', modelId: 'gpt-6-luna' } },
+  };
+  render(<DictationProfilesScreen />);
+  fireEvent.press(screen.getByLabelText('Edit Online'));
+  expect(
+    screen.getByText(
+      'A non-default keyboard tone is appended to the prompt because ${tone} is missing.',
+    ),
+  ).toBeTruthy();
+  fireEvent.changeText(screen.getByLabelText('Cleanup prompt'), 'Text: ${output} ${tone}');
+  expect(screen.getByText('The selected keyboard tone is inserted at ${tone}.')).toBeTruthy();
+  fireEvent.press(screen.getByLabelText('Cleanup model Your setting'));
+  expect(screen.getByText('The selected keyboard tone is inserted at ${tone}.')).toBeTruthy();
+  fireEvent.press(screen.getByLabelText('Cleanup model Apple Intelligence'));
+  expect(screen.getByText('On-device cleanup does not use keyboard tone.')).toBeTruthy();
+});
+
 describe('DictationProfilesScreen — options a route can carry', () => {
   it('offers no temperature for a model that takes none', () => {
     render(<DictationProfilesScreen />);

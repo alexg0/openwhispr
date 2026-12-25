@@ -14,6 +14,7 @@ export const REASONING_EFFORTS: readonly ReasoningEffort[] = [
 export const ONLINE_CLEANUP_PROMPT: string = prompts.onlineCleanupPrompt;
 export const OFFLINE_CLEANUP_PROMPT: string = prompts.offlineCleanupPrompt;
 export const OUTPUT_PLACEHOLDER = '${output}';
+export const TONE_PLACEHOLDER = '${tone}';
 
 /** `settings` follows today's AI Models choice for the stage, which is what Custom means. */
 export type SpeechChoice =
@@ -271,7 +272,7 @@ export function speechJsonProblem(text: string | undefined): string | undefined 
 
 /** Renders placeholders from the template without interpreting placeholder text in the transcript. */
 export function renderCleanupPrompt(template: string, transcript: string, tone = ''): string {
-  const hasTone = template.includes('${tone}');
+  const hasTone = template.includes(TONE_PLACEHOLDER);
   const rendered = template.replace(/\$\{(output|tone)\}/g, (_match, key: string) =>
     key === 'output' ? transcript : tone,
   );

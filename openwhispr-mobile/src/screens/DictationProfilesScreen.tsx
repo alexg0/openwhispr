@@ -13,6 +13,7 @@ import { LOCAL_MODEL_TITLES, type LocalModelKey } from '@/lib/localModelCatalog'
 import {
   CUSTOM_PROFILE_ID,
   OUTPUT_PLACEHOLDER,
+  TONE_PLACEHOLDER,
   cleanupOwnedKeys,
   REASONING_EFFORTS,
   getActiveDictationProfile,
@@ -391,10 +392,6 @@ export default function DictationProfilesScreen(): React.JSX.Element {
             ) : null}
             {editableCleanup ? (
               <>
-                <Text className="text-[13px] text-secondaryLabel">
-                  {'${tone}'} inserts the selected keyboard tone for provider cleanup. If omitted, a
-                  non-default tone is appended. On-device cleanup does not use keyboard tone.
-                </Text>
                 <TextInput
                   accessibilityLabel="Cleanup prompt"
                   value={prompt}
@@ -408,6 +405,14 @@ export default function DictationProfilesScreen(): React.JSX.Element {
                 <Text className="text-[13px] text-secondaryLabel">
                   {'${output}'} is replaced by the transcript; the whole prompt is sent as one
                   message.
+                </Text>
+                <Text className="text-[13px] text-secondaryLabel">
+                  {textChoice.kind === 'provider' ||
+                  (textChoice.kind === 'settings' && cleanupSetting?.mode === 'providers')
+                    ? prompt.includes(TONE_PLACEHOLDER)
+                      ? `The selected keyboard tone is inserted at ${TONE_PLACEHOLDER}.`
+                      : `A non-default keyboard tone is appended to the prompt because ${TONE_PLACEHOLDER} is missing.`
+                    : 'On-device cleanup does not use keyboard tone.'}
                 </Text>
                 {promptBad ? (
                   <Text className="text-[13px] text-systemRed">

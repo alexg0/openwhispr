@@ -1,3 +1,4 @@
+import { TONE_INSTRUCTIONS, TONE_PRIORITY_INSTRUCTION } from '@/services/agent/composerPrompt';
 import {
   buildProviderPrompt,
   buildTunedCleanupPrompt,
@@ -72,8 +73,9 @@ it('renders profile tone and transcript placeholders in one pass', () => {
     ...request,
     profile: { prompt: 'Before ${tone} / ${output} after' },
   });
-  expect(withMarker.text).toContain(`Before ${tone}`);
-  expect(withMarker.text).toContain('/ literal ${tone} and ${output} after');
+  expect(withMarker.text).toBe(
+    `Before ${TONE_INSTRUCTIONS.formal} ${TONE_PRIORITY_INSTRUCTION} / literal \${tone} and \${output} after`,
+  );
   const withoutMarker = buildProviderPrompt({ ...request, profile: { prompt: 'Text: ${output}' } });
   expect(withoutMarker.text).toContain(`Text: literal \${tone} and \${output}\n\n${tone}`);
   const defaultTone = buildProviderPrompt({
