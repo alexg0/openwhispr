@@ -77,6 +77,7 @@ export default function CleanupPromptScreen() {
           <Text className="text-[13px] text-secondaryLabel">
             The instructions the AI follows when it cleans up dictation from the app, the keyboard,
             and uploaded recordings. Keep {AGENT_NAME_PLACEHOLDER} where your agent's name belongs.
+            A custom prompt does not use the keyboard tone setting.
           </Text>
         </View>
 
