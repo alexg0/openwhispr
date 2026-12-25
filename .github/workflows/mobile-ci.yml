@@ -175,6 +175,8 @@ jobs:
         run: sh openwhispr-mobile/scripts/test-keyboard-direct.sh
       - name: Run warm mic policy tests
         run: bash openwhispr-mobile/modules/app-group-storage/tests/run-warm-mic-policy-tests.sh
+      - name: Run simulated microphone tests
+        run: bash openwhispr-mobile/modules/app-group-storage/tests/run-simulated-microphone-tests.sh
       - name: Run native recording stop tests
         run: python3 openwhispr-mobile/modules/app-group-storage/tests/run-native-stop-tests.py
       - name: Run meeting capture lease tests
