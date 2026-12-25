@@ -66,8 +66,7 @@ interface CleanupOptions
   includeSnippetTriggers?: boolean;
   context?: CleanupContext;
   shouldCancel?: () => boolean;
-  // A dictation profile's cleanup stage. It replaces the custom prompt (tone is a separate pass), and the failure is
-  // handed to onError so Automatic can decide on a fallback instead of keeping the raw text.
+  // A profile replaces the global custom prompt; its failure reaches Automatic's fallback decision.
   profile?: ProfileCleanupOptions;
   onError?: (error: unknown) => void;
 }
@@ -303,7 +302,7 @@ export async function cleanupTranscript(
             customJson: options.profile.customJson,
           },
           temperature: options.profile.temperature,
-          tone: inferenceRoute.mode === 'openwhispr' ? options.tone : undefined,
+          tone: inferenceRoute.mode === 'local' ? undefined : options.tone,
         }
       : {}),
   };

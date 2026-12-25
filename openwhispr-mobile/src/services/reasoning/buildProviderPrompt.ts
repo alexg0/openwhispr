@@ -136,12 +136,13 @@ export function appendCleanupPromptSuffixes(
   return parts.join('\n\n');
 }
 
-// The profile prompt is sent whole as the user message. The dictionary joins it as a closing
-// paragraph, and neither the tone nor a language line does: tone is configured apart from cleanup.
+// The profile prompt is one user message; dictionary hints follow the rendered template.
 function buildProfilePrompt(request: ReasoningRequest, profile: ProfileCleanup): ProviderPrompt {
   const words = request.customDictionary?.map((word) => word.trim()).filter(Boolean) ?? [];
   const shared = request.sharedDictionary?.map((word) => word.trim()).filter(Boolean) ?? [];
-  const parts = [renderCleanupPrompt(profile.prompt, request.text)];
+  const instruction = request.tone ? TONE_INSTRUCTIONS[request.tone] : undefined;
+  const tone = instruction ? `${instruction} ${TONE_PRIORITY_INSTRUCTION}` : '';
+  const parts = [renderCleanupPrompt(profile.prompt, request.text, tone)];
   if (words.length) parts.push(DICTIONARY_PREFIX + words.join(', '));
   if (shared.length) parts.push(sharedDictionaryHint(shared));
   return { systemPrompt: '', text: parts.join('\n\n'), userOnly: true };
