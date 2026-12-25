@@ -92,6 +92,9 @@ jobs:
       - name: Run tests
         if: matrix.check == 'tests'
         run: npm run test --ignore-scripts -- --ci --runInBand
+      - name: Run simulator stand-in provider tests
+        if: matrix.check == 'tests'
+        run: npm run test:simulator-provider
       - name: Bundle iOS
         if: matrix.check == 'bundles'
         run: node_modules/.bin/expo export --platform ios --max-workers 2 --output-dir "$RUNNER_TEMP/mobile-export"

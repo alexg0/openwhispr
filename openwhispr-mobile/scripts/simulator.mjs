@@ -2,15 +2,27 @@
 // One iOS simulator per home folder, driven for validation: taps, typing, accessibility reads and
 // screenshots through AXe (https://github.com/cameroncooke/AXe, GPL-3.0), which this script
 // downloads at a pinned version and checks against its SHA-256. AXe is never committed or shipped.
-// Run `node scripts/simulator.mjs help` for the commands.
+// It can also stand in for the microphone and a provider, so a dictation runs on disposable
+// speech without the Mac's microphone or an account. Run `node scripts/simulator.mjs help` for the commands.
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+
+import { startStandInProvider } from './simulator-provider.mjs';
 
 const AXE_VERSION = '2.3.0';
 const AXE_URL = `https://github.com/cameroncooke/AXe/releases/download/v${AXE_VERSION}/AXe-macOS-v${AXE_VERSION}-universal.tar.gz`;
@@ -21,6 +33,12 @@ const DEFAULT_DEVICE_TYPE = 'iPhone 17';
 const DEFAULT_BOOT_TIMEOUT_S = 600;
 const SETTINGS_APP = 'com.apple.Preferences';
 const BROKER_EXIT_TIMEOUT_S = 180;
+// The development build, which the recipe in CONTRIBUTING.md installs.
+const DEFAULT_APP = 'com.gizmolabs.openwhispr.dev';
+// Read by modules/app-group-storage/ios/SimulatedMicrophone.swift from the app's Library folder.
+const STAGED_SPEECH = join('Library', 'simulated-microphone.wav');
+const DEFAULT_PROVIDER_PORT = 8790;
+const DEFAULT_TRANSCRIPT = 'This is a simulated dictation for testing.';
 
 const USAGE = `Usage: node scripts/simulator.mjs <command> [options]
 
@@ -40,6 +58,25 @@ Commands:
   check [--screenshot <png>]
       Open Settings, type into its search field with the hardware keyboard and the on-screen
       keys, read the field back from the accessibility tree and save a screenshot.
+  speech <text> [--voice <name>] [--app <bundle identifier>]
+  speech --file <audio file> [--app <bundle identifier>]
+  speech --clear [--app <bundle identifier>]
+      Stage disposable speech as the app's microphone: macOS \`say\` speaks the text, or the
+      file is converted, to a 16 kHz mono WAV in the app's Library folder. A Simulator build
+      then plays it at the start of each take in place of the Mac's microphone, and neither
+      the app nor the simulator starts the Mac's input. Stage speech before the app opens its
+      microphone; a microphone already open keeps using the input it opened with until it
+      closes. --clear removes the staged speech.
+      Default app: ${DEFAULT_APP}.
+  provider [--port <number>] [--transcript <text>] [--reply <text>] [--log <file>]
+           [--audio-dir <folder>]
+      Run a stand-in OpenAI-compatible provider on 127.0.0.1 until stopped. In the app's AI
+      Models settings, give Dictation (and Text Cleanup, for cleanup requests) the Custom
+      provider with the printed address and model \`stand-in\`: transcriptions return
+      --transcript, chat requests return --reply (the transcript when unset), and each request
+      is appended as one JSON line to --log, its uploaded audio kept in --audio-dir.
+      Keys are never recorded, only whether one was sent. Defaults: port ${DEFAULT_PROVIDER_PORT},
+      log provider-requests.jsonl in the home folder.
   udid
       Print the simulator's UDID.
   down
@@ -353,6 +390,124 @@ async function down() {
   }
 }
 
+function parseSpeechArguments(args) {
+  const options = {};
+  const words = [];
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i] === '--clear') {
+      options.clear = true;
+    } else if (['--voice', '--file', '--app'].includes(args[i]) && args[i + 1] !== undefined) {
+      options[args[i].slice(2)] = args[i + 1];
+      i += 1;
+    } else if (args[i].startsWith('--')) {
+      fail(`Unexpected argument ${args[i]}.\n\n${USAGE}`);
+    } else {
+      words.push(args[i]);
+    }
+  }
+  const text = words.join(' ').trim();
+  const sources = [Boolean(text), Boolean(options.file), Boolean(options.clear)].filter(Boolean);
+  if (sources.length !== 1) {
+    fail(`speech takes text, --file or --clear, one of them.\n\n${USAGE}`);
+  }
+  if (options.voice && !text) {
+    fail('--voice goes with text to speak.');
+  }
+  return { ...options, text };
+}
+
+/** The seconds of 16-bit mono audio in a WAV file's data chunk. */
+function wavSeconds(bytes) {
+  let offset = 12;
+  let sampleRate = 0;
+  while (offset + 8 <= bytes.length) {
+    const id = bytes.toString('ascii', offset, offset + 4);
+    const size = bytes.readUInt32LE(offset + 4);
+    if (id === 'fmt ') {
+      sampleRate = bytes.readUInt32LE(offset + 12);
+    } else if (id === 'data' && sampleRate > 0) {
+      return size / (sampleRate * 2);
+    }
+    offset += 8 + size + (size % 2);
+  }
+  fail('The staged speech is not a WAV file with a data chunk.');
+}
+
+function speech(args) {
+  const options = parseSpeechArguments(args);
+  const app = options.app ?? DEFAULT_APP;
+  const { udid } = bootedDevice();
+  const container = simctl(['get_app_container', udid, app, 'data'], {
+    capture: true,
+    allowFail: true,
+  });
+  if (container.status !== 0) {
+    fail(`${app} is not installed on ${udid}; install the Simulator build first.`);
+  }
+  const target = join(container.stdout.trim(), STAGED_SPEECH);
+  if (options.clear) {
+    rmSync(target, { force: true });
+    return console.log(`Cleared the staged speech for ${app}.`);
+  }
+  const work = mkdtempSync(join(tmpdir(), 'openwhispr-speech-'));
+  try {
+    const wav = join(work, 'speech.wav');
+    if (options.file) {
+      run('afconvert', ['-f', 'WAVE', '-d', 'LEI16@16000', '-c', '1', resolve(options.file), wav], {
+        capture: true,
+      });
+    } else {
+      // The text goes through a file, so it stays off the command line other processes can read.
+      const textFile = join(work, 'speech.txt');
+      writeFileSync(textFile, options.text);
+      run(
+        'say',
+        [
+          ...(options.voice ? ['-v', options.voice] : []),
+          '--file-format=WAVE',
+          '--data-format=LEI16@16000',
+          '-o',
+          wav,
+          '-f',
+          textFile,
+        ],
+        { capture: true },
+      );
+    }
+    const seconds = wavSeconds(readFileSync(wav));
+    mkdirSync(dirname(target), { recursive: true });
+    // Renaming a finished copy into place keeps a take from reading half a file.
+    copyFileSync(wav, `${target}.partial`);
+    renameSync(`${target}.partial`, target);
+    console.log(`Staged ${seconds.toFixed(2)} s of speech for ${app} on ${udid}.`);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+async function provider(args) {
+  const options = parseOptions(args, ['port', 'transcript', 'reply', 'log', 'audio-dir']);
+  const port = Number(options.port ?? DEFAULT_PROVIDER_PORT);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    fail(`--port takes a port number, not ${options.port}.`);
+  }
+  const log = resolve(options.log ?? join(home, 'provider-requests.jsonl'));
+  const standIn = await startStandInProvider({
+    port,
+    transcript: options.transcript ?? DEFAULT_TRANSCRIPT,
+    reply: options.reply,
+    log,
+    audioDir: options['audio-dir'] && resolve(options['audio-dir']),
+  });
+  console.log(`Stand-in provider at ${standIn.baseUrl} (model stand-in)`);
+  console.log(`Requests: ${log}`);
+  await new Promise((done) => {
+    process.once('SIGINT', done);
+    process.once('SIGTERM', done);
+  });
+  await standIn.close();
+}
+
 async function main([command, ...args]) {
   if (process.platform !== 'darwin') {
     fail('The iOS simulator needs macOS with Xcode.');
@@ -369,6 +524,10 @@ async function main([command, ...args]) {
     case 'check':
       await ensureAxe();
       return check(args);
+    case 'speech':
+      return speech(args);
+    case 'provider':
+      return provider(args);
     case 'udid':
       return console.log(theDevice().udid);
     case 'down':
