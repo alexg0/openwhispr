@@ -224,7 +224,7 @@ describe('Keyboard tone beside a profile', () => {
     const job = engineJob('online')!;
     const pending = transcribeAndCleanup({
       ...job,
-      cleanupRoute: { mode: 'openwhispr' },
+      cleanupRoute: { mode: 'openwhispr', scope: 'cleanup' },
       audioUri: 'file://take.wav',
       requestContext: 'keyboard',
       keyboardTone: 'formal',
