@@ -109,10 +109,24 @@ export function dictationRoute(): KeyboardDirectInputs['route'] {
     // The profile decides which provider a keyboard take would use, so Offline never reads as a
     // server route here; it only changes the route, never when the keyboard opens the app.
     const job = snapshotProfileJob(true) ?? snapshotTranscriptionJob('dictation', ['cleanup']);
+    const openAI = keyboardOpenAIRoute(job);
+    const cleanupEnabled = useConfigStore.getState().config?.cleanupEnabled ?? true;
     return {
       provider: job.provider,
       cleanupMode: job.cleanupRoute?.mode ?? null,
       cleanupUnavailable: Boolean(job.cleanupUnavailable),
+      ...(openAI
+        ? {
+            openAI: {
+              ...openAI,
+              policyAllows: policyAllowsKeyboardOpenAI(
+                job,
+                getCachedProviderPolicy(),
+                cleanupEnabled,
+              ),
+            },
+          }
+        : {}),
     };
   } catch {
     // A Bring Your Own Key route that isn't set up: not something the keyboard can send.

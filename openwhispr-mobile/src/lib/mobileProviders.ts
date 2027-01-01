@@ -216,10 +216,15 @@ export function resolveMobileInferenceRoute(input: {
 export function catalogModelConfig(
   providerId: string,
   modelId: string,
-): { supportsTemperature: boolean; tokenParam: string } {
+): { supportsTemperature: boolean; tokenParam: string; thinkingOff?: { type: string } } {
   const providers = catalog.cloudProviders as Array<{
     id: string;
-    models: Array<{ id: string; supportsTemperature?: boolean; tokenParam?: string }>;
+    models: Array<{
+      id: string;
+      supportsTemperature?: boolean;
+      tokenParam?: string;
+      thinkingOff?: { type: string };
+    }>;
   }>;
   const model = providers
     .find((provider) => provider.id === providerId)
@@ -227,5 +232,6 @@ export function catalogModelConfig(
   return {
     supportsTemperature: model?.supportsTemperature ?? true,
     tokenParam: model?.tokenParam ?? 'max_tokens',
+    thinkingOff: model?.thinkingOff,
   };
 }

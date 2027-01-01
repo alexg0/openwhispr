@@ -303,16 +303,11 @@ export async function drainKeyboardDirectOutbox(
       continue;
     }
 
-    // A guest's takes join the account they sign in to, as the rest of their History does. An
-    // account's wait while a guest uses the app, since it may sign in again.
-    if (record.userId !== userId && record.userId !== KEYBOARD_BYOK_GUEST) {
-      if (userId === KEYBOARD_BYOK_GUEST) continue;
-      await removeJob(record.jobId);
-      result.dropped += 1;
+    // A guest's takes join the account they sign in to, as the rest of their History does. Another
+    // account's recording stays until its owner returns.
+    if (record.userId !== userId && !(userId !== KEYBOARD_BYOK_GUEST && record.userId === KEYBOARD_BYOK_GUEST)) {
       continue;
     }
-
-    if (record.userId !== userId) continue;
     // The keyboard may still send it when it next appears.
     if (record.status === 'pending' && deps.now() - record.startedAtMs < RESUME_WINDOW_MS) continue;
 

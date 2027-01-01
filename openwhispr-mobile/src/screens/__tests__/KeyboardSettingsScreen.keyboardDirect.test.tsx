@@ -125,7 +125,7 @@ describe('KeyboardSettingsScreen — dictate without opening the app', () => {
       'The assistant, translation, custom styles and style language overrides use the app.',
     );
     expect(alert.mock.calls[0][1]).toContain(
-      'still opens for other providers, Local Mode Whisper, a custom cleanup prompt in Local Mode',
+      'The keyboard hands the take to OpenWhispr for other providers, Local Mode Whisper, a custom cleanup prompt in Local Mode',
     );
     expect(alert.mock.calls[0][1]).not.toContain('Bring Your Own Key');
   });
@@ -147,7 +147,6 @@ describe('KeyboardSettingsScreen — dictate without opening the app', () => {
 
   it('shows no pause switch and omits it from the help alert on a build that reads neither', () => {
     AppGroupStorage.supportsWarmMicSettings = false;
->>>>>>> 6f967de0 (feat(mobile): set how long the mic stays open and pause other audio while dictating)
     AppGroupStorage.supportsKeyboardDirectPauseAudio = false;
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     render(<KeyboardSettingsScreen />);

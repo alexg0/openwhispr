@@ -357,7 +357,7 @@ enum DirectDictationRequests {
     switch context.config.engine {
     case let .cloud(apiBaseURL):
       return apiBaseURL
-    case .local:
+    case .local, .openAI:
       // Only the assistant's instruction leaves a Local snapshot; its dictation never does.
       guard context.isAssistantInstruction, let apiBaseURL = context.config.assistant?.apiBaseURL else {
         throw DirectRequestError.notCloud

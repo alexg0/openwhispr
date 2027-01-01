@@ -1811,11 +1811,11 @@ final class DirectDictation {
   private func recordRefusal(_ context: DirectRequestContext, _ failure: DirectFailure) {
     if case .local = context.config.engine {
       if failure == .signInAgain {
-        wandRefusal = routeBlock(config: context.config, cookie: context.cookie, failure: failure)
+        wandRefusal = routeBlock(config: context.config, credential: context.providerKey ?? context.cookie, failure: failure)
       }
       return
     }
-    pathRefusal = routeBlock(config: context.config, cookie: context.cookie, failure: failure)
+    pathRefusal = routeBlock(config: context.config, credential: context.providerKey ?? context.cookie, failure: failure)
   }
 
   /// Keep the card in the keyboard process until dismissed or inserted, including while a
@@ -1967,7 +1967,7 @@ final class DirectDictation {
     switch config.engine {
     case .cloud: break
     case .local: guard assistant.apiBaseURL != nil else { return nil }
-    case .openai: return nil
+    case .openAI: return nil
     }
     return (config, cookie, assistant)
   }

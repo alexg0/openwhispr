@@ -54,6 +54,18 @@ jest.mock('@expo-google-fonts/space-grotesk', () => ({
   SpaceGrotesk_600SemiBold: 'sg6',
   SpaceGrotesk_700Bold: 'sg7',
 }));
+jest.mock('@/lib/sharedCallImport', () => ({
+  isConfigHydrated: () => true,
+  startSharedCallImportOutbox: () => () => undefined,
+  startSharedCallImportOwnerSync: () => () => undefined,
+}));
+jest.mock('@/lib/sharedCallImportLink', () => ({
+  consumePendingSharedImportId: () => null,
+}));
+jest.mock('@sentry/react-native', () => ({
+  captureException: jest.fn(),
+  captureMessage: jest.fn(),
+}));
 jest.mock('@/lib/sentry', () => ({
   initSentry: () => undefined,
   Sentry: { wrap: (component: unknown) => component, captureException: () => undefined },

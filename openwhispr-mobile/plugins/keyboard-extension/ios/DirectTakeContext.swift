@@ -9,20 +9,27 @@ enum DirectTakeContext {
       throw ContextError.invalidTone
     }
     let provider: String
+    let snapshotEngine: String
     let localModel: String?
     switch config.engine {
     case .cloud:
       provider = "cloud"
+      snapshotEngine = "cloud"
       localModel = nil
     case let .local(model, _):
       provider = "local"
+      snapshotEngine = "local"
       localModel = model.rawValue
+    case .openAI:
+      provider = "byok"
+      snapshotEngine = "openai"
+      localModel = nil
     }
     var snapshot: [String: Any] = [
       "version": 3,
       "enabled": true,
       "userId": config.userId,
-      "engine": provider,
+      "engine": snapshotEngine,
       "appVersion": config.appVersion as Any? ?? NSNull(),
       "language": config.language as Any? ?? NSNull(),
       "cleanup": ["enabled": config.cleanup.enabled, "language": config.cleanup.language as Any? ?? NSNull(),
@@ -37,6 +44,19 @@ enum DirectTakeContext {
     case let .cloud(url): snapshot["apiBaseUrl"] = url.absoluteString
     case let .local(model, languageHint):
       snapshot["local"] = ["model": model.rawValue, "languageHint": languageHint as Any? ?? NSNull()]
+    case let .openAI(model, cleanup):
+      var openAI: [String: Any] = ["model": model]
+      if let cleanup {
+        var cleanupDict: [String: Any] = [
+          "model": cleanup.model,
+          "prompt": cleanup.prompt,
+          "tones": cleanup.tones,
+        ]
+        if let temperature = cleanup.temperature { cleanupDict["temperature"] = temperature }
+        if let presetPrompt = cleanup.presetPrompt { cleanupDict["presetPrompt"] = presetPrompt }
+        openAI["cleanup"] = cleanupDict
+      }
+      snapshot["openAI"] = openAI
     }
     let context: [String: Any] = [
       "version": 1,

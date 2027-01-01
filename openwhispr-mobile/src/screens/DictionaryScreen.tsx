@@ -55,7 +55,7 @@ function DictionaryRow({
 }) {
   const { palette } = useThemePalette();
   const dotColor = entry.autoAdded
-    ? palette.brand
+    ? palette.accentSolid
     : entry.source === 'manual'
       ? palette.brandText
       : palette.accentSolid;

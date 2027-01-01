@@ -21,6 +21,7 @@ if [ ! -x "$OUT" ] || [ -z "${KEYBOARD_TYPING_REUSE:-}" ]; then
     "$IOS/EmojiCatalog.swift" \
     "$IOS/PinyinDecoder.swift" \
     "$IOS/PinyinSession.swift" \
+    "$IOS/TakeFixJudge.swift" \
     "$PLUGIN/tests/typing"/*.swift \
     -o "$OUT"
 fi

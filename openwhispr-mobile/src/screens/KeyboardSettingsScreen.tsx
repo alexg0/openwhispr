@@ -407,7 +407,8 @@ export default function KeyboardSettingsScreen() {
                     : undefined
               }
               rightElement={
-                <TypingPicker
+                <MenuPicker
+                  hasAutomatic
                   label="Layout"
                   options={offeredKeyboardTypingLayouts(
                     keyboardTypingLanguage(config),

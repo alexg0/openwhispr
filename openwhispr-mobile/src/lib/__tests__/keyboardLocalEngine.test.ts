@@ -9,6 +9,7 @@ jest.mock('@/services/transcription/LocalTranscriptionService', () => ({
 }));
 jest.mock('@/lib/inferenceRouting', () => ({
   getPickedLocalModel: () => mockGetPickedLocalModel(),
+  getDictationLocalModel: () => mockGetPickedLocalModel(),
 }));
 jest.mock('@/lib/transcriptionLanguage', () => ({
   getPreferredTranscriptionLanguages: () => mockGetPreferredLanguages(),

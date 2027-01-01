@@ -396,7 +396,7 @@ async function runSerialTranscribeAndCleanup(
   run.transcribeMs = validTime(transcription.processingMs) ?? Date.now() - startedAt;
   run.speechModel = speechModel(transcription);
   lifecycle.onTranscribeDone?.(transcription);
-  return finishSerialTranscription(request, lifecycle, run, transcription);
+  return finishSerialTranscription(request, lifecycle, run, transcription, resolvedStyle);
 }
 
 function finishCleaned(
@@ -435,6 +435,7 @@ async function cleanWithProfile(
   profile: ResolvedProfile,
   lifecycle: DictationProcessingLifecycle,
   run: RunRecord,
+  resolvedStyle: ResolvedDictationStyle = { skipCleanup: false },
 ): Promise<ProfileCleanResult> {
   let warning: string | undefined;
   let failure: unknown;
@@ -474,7 +475,7 @@ async function cleanWithProfile(
   const record = (): void => {
     for (const message of skipped.splice(0)) addFallback(run, 'cleanup', message);
   };
-  const tone = cleanupToneForRequest(request);
+  const tone = cleanupStyleForRequest(request, resolvedStyle).tone;
   const text = await attempt(request.cleanupRoute, profile, Boolean(profile.fallback), tone);
   const fallback = profile.fallback;
   if (failure === undefined || !fallback?.cleanup || lifecycle.shouldCancel?.()) {
@@ -506,6 +507,7 @@ async function finishSerialTranscription(
   lifecycle: DictationProcessingLifecycle,
   run: RunRecord,
   transcription: TranscriptionResponse,
+  resolvedStyle: ResolvedDictationStyle = { skipCleanup: false },
 ): Promise<DictationProcessingResult> {
   const originalText = transcription.text;
   lifecycle.onRawTranscript?.(originalText, transcription);
@@ -545,6 +547,7 @@ async function finishSerialTranscription(
       request.profile,
       lifecycle,
       run,
+      resolvedStyle,
     );
     return finishCleaned(transcription, originalText, finalText, lifecycle);
   }

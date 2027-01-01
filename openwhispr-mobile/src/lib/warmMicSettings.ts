@@ -67,3 +67,8 @@ export function setBluetoothMicTime(value: BluetoothMicTime): boolean {
 export function setPausesOtherAudio(value: boolean): boolean {
   return AppGroupStorage.setItem(WARM_MIC_KEYS.pauseOtherAudio, value ? '1' : '0');
 }
+
+/** Mirrors the keyboard's pause switch for the app's warm mic; the caller writes only on change. */
+export function mirrorPauseOtherAudio(value: boolean): boolean {
+  return AppGroupStorage.setItem(WARM_MIC_KEYS.pauseOtherAudio, value ? '1' : '0');
+}

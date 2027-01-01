@@ -12,13 +12,31 @@ import { decodeNativeTakeContext } from '@/lib/nativeKeyboardContext';
 
 // Release boundary: the Offline profile reaches no server from either keyboard path, and the
 // withheld Automatic profile cannot be started from a saved take.
+jest.mock('@/lib/keyboardOpenAICredentialSync', () => ({
+  startKeyboardOpenAIKeySync: () => ({ share: () => {}, stop: () => {} }),
+}));
+jest.mock('@/services/agent/composerContext', () => ({
+  buildKeyboardCalendarContext: () => null,
+}));
+jest.mock('@/lib/keyboardDirectOpenAI', () => ({
+  KEYBOARD_BYOK_GUEST: 'device:keyboard-openai',
+  KEYBOARD_OPENAI_CREDENTIAL: 'provider.openai',
+  KEYBOARD_OPENAI_ENDPOINT: 'https://api.openai.com/v1',
+  keyboardOpenAIOwner: () => null,
+  keyboardOpenAIRoute: () => null,
+  policyAllowsKeyboardOpenAI: () => false,
+}));
+jest.mock('@/lib/accountAccess', () => ({
+  requiresRealAccount: (user: { id?: string; isAnonymous?: boolean } | null | undefined) =>
+    !user?.id || Boolean(user.isAnonymous),
+}));
 jest.mock('@/lib/keyboardDirectInputs', () => ({ gatherKeyboardDirectInputs: jest.fn() }));
 jest.mock('react-native', () => ({
   Platform: require('./reactNativePlatformMock').mockIosPlatform,
   AppState: { addEventListener: () => ({ remove: () => {} }) },
 }));
 jest.mock('../../../modules/app-group-storage/src', () => ({
-  AppGroupStorage: { setItem: jest.fn(() => true) },
+  AppGroupStorage: { setItem: jest.fn(() => true), removeItem: jest.fn(() => true) },
   APP_GROUP_KEYS: { KEYBOARD_DIRECT_CONFIG: 'keyboard_direct_config' },
 }));
 jest.mock('../../../modules/background-uploader/src', () => ({ BackgroundUploader: {} }));
@@ -119,6 +137,7 @@ describe('what the sync writes to the keyboard', () => {
           onCloud: true,
           dictionary: { personal: ['Zorblax'], shared: [] },
           language: null,
+          usesCalendar: false,
         },
       } as Partial<KeyboardDirectInputs>),
     );

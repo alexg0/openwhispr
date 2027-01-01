@@ -284,11 +284,11 @@ extension DirectDictationTests {
     ).replacingOccurrences(of: #""language":"de""#, with: #""appleCleanup":{"instructions":"On device.","required":true},"language":"de""#)
     h.record()
     h.dictation.confirm()
-    h.transport.uploads.first?.complete(200, openAIText)
+    h.transport.uploads.first?.complete(200, #"{"text":"please send the meeting notes to my email address before the end of the day"}"#)
     expect(h.appleCleaner.calls.last?.instructions, "On device.", "openai, on-device cleanup: runs here")
-    h.appleCleaner.succeed("Hello there.")
+    h.appleCleaner.succeed("Please send the meeting notes to my email address before the end of the day.")
     expect(h.transport.sends.count, 0, "openai, on-device cleanup: no OpenAI cleanup request")
-    expect(h.texts, ["Hello there."], "openai, on-device cleanup: typed")
+    expect(h.texts, ["Please send the meeting notes to my email address before the end of the day."], "openai, on-device cleanup: typed")
     expect(h.store.record(jobId: "job-1")?.openAIAppleCleanup, true, "openai, on-device cleanup: recorded for Retry")
   }
 

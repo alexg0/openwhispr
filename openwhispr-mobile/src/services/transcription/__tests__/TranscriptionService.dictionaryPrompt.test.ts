@@ -460,5 +460,4 @@ test('a dense written prompt too long for the decoder is cut at its end on the d
   await TranscriptionService.transcribe(recording('local'));
   const [, options] = mockLocalTranscribe.mock.calls[0] as unknown as [string, { prompt: string }];
   expect(options.prompt).toBe('海'.repeat(110) + '山'.repeat(73));
->>>>>>> 68fdb9ce (feat(mobile): speech prompt, dictionary and several dictation languages)
 });

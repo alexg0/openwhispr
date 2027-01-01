@@ -2324,6 +2324,7 @@ extension DirectDictationTests {
       var logs: [String] = []
       h.dictation.onCaptureLog = { logs.append($0) }
       h.configJSON = pausingConfig
+      h.pausesForDictation = true
       h.otherAudioPlaying = true
       h.dictation.start()
       h.otherAudioPlaying = false
@@ -2355,6 +2356,7 @@ extension DirectDictationTests {
       let h = Harness()
       defer { h.cleanup() }
       h.configJSON = pausingConfig
+      h.pausesForDictation = true
       h.otherAudioPlaying = true
       h.dictation.start()
       h.otherAudioPlaying = false
@@ -2373,6 +2375,7 @@ extension DirectDictationTests {
       let h = Harness()
       defer { h.cleanup() }
       h.configJSON = pausingConfig
+      h.pausesForDictation = true
       h.otherAudioPlaying = true
       h.dictation.start()
       h.otherAudioPlaying = false
@@ -2408,6 +2411,7 @@ extension DirectDictationTests {
       let meeting = Harness()
       defer { meeting.cleanup() }
       meeting.configJSON = pausingConfig
+      meeting.pausesForDictation = true
       meeting.otherAudioPlaying = true
       meeting.meetingDefaults = defaults
       meeting.dictation.start()
@@ -2429,6 +2433,7 @@ extension DirectDictationTests {
       let h = Harness()
       defer { h.cleanup() }
       h.configJSON = pausingConfig
+      h.pausesForDictation = true
       h.holdingOtherAudio = true
       h.dictation.start()
       expect(h.audioHolds, 0, "inherited hold: does not re-hold when already holding")
@@ -2492,6 +2497,7 @@ extension DirectDictationTests {
       let cancelInHold = Harness()
       defer { cancelInHold.cleanup() }
       cancelInHold.configJSON = pausingConfig
+      cancelInHold.pausesForDictation = true
       cancelInHold.otherAudioPlaying = true
       cancelInHold.holdOtherAudioHook = { cancelInHold.dictation.cancel() }
       cancelInHold.dictation.start()
@@ -2502,6 +2508,7 @@ extension DirectDictationTests {
       let cancelInRetryReset = Harness()
       defer { cancelInRetryReset.cleanup() }
       cancelInRetryReset.configJSON = pausingConfig
+      cancelInRetryReset.pausesForDictation = true
       cancelInRetryReset.otherAudioPlaying = true
       cancelInRetryReset.dictation.start()
       cancelInRetryReset.otherAudioPlaying = false
@@ -2565,6 +2572,7 @@ extension DirectDictationTests {
       let h = Harness()
       defer { h.cleanup() }
       h.configJSON = pausingConfig
+      h.pausesForDictation = true
       h.otherAudioPlaying = true
       h.holdOtherAudioHook = { h.clock.ms += 800 }
       h.dictation.start()
@@ -2580,6 +2588,7 @@ extension DirectDictationTests {
       let h = Harness()
       defer { h.cleanup() }
       h.configJSON = pausingConfig
+      h.pausesForDictation = true
       h.otherAudioPlaying = true
       h.holdOtherAudioHook = { h.clock.ms += 800 }
       h.dictation.start()

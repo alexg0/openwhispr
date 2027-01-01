@@ -20,6 +20,8 @@ import {
   providerDisplayName,
   type InferenceRoute,
 } from '@/lib/mobileProviders';
+
+export { catalogModelConfig };
 import {
   getProviderCredential,
   getProviderCredentialReference,

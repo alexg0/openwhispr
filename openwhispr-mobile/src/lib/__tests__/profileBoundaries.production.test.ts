@@ -13,6 +13,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
   AppGroupStorage: {
     getItem: jest.fn(() => null),
     setItem: jest.fn(() => true),
+    removeItem: jest.fn(() => true),
     supportsKeyboardDirectDictation: true,
     supportsKeyboardDirectPauseAudio: true,
     supportsKeyboardAppleCleanup: true,
@@ -22,6 +23,10 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
 
 import { AppGroupStorage } from '../../../modules/app-group-storage/src';
 
+jest.mock('@/store/useGoogleCalendarStore', () => {
+  const { create } = require('zustand');
+  return { useGoogleCalendarStore: create(() => ({ accounts: [] })) };
+});
 jest.mock('@/lib/accountAccess', () => ({
   requiresRealAccount: (user: { id?: string; isAnonymous?: boolean } | null | undefined) =>
     !user?.id || Boolean(user.isAnonymous),
@@ -77,6 +82,7 @@ jest.mock('@/store/useUsageStore', () => {
 });
 
 jest.mock('@/lib/keyboardLocalEngine', () => ({
+  hasResolvedKeyboardLocalEngine: jest.fn(() => true),
   readKeyboardLocalEngine: jest.fn(() => ({ engine: 'parakeet', version: 'v3' })),
   refreshKeyboardLocalEngine: jest.fn(),
   subscribeKeyboardLocalEngine: jest.fn(() => jest.fn()),

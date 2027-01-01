@@ -1,4 +1,5 @@
 import { AppGroupStorage, APP_GROUP_KEYS } from '../../modules/app-group-storage/src';
+import { mirrorPauseOtherAudio } from '@/lib/warmMicSettings';
 import {
   localModelKeyForParakeetVersion,
   type LocalEngineChoice,
@@ -400,7 +401,10 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
   // other state hands dictation to the app, as `localDisabledReason` says. The wand keeps asking
   // OpenWhispr Cloud either way (the snapshot carries both).
   const wandRunsOnBase =
-    inputs.assistant.onCloud && !isLocal(baseInputs) && disabledReason(baseInputs) === null;
+    inputs.assistant.onCloud &&
+    !isLocal(baseInputs) &&
+    !openAIEligible(baseInputs) &&
+    disabledReason(baseInputs) === null;
   const profileHandsOff =
     inputs.profileNeedsApp === true ||
     (inputs.profileActive === true && disabledReason(inputs) !== null);
@@ -501,6 +505,8 @@ export interface KeyboardDirectSyncDeps {
   /** Null removes it. */
   writeContext: (json: string | null) => boolean;
   startOpenAIKeySync: () => KeyboardOpenAIKeySync;
+  /** Mirrors the pause switch for the app's warm mic, which reads it from the App Group. */
+  mirrorPauseOtherAudio?: (value: boolean) => boolean;
 }
 
 const defaultDeps: KeyboardDirectSyncDeps = {
@@ -513,6 +519,7 @@ const defaultDeps: KeyboardDirectSyncDeps = {
       ? AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_ASSISTANT_CONTEXT)
       : AppGroupStorage.setItem(APP_GROUP_KEYS.KEYBOARD_ASSISTANT_CONTEXT, json),
   startOpenAIKeySync: startKeyboardOpenAIKeySync,
+  mirrorPauseOtherAudio,
 };
 
 /**
@@ -521,8 +528,12 @@ const defaultDeps: KeyboardDirectSyncDeps = {
  * there only while that assistant may use it, and removed as soon as it may not. The user's OpenAI
  * key is shared for exactly as long as the snapshot sends to OpenAI.
  */
-export function startKeyboardDirectSync(deps: KeyboardDirectSyncDeps = defaultDeps): () => void {
+export function startKeyboardDirectSync(
+  partialDeps: Partial<KeyboardDirectSyncDeps> = defaultDeps,
+): () => void {
+  const deps: KeyboardDirectSyncDeps = { ...defaultDeps, ...partialDeps };
   let written: string | null = null;
+  let mirroredPause: boolean | null = null;
   // Undefined until the first pass, which removes whatever an earlier launch left.
   let context: KeyboardAssistantContext | null | undefined;
   const openAIKey = deps.startOpenAIKeySync();
@@ -542,6 +553,13 @@ export function startKeyboardDirectSync(deps: KeyboardDirectSyncDeps = defaultDe
 
   const sync = (): void => {
     const inputs = deps.gather();
+    if (
+      deps.mirrorPauseOtherAudio &&
+      inputs.pauseOtherAudio !== mirroredPause &&
+      deps.mirrorPauseOtherAudio(inputs.pauseOtherAudio)
+    ) {
+      mirroredPause = inputs.pauseOtherAudio;
+    }
     // On launch, auth restoration and async native readiness checks (local model availability,
     // Apple Intelligence) may not have finished yet: preserve the previous launch's snapshot
     // rather than temporarily overwriting it with disabled/signed_out/local_model_missing.

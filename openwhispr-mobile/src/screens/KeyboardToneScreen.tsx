@@ -54,6 +54,7 @@ const SHORT_SLIDER_LABELS: Record<KeyboardTone, string> = {
   casual: 'Casual',
   very_casual: 'Very\nCasual',
   excited: 'Excited',
+  raw: 'Raw',
 };
 
 // One sentence as dictated, and how each tone's cleanup writes it.
