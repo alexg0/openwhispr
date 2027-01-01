@@ -115,7 +115,12 @@ export function appendCleanupPromptSuffixes(
   basePrompt: string,
   request: Pick<
     ReasoningRequest,
-    'language' | 'spokenLanguages' | 'customDictionary' | 'sharedDictionary' | 'tone' | 'customStyle'
+    | 'language'
+    | 'spokenLanguages'
+    | 'customDictionary'
+    | 'sharedDictionary'
+    | 'tone'
+    | 'customStyle'
   >,
   hasCustomPrompt: boolean,
 ): string {

@@ -163,7 +163,9 @@ function effectiveRequestWithStyleRule(request: TranscriptionRequest): {
   if (request.requestContext !== 'keyboard' || !request.keyboardStyleRule) {
     return {
       request,
-      style: { skipCleanup: request.requestContext === 'keyboard' && request.keyboardTone === 'raw' },
+      style: {
+        skipCleanup: request.requestContext === 'keyboard' && request.keyboardTone === 'raw',
+      },
       ruleRequestedTranslation: false,
     };
   }
@@ -859,8 +861,8 @@ export async function transcribeAndCleanup(
   return withActiveProviderJob(
     effectiveRequest.provider === 'byok' || effectiveRequest.guardedTake
       ? (effectiveRequest.guardedTake?.takeId ??
-        effectiveRequest.jobId ??
-        effectiveRequest.clientTranscriptionId)
+          effectiveRequest.jobId ??
+          effectiveRequest.clientTranscriptionId)
       : undefined,
     async () => {
       const run: RunRecord = {};

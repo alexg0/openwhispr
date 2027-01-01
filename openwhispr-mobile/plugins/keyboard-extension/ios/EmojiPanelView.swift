@@ -339,7 +339,7 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
 
   private func sectionTitle(for section: Int) -> String {
     section == 0
-      ? text("Frequently Used", "Häufig benutzt", "Usados con frecuencia", "Fréquemment utilisés", "常用")
+      ? text("Frequently Used", "Häufig benutzt", "Usados con frecuencia", "Fréquemment utilisés", "Часто используемые", "Часто використовувані", "常用")
       : EmojiCategoryID.allCases[section - 1].title(language: language)
   }
 

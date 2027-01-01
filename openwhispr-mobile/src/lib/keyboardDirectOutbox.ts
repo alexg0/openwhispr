@@ -305,7 +305,10 @@ export async function drainKeyboardDirectOutbox(
 
     // A guest's takes join the account they sign in to, as the rest of their History does. Another
     // account's recording stays until its owner returns.
-    if (record.userId !== userId && !(userId !== KEYBOARD_BYOK_GUEST && record.userId === KEYBOARD_BYOK_GUEST)) {
+    if (
+      record.userId !== userId &&
+      !(userId !== KEYBOARD_BYOK_GUEST && record.userId === KEYBOARD_BYOK_GUEST)
+    ) {
       continue;
     }
     // The keyboard may still send it when it next appears.
