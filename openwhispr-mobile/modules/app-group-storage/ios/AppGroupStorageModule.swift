@@ -3472,6 +3472,20 @@ public class AppGroupStorageModule: Module {
     }
   }
 
+  /// Writes the heartbeat now, for a take starting or ending between ticks.
+  private func refreshKeepAliveHeartbeat() {
+    keepAliveHeartbeatLock.lock()
+    defer { keepAliveHeartbeatLock.unlock() }
+    updateKeepAliveHeartbeatLocked()
+  }
+
+  private func updateKeepAliveHeartbeat() {
+    keepAliveHeartbeatLock.lock()
+    defer { keepAliveHeartbeatLock.unlock() }
+    guard keepAliveHeartbeatActive else { return }
+    updateKeepAliveHeartbeatLocked()
+  }
+
   private func onKeepAliveHeartbeatTick() {
     keepAliveHeartbeatLock.lock()
     defer { keepAliveHeartbeatLock.unlock() }
