@@ -8,17 +8,47 @@ struct DirectDictationConfig: Equatable {
   /// custom prompt for itself, so they stay usable until the updated app rewrites them.
   static let supportedVersions: Set<Int> = [2, 3]
 
-  /// Where the take is transcribed. Only `.cloud` carries a server: a Local snapshot has no
-  /// URL to send anything to.
+  /// Where the take is transcribed. Only `.cloud` carries a server: OpenAI's address is fixed in
+  /// `DirectDictationRequests`, and a Local snapshot has no URL to send anything to.
   enum Engine: Equatable {
     case cloud(apiBaseURL: URL)
+    case openAI(model: String, cleanup: OpenAICleanup?)
     case local(model: DirectLocalModel, languageHint: String?)
+  }
+
+  /// Cleanup with the user's own OpenAI key, prompt built by the app.
+  struct OpenAICleanup: Equatable {
+    let model: String
+    /// nil for models that refuse one.
+    var temperature: Double? = nil
+    let prompt: String
+    /// Set while `prompt` is the user's own: the default prompt, which a preset rule uses instead.
+    var presetPrompt: String? = nil
+    /// Tone id ("formal", "casual", ...) to its prompt sentence (including priority instruction).
+    var tones: [String: String] = [:]
+
+    /// As the app's `buildProviderPrompt`: the user's own prompt takes no keyboard tone.
+    func instructions(tone: String, styleRule: DirectStyleRule?) -> String {
+      let base: String
+      let applied: String
+      if let styleRule {
+        applied = styleRule.mode == "preset" ? (styleRule.tone ?? "default") : "default"
+        base = tones[applied] == nil ? prompt : (presetPrompt ?? prompt)
+      } else {
+        applied = presetPrompt == nil ? tone : "default"
+        base = prompt
+      }
+      return DirectAppleCleanup.buildInstructions(base: base, tone: applied, tones: tones)
+    }
   }
 
   struct Cleanup: Equatable {
     let enabled: Bool
     let language: String?
     let toneApplies: Bool
+    /// Default cleanup template (with `{{agentName}}` filled), used when a custom style rule runs
+    /// `/api/reason` directly from the keyboard.
+    var customStyleTemplate: String? = nil
     /// The user's own cleanup prompt. The transcribe request can't carry one, so with it the
     /// keyboard uploads without cleanup and cleans up through `/api/reason`.
     var customPrompt: String? = nil
@@ -90,16 +120,46 @@ struct DirectDictationConfig: Equatable {
   /// keyboard: options only the app sends, or a route the keyboard cannot send) and the keyboard
   /// may run just the voice assistant.
   var dictationHandoff: Bool = false
-  /// The user chose to dictate here while other audio plays: the take pauses it, and the
-  /// keyboard asks iOS to resume it afterwards. False keeps the handoff, which mixes with it.
+  /// The voice assistant's own choice (`keyboardDirectPauseAudio`) to record here while other
+  /// audio plays: the keyboard tries to pause it for the take and asks iOS to resume it
+  /// afterwards. False keeps the handoff. Ordinary dictation reads the App Group's
+  /// `pause_other_audio` instead (`readPausesOtherAudioForDictation`), never this field.
   var pausesOtherAudio = false
   /// The user's written speech prompt, empty in snapshots written before it. The Cloud request
   /// doesn't send it: that sends `dictionary.prompt` only, as the app does.
   var speechPrompt: String = ""
 
+  var openAIModel: String? {
+    if case let .openAI(model, _) = engine { return model }
+    return nil
+  }
+
+  var openAICleanup: OpenAICleanup? {
+    if case let .openAI(_, cleanup) = engine { return cleanup }
+    return nil
+  }
+
+  var isOpenAI: Bool { openAIModel != nil }
+
+  /// Whether a take left unsent goes where this snapshot sends: OpenWhispr Cloud, or OpenAI with
+  /// the models and cleanup it was recorded for, which History's Retry also uses.
+  func resumes(_ record: DirectDictationRecord) -> Bool {
+    switch engine {
+    case .cloud:
+      return record.isCloud
+    case .openAI:
+      return record.engine == DirectDictationRecord.openAIEngine && record.openAIModel == openAIModel
+        && record.openAICleanupModel == openAICleanup?.model
+        && record.openAIAppleCleanup == (appleCleanup != nil)
+    case .local:
+      return false
+    }
+  }
+
   /// nil unless the JSON parses, `version` is supported, `enabled == true` and `userId` is non-empty.
   /// A Cloud snapshot also needs `apiBaseUrl` to be https (or http on localhost / 127.0.0.1);
-  /// a Local one needs a known `local.model` and no URL.
+  /// an OpenAI one needs a non-empty `openAI.model` (plus non-empty `model` and `prompt` when
+  /// `openAI.cleanup` is present); a Local one needs a known `local.model` and no URL.
   static func decode(_ json: String?) -> DirectDictationConfig? {
     guard let data = json?.data(using: .utf8),
       let raw = try? JSONDecoder().decode(Raw.self, from: data),
@@ -118,6 +178,7 @@ struct DirectDictationConfig: Equatable {
         enabled: raw.cleanup?.enabled ?? false,
         language: nonEmpty(raw.cleanup?.language),
         toneApplies: raw.cleanup?.toneApplies ?? false,
+        customStyleTemplate: nonEmpty(raw.cleanup?.customStyleTemplate),
         customPrompt: nonEmpty(raw.cleanup?.customPrompt),
         agentName: nonEmpty(raw.cleanup?.agentName)
       ),
@@ -188,6 +249,18 @@ struct DirectDictationConfig: Equatable {
     case "cloud":
       guard let base = raw.apiBaseUrl.flatMap(URL.init(string:)), isTrustedHost(base) else { return nil }
       return .cloud(apiBaseURL: base)
+    case "openai":
+      guard let spec = raw.openAI, let model = nonEmpty(spec.model) else { return nil }
+      guard let rawCleanup = spec.cleanup else { return .openAI(model: model, cleanup: nil) }
+      guard let cleanupModel = nonEmpty(rawCleanup.model), let prompt = nonEmpty(rawCleanup.prompt) else { return nil }
+      return .openAI(
+        model: model,
+        cleanup: OpenAICleanup(
+          model: cleanupModel, temperature: rawCleanup.temperature, prompt: prompt,
+          presetPrompt: nonEmpty(rawCleanup.presetPrompt),
+          tones: (rawCleanup.tones ?? [:]).filter { !$0.value.isEmpty }
+        )
+      )
     case "local":
       guard let model = raw.local?.model.flatMap(DirectLocalModel.init(rawValue:)) else { return nil }
       return .local(model: model, languageHint: nonEmpty(raw.local?.languageHint))
@@ -216,6 +289,7 @@ struct DirectDictationConfig: Equatable {
       let enabled: Bool?
       let language: String?
       let toneApplies: Bool?
+      let customStyleTemplate: String?
       let customPrompt: String?
       let agentName: String?
     }
@@ -260,9 +334,23 @@ struct DirectDictationConfig: Equatable {
       let prompt: RawPrompt?
     }
 
+    struct RawOpenAI: Decodable {
+      struct RawCleanup: Decodable {
+        let model: String?
+        let temperature: Double?
+        let prompt: String?
+        let presetPrompt: String?
+        let tones: [String: String]?
+      }
+
+      let model: String?
+      let cleanup: RawCleanup?
+    }
+
     let version: Int?
     let enabled: Bool?
     let engine: String?
+    let openAI: RawOpenAI?
     let local: RawLocal?
     let userId: String?
     let apiBaseUrl: String?
@@ -277,5 +365,78 @@ struct DirectDictationConfig: Equatable {
     let pauseOtherAudio: Bool?
     let speechPrompt: String?
     let dictationHandoff: Bool?
+  }
+}
+
+/// Active custom style rule captured at take start for direct in-keyboard dictation.
+struct DirectStyleRule: Codable, Equatable {
+  let id: String
+  /// "default" | "preset" | "custom" | "raw"
+  let mode: String
+  var tone: String? = nil
+  var customStyle: String? = nil
+  var language: String? = nil
+  /// "off" disables translation; a language code overrides the translation target.
+  var translationTarget: String? = nil
+  var translationLabel: String? = nil
+
+  var normalizedLanguageOverride: String? {
+    guard let raw = language?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+      return nil
+    }
+    return raw
+  }
+
+  var normalizedCustomStyle: String? {
+    guard mode == "custom",
+      let raw = customStyle?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty
+    else { return nil }
+    return raw
+  }
+
+  /// Base ISO-639-1 code for STT engines (strips regional subtags like "en-US" → "en").
+  func resolvedSttLanguage(fallback: String?) -> String? {
+    guard let override = normalizedLanguageOverride else { return fallback }
+    if override.lowercased() == "auto" { return nil }
+    let first = override.split(whereSeparator: { $0 == "-" || $0 == "_" }).first
+    return first.map { String($0).lowercased() }
+  }
+
+  /// Full language code for cleanup & translation (preserves regional subtags like "en-GB").
+  func resolvedCleanupLanguage(fallback: String?) -> String? {
+    guard let override = normalizedLanguageOverride else { return fallback }
+    return override.lowercased() == "auto" ? nil : override
+  }
+
+  // Mirrors `src/lib/keyboardStyleRules.ts` and desktop `src/config/prompts/toneStyle.ts`.
+  static let priorityInstruction =
+    "This style overrides any instruction to keep the speaker's tone, voice, style, wording, formality or form of address, and sets formatting, capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning or intent, and keeps each \"you\" form (such as du/Sie) as spoken unless this style asks for another. Every other cleanup rule still applies."
+
+  static let keepAddressInstruction =
+    "Keep each \"you\" form already in the text (such as du/Sie) as it is unless the instruction or this style asks for another; a style that asks for one overrides any instruction to keep it."
+
+  static func formatInstruction(_ instruction: String) -> String {
+    let trimmed = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+    let sentence = endsWithSentencePunctuation(trimmed) ? trimmed : "\(trimmed)."
+    return "Apply this style: \(sentence) Restyle only; do not add or remove information."
+  }
+
+  static func formatCleanupBlock(_ instruction: String) -> String {
+    "\(formatInstruction(instruction)) \(priorityInstruction)"
+  }
+
+  static func formatComposerSentence(_ instruction: String, isRewrite: Bool) -> String {
+    let base = formatInstruction(instruction)
+    if isRewrite {
+      return "\(base) Apply this style to the full rewritten text without shortening or omitting any content. \(keepAddressInstruction)"
+    }
+    return "\(base) In this composition context, the style governs voice, formatting, and wording only — structural additions required by the instructions above (greetings, sign-offs, placeholders) still apply. \(keepAddressInstruction)"
+  }
+
+  private static func endsWithSentencePunctuation(_ text: String) -> Bool {
+    guard let last = text.trimmingCharacters(in: CharacterSet(charactersIn: "\"'\u{201D}\u{2019}\u{00BB})]")).last else {
+      return false
+    }
+    return ".!?\u{3002}\u{FF01}\u{FF1F}\u{061F}\u{0964}\u{2026}:;".contains(last)
   }
 }

@@ -11,13 +11,25 @@ struct TextEdit: Equatable {
 
 /// What the field behind the keyboard says about itself, as far as typing help goes.
 struct FieldTraits: Equatable {
-  enum Keyboard { case standard, url, email, number, other }
+  enum Keyboard { case standard, url, email, number, ascii, other }
   var autocorrectionOff = false
   var spellCheckingOff = false
   var keyboard = Keyboard.standard
   /// UITextContentType's raw value.
   var contentType: String?
+  var isSecure = false
   var hidesText = false
+
+  fileprivate static let plainContentTypes: Set<String> = ["username", "password", "new-password", "one-time-code", "email"]
+
+  /// Whether a reading-based input method (pinyin) may compose in this field: stays on even
+  /// when a search bar turns English autocorrection off or the host lags in reporting text.
+  var allowsReadingComposition: Bool {
+    let plainContent = contentType.map { FieldTraits.plainContentTypes.contains($0) } == true
+    return !(isSecure
+      || keyboard == .url || keyboard == .email || keyboard == .number || keyboard == .ascii
+      || plainContent)
+  }
 }
 
 /// What typing help a field gets.
@@ -28,16 +40,14 @@ struct TypingFieldPolicy: Equatable {
 
   static let none = TypingFieldPolicy(autocorrects: false, suggests: false, learns: false)
 
-  private static let plainContentTypes: Set<String> = ["username", "password", "new-password", "one-time-code", "email"]
-
   /// No correcting or learning where the field asks for none (autocorrection or spell
   /// checking off), in URL and email keyboards, and for user names, passwords, one-time codes
   /// and email addresses. A field that hides its text is never learned from.
   init(traits: FieldTraits) {
     let plain =
-      traits.autocorrectionOff || traits.spellCheckingOff || traits.hidesText
+      traits.autocorrectionOff || traits.spellCheckingOff || traits.hidesText || traits.isSecure
       || traits.keyboard == .url || traits.keyboard == .email || traits.keyboard == .number
-      || traits.contentType.map { TypingFieldPolicy.plainContentTypes.contains($0) } == true
+      || traits.contentType.map { FieldTraits.plainContentTypes.contains($0) } == true
     autocorrects = !plain
     suggests = !plain
     learns = !plain
@@ -76,6 +86,9 @@ final class TypingSession {
 
   /// The text before the cursor, as far as the keyboard knows it.
   private(set) var tail = ""
+  /// True when `tail` was trimmed from the start (a long paragraph > `tailLimit`), so an
+  /// emptied `tail` may still have text before it in the host field.
+  private(set) var tailTruncated = false
   /// Physical touch location (in keyboard geometry coordinates) for each character in `tail`;
   /// nil when the character was not typed by a direct letter tap (e.g. autocorrected, pasted).
   private var tailPoints: [CGPoint?] = []
@@ -93,15 +106,23 @@ final class TypingSession {
     var delimiter: String
     /// Individual typed words whose spelling changed and should be kept as typed if undone.
     var keptWords: [String]
+    /// Whether Backspace immediately after this correction reverts it. False for missed-space
+    /// splits ("withthis" → "with this") so Backspace edits the second word instead of removing
+    /// the space, while "." + letter domain reversion still works.
+    var undoesOnBackspace: Bool
     /// The current word's own correction, when a two-word correction was made over it:
     /// undoing the two-word one leaves this one in place, to be undone next.
     var beneath: (typed: String, replacement: String)?
 
-    init(original: String, replacement: String, delimiter: String, sameWord: Bool) {
+    init(
+      original: String, replacement: String, delimiter: String, sameWord: Bool,
+      undoesOnBackspace: Bool = true
+    ) {
       self.original = original
       self.replacement = replacement
       self.delimiter = delimiter
       keptWords = sameWord ? [] : [original]
+      self.undoesOnBackspace = undoesOnBackspace
     }
   }
   private var lastCorrection: LastCorrection?
@@ -328,8 +349,12 @@ final class TypingSession {
 
       if let replacement = boundary.replacement {
         edit = TextEdit(deleteCount: typed.count, insert: replacement + text)
+        // A missed-space split ("withthis" → "with this") shouldn't collapse the space back
+        // out on Backspace, though "." + letter domain reversion ("withthis.com") still needs it.
+        let isMissedSpaceSplit = boundary.result != nil && replacement.contains(" ")
         lastCorrection = LastCorrection(
-          original: typed, replacement: replacement, delimiter: text, sameWord: sameWord(typed, replacement)
+          original: typed, replacement: replacement, delimiter: text, sameWord: sameWord(typed, replacement),
+          undoesOnBackspace: !isMissedSpaceSplit
         )
       } else {
         // Another word went by untouched: the last correction is no longer "just now".
@@ -458,7 +483,7 @@ final class TypingSession {
     if let correction = lastCorrection {
       lastCorrection = nil
       let current = correction.replacement + correction.delimiter
-      if tail.hasSuffix(current) {
+      if correction.undoesOnBackspace, tail.hasSuffix(current) {
         let edit = TextEdit(deleteCount: current.count, insert: correction.original + correction.delimiter)
         // Undoing a different word means "I meant what I typed": it is kept from now on.
         // Undoing a capital, an apostrophe or an accent ("I", "don't", "más") is a one-off;
@@ -539,17 +564,28 @@ final class TypingSession {
 
   /// The host moved the cursor or changed the text. `before` is the text it reports before
   /// the cursor; nil when it reports none.
-  func resync(before: String?) {
-    guard policy != .none, let before, before != tail else { return }
+  func resync(before: String?, preservingTruncation: Bool = false) {
+    guard policy != .none, let before else { return }
+    if before == tail {
+      if !preservingTruncation, before.count < Self.tailLimit, before.first?.isNewline != true {
+        tailTruncated = false
+      }
+      return
+    }
     // The host can return the entire paragraph even though we kept only its trailing text.
     if tail.count >= Self.tailLimit, before.suffix(Self.tailLimit) == tail.suffix(Self.tailLimit) { return }
+    let wasTruncated = tailTruncated
     reset()
+    tailTruncated = before.count > TypingSession.tailLimit
+      || before.first?.isNewline == true
+      || (preservingTruncation && wasTruncated)
     tail = String(before.suffix(TypingSession.tailLimit))
     tailPoints = [CGPoint?](repeating: nil, count: tail.count)
   }
 
   func reset() {
     tail = ""
+    tailTruncated = false
     tailPoints = []
     previousWord = nil
     lastCorrection = nil
@@ -577,6 +613,7 @@ final class TypingSession {
     if tail.count > TypingSession.tailLimit * 2 {
       tail = String(tail.suffix(TypingSession.tailLimit))
       tailPoints = Array(tailPoints.suffix(TypingSession.tailLimit))
+      tailTruncated = true
     }
   }
 

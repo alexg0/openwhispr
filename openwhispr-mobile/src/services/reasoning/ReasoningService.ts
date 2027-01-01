@@ -1,5 +1,7 @@
 import type { ReasoningRequest, ReasoningResponse, ReasoningRoutingOptions } from '../../types';
 import type { InferenceSelection } from '@/lib/mobileProviders';
+import { DEFAULT_CLEANUP_PROMPT } from '@/config/prompts/registry';
+import { appendCustomStyleToTemplate } from '@/lib/keyboardStyleRules';
 import { buildProviderPrompt, stripThinkingTags } from './buildProviderPrompt';
 import { validateCustomJson } from '@/lib/dictationProfiles';
 import { api } from '../../lib/apiClient';
@@ -51,13 +53,16 @@ interface CallApiOptions {
   customDictionary?: string[];
   sharedDictionary?: string[];
   tone?: string;
+  customStyle?: string;
+  fromStyleRule?: boolean;
   agentName?: string;
   purpose?: 'translation';
   signal?: AbortSignal;
   timeoutMs?: number;
   /**
-   * Cleanup keeps the dictated text when the server returns none. A chat answer must not, or the
-   * whole prompt, notes included, would show as the answer.
+   * Cleanup keeps the dictated text when the server returns none. A chat answer or generated notes
+   * must not, or the whole prompt, notes included, would show as the answer or be saved as the
+   * summary.
    */
   keepTextOnEmptyReply?: boolean;
 }
@@ -128,9 +133,17 @@ export class ReasoningService {
       if (options.sharedDictionary && options.sharedDictionary.length > 0) {
         body.sharedDictionary = options.sharedDictionary;
       }
-      // A custom cleanup prompt is the user's own instruction, which the tone's priority sentence
-      // would override, so it goes without one, as buildProviderPrompt does on the other routes.
-      if (options.customPrompt) {
+      const trimmedCustomStyle = options.customStyle?.trim();
+      if (trimmedCustomStyle) {
+        // Layer custom style onto the default cleanup template, matching desktop
+        // resolveCloudCleanupTonePayload; the API still substitutes {{agentName}} and appends
+        // language and dictionary.
+        body.customPrompt = appendCustomStyleToTemplate(DEFAULT_CLEANUP_PROMPT, trimmedCustomStyle);
+      } else if (options.fromStyleRule && options.tone && options.tone !== 'default') {
+        body.tone = options.tone;
+      } else if (options.customPrompt) {
+        // A custom cleanup prompt is the user's own instruction, which the tone's priority sentence
+        // would override, so it goes without one, as buildProviderPrompt does on the other routes.
         body.customPrompt = options.customPrompt;
       } else if (options.tone && options.tone !== 'default') {
         body.tone = options.tone;
@@ -191,6 +204,8 @@ export class ReasoningService {
       signal,
       timeoutMs,
       tone,
+      customStyle,
+      fromStyleRule,
       agentName,
       purpose,
       routing,
@@ -334,8 +349,12 @@ export class ReasoningService {
       signal,
       timeoutMs,
       tone,
+      customStyle,
+      fromStyleRule,
       agentName,
       purpose,
+      // Notes and titles are written from the reply alone: the input is never a stand-in for it.
+      keepTextOnEmptyReply: scope !== 'notes',
     });
   }
 

@@ -2,13 +2,14 @@ import Foundation
 import CoreFoundation
 
 /// What one dictation sends: the snapshot it started with, its job id, the tone and translation
-/// target the user picked in the keyboard, and the session cookie read from the shared Keychain item.
+/// target the user picked in the keyboard, and the session cookie (or the user's own OpenAI key)
+/// read from the shared Keychain item.
 struct DirectRequestContext: Equatable {
   let config: DirectDictationConfig
   let jobId: String
   /// "default" | "formal" | "casual" | "very_casual" | "excited"
   let tone: String
-  /// The Cookie header value, verbatim.
+  /// The Cookie header value, verbatim; empty for an OpenAI take.
   let cookie: String
   /// A language registry code ("es", "zh-TW"); nil when translation is off.
   let translationTarget: String?
@@ -17,11 +18,38 @@ struct DirectRequestContext: Equatable {
   /// The take is a spoken instruction for the voice assistant: transcribed as spoken, with no
   /// cleanup, since the assistant reads it and nothing of it is typed.
   var isAssistantInstruction = false
+  /// Active custom style rule captured at take start, if any.
+  var styleRule: DirectStyleRule? = nil
+  /// The user's OpenAI key, set only for an OpenAI take. Never written to a record or upload body.
+  var providerKey: String? = nil
+
+  var effectiveLanguage: String? {
+    if let styleRule {
+      return styleRule.resolvedSttLanguage(fallback: config.language)
+    }
+    return config.language
+  }
+
+  var effectiveCleanupLanguage: String? {
+    if let styleRule {
+      return styleRule.resolvedCleanupLanguage(fallback: config.cleanup.language)
+    }
+    return config.cleanup.language
+  }
+
+  var skipsCleanup: Bool { styleRule?.mode == "raw" }
+
+  var effectiveCustomStyle: String? {
+    styleRule?.normalizedCustomStyle
+  }
 }
 
-/// A request was asked for with a snapshot that has no server: a Local take.
 enum DirectRequestError: Error, Equatable {
+  /// The snapshot has no OpenWhispr server: a Local or OpenAI take.
   case notCloud
+  /// An OpenAI snapshot without cleanup was asked for a cleanup request.
+  case cleanupOff
+  case missingProviderCredential
 }
 
 enum TranscribeOutcome: Equatable {
@@ -35,7 +63,10 @@ enum TranscribeOutcome: Equatable {
   case policyBlocked
   /// 429
   case limitReached
-  /// 408 and 5xx.
+  /// OpenAI turned the key down, has no such model for it, or its credit is used up: only the
+  /// user can fix that.
+  case providerRefused
+  /// 408, 5xx, OpenAI's rate limit, and status 0 for a transport error.
   case retryable
   /// Any other status.
   case rejected
@@ -62,6 +93,12 @@ enum DirectDictationRequests {
   /// Ordered multipart text fields, as the spec's "The request" lists them.
   static func transcribeFields(_ context: DirectRequestContext) -> [(name: String, value: String)] {
     let config = context.config
+    if let model = config.openAIModel {
+      var fields = [("model", model)]
+      if let language = context.effectiveLanguage, language != "auto" { fields.append(("language", language)) }
+      if !config.dictionary.prompt.isEmpty { fields.append(("prompt", config.dictionary.prompt)) }
+      return fields
+    }
     var fields: [(name: String, value: String)] = [
       ("clientType", "mobile"),
       ("requestContext", "keyboard"),
@@ -69,17 +106,23 @@ enum DirectDictationRequests {
       ("jobId", context.jobId),
       ("clientTranscriptionId", context.jobId),
     ]
-    if let language = config.language { fields.append(("language", language)) }
+    if let language = context.effectiveLanguage { fields.append(("language", language)) }
     if !config.dictionary.prompt.isEmpty { fields.append(("prompt", config.dictionary.prompt)) }
+    let usesCustomStyleReason =
+      config.cleanup.toneApplies
+      && context.effectiveCustomStyle != nil
+      && config.cleanup.customStyleTemplate != nil
     // The endpoint's cleanup takes flags only, so a custom prompt's cleanup is a request of its own.
-    guard config.cleanup.enabled, config.cleanup.customPrompt == nil, !context.isAssistantInstruction, context.tone != "raw"
+    guard config.cleanup.enabled, config.cleanup.customPrompt == nil,
+      !context.isAssistantInstruction, !context.skipsCleanup, !usesCustomStyleReason,
+      context.tone != "raw"
     else { return fields }
 
     fields.append(("cleanup", "full"))
     fields.append(("cleanupEnabled", "1"))
     fields.append(("cleanupTimeoutMs", cleanupTimeoutMs))
     // Pass spoken language only; omit cleanupLocale (UI locale) so the API uses the default English base prompt.
-    if let language = config.cleanup.language {
+    if let language = context.effectiveCleanupLanguage {
       fields.append(("cleanupLanguage", language))
     }
     if !config.dictionary.personal.isEmpty {
@@ -99,7 +142,12 @@ enum DirectDictationRequests {
     _ context: DirectRequestContext, audioURL: URL, bodyURL: URL, boundary: String
   ) throws -> URLRequest {
     // Before the body is written: nothing of a Local take is ever prepared for sending.
-    let base = try cloudBaseURL(context)
+    let requestBase: URLRequest
+    if context.config.isOpenAI {
+      requestBase = try openAIRequest(context, path: "audio/transcriptions", timeout: transcribeTimeout)
+    } else {
+      requestBase = baseRequest(context, base: try cloudBaseURL(context), path: "api/transcribe", timeout: transcribeTimeout)
+    }
     let audio = try FileHandle(forReadingFrom: audioURL)
     defer { try? audio.close() }
     FileManager.default.createFile(atPath: bodyURL.path, contents: nil)
@@ -121,7 +169,7 @@ enum DirectDictationRequests {
     try body.write(contentsOf: Data("\r\n--\(boundary)--\r\n".utf8))
 
     // The server's parser takes everything after `boundary=`, so it goes last and unquoted.
-    var request = baseRequest(context, base: base, path: "api/transcribe", timeout: transcribeTimeout)
+    var request = requestBase
     request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
     return request
   }
@@ -129,6 +177,22 @@ enum DirectDictationRequests {
   /// The cleanup pass the app runs when the transcribe request comes back without one, which with a
   /// custom prompt is every time.
   static func makeReasonRequest(_ context: DirectRequestContext, rawText: String) throws -> URLRequest {
+    if context.config.isOpenAI {
+      guard let cleanup = context.config.openAICleanup else { throw DirectRequestError.cleanupOff }
+      var request = try openAIRequest(context, path: "chat/completions", timeout: reasonTimeout)
+      request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      let instructions = cleanup.instructions(tone: context.tone, styleRule: context.styleRule)
+      var payload: [String: Any] = [
+        "model": cleanup.model,
+        "messages": [
+          ["role": "system", "content": instructions],
+          ["role": "user", "content": DirectAppleCleanup.buildUserPrompt(rawText)],
+        ],
+      ]
+      if let temperature = cleanup.temperature { payload["temperature"] = temperature }
+      request.httpBody = try JSONSerialization.data(withJSONObject: payload, options: [.withoutEscapingSlashes])
+      return request
+    }
     let base = try cloudBaseURL(context)
     let config = context.config
     var payload: [String: Any] = [
@@ -140,12 +204,16 @@ enum DirectDictationRequests {
     if !config.dictionary.personal.isEmpty { payload["customDictionary"] = config.dictionary.personal }
     if !config.dictionary.shared.isEmpty { payload["sharedDictionary"] = config.dictionary.shared }
     // Pass spoken language only; omit locale (UI locale) so the API uses the default English base prompt.
-    if let language = config.cleanup.language {
+    if let language = context.effectiveCleanupLanguage {
       payload["language"] = language
     }
-    // A custom prompt is the user's own instruction, which the tone's priority sentence would
-    // override, so it goes without one, as the app's cleanup request does.
-    if let prompt = config.cleanup.customPrompt {
+    if config.cleanup.toneApplies, let customStyle = context.effectiveCustomStyle,
+      let template = config.cleanup.customStyleTemplate, !template.isEmpty
+    {
+      payload["customPrompt"] = "\(template)\n\n\(DirectStyleRule.formatCleanupBlock(customStyle))"
+    } else if let prompt = config.cleanup.customPrompt {
+      // A custom prompt is the user's own instruction, which the tone's priority sentence would
+      // override, so it goes without one, as the app's cleanup request does.
       payload["customPrompt"] = prompt
       if let name = config.cleanup.agentName { payload["agentName"] = name }
     } else if let tone = appliedTone(context) {
@@ -166,9 +234,10 @@ enum DirectDictationRequests {
   static func makeTranslateRequest(_ context: DirectRequestContext, text: String) throws -> URLRequest? {
     let base = try cloudBaseURL(context)
     let translation = context.config.translation
+    let sourceLanguage = context.effectiveCleanupLanguage ?? context.effectiveLanguage
     guard translation.enabled, !translation.prompt.isEmpty,
       let target = context.translationTarget, let label = context.translationLabel,
-      !isSameLanguage(context.config.language, target)
+      !isSameLanguage(sourceLanguage, target)
     else { return nil }
     let payload: [String: Any] = [
       "text": text,
@@ -183,16 +252,24 @@ enum DirectDictationRequests {
     return request
   }
 
-  static func parseTranscribe(status: Int, body: Data) -> TranscribeOutcome {
+  static func parseTranscribe(status: Int, body: Data, isOpenAI: Bool = false) -> TranscribeOutcome {
+    if isOpenAI {
+      switch status {
+      case 401, 402, 403, 404: return .providerRefused
+      case 429: return isOpenAIRetryable(status: status, body: body) ? .retryable : .providerRefused
+      default: break
+      }
+    }
     switch status {
     case 200..<300:
       guard let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else {
         return .unclassified
       }
       let original = firstText(object, ["originalText", "original_text", "rawText", "raw_text", "rawTranscript", "raw_transcript"])
-      guard let text = firstText(object, ["text", "cleanedText", "cleaned_text", "transcript"]) ?? original else {
+      guard let rawText = firstText(object, ["text", "cleanedText", "cleaned_text", "transcript"]) ?? original else {
         return .unclassified
       }
+      let text = isOpenAI ? rawText.trimmingCharacters(in: .whitespacesAndNewlines) : rawText
       let applied = (object["cleanupApplied"] ?? object["cleanup_applied"]) as? Bool
       func milliseconds(_ keys: [String]) -> Int? {
         keys.lazy.compactMap { key -> Int? in
@@ -218,15 +295,43 @@ enum DirectDictationRequests {
     case 408, 500..<600:
       return .retryable
     default:
-      return .rejected
+      return isTransient(status) ? .retryable : .rejected
     }
   }
 
-  /// The cleaned text from a 200 `/api/reason` answer, else nil.
-  static func parseReason(status: Int, body: Data) -> String? {
+  /// Worth asking again: no answer, a timeout, a rate limit or a server failure.
+  static func isTransient(_ status: Int) -> Bool {
+    status == 0 || status == 408 || status == 429 || (500..<600).contains(status)
+  }
+
+  /// OpenAI answers 429 both to a rate limit and to an account out of credit, told apart by the
+  /// error's `code` and `type`.
+  static func isOpenAIRetryable(status: Int, body: Data) -> Bool {
+    guard status == 429, let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
+      let error = object["error"] as? [String: Any]
+    else { return isTransient(status) }
+    let billingErrors = ["insufficient_quota", "billing_hard_limit_reached"]
+    return !["code", "type"].contains {
+      guard let value = error[$0] as? String else { return false }
+      return billingErrors.contains(value)
+    }
+  }
+
+  /// The cleaned text from a 200 `/api/reason` or OpenAI `/v1/chat/completions` answer, else nil.
+  static func parseReason(status: Int, body: Data, isOpenAI: Bool = false) -> String? {
     guard (200..<300).contains(status),
       let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
     else { return nil }
+    if isOpenAI {
+      // A reply cut off at the token limit would lose the end of the dictation.
+      guard let choice = (object["choices"] as? [[String: Any]])?.first,
+        choice["finish_reason"] as? String != "length",
+        let message = choice["message"] as? [String: Any],
+        let rawContent = firstText(message, ["content"])
+      else { return nil }
+      let cleaned = DirectAppleCleanup.stripThinkingTags(rawContent)
+      return cleaned.isEmpty ? nil : cleaned
+    }
     return firstText(object, ["text"])
   }
 
@@ -252,13 +357,23 @@ enum DirectDictationRequests {
     switch context.config.engine {
     case let .cloud(apiBaseURL):
       return apiBaseURL
-    case .local:
+    case .local, .openAI:
       // Only the assistant's instruction leaves a Local snapshot; its dictation never does.
       guard context.isAssistantInstruction, let apiBaseURL = context.config.assistant?.apiBaseURL else {
         throw DirectRequestError.notCloud
       }
       return apiBaseURL
     }
+  }
+
+  private static func openAIRequest(_ context: DirectRequestContext, path: String, timeout: TimeInterval) throws -> URLRequest {
+    guard let key = context.providerKey, !key.isEmpty else { throw DirectRequestError.missingProviderCredential }
+    // Pinned here, never read from the snapshot, so the key can't be sent anywhere else.
+    var request = URLRequest(url: URL(string: "https://api.openai.com/v1/\(path)")!, timeoutInterval: timeout)
+    request.httpMethod = "POST"
+    request.httpShouldHandleCookies = false
+    request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+    return request
   }
 
   static func baseRequest(_ context: DirectRequestContext, base: URL, path: String, timeout: TimeInterval) -> URLRequest {
@@ -275,8 +390,16 @@ enum DirectDictationRequests {
   }
 
   private static func appliedTone(_ context: DirectRequestContext) -> String? {
-    guard context.config.cleanup.toneApplies, !context.tone.isEmpty,
-          context.tone != "default", context.tone != "raw" else { return nil }
+    guard context.config.cleanup.toneApplies, !context.skipsCleanup, context.effectiveCustomStyle == nil else {
+      return nil
+    }
+    if let rule = context.styleRule {
+      guard rule.mode == "preset", let ruleTone = rule.tone, !ruleTone.isEmpty, ruleTone != "default" else {
+        return nil
+      }
+      return ruleTone
+    }
+    guard !context.tone.isEmpty, context.tone != "default", context.tone != "raw" else { return nil }
     return context.tone
   }
 

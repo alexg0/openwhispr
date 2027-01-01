@@ -189,6 +189,8 @@ public class AppGroupStorageModule: Module {
 
     Constant("supportsKeyboardDirectPauseAudio") { true }
     Constant("supportsKeyboardAppleCleanup") { true }
+    Constant("supportsKeyboardLeftHandedMode") { true }
+    Constant("supportsKeyboardChinesePinyin") { true }
 
     Events(
       "onRecordingStopped",
@@ -713,7 +715,32 @@ public class AppGroupStorageModule: Module {
     }
 
     Function("setKeyboardSessionCredential") { (cookie: String?) -> Bool in
-      self.writeKeyboardSessionCredential(cookie)
+      self.writeKeyboardCredential(
+        cookie, service: Self.keyboardSessionService, account: Self.keyboardSessionAccount
+      )
+    }
+
+    Function("setKeyboardOpenAICredential") { (credential: String?) -> Bool in
+      guard let defaults = UserDefaults(suiteName: self.appGroupId) else { return false }
+      if let credential, !credential.isEmpty,
+        defaults.bool(forKey: Self.keyboardOpenAIReadyKey),
+        self.readKeyboardCredential(
+          service: Self.keyboardOpenAIService, account: Self.keyboardOpenAIAccount
+        ) == Data(credential.utf8)
+      {
+        return true
+      }
+      // Cleared first, so the keyboard stops using the key even if the Keychain refuses the change.
+      defaults.removeObject(forKey: Self.keyboardOpenAIReadyKey)
+      defaults.synchronize()
+      let ok = self.writeKeyboardCredential(
+        credential, service: Self.keyboardOpenAIService, account: Self.keyboardOpenAIAccount
+      )
+      if ok, let credential, !credential.isEmpty {
+        defaults.set(true, forKey: Self.keyboardOpenAIReadyKey)
+        defaults.synchronize()
+      }
+      return ok
     }
 
     // Words the keyboard judged were fixed after a take; reading empties the file.
@@ -790,6 +817,21 @@ public class AppGroupStorageModule: Module {
       // already configured as keyboards.
       let modes = UITextInputMode.activeInputModes
       return modes.compactMap { $0.primaryLanguage }
+    }
+
+    // Checks iOS's AppleKeyboards list for THIS build's exact keyboard extension
+    // bundle identifier (e.g. com.gizmolabs.openwhispr.keyboard or .preview.keyboard),
+    // avoiding false positives from other multilingual ("mul") keyboards such as
+    // Wispr Flow, Raycast, Function, or another OpenWhispr build on the same device.
+    // Returns nil when AppleKeyboards is unavailable so JS can fall back to activeInputModes.
+    Function("isKeyboardExtensionEnabled") { () -> Bool? in
+      CFPreferencesAppSynchronize(kCFPreferencesAnyApplication)
+      let keyboardBundleId = "\(self.appBundleId).keyboard"
+      guard let rawKeyboards = UserDefaults.standard.array(forKey: "AppleKeyboards") else {
+        return nil
+      }
+      let keyboards = rawKeyboards.compactMap { $0 as? String }
+      return keyboards.contains(keyboardBundleId)
     }
 
     AsyncFunction("returnToPreviousApp") { (promise: Promise) in
@@ -1605,23 +1647,21 @@ public class AppGroupStorageModule: Module {
     }
     if !engineAlreadyRunning {
       do {
+        let isCancelled = { self.isDarwinStartCancelled(trigger: trigger) }
         if pausesOtherAudio {
           do {
-            try configureAudioSessionForCapture(mixesWithOthers: false, isCancelled: {
-              self.isDarwinStartCancelled(trigger: trigger)
-            })
+            try configureAudioSessionForCapture(mixesWithOthers: false, isCancelled: isCancelled)
           } catch {
+            if error is CancellationError || isDarwinStartCancelled(trigger: trigger) {
+              throw error
+            }
             // iOS can refuse to interrupt others from the background; record over them.
             logMarker("startRecording.pauseRefused", extra: "err=\(error.localizedDescription)")
             takePausedOtherAudio = false
-            try configureAudioSessionForCapture(isCancelled: {
-              self.isDarwinStartCancelled(trigger: trigger)
-            })
+            try configureAudioSessionForCapture(isCancelled: isCancelled)
           }
         } else {
-          try configureAudioSessionForCapture(isCancelled: {
-            self.isDarwinStartCancelled(trigger: trigger)
-          })
+          try configureAudioSessionForCapture(isCancelled: isCancelled)
         }
       } catch {
         if error is CancellationError || isDarwinStartCancelled(trigger: trigger) {
@@ -1703,7 +1743,7 @@ public class AppGroupStorageModule: Module {
     addDarwinStopObserver()
     startMeteringTimer()
     startKeepAliveHeartbeat()
-    refreshKeepAliveHeartbeat()
+    updateKeepAliveHeartbeat()
     // The idle time counts from the end of the take.
     stopWarmMicIdleTimer()
 
@@ -1831,7 +1871,7 @@ public class AppGroupStorageModule: Module {
 
     // Taken before the mic is released or its session deactivated: a "Right after" release must
     // not suspend the app before the transcript is handed over.
-    if fileUrl != nil, case .transcribe = stopOutcome {
+    if fileUrl != nil, !cancelledForFallback, case .transcribe = stopOutcome {
       endBackgroundTask()
       backgroundTaskId = UIApplication.shared.beginBackgroundTask(withName: "OpenWhisprTranscription") {
         self.endBackgroundTask()
@@ -1849,7 +1889,9 @@ public class AppGroupStorageModule: Module {
       logMarker("stopRecording.leftToTeardown", extra: "reason=\(reason)")
     } else if relinquishWarmMic || closesMic || !engineRunning {
       releaseWarmMic(
-        reason: cancelledForFallback ? "stopRecording.cancelledForFallback" : (shouldReleaseWarmMic ? "stopRecording.zeroFrames" : "takeEnded"),
+        reason: cancelledForFallback
+          ? "stopRecording.cancelledForFallback"
+          : (shouldReleaseWarmMic ? "stopRecording.zeroFrames" : "takeEnded"),
         notifyOthers: !cancelledForFallback
       )
     } else if takePausedOtherAudio {
@@ -1857,7 +1899,7 @@ public class AppGroupStorageModule: Module {
     } else {
       setWarmMicState(isWarm: true)
       startKeepAliveHeartbeat()
-      refreshKeepAliveHeartbeat()
+      updateKeepAliveHeartbeat()
       resetWarmMicIdleTimer()
     }
 
@@ -3352,8 +3394,8 @@ public class AppGroupStorageModule: Module {
   }
 
   private func resetWarmMicIdleTimer() {
-    let generation = nextWarmMicIdleTimerGeneration()
     let seconds = warmMicIdleSeconds()
+    let generation = nextWarmMicIdleTimerGeneration()
     let reset = { [weak self] in
       guard let self, self.isCurrentWarmMicIdleTimerGeneration(generation) else { return }
       self.warmMicIdleTimer?.invalidate()
@@ -3434,6 +3476,13 @@ public class AppGroupStorageModule: Module {
   private func refreshKeepAliveHeartbeat() {
     keepAliveHeartbeatLock.lock()
     defer { keepAliveHeartbeatLock.unlock() }
+    updateKeepAliveHeartbeatLocked()
+  }
+
+  private func updateKeepAliveHeartbeat() {
+    keepAliveHeartbeatLock.lock()
+    defer { keepAliveHeartbeatLock.unlock() }
+    guard keepAliveHeartbeatActive else { return }
     updateKeepAliveHeartbeatLocked()
   }
 
@@ -3626,6 +3675,9 @@ extension AppGroupStorageModule {
   // Must match KeyboardCredentialStore in plugins/keyboard-extension/ios (a Jest test compares them).
   static let keyboardSessionService = "com.openwhispr.keyboard-session"
   static let keyboardSessionAccount = "cookie"
+  static let keyboardOpenAIService = "com.openwhispr.keyboard-openai"
+  static let keyboardOpenAIAccount = "api-key"
+  static let keyboardOpenAIReadyKey = "keyboard_openai_credential_ready"
 
   /// Streams the raw take into a WAV file with a 44-byte header, never loading it whole.
   static func wrapPcmAsWav(pcmPath: String, wavPath: String) -> Bool {
@@ -3666,22 +3718,35 @@ extension AppGroupStorageModule {
     }
   }
 
-  /// One Keychain item in the App Group's access group, so the keyboard can read the session
+  /// One Keychain item in the App Group's access group, so the keyboard can read the credential
   /// without a new entitlement and the app's other items stay out of its reach. A nil or empty
-  /// cookie deletes it.
-  func writeKeyboardSessionCredential(_ cookie: String?) -> Bool {
-    let item: [String: Any] = [
+  /// value deletes it.
+  private func keyboardCredentialQuery(service: String, account: String) -> [String: Any] {
+    [
       kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: Self.keyboardSessionService,
-      kSecAttrAccount as String: Self.keyboardSessionAccount,
+      kSecAttrService as String: service,
+      kSecAttrAccount as String: account,
       kSecAttrAccessGroup as String: appGroupId,
     ]
-    guard let cookie, !cookie.isEmpty else {
+  }
+
+  private func readKeyboardCredential(service: String, account: String) -> Data? {
+    var query = keyboardCredentialQuery(service: service, account: account)
+    query[kSecReturnData as String] = true
+    query[kSecMatchLimit as String] = kSecMatchLimitOne
+    var found: CFTypeRef?
+    guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess else { return nil }
+    return found as? Data
+  }
+
+  func writeKeyboardCredential(_ credential: String?, service: String, account: String) -> Bool {
+    let item = keyboardCredentialQuery(service: service, account: account)
+    guard let credential, !credential.isEmpty else {
       let status = SecItemDelete(item as CFDictionary)
       return status == errSecSuccess || status == errSecItemNotFound
     }
     let value: [String: Any] = [
-      kSecValueData as String: Data(cookie.utf8),
+      kSecValueData as String: Data(credential.utf8),
       kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
     ]
     let updated = SecItemUpdate(item as CFDictionary, value as CFDictionary)

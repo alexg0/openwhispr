@@ -18,7 +18,9 @@ const USER_DATA_ENTRIES = [
   ...sqliteFiles("transcriptions.db"),
   ...sqliteFiles("transcriptions-dev.db"),
   ...sqliteFiles("meta-activation.db"),
+  ...sqliteFiles("desktop-routines.db"),
   "audio",
+  "captures",
   "notes",
   "logs",
   ".env",
@@ -46,6 +48,7 @@ const USER_DATA_ENTRIES = [
   "skills",
   "skill-versions",
   "sidecar-pids",
+  "voice-harness",
   ".bundle-migrated",
   ".bundle-migrated-dismissed",
   ".gpu-pack-migration-notice",
@@ -53,6 +56,7 @@ const USER_DATA_ENTRIES = [
   ".whisper-gpu-retry-version",
   ".linux-system-audio-restore-token.json",
   ".gnome-cancel-shortcut-approval",
+  "mac-app-control-targets.json",
 ];
 
 // Preserved across wipes: audit trail, wipe token/notice state, and Globe key
@@ -74,6 +78,7 @@ const MODEL_CACHE_ROOT_ENTRIES = [
   "diarization-models",
   "models",
   "whisper-vad",
+  "voice-models",
 ];
 const MODEL_CACHE_ENTRIES = [...MODEL_CACHE_ROOT_ENTRIES, "embedding-models"];
 const TEMP_PREFIXES = [

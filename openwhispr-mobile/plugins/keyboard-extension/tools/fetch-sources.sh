@@ -28,12 +28,14 @@ bg_fetch leipzig-spa-wiki "$L/spa_wikipedia_2021_1M.tar.gz" corpus.tar.gz
 bg_fetch leipzig-fra-news "$L/fra_news_2020_1M.tar.gz" corpus.tar.gz
 bg_fetch leipzig-fra-web "$L/fra-fr_web_2013_1M.tar.gz" corpus.tar.gz
 bg_fetch leipzig-fra-wiki "$L/fra_wikipedia_2021_1M.tar.gz" corpus.tar.gz
+bg_fetch leipzig-zho-wiki "$L/zho_wikipedia_2018_1M.tar.gz" corpus.tar.gz
 bg_fetch leipzig-rus-wiki "$L/rus_wikipedia_2021_1M.tar.gz" corpus.tar.gz
 bg_fetch leipzig-ukr-wiki "$L/ukr_wikipedia_2021_1M.tar.gz" corpus.tar.gz
 bg_fetch tatoeba-eng https://downloads.tatoeba.org/exports/per_language/eng/eng_sentences.tsv.bz2 sentences.tsv.bz2
 bg_fetch tatoeba-deu https://downloads.tatoeba.org/exports/per_language/deu/deu_sentences.tsv.bz2 sentences.tsv.bz2
 bg_fetch tatoeba-spa https://downloads.tatoeba.org/exports/per_language/spa/spa_sentences.tsv.bz2 sentences.tsv.bz2
 bg_fetch tatoeba-fra https://downloads.tatoeba.org/exports/per_language/fra/fra_sentences.tsv.bz2 sentences.tsv.bz2
+bg_fetch tatoeba-cmn https://downloads.tatoeba.org/exports/per_language/cmn/cmn_sentences.tsv.bz2 sentences.tsv.bz2
 bg_fetch tatoeba-rus https://downloads.tatoeba.org/exports/per_language/rus/rus_sentences.tsv.bz2 sentences.tsv.bz2
 bg_fetch tatoeba-ukr https://downloads.tatoeba.org/exports/per_language/ukr/ukr_sentences.tsv.bz2 sentences.tsv.bz2
 # Benchmark sources (independent of the bundle)
@@ -43,6 +45,7 @@ for s in train dev test; do
   fetch ud-de-gsd "$U/UD_German-GSD/master/de_gsd-ud-$s.conllu" "$s.conllu"
   fetch ud-es-gsd "$U/UD_Spanish-GSD/master/es_gsd-ud-$s.conllu" "$s.conllu"
   fetch ud-fr-gsd "$U/UD_French-GSD/master/fr_gsd-ud-$s.conllu" "$s.conllu"
+  fetch ud-zh-gsdsimp "$U/UD_Chinese-GSDSimp/master/zh_gsdsimp-ud-$s.conllu" "$s.conllu"
   fetch ud-ru-gsd "$U/UD_Russian-GSD/master/ru_gsd-ud-$s.conllu" "$s.conllu"
   fetch ud-uk-parlamint "$U/UD_Ukrainian-ParlaMint/master/uk_parlamint-ud-$s.conllu" "$s.conllu"
 done
@@ -50,6 +53,7 @@ fetch ud-en-ewt "$U/UD_English-EWT/master/LICENSE.txt" LICENSE.txt
 fetch ud-de-gsd "$U/UD_German-GSD/master/LICENSE.txt" LICENSE.txt
 fetch ud-es-gsd "$U/UD_Spanish-GSD/master/LICENSE.txt" LICENSE.txt
 fetch ud-fr-gsd "$U/UD_French-GSD/master/LICENSE.txt" LICENSE.txt
+fetch ud-zh-gsdsimp "$U/UD_Chinese-GSDSimp/master/LICENSE.txt" LICENSE.txt
 fetch ud-ru-gsd "$U/UD_Russian-GSD/master/LICENSE.txt" LICENSE.txt
 fetch ud-uk-parlamint "$U/UD_Ukrainian-ParlaMint/master/LICENSE.txt" LICENSE.txt
 H=https://raw.githubusercontent.com/hermitdave/FrequencyWords/master
@@ -57,6 +61,7 @@ fetch opensubtitles-freq "$H/content/2018/en/en_50k.txt" en_50k.txt
 fetch opensubtitles-freq "$H/content/2018/de/de_50k.txt" de_50k.txt
 fetch opensubtitles-freq "$H/content/2018/es/es_50k.txt" es_50k.txt
 fetch opensubtitles-freq "$H/content/2018/fr/fr_50k.txt" fr_50k.txt
+fetch opensubtitles-freq "$H/content/2018/zh_cn/zh_cn_50k.txt" zh_cn_50k.txt
 fetch opensubtitles-freq "$H/content/2018/ru/ru_50k.txt" ru_50k.txt
 fetch opensubtitles-freq "$H/LICENSE" LICENSE
 fetch wikipedia-misspellings-en "https://en.wikipedia.org/wiki/Wikipedia:Lists_of_common_misspellings/For_machines?action=raw" list.txt

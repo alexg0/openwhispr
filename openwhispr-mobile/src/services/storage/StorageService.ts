@@ -13,8 +13,13 @@ import { clearProviderCredentials } from '../providers/ProviderCredentials';
 export interface StoredAgentSession {
   inferenceRoute?: InferenceSelection;
   sessionId: string;
+  selectedText?: string;
+  selectedTextInFirstTurn?: boolean;
   messages: { role: 'user' | 'assistant'; content: string }[];
   versions: string[];
+  dispositions?: ('draft' | 'answer')[];
+  answers?: boolean;
+  userContext?: { text: string; noteIds: number[] };
   lastActivityAtMs: number;
   latestRequestId: string | null;
 }

@@ -54,6 +54,14 @@ enum EmojiCategoryID: String, CaseIterable {
     case (.objects, .ukrainian): return "Предмети"
     case (.symbols, .ukrainian): return "Символи"
     case (.flags, .ukrainian): return "Прапори"
+    case (.smileys, .chinese): return "表情符号与人物"
+    case (.animals, .chinese): return "动物与自然"
+    case (.food, .chinese): return "食物与饮料"
+    case (.activity, .chinese): return "活动"
+    case (.travel, .chinese): return "旅行与地点"
+    case (.objects, .chinese): return "物体"
+    case (.symbols, .chinese): return "符号"
+    case (.flags, .chinese): return "旗帜"
     }
   }
 }
@@ -187,9 +195,15 @@ final class EmojiCatalog {
 
   // MARK: Names and search
 
+  /// The language whose names and keywords the file has for a typing language: Chinese has
+  /// none of its own yet, and its search is typed in Latin letters, so it reads the English.
+  static func dataLanguage(_ language: TypingLanguage) -> TypingLanguage {
+    language == .chinese ? .english : language
+  }
+
   /// The emoji's CLDR name ("grinning face", "grinsendes Gesicht"), for VoiceOver.
   func name(of emoji: Emoji, language: TypingLanguage) -> String {
-    let section = "names:\(language.rawValue)"
+    let section = "names:\(EmojiCatalog.dataLanguage(language).rawValue)"
     return line(emoji.index, of: section).map { String(decoding: bytes($0), as: UTF8.self) } ?? ""
   }
 
@@ -198,7 +212,7 @@ final class EmojiCatalog {
   /// starts with the query, a name that has the words, then keywords; keyboard order within each.
   func search(_ query: String, language: TypingLanguage, limit: Int) -> [Emoji] {
     let needles = EmojiCatalog.words(of: query).map { Array($0.utf8) }
-    let section = "search:\(language.rawValue)"
+    let section = "search:\(EmojiCatalog.dataLanguage(language).rawValue)"
     guard !needles.isEmpty, limit > 0, let whole = sections[section] else { return [] }
     let starts = starts(of: section)
     let joined = Array(needles.joined(separator: [0x20]))
@@ -235,6 +249,7 @@ final class EmojiCatalog {
   /// emoji named that word, a hand-picked one, or a country's flag. Nil for everything else,
   /// function words included; the table is decided in tools/build-emoji.py.
   func emoji(forWord word: String, language: TypingLanguage) -> Emoji? {
+    let language = EmojiCatalog.dataLanguage(language)
     if words[language] == nil {
       var table: [String: Int] = [:]
       for line in text(of: "words:\(language.rawValue)").split(separator: "\n") {

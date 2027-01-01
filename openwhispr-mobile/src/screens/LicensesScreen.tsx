@@ -46,17 +46,24 @@ function getLicenseEntries(): LicenseEntry[] {
       url: 'https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2',
     },
     {
+      name: 'NVIDIA Parakeet TDT-CTC 110M',
+      license: 'CC-BY-4.0',
+      copyright: '© NVIDIA Corporation',
+      note: 'On-device English speech recognition model. CoreML conversion by FluidInference.',
+      url: 'https://huggingface.co/nvidia/parakeet-tdt_ctc-110m',
+    },
+    {
       name: 'Leipzig Corpora Collection',
       license: 'CC BY 4.0',
       copyright: 'D. Goldhahn, T. Eckart and U. Quasthoff, Leipzig Corpora Collection.',
-      note: 'English, German, Spanish and French keyboard word and word-pair counts derived from the news, web and Wikipedia corpora. Building Large Monolingual Dictionaries at the Leipzig Corpora Collection (LREC 2012).',
+      note: 'English, German, Spanish, French and Simplified Chinese keyboard word and word-pair counts derived from the news, web and Wikipedia corpora. Building Large Monolingual Dictionaries at the Leipzig Corpora Collection (LREC 2012).',
       url: 'https://creativecommons.org/licenses/by/4.0/',
     },
     {
       name: 'Tatoeba',
       license: 'CC BY 2.0 FR',
       copyright: 'Tatoeba sentence contributors (tatoeba.org).',
-      note: 'English, German, Spanish and French sentence exports were converted into word and word-pair counts for the keyboard.',
+      note: 'English, German, Spanish, French and Simplified Chinese sentence exports were converted into word and word-pair counts for the keyboard.',
       url: 'https://creativecommons.org/licenses/by/2.0/fr/',
     },
     {

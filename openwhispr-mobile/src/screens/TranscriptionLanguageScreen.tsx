@@ -5,6 +5,7 @@ import { useHeaderHeight } from 'expo-router/react-navigation';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { readableColumn } from '@/components/ui/readableColumn';
 import { useConfigStore } from '@/store/useConfigStore';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { AppFont } from '@/lib/fonts';
 import { safeHaptics } from '@/lib/utils';
 import { LANGUAGES, type Language } from '@/lib/languages';
@@ -127,6 +128,7 @@ function LanguageRow({ language, isSelected, onPress }: LanguageRowProps) {
 }
 
 export default function TranscriptionLanguageScreen() {
+  const { palette } = useThemePalette();
   const updateConfig = useConfigStore((s) => s.updateConfig);
   // Held here, not re-read per tap: the store updates after an await, so quick taps would drop picks.
   const [picked, setPicked] = useState(() =>
@@ -199,7 +201,7 @@ export default function TranscriptionLanguageScreen() {
             value={query}
             onChangeText={setQuery}
             placeholder="Search languages"
-            placeholderTextColor="#9CA3AF"
+            placeholderTextColor={palette.textTertiary}
             autoCorrect={false}
             autoCapitalize="none"
             className="flex-1 text-[16px] text-label"

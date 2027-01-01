@@ -1,17 +1,149 @@
 import Cocoa
 import Carbon.HIToolbox
 
-if !AXIsProcessTrusted() {
-    guard #available(macOS 27.3, *), CGPreflightPostEventAccess() else {
-        exit(2)
+let targetBundleIdentifierOptionKey = "AXTrustedCheckOptionTargetBundleIdentifier"
+
+func isTrustedForTarget(_ app: NSRunningApplication?) -> Bool {
+    guard #available(macOS 27.3, *),
+          let bundleId = app?.bundleIdentifier,
+          !bundleId.isEmpty else {
+        return false
     }
+    let options: [String: Any] = [
+        targetBundleIdentifierOptionKey: bundleId,
+        kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: false,
+    ]
+    return AXIsProcessTrustedWithOptions(options as CFDictionary)
+}
+
+let frontmostApp = NSWorkspace.shared.frontmostApplication
+let hasGlobalTrust: Bool = {
+    if AXIsProcessTrusted() { return true }
+    if #available(macOS 27.3, *), CGPreflightPostEventAccess() { return true }
+    return false
+}()
+let hasPerAppTrust = !hasGlobalTrust && isTrustedForTarget(frontmostApp)
+
+func sanitizeSingleLine(_ value: String) -> String {
+    value
+        .replacingOccurrences(of: "\t", with: " ")
+        .replacingOccurrences(of: "\r", with: " ")
+        .replacingOccurrences(of: "\n", with: " ")
+}
+
+func isOwnOrSettingsBundle(_ bundleId: String) -> Bool {
+    if bundleId.isEmpty || bundleId == "com.apple.systempreferences" { return true }
+    if let ownId = Bundle.main.bundleIdentifier, bundleId == ownId { return true }
+    if let parentId = NSRunningApplication(processIdentifier: getppid())?.bundleIdentifier,
+       bundleId == parentId {
+        return true
+    }
+    return false
+}
+
+if !hasGlobalTrust && !hasPerAppTrust {
+    if #available(macOS 27.3, *), let app = frontmostApp {
+        let bundleId = sanitizeSingleLine(app.bundleIdentifier ?? "")
+        let name = sanitizeSingleLine(app.localizedName ?? "")
+        FileHandle.standardError.write(Data("TARGET_NOT_TRUSTED \(bundleId)\t\(name)\n".utf8))
+    }
+    exit(2)
+}
+
+// Under a global grant, post to the session tap as before. Under a macOS 27.3
+// per-app ("Choose Apps") grant, target the authorized frontmost process directly.
+func postKeyEvent(_ event: CGEvent) {
+    if hasGlobalTrust {
+        event.post(tap: .cgSessionEventTap)
+    } else if let pid = frontmostApp?.processIdentifier {
+        event.postToPid(pid)
+    }
+}
+
+func reportPerAppTargetIfNeeded() {
+    if hasPerAppTrust,
+       let bundleId = frontmostApp?.bundleIdentifier,
+       !isOwnOrSettingsBundle(bundleId) {
+        print("PASTE_TARGET \(bundleId)")
+        fflush(stdout)
+    }
+}
+
+// Locale-independent lookup for an app's top-level Edit → Paste (⌘V) menu item
+// under a macOS 27.3 per-app grant. Only inspects depth-1 items of non-Apple
+// menus so lazy submenus (Services, Open Recent, History) are never expanded.
+func findPasteMenuItem(pid: pid_t) -> AXUIElement? {
+    AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.4)
+    let appElement = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(appElement, 0.4)
+    var menuBarRef: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(appElement, kAXMenuBarAttribute as CFString, &menuBarRef) == .success,
+          let menuBarRef = menuBarRef,
+          CFGetTypeID(menuBarRef) == AXUIElementGetTypeID() else {
+        return nil
+    }
+    let menuBar = menuBarRef as! AXUIElement
+    var barItemsRef: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(menuBar, kAXChildrenAttribute as CFString, &barItemsRef) == .success,
+          let barItems = barItemsRef as? [AXUIElement] else {
+        return nil
+    }
+
+    for barItem in barItems.dropFirst() {
+        var menusRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(barItem, kAXChildrenAttribute as CFString, &menusRef) == .success,
+              let menus = menusRef as? [AXUIElement],
+              let menu = menus.first else {
+            continue
+        }
+        var itemsRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(menu, kAXChildrenAttribute as CFString, &itemsRef) == .success,
+              let items = itemsRef as? [AXUIElement] else {
+            continue
+        }
+        for item in items {
+            var cmdCharRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(item, kAXMenuItemCmdCharAttribute as CFString, &cmdCharRef) == .success,
+                  let cmdChar = cmdCharRef as? String,
+                  cmdChar.caseInsensitiveCompare("V") == .orderedSame else {
+                continue
+            }
+            var modifiersRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(item, kAXMenuItemCmdModifiersAttribute as CFString, &modifiersRef) == .success,
+                  let modifiers = modifiersRef as? Int,
+                  modifiers == 0 else {
+                continue
+            }
+            var enabledRef: CFTypeRef?
+            let enabled = AXUIElementCopyAttributeValue(
+                item,
+                kAXEnabledAttribute as CFString,
+                &enabledRef
+            ) == .success && (enabledRef as? Bool == true)
+            // Stop at the first plain ⌘V item: if Edit → Paste is disabled,
+            // do not wander into other menus.
+            return enabled ? item : nil
+        }
+    }
+    return nil
 }
 
 // Selection capture sends ⌘C and reports which app received it, so the caller
 // can tell a copied selection from a target that changed underneath it. With no
 // arguments this stays what the paste path expects: ⌘V, no output.
 let copyMode = CommandLine.arguments.contains("--copy")
-let shortcutCharacter = copyMode ? "c" : "v"
+// Image pastes must always dispatch Cmd+V instead of Chromium unicode typing.
+let forcePasteShortcut = CommandLine.arguments.contains("--force-paste-shortcut")
+let pressEnterMode = CommandLine.arguments.contains("--press-enter")
+let customShortcutChar: String? = {
+    guard let raw = argument(after: "--shortcut")?.lowercased(),
+          raw.count == 1,
+          let scalar = raw.unicodeScalars.first,
+          scalar.value >= 97 && scalar.value <= 122 else { return nil }
+    return raw
+}()
+let shiftModifier = CommandLine.arguments.contains("--shift")
+let shortcutCharacter = customShortcutChar ?? (copyMode ? "c" : "v")
 
 func argument(after flag: String) -> String? {
     guard let index = CommandLine.arguments.firstIndex(of: flag),
@@ -116,10 +248,25 @@ func type(_ chunks: [[UniChar]], into pid: pid_t) -> Bool {
     return true
 }
 
+// Standalone Return press (used when the user opts into auto-submit after paste).
+if pressEnterMode {
+    guard let keyDown = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Return), keyDown: true),
+          let keyUp = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Return), keyDown: false) else {
+        exit(1)
+    }
+    keyDown.flags = []
+    keyUp.flags = []
+    postKeyEvent(keyDown)
+    usleep(8000)
+    postKeyEvent(keyUp)
+    usleep(20000)
+    exit(0)
+}
+
 // With a paste session the transcript comes on stdin and the pasteboard still holds
 // the user's clipboard; without one the caller has already put it on the pasteboard.
-if !copyMode,
-   let browser = NSWorkspace.shared.frontmostApplication,
+if hasGlobalTrust && customShortcutChar == nil && !copyMode && !forcePasteShortcut,
+   let browser = frontmostApp,
    let bundleId = browser.bundleIdentifier, isTypedBrowser(bundleId),
    keyboardIsPlainLayout(),
    let text = pasteSession?.transcript ?? NSPasteboard.general.string(forType: .string),
@@ -189,6 +336,22 @@ guard let virtualKey = lookupVirtualKey(for: shortcutCharacter) else {
     exit(3)
 }
 
+// Standalone Cmd+<letter> (or Cmd+Shift+<letter>) shortcut for focusing or starting a chat.
+if customShortcutChar != nil {
+    guard let keyDown = CGEvent(keyboardEventSource: nil, virtualKey: virtualKey, keyDown: true),
+          let keyUp = CGEvent(keyboardEventSource: nil, virtualKey: virtualKey, keyDown: false) else {
+        exit(1)
+    }
+    let flags: CGEventFlags = shiftModifier ? [.maskCommand, .maskShift] : [.maskCommand]
+    keyDown.flags = flags
+    keyUp.flags = flags
+    postKeyEvent(keyDown)
+    usleep(8000)
+    postKeyEvent(keyUp)
+    usleep(20000)
+    exit(0)
+}
+
 // Keep in sync with PASTE_SESSION_TYPE in src/helpers/clipboard.js.
 let pasteSessionType = NSPasteboard.PasteboardType("com.openwhispr.paste-session")
 let transientType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
@@ -247,18 +410,40 @@ final class TranscriptPromise: NSObject, NSPasteboardItemDataProvider {
 }
 // End of TranscriptPromise.
 
+// Never post synthetic ⌘C into a password field, and briefly wait out extra
+// hotkey modifiers (Shift/Option/Control) so multi-modifier Rewrite shortcuts
+// do not turn ⌘C into ⌘⇧C (Copy Formatting in Word/PowerPoint) or ⌘⌥C.
+if copyMode {
+    if IsSecureEventInputEnabled() {
+        print("COPY_SECURE")
+        exit(0)
+    }
+    let conflictingModifiers: CGEventFlags = [.maskShift, .maskAlternate, .maskControl]
+    let modifierDeadline = ProcessInfo.processInfo.systemUptime + 0.45
+    while !CGEventSource.flagsState(.combinedSessionState).intersection(conflictingModifiers).isEmpty,
+          ProcessInfo.processInfo.systemUptime < modifierDeadline {
+        usleep(15000)
+    }
+    if IsSecureEventInputEnabled() {
+        print("COPY_SECURE")
+        exit(0)
+    }
+}
+
 // Resolved before the keystroke is posted: this is the app that will receive it.
-let target = copyMode ? NSWorkspace.shared.frontmostApplication : nil
+let target = copyMode ? frontmostApp : nil
 if copyMode && target == nil {
     exit(1)
 }
 
-guard let keyDown = CGEvent(keyboardEventSource: nil, virtualKey: virtualKey, keyDown: true),
-      let keyUp = CGEvent(keyboardEventSource: nil, virtualKey: virtualKey, keyDown: false) else {
-    exit(1)
-}
+// Under a per-app ("Choose Apps") grant, resolve the enabled Edit → Paste menu
+// item up front so we use exactly one delivery mechanism (zero double-paste) and
+// run AXPress off the main RunLoop when serving a TranscriptPromise (zero deadlock).
+let axPasteItem: AXUIElement? = (!copyMode && hasPerAppTrust)
+    ? frontmostApp.flatMap { findPasteMenuItem(pid: $0.processIdentifier) }
+    : nil
 
-// Written right before ⌘V, so nothing else lands on the pasteboard in between.
+// Written right before paste delivery, so nothing else lands on the pasteboard in between.
 let promise = pasteSession.map {
     TranscriptPromise(pasteboard: .general, transcript: $0.transcript, session: $0.id)
 }
@@ -266,16 +451,36 @@ if let promise = promise, !promise.write() {
     exit(1)
 }
 
-keyDown.flags = .maskCommand
-keyUp.flags = .maskCommand
-keyDown.post(tap: .cgSessionEventTap)
-let postedAt = ProcessInfo.processInfo.systemUptime
-if !copyMode {
+let postedAt: TimeInterval
+if let axPasteItem = axPasteItem {
+    postedAt = ProcessInfo.processInfo.systemUptime
+    reportPerAppTargetIfNeeded()
     reportPosted(typed: false)
+    if promise != nil {
+        DispatchQueue.global(qos: .userInteractive).async {
+            _ = AXUIElementPerformAction(axPasteItem, kAXPressAction as CFString)
+        }
+    } else {
+        _ = AXUIElementPerformAction(axPasteItem, kAXPressAction as CFString)
+        usleep(20000)
+    }
+} else {
+    guard let keyDown = CGEvent(keyboardEventSource: nil, virtualKey: virtualKey, keyDown: true),
+          let keyUp = CGEvent(keyboardEventSource: nil, virtualKey: virtualKey, keyDown: false) else {
+        exit(1)
+    }
+    keyDown.flags = .maskCommand
+    keyUp.flags = .maskCommand
+    postKeyEvent(keyDown)
+    postedAt = ProcessInfo.processInfo.systemUptime
+    if !copyMode {
+        reportPerAppTargetIfNeeded()
+        reportPosted(typed: false)
+    }
+    usleep(8000)
+    postKeyEvent(keyUp)
+    usleep(20000)
 }
-usleep(8000)
-keyUp.post(tap: .cgSessionEventTap)
-usleep(20000)
 
 if let target = target {
     print("COPY_OK \(target.processIdentifier) \(target.localizedName ?? "")")

@@ -1,4 +1,4 @@
-const { clipboard, systemPreferences } = require("electron");
+const { app, clipboard, nativeImage, systemPreferences } = require("electron");
 const { spawn, spawnSync } = require("child_process");
 const { randomUUID } = require("crypto");
 const { killProcess } = require("../utils/process");
@@ -10,7 +10,7 @@ const { getUserTempDir } = require("./safeTempDir");
 const { getLinuxSessionInfo } = require("./linuxSession");
 const { getCosmicActiveAppId } = require("./cosmicToplevel");
 const { PRIVACY_SETTINGS_URL, usesAppControlPicker } = require("./macAppControl");
-const { queryPostEventAccess } = require("./settingsWindowState");
+const { queryPostEventAccess, queryAppControlAccess } = require("./settingsWindowState");
 const { windowsPowerShellEnv } = require("./windowsPowerShell");
 
 const CACHE_TTL_MS = 30000;
@@ -47,7 +47,12 @@ const FAST_PASTE_TIMEOUT_MS = 3000;
 // pasteSessionType in resources/macos-fast-paste.swift.
 const PASTE_SESSION_TYPE = "com.openwhispr.paste-session";
 const PASTE_POSTED = /^PASTE_POSTED( typed)?$/m;
+const PASTE_TARGET_LINE = /^PASTE_TARGET ([^\r\n]+)\r?\n/m;
+const PASTE_TARGET_FINAL = /^PASTE_TARGET ([^\r\n]+)$/m;
 const PASTE_READ_VERDICT = /^PASTE_(?:READ \d+|NOT_READ|REPLACED|TYPED)$/m;
+const TARGET_NOT_TRUSTED = /^TARGET_NOT_TRUSTED ([^\t\r\n]*)\t([^\r\n]*)$/m;
+const MAX_AUTHORIZED_TARGET_BUNDLES = 20;
+const AUTHORIZED_TARGETS_FILE = "mac-app-control-targets.json";
 
 const RESTORE_DELAYS = {
   // macOS restores just after the target reads the transcript, but never sooner
@@ -163,11 +168,16 @@ class ClipboardManager {
   constructor() {
     this.accessibilityCache = { value: null, expiresAt: 0 };
     this.postEventAccess = null;
+    this.appControlScope = null;
+    this.authorizedTargetBundleIds = new Set();
+    this._authorizedTargetsLoaded = false;
     this.commandAvailabilityCache = new Map();
     this.fastPastePath = null;
     this.fastPasteChecked = false;
     this.winFastPastePath = null;
     this.winFastPasteChecked = false;
+    this.winAnnotateBinary = null;
+    this.winAnnotateChecked = false;
     this.linuxFastPastePath = null;
     this.linuxFastPasteChecked = false;
     this.portalDenied = false;
@@ -1138,8 +1148,9 @@ class ClipboardManager {
       // A restored macOS paste hands the transcript to the fast-paste binary, which
       // puts it on the pasteboard as a transient, this-Mac-only promise; a plain write
       // here would let clipboard managers and Universal Clipboard pick it up.
+      const hasFastPaste = platform === "darwin" && !!this.resolveFastPasteBinary();
       const fastPasteHoldsTranscript =
-        platform === "darwin" && shouldRestore && !!this.resolveFastPasteBinary();
+        hasFastPaste && (shouldRestore || options.transientTranscript === true);
 
       // Apps paste the clipboard; terminals given Shift+Insert (niri always sends it)
       // paste the primary selection.
@@ -1159,33 +1170,45 @@ class ClipboardManager {
       let pasteResult = { restoreComplete: Promise.resolve() };
 
       if (platform === "darwin") {
-        method = this.resolveFastPasteBinary() ? "cgevent" : "applescript";
-        this.safeLog("🔍 Checking accessibility permissions for paste operation...");
-        const hasPermissions = await this.checkAccessibilityPermissions(
-          allowClipboardFallback || options.silentAccessibilityCheck === true
-        );
-        if (options.isCancelled?.()) throw pasteCancelledError();
+        method = hasFastPaste ? "cgevent" : "applescript";
+        const useTargetAwarePaste = usesAppControlPicker() && hasFastPaste;
+        const silentCheck = allowClipboardFallback || options.silentAccessibilityCheck === true;
 
-        if (!hasPermissions) {
-          if (fastPasteHoldsTranscript) clipboard.writeText(text);
-          this.safeLog("⚠️ No accessibility permissions - text copied to clipboard only");
-          if (allowClipboardFallback) {
-            this.safeLog("✅ Clipboard fallback used (manual paste required)");
-            return {
-              restoreComplete: Promise.resolve(),
-              pasted: false,
-              reason: "accessibility-missing",
-            };
+        // On macOS 27.3+, per-app ("Choose Apps") grants are evaluated per target
+        // app, so go straight to macos-fast-paste instead of paying a redundant
+        // preflight subprocess spawn on every paste.
+        if (!useTargetAwarePaste) {
+          this.safeLog("🔍 Checking accessibility permissions for paste operation...");
+          const hasPermissions = await this.checkAccessibilityPermissions(silentCheck);
+          if (options.isCancelled?.()) throw pasteCancelledError();
+
+          if (!hasPermissions) {
+            if (fastPasteHoldsTranscript) clipboard.writeText(text);
+            this.safeLog("⚠️ No accessibility permissions - text copied to clipboard only");
+            if (allowClipboardFallback) {
+              this.safeLog("✅ Clipboard fallback used (manual paste required)");
+              return {
+                restoreComplete: Promise.resolve(),
+                pasted: false,
+                reason: "accessibility-missing",
+              };
+            }
+            const errorMsg =
+              "Accessibility permissions required for automatic pasting. Text has been copied to clipboard - please paste manually with Cmd+V.";
+            throw Object.assign(new Error(errorMsg), {
+              code: "ACCESSIBILITY_PERMISSION_REQUIRED",
+              clipboardCopied: true,
+            });
           }
-          const errorMsg =
-            "Accessibility permissions required for automatic pasting. Text has been copied to clipboard - please paste manually with Cmd+V.";
-          throw Object.assign(new Error(errorMsg), {
-            code: "ACCESSIBILITY_PERMISSION_REQUIRED",
-            clipboardCopied: true,
-          });
+        } else {
+          this._ensureAuthorizedTargetsLoaded();
         }
 
-        this.safeLog("✅ Permissions granted, attempting to paste...");
+        this.safeLog(
+          useTargetAwarePaste
+            ? "🔍 Attempting macOS 27.3 target-aware paste..."
+            : "✅ Permissions granted, attempting to paste..."
+        );
         try {
           pasteResult = await this.pasteMacOS(originalClipboard, {
             ...options,
@@ -1196,6 +1219,38 @@ class ClipboardManager {
           if (firstError?.code === "PASTE_TARGET_CHANGED") throw firstError;
           if (firstError?.code === "PASTE_CANCELLED" || options.isCancelled?.()) {
             throw pasteCancelledError();
+          }
+          if (firstError?.code === "ACCESSIBILITY_PERMISSION_REQUIRED") {
+            if (fastPasteHoldsTranscript && !firstError.clipboardCopied) {
+              clipboard.writeText(text);
+            }
+            this.safeLog("⚠️ Target app lacks paste permission - text copied to clipboard only", {
+              targetAppName: firstError.targetAppName,
+              appControlScoped: firstError.appControlScoped === true,
+            });
+            if (allowClipboardFallback || firstError.appControlScoped === true) {
+              return {
+                restoreComplete: Promise.resolve(),
+                pasted: false,
+                reason: "accessibility-missing",
+                ...(firstError.targetAppName ? { targetAppName: firstError.targetAppName } : {}),
+                ...(firstError.appControlScoped ? { appControlScoped: true } : {}),
+              };
+            }
+            if (!silentCheck) {
+              const now = Date.now();
+              if (
+                now >= this.accessibilityCache.expiresAt ||
+                this.accessibilityCache.value !== false
+              ) {
+                this.accessibilityCache = {
+                  value: false,
+                  expiresAt: now + ACCESSIBILITY_CHECK_TTL_MS,
+                };
+                this.showAccessibilityDialog("not allowed assistive access");
+              }
+            }
+            throw firstError;
           }
           if (firstError?.pasteMayHavePosted) throw firstError;
           this.safeLog("⚠️ First paste attempt failed, retrying...", firstError?.message);
@@ -1294,9 +1349,15 @@ class ClipboardManager {
     const useFastPaste = !!fastPasteBinary;
     const pasteDelay = options.fromStreaming ? (useFastPaste ? 15 : 50) : PASTE_DELAYS.darwin;
     const text = options.expectedClipboardText;
-    // Only a restore needs to know when the target read the transcript.
+    // A restore or a transient-transcript paste (e.g. image-then-text) hands the
+    // transcript to macos-fast-paste on stdin under a session id so it stays
+    // transient on the pasteboard instead of being skipped or pasting stale data.
     const session =
-      useFastPaste && originalClipboard != null && typeof text === "string" ? randomUUID() : null;
+      useFastPaste &&
+      (originalClipboard != null || options.transientTranscript === true) &&
+      typeof text === "string"
+        ? randomUUID()
+        : null;
 
     return new Promise((resolve, reject) => {
       setTimeout(async () => {
@@ -1334,8 +1395,16 @@ class ClipboardManager {
           pasteProcess.stdin.end(text);
         }
 
+        let recordedTarget = false;
         pasteProcess.stdout.on("data", (data) => {
           output += data.toString();
+          if (!recordedTarget) {
+            const targetMatch = PASTE_TARGET_LINE.exec(output);
+            if (targetMatch) {
+              recordedTarget = true;
+              this._recordAuthorizedTarget(targetMatch[1]);
+            }
+          }
           const posted = !settleRead && PASTE_POSTED.exec(output);
           if (!posted) return;
           const method = posted[1] ? "typed" : "cgevent";
@@ -1344,6 +1413,8 @@ class ClipboardManager {
           });
           resolve({
             method,
+            session,
+            readVerdict: read,
             // The target never took the text: it has nowhere to paste (a PDF, a web page).
             notRead: read.then((verdict) => verdict === "PASTE_NOT_READ"),
             restoreComplete: read.then((verdict) => {
@@ -1352,7 +1423,7 @@ class ClipboardManager {
                 { method, verdict: verdict ?? "none" },
                 "clipboard"
               );
-              return session
+              return session && originalClipboard != null
                 ? this._restoreAfterPasteRead(
                     originalClipboard,
                     { session, expectedText: text },
@@ -1380,6 +1451,13 @@ class ClipboardManager {
           if (code !== 0 && options.isCancelled?.()) return reject(pasteCancelledError());
 
           if (code === 0) {
+            if (!recordedTarget) {
+              const targetMatch = PASTE_TARGET_FINAL.exec(output);
+              if (targetMatch) {
+                recordedTarget = true;
+                this._recordAuthorizedTarget(targetMatch[1]);
+              }
+            }
             this.safeLog(`Text pasted successfully via ${useFastPaste ? "CGEvent" : "osascript"}`);
             if (originalClipboard != null) {
               resolve({
@@ -1412,6 +1490,29 @@ class ClipboardManager {
             this.fastPasteChecked = true;
             this.fastPastePath = null;
             this.pasteMacOSWithOsascript(originalClipboard, options).then(resolve).catch(reject);
+          } else if (useFastPaste && code === 2) {
+            keepTranscript();
+            if (this.accessibilityCache.value === true) {
+              this.accessibilityCache = { value: null, expiresAt: 0 };
+            }
+            const deniedMatch = TARGET_NOT_TRUSTED.exec(errorOutput);
+            const targetBundleId = deniedMatch?.[1]?.trim() || undefined;
+            const targetAppName = deniedMatch?.[2]?.trim() || undefined;
+            if (targetBundleId) {
+              this._removeAuthorizedTarget(targetBundleId);
+            }
+            const isScopedGrant = this._hasScopedAppControlGrant();
+            const errorMsg =
+              "Accessibility permissions required for automatic pasting. Text has been copied to clipboard - please paste manually with Cmd+V.";
+            reject(
+              Object.assign(new Error(errorMsg), {
+                code: "ACCESSIBILITY_PERMISSION_REQUIRED",
+                clipboardCopied: true,
+                ...(isScopedGrant && targetAppName
+                  ? { targetAppName, appControlScoped: true }
+                  : {}),
+              })
+            );
           } else {
             if (useFastPaste) keepTranscript();
             this.accessibilityCache = { value: null, expiresAt: 0 };
@@ -1894,9 +1995,14 @@ class ClipboardManager {
       return { pasted: false, reason: "modifiers-held", restoreComplete: Promise.resolve() };
     }
 
+    const forceCtrlV = options.forceCtrlV === true;
     // A guarded paste must use the focus the final probe approved. Restoring
     // a window detected before that probe could redirect it after focus moved.
-    const targetWindowId = isWayland || options.validateTarget ? null : preDetectTargetWindow();
+    // An explicit target window (annotate delivery) is used as given.
+    const explicitTargetWindow = options.targetWindow ? String(options.targetWindow) : null;
+    const targetWindowId =
+      explicitTargetWindow ??
+      (isWayland || options.validateTarget ? null : preDetectTargetWindow());
     let detectedWindowClass = isWayland ? null : preDetectWindowClass(targetWindowId);
     let detectedWindowPid = isWayland ? null : preDetectWindowPid(targetWindowId);
 
@@ -1941,19 +2047,21 @@ class ClipboardManager {
         LINUX_VSCODE_CLASSES.has(signal.trim().toLowerCase())
       );
       const isKonsole = windowSignals.some((signal) => signal.includes("konsole"));
-      const isTerminalTarget = windowSignals.some((signal) =>
-        this.isLinuxTerminalWindowClass(signal)
-      );
+      const isTerminalTarget =
+        !forceCtrlV && windowSignals.some((signal) => this.isLinuxTerminalWindowClass(signal));
 
       // Shift+Insert avoids TUI agents' image-paste shortcut and Konsole's Ctrl+Shift+V
       // focus quirk. It also covers unclassified Wayland targets; COSMIC reports app
       // identity but no PID, so there only a known terminal leaves Shift+Insert.
+      // An image paste (forceCtrlV) always sends Ctrl+V: Shift+Insert reads the
+      // text-only PRIMARY selection.
       const useShiftInsert =
-        windowSignals.some(isOmarchyTerminalSignature) ||
-        isKonsole ||
-        isElectron ||
-        isVSCode ||
-        (isWayland && (windowSignals.length === 0 || (isCosmic && !isTerminalTarget)));
+        !forceCtrlV &&
+        (windowSignals.some(isOmarchyTerminalSignature) ||
+          isKonsole ||
+          isElectron ||
+          isVSCode ||
+          (isWayland && (windowSignals.length === 0 || (isCosmic && !isTerminalTarget))));
       return { windowComm, windowSignals, isKonsole, isTerminalTarget, useShiftInsert };
     };
     const pasteTarget = classifyPasteTarget(detectedWindowClass, detectedWindowPid);
@@ -1974,10 +2082,10 @@ class ClipboardManager {
     // Wayland's physical fallback is always Shift+Insert to avoid KEY_V's layout-sensitive position.
     const buildYdotoolArgs = () => {
       const legacyYdotool = this._isYdotoolLegacy();
-      if (isWayland || useShiftInsert) {
+      if (!forceCtrlV && (isWayland || useShiftInsert)) {
         return legacyYdotool ? ["key", "shift+Insert"] : ["key", "42:1", "110:1", "110:0", "42:0"];
       }
-      if (isTerminalTarget) {
+      if (!forceCtrlV && isTerminalTarget) {
         return legacyYdotool
           ? ["key", "ctrl+shift+v"]
           : ["key", "29:1", "42:1", "47:1", "47:0", "42:0", "29:0"];
@@ -2093,10 +2201,9 @@ class ClipboardManager {
           if (!this._canAccessUinput({ refresh: true })) {
             throw new Error("/dev/uinput is not writable, skipping uinput");
           }
-          const args = [
-            "--uinput",
-            isCosmic && signalsMatch("warp") ? "--terminal" : "--shift-insert",
-          ];
+          const args = forceCtrlV
+            ? ["--uinput"]
+            : ["--uinput", isCosmic && signalsMatch("warp") ? "--terminal" : "--shift-insert"];
           try {
             await spawnFastPaste(args, "uinput");
           } catch (error) {
@@ -2129,8 +2236,8 @@ class ClipboardManager {
               // non-Latin layout there is no XK_v, so Ctrl+V arrives as Ctrl alone
               // while the helper still exits 0 (#2055). Insert is in every layout,
               // but Warp binds paste to Ctrl+Shift+V only.
-              shiftInsert: useShiftInsert || (isKde && !signalsMatch("warp")),
-              terminal: isTerminalTarget,
+              shiftInsert: !forceCtrlV && (useShiftInsert || (isKde && !signalsMatch("warp"))),
+              terminal: !forceCtrlV && isTerminalTarget,
             });
             this.safeLog("✅ Paste successful using linux-fast-paste --portal (RemoteDesktop)");
             return { restoreComplete: restoreClipboard() };
@@ -2561,20 +2668,151 @@ class ClipboardManager {
     throw err;
   }
 
+  _getAuthorizedTargetsPath() {
+    if (process.platform !== "darwin" || !usesAppControlPicker()) return null;
+    if (typeof app?.getPath !== "function") return null;
+    try {
+      const userData = app.getPath("userData");
+      return userData ? path.join(userData, AUTHORIZED_TARGETS_FILE) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  _ensureAuthorizedTargetsLoaded() {
+    if (this._authorizedTargetsLoaded) return;
+    this._authorizedTargetsLoaded = true;
+    const filePath = this._getAuthorizedTargetsPath();
+    if (!filePath) return;
+    try {
+      const raw = fs.readFileSync(filePath, "utf8");
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return;
+      for (const entry of parsed) {
+        if (typeof entry !== "string") continue;
+        const bundleId = entry.trim();
+        if (!bundleId) continue;
+        this.authorizedTargetBundleIds.add(bundleId);
+        if (this.authorizedTargetBundleIds.size >= MAX_AUTHORIZED_TARGET_BUNDLES) break;
+      }
+    } catch {
+      // Missing or unreadable cache is harmless; live TCC checks rebuild it.
+    }
+  }
+
+  _persistAuthorizedTargets() {
+    const filePath = this._getAuthorizedTargetsPath();
+    if (!filePath) return;
+    try {
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      fs.writeFileSync(filePath, JSON.stringify([...this.authorizedTargetBundleIds]));
+    } catch {
+      // Non-fatal: in-memory targets still work for the current session.
+    }
+  }
+
+  _hasScopedAppControlGrant() {
+    this._ensureAuthorizedTargetsLoaded();
+    return (
+      this.appControlScope === "per-app" ||
+      (this.appControlScope === null && this.authorizedTargetBundleIds.size > 0)
+    );
+  }
+
+  _recordAuthorizedTarget(rawBundleId, { persist = true } = {}) {
+    if (typeof rawBundleId !== "string") return false;
+    const bundleId = rawBundleId.trim();
+    if (!bundleId) return false;
+    this._ensureAuthorizedTargetsLoaded();
+    const isNew = !this.authorizedTargetBundleIds.has(bundleId);
+    if (isNew && this.authorizedTargetBundleIds.size >= MAX_AUTHORIZED_TARGET_BUNDLES) {
+      const oldest = this.authorizedTargetBundleIds.values().next().value;
+      if (oldest !== undefined) this.authorizedTargetBundleIds.delete(oldest);
+    }
+    this.authorizedTargetBundleIds.add(bundleId);
+    this.postEventAccess = true;
+    if (this.appControlScope !== "global") {
+      this.appControlScope = "per-app";
+    }
+    if (this.accessibilityCache.value === false) {
+      this.accessibilityCache = { value: null, expiresAt: 0 };
+    }
+    if (isNew && persist) {
+      this._persistAuthorizedTargets();
+    }
+    return isNew;
+  }
+
+  _removeAuthorizedTarget(rawBundleId) {
+    if (typeof rawBundleId !== "string") return;
+    const bundleId = rawBundleId.trim();
+    if (!bundleId) return;
+    this._ensureAuthorizedTargetsLoaded();
+    if (!this.authorizedTargetBundleIds.delete(bundleId)) return;
+    this._persistAuthorizedTargets();
+    if (this.authorizedTargetBundleIds.size === 0 && this.appControlScope === "per-app") {
+      this.appControlScope = "none";
+      this.postEventAccess = false;
+    }
+  }
+
   requestPostEventAccess() {
     return queryPostEventAccess(true);
   }
 
+  async _queryAppControl(targetBundleIds) {
+    if (typeof queryAppControlAccess === "function") {
+      return queryAppControlAccess({
+        request: false,
+        targetBundleIds,
+      });
+    }
+    const allowed = await queryPostEventAccess(false);
+    if (allowed === null) return null;
+    return { scope: allowed ? "global" : "none", authorizedBundleIds: [] };
+  }
+
   async hasPostEventAccess() {
-    let access = await queryPostEventAccess(false);
+    this._ensureAuthorizedTargetsLoaded();
+    const queriedTargets = [...this.authorizedTargetBundleIds];
+    let access = await this._queryAppControl(queriedTargets);
     // The first spawn after launch is the slow one and has no earlier verdict
     // to fall back on, so it gets a second try before reading as "not granted".
     if (access === null && this.postEventAccess === null) {
-      access = await queryPostEventAccess(false);
+      access = await this._queryAppControl(queriedTargets);
     }
     // A helper that could not answer keeps the last known verdict, so a slow
     // spawn does not turn a granted paste into a clipboard-only one.
-    if (access !== null) this.postEventAccess = access;
+    if (access !== null) {
+      let targetsChanged = false;
+      this.appControlScope = access.scope;
+      this.postEventAccess = access.scope !== "none";
+      if (access.scope === "none") {
+        for (const id of queriedTargets) {
+          if (this.authorizedTargetBundleIds.delete(id)) targetsChanged = true;
+        }
+      } else if (access.scope === "per-app") {
+        const confirmed = new Set(
+          Array.isArray(access.authorizedBundleIds) ? access.authorizedBundleIds : []
+        );
+        for (const id of queriedTargets) {
+          if (!confirmed.has(id) && this.authorizedTargetBundleIds.delete(id)) {
+            targetsChanged = true;
+          }
+        }
+        for (const bundleId of confirmed) {
+          if (this._recordAuthorizedTarget(bundleId, { persist: false })) {
+            targetsChanged = true;
+          }
+        }
+      }
+      if (this.postEventAccess && this.accessibilityCache.value === false) {
+        this.accessibilityCache = { value: null, expiresAt: 0 };
+      }
+      if (targetsChanged) {
+        this._persistAuthorizedTargets();
+      }
+    }
     return this.postEventAccess === true;
   }
 
@@ -2863,6 +3101,463 @@ Would you like to open System Settings now?`;
       wlCopyMissing: requiresWlCopy && !this._wlCopyExists(),
       tools,
       recommendedInstall,
+    };
+  }
+  copyImageToClipboard(pngBuffer) {
+    const image = nativeImage.createFromBuffer(pngBuffer);
+    if (image.isEmpty()) {
+      throw new Error("Cannot copy empty PNG image to clipboard");
+    }
+    clipboard.writeImage(image);
+  }
+
+  async _sendRawPasteShortcut({ targetWindow, validateTarget } = {}) {
+    const platform = process.platform;
+    if (platform === "darwin") {
+      const fastPasteBinary = this.resolveFastPasteBinary();
+      const runCmd = (command, args, captureOutput = false) =>
+        new Promise((resolve, reject) => {
+          const proc = spawn(command, args, {
+            stdio: captureOutput ? ["ignore", "pipe", "pipe"] : "ignore",
+          });
+          let stdout = "";
+          let stderr = "";
+          if (captureOutput) {
+            proc.stdout?.on("data", (data) => {
+              stdout += data.toString();
+            });
+            proc.stderr?.on("data", (data) => {
+              stderr += data.toString();
+            });
+          }
+          const timer = setTimeout(() => {
+            killProcess(proc, "SIGKILL");
+            reject(Object.assign(new Error("Image paste timed out"), { timedOut: true }));
+          }, FAST_PASTE_TIMEOUT_MS);
+          proc.on("error", (err) => {
+            clearTimeout(timer);
+            reject(err);
+          });
+          proc.on("close", (code) => {
+            clearTimeout(timer);
+            if (code === 0) {
+              const targetMatch = PASTE_TARGET_FINAL.exec(stdout);
+              if (targetMatch) this._recordAuthorizedTarget(targetMatch[1]);
+              resolve();
+            } else {
+              const deniedMatch = code === 2 ? TARGET_NOT_TRUSTED.exec(stderr) : null;
+              const targetBundleId = deniedMatch?.[1]?.trim() || undefined;
+              const targetAppName = deniedMatch?.[2]?.trim() || undefined;
+              if (targetBundleId) this._removeAuthorizedTarget(targetBundleId);
+              const isScopedGrant = code === 2 && this._hasScopedAppControlGrant();
+              reject(
+                Object.assign(new Error(`Image paste failed (code ${code})`), {
+                  code,
+                  ...(isScopedGrant && targetAppName
+                    ? { targetAppName, appControlScoped: true }
+                    : {}),
+                })
+              );
+            }
+          });
+        });
+
+      if (fastPasteBinary) {
+        try {
+          await runCmd(fastPasteBinary, ["--force-paste-shortcut"], true);
+          return { pasted: true };
+        } catch (error) {
+          // Match pasteMacOS: exit code 3 (unresolvable keyboard layout, e.g. Dvorak
+          // where key code 9 is Cmd+K) and timeouts (risk of double paste) must never
+          // fall back to osascript key code 9.
+          if (error?.code === 3 || error?.timedOut || !this.canPasteWithOsascript()) throw error;
+        }
+      }
+      if (!this.canPasteWithOsascript()) {
+        throw new Error("Paste helper unavailable and osascript paste is not permitted");
+      }
+      await runCmd("osascript", [
+        "-e",
+        'tell application "System Events" to key code 9 using command down',
+      ]);
+      return { pasted: true };
+    }
+
+    const forwardOptions = {
+      targetWindow,
+      ...(validateTarget ? { validateTarget } : {}),
+    };
+    try {
+      if (platform === "win32") {
+        const res = await this.pasteWindows(null, forwardOptions);
+        return { pasted: res?.pasted !== false, reason: res?.reason };
+      }
+
+      const res = await this.pasteLinux(null, { ...forwardOptions, forceCtrlV: true });
+      return { pasted: res?.pasted !== false, reason: res?.reason };
+    } catch (error) {
+      if (error?.code === "PASTE_TARGET_CHANGED") {
+        return { pasted: false, reason: "target-changed" };
+      }
+      throw error;
+    }
+  }
+
+  resolveWindowsAnnotateBinary() {
+    if (this.winAnnotateChecked) return this.winAnnotateBinary;
+    const binary = this.resolveWindowsFastPasteBinary();
+    if (!binary) return null;
+    const result = spawnSync(binary, ["--capabilities"], { timeout: 700, windowsHide: true });
+    // A probe that timed out or couldn't start says nothing about the helper: ask again.
+    if (result.error || result.status !== 0) return null;
+    this.winAnnotateChecked = true;
+    if (/\bannotate-v1\b/.test(result.stdout?.toString() || "")) this.winAnnotateBinary = binary;
+    return this.winAnnotateBinary;
+  }
+
+  _runKeystroke(command, args, { timeoutMs = 1500, returnDetails = false, ...spawnOptions } = {}) {
+    return new Promise((resolve) => {
+      const done = (ok, timedOut = false) => resolve(returnDetails ? { ok, timedOut } : ok);
+      const proc = spawn(command, args, { stdio: "ignore", ...spawnOptions });
+      const timer = setTimeout(() => {
+        killProcess(proc, "SIGKILL");
+        done(false, true);
+      }, timeoutMs);
+      proc.on("error", () => {
+        clearTimeout(timer);
+        done(false, false);
+      });
+      proc.on("close", (code) => {
+        clearTimeout(timer);
+        done(code === 0, false);
+      });
+    });
+  }
+
+  async _waitLinuxModifiersAndConfirm(confirmTarget) {
+    const modifiers = await this._awaitModifierRelease?.();
+    if (modifiers?.state === "held") return false;
+    if (modifiers?.waitedMs > 0 && !(await confirmTarget?.())) return false;
+    return true;
+  }
+
+  // Enter submits whatever has focus, so it is sent only once the caller has
+  // confirmed its target is still in front.
+  async pressEnter({ confirmTarget } = {}) {
+    if (!(await confirmTarget?.())) return false;
+
+    const platform = process.platform;
+    if (platform === "darwin") {
+      const fastPasteBinary = this.resolveFastPasteBinary();
+      if (fastPasteBinary) return this._runKeystroke(fastPasteBinary, ["--press-enter"]);
+      if (!this.canPasteWithOsascript()) return false;
+      return this._runKeystroke("osascript", [
+        "-e",
+        'tell application "System Events" to key code 36',
+      ]);
+    }
+
+    if (platform === "win32") {
+      const nativeBin = this.resolveWindowsAnnotateBinary();
+      if (nativeBin) {
+        const status = await this._runKeystroke(nativeBin, ["--press-enter"], {
+          windowsHide: true,
+          returnDetails: true,
+        });
+        if (status.ok) return true;
+        if (status.timedOut) return false;
+        if (!(await confirmTarget?.())) return false;
+      }
+      return this._runKeystroke(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-WindowStyle",
+          "Hidden",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-Command",
+          "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')",
+        ],
+        { timeoutMs: 4000, windowsHide: true, env: windowsPowerShellEnv() }
+      );
+    }
+
+    // xdotool exits 0 on Wayland without delivering keys to native Wayland windows.
+    if (this._isWayland() || !this.commandExists("xdotool")) return false;
+    if (!(await this._waitLinuxModifiersAndConfirm(confirmTarget))) return false;
+    return this._runKeystroke("xdotool", ["key", "--clearmodifiers", "Return"]);
+  }
+
+  async pressShortcut(key, { shift = false, confirmTarget } = {}) {
+    if (typeof key !== "string" || !/^[a-z]$/i.test(key)) return false;
+    if (!(await confirmTarget?.())) return false;
+
+    const lower = key.toLowerCase();
+    const platform = process.platform;
+    if (platform === "darwin") {
+      const fastPasteBinary = this.resolveFastPasteBinary();
+      if (fastPasteBinary) {
+        const args = ["--shortcut", lower, ...(shift ? ["--shift"] : [])];
+        const status = await this._runKeystroke(fastPasteBinary, args, { returnDetails: true });
+        if (status.ok) return true;
+        if (status.timedOut) return false;
+      }
+      if (!this.canPasteWithOsascript()) return false;
+      const mods = shift ? "{command down, shift down}" : "{command down}";
+      return this._runKeystroke("osascript", [
+        "-e",
+        `tell application "System Events" to keystroke "${lower}" using ${mods}`,
+      ]);
+    }
+
+    if (platform === "win32") {
+      const sendKeys = shift ? `^+${lower}` : `^${lower}`;
+      return this._runKeystroke(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-WindowStyle",
+          "Hidden",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-Command",
+          `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('${sendKeys}')`,
+        ],
+        { timeoutMs: 4000, windowsHide: true, env: windowsPowerShellEnv() }
+      );
+    }
+
+    if (this._isWayland() || !this.commandExists("xdotool")) return false;
+    if (!(await this._waitLinuxModifiersAndConfirm(confirmTarget))) return false;
+    return this._runKeystroke("xdotool", [
+      "key",
+      "--clearmodifiers",
+      shift ? `ctrl+shift+${lower}` : `ctrl+${lower}`,
+    ]);
+  }
+
+  /**
+   * Two-step paste for rich desktop/web AI composers: writes PNG to clipboard,
+   * triggers raw paste (Cmd+V / Ctrl+V) so the app attaches the image, waits
+   * for ingestion, then pastes the optional transcript and restores the user's
+   * original clipboard.
+   */
+  async pasteImageAndText(options = {}) {
+    return this._runClipboardOperation(
+      () => this._pasteImageAndText(options),
+      (result) => result?.restoreComplete
+    );
+  }
+
+  async _pasteImageAndText({
+    pngBuffer,
+    transcript = "",
+    autoSubmit = false,
+    confirmTarget,
+    validateTarget,
+    targetWindow,
+    restoreClipboard = true,
+    allowClipboardFallback = true,
+    imageSettleMs = 320,
+    onImagePasted,
+    onPasteNotRead,
+  } = {}) {
+    const platform = process.platform;
+    const originalClipboard = restoreClipboard ? this._saveClipboard() : null;
+    const originalPrimary =
+      platform === "linux" && restoreClipboard ? this._readPrimarySelection() : null;
+    const image = nativeImage.createFromBuffer(pngBuffer);
+    if (image.isEmpty()) {
+      throw new Error("Cannot paste empty PNG image");
+    }
+
+    if (platform === "darwin") {
+      const useTargetAwarePaste = usesAppControlPicker() && !!this.resolveFastPasteBinary();
+      if (!useTargetAwarePaste) {
+        const hasPermissions = await this.checkAccessibilityPermissions(allowClipboardFallback);
+        if (!hasPermissions) {
+          clipboard.writeImage(image);
+          return {
+            pasted: false,
+            reason: "accessibility-missing",
+            restoreComplete: Promise.resolve(),
+          };
+        }
+      } else {
+        this._ensureAuthorizedTargetsLoaded();
+      }
+    }
+
+    const cleanTranscript = typeof transcript === "string" ? transcript.trim() : "";
+
+    const attemptImageAndText = async () => {
+      clipboard.writeImage(image);
+      // Windows and Linux apply their own paste delays inside pasteWindows/pasteLinux.
+      if (platform === "darwin") {
+        await new Promise((r) => setTimeout(r, PASTE_DELAYS.darwin));
+      }
+
+      if (validateTarget && !(await validateTarget())) {
+        return { earlyReturn: { pasted: false, reason: "target-changed" } };
+      }
+
+      let imagePasteResult;
+      try {
+        imagePasteResult = await this._sendRawPasteShortcut({ targetWindow, validateTarget });
+      } catch (error) {
+        if (platform === "darwin" && error?.code === 2) {
+          return {
+            earlyReturn: {
+              pasted: false,
+              reason: "accessibility-missing",
+              ...(error.targetAppName ? { targetAppName: error.targetAppName } : {}),
+              ...(error.appControlScoped ? { appControlScoped: true } : {}),
+            },
+          };
+        }
+        throw error;
+      }
+      if (imagePasteResult?.pasted === false) {
+        return {
+          earlyReturn: {
+            pasted: false,
+            reason: imagePasteResult.reason || "image-paste-held-back",
+          },
+        };
+      }
+      onImagePasted?.();
+
+      let textPasted = true;
+      let textResult = null;
+      let readVerdict = null;
+      if (cleanTranscript) {
+        await new Promise((r) => setTimeout(r, imageSettleMs));
+        textResult = await this._pasteText(cleanTranscript, {
+          restoreClipboard: false,
+          transientTranscript: true,
+          allowClipboardFallback,
+          silentAccessibilityCheck: true,
+          targetWindow,
+          ...(validateTarget ? { validateTarget } : {}),
+        });
+        // Wait for macOS Chromium unicode typing / PASTE_READ to finish before pressing Enter.
+        await textResult?.restoreComplete;
+        readVerdict = textResult?.readVerdict ? await textResult.readVerdict : null;
+        if (textResult?.pasted === false) {
+          textPasted = false;
+        }
+      }
+
+      return { textPasted, textResult, readVerdict };
+    };
+
+    let attempt = await attemptImageAndText();
+    if (
+      !attempt.earlyReturn &&
+      attempt.readVerdict === "PASTE_NOT_READ" &&
+      typeof onPasteNotRead === "function"
+    ) {
+      const recovered = Boolean(await onPasteNotRead());
+      if (recovered) {
+        attempt = await attemptImageAndText();
+      }
+    }
+
+    if (attempt.earlyReturn) {
+      return {
+        ...attempt.earlyReturn,
+        restoreComplete: Promise.resolve(),
+      };
+    }
+
+    let { textPasted, textResult, readVerdict } = attempt;
+    if (readVerdict === "PASTE_NOT_READ") {
+      // Neither image nor text was read (e.g. target app had no focused input box).
+      // Keep the screenshot + prompt on the clipboard instead of restoring/wiping it.
+      textPasted = false;
+      if (allowClipboardFallback) {
+        try {
+          if (typeof clipboard.write === "function") {
+            clipboard.write({
+              image,
+              ...(cleanTranscript ? { text: cleanTranscript } : {}),
+            });
+          } else {
+            clipboard.writeImage(image);
+          }
+        } catch {}
+      }
+      return {
+        pasted: false,
+        autoSubmitted: false,
+        reason: "paste-not-read",
+        restoreComplete: Promise.resolve(),
+      };
+    }
+
+    if (!textPasted && cleanTranscript && allowClipboardFallback) {
+      // transientTranscript skipped writing to clipboard; place the unpasted
+      // transcript on the clipboard so manual paste inserts the prompt rather
+      // than duplicating the image that already pasted.
+      try {
+        clipboard.writeText(cleanTranscript);
+      } catch {}
+    }
+
+    let autoSubmitted = false;
+    if (autoSubmit && textPasted) {
+      // With no text paste after it, the image still needs its time to attach.
+      await new Promise((r) => setTimeout(r, cleanTranscript ? 80 : imageSettleMs));
+      autoSubmitted = Boolean(await this.pressEnter({ confirmTarget }));
+    }
+
+    const isLinuxWayland = platform === "linux" && Boolean(this._isWayland?.());
+    const isLinuxKde =
+      platform === "linux" && /kde|plasma/i.test(process.env.XDG_CURRENT_DESKTOP || "");
+    const restoreDelay =
+      platform === "darwin"
+        ? RESTORE_DELAYS.darwin
+        : platform === "win32"
+          ? RESTORE_DELAYS.win32_pwsh
+          : isLinuxKde && isLinuxWayland
+            ? RESTORE_DELAYS.linux_kde_wayland
+            : RESTORE_DELAYS.linux;
+
+    const restoreComplete =
+      (originalClipboard || originalPrimary != null) && textPasted
+        ? (async () => {
+            if (originalClipboard) {
+              await this._restoreClipboardAfterDelay(originalClipboard, {
+                delayMs: restoreDelay,
+                expectedSession: textResult?.session ?? undefined,
+                // Empty when typed directly (pasteboard still holds the PNG, not text) or image-only.
+                expectedText: textResult?.method === "typed" ? "" : cleanTranscript,
+                ...(isLinuxWayland && originalClipboard.type === "text"
+                  ? { restore: () => this._writeClipboardWayland(originalClipboard.data) }
+                  : {}),
+              });
+            } else {
+              await new Promise((r) => setTimeout(r, restoreDelay));
+            }
+            if (
+              platform === "linux" &&
+              cleanTranscript &&
+              originalPrimary != null &&
+              this._readPrimarySelection() === cleanTranscript
+            ) {
+              this._writePrimarySelection(originalPrimary);
+            }
+          })()
+        : Promise.resolve();
+
+    return {
+      pasted: textPasted,
+      autoSubmitted,
+      ...(textResult?.reason ? { reason: textResult.reason } : {}),
+      restoreComplete,
     };
   }
 }

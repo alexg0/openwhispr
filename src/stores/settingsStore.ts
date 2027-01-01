@@ -29,6 +29,12 @@ import type {
 import type { CalendarAccount, MicrosoftCalendarAccount } from "../types/calendar";
 import { normalizeEmailDraftTarget, type EmailDraftTargetSetting } from "../utils/emailDraftTarget";
 import {
+  normalizeVoiceCallLanguage,
+  normalizeVoiceCallSpeed,
+  normalizeVoiceCallVoice,
+} from "../utils/voiceCallSettings";
+import type { VoiceCallLanguage, VoiceCallVoice } from "../services/voice/types";
+import {
   normalizeAppRules,
   normalizeToneStyles,
   type AppDictationRule,
@@ -142,6 +148,10 @@ import {
 import type { EnterpriseSetupMode } from "../types/enterpriseIdentity";
 import { bindInferenceRouteSetupMode, getManagedScopeResolution } from "./enterpriseIdentityStore";
 import { syncAfterLocalWrite } from "../services/syncAfterLocalWrite";
+import {
+  parseAnnotateTargetByContext,
+  recordContextTarget,
+} from "../components/annotate/annotateContextMemory";
 
 let _ReasoningService: typeof import("../services/ReasoningService").default | null = null;
 
@@ -351,6 +361,14 @@ export const MIC_WARM_HOLD_CHOICES = [0, 10, 60, 900] as const;
 
 function snapMicWarmHold(value: number): number {
   return (MIC_WARM_HOLD_CHOICES as readonly number[]).includes(value) ? value : 0;
+}
+
+// Retention periods offered for saved annotation captures (0 keeps them until
+// deleted); a stored value outside them reads as 30 days.
+const ANNOTATE_RETENTION_CHOICES: readonly number[] = [7, 30, 90, 0];
+
+function snapAnnotateRetention(value: number): number {
+  return ANNOTATE_RETENTION_CHOICES.includes(value) ? value : 30;
 }
 
 /** The microphone input Note Recording streams: 0 is Input 1, 1 is Input 2. */
@@ -628,6 +646,10 @@ const BOOLEAN_SETTINGS = new Set([
   "keepLocalModelLoaded",
   "unloadTranscriptionModelWhenIdle",
   "voiceAgentScreenContext",
+  "annotateEnabled",
+  "annotateAutoSubmit",
+  "annotateNewChat",
+  "annotateSaveCaptures",
   "useDictationAgentVisionModel",
   "useDictationTranslation",
   "translationDisableThinking",
@@ -665,6 +687,10 @@ const BOOLEAN_SETTINGS = new Set([
   "gcalPrimaryOnly",
   "mcalPrimaryOnly",
   "appleCalendarConnected",
+  "remoteTranscriptionConvertToWav",
+  "customTranscriptionConvertToWav",
+  "uploadRemoteTranscriptionConvertToWav",
+  "uploadCustomTranscriptionConvertToWav",
 ]);
 
 const ARRAY_SETTINGS = new Set([
@@ -680,6 +706,7 @@ const NUMERIC_SETTINGS = new Set([
   "meetingMicChannel",
   "audioRetentionDays",
   "transcriptRetentionDays",
+  "annotateCaptureRetentionDays",
   "whisperVadThreshold",
   "whisperVadMinSpeechDurationMs",
   "whisperVadMinSilenceDurationMs",
@@ -851,6 +878,7 @@ const UPLOAD_TRANSCRIPTION_PAIRS: ReadonlyArray<[string, string]> = [
   ["cloudTranscriptionProvider", "uploadCloudTranscriptionProvider"],
   ["cloudTranscriptionModel", "uploadCloudTranscriptionModel"],
   ["cloudTranscriptionBaseUrl", "uploadCloudTranscriptionBaseUrl"],
+  ["customTranscriptionConvertToWav", "uploadCustomTranscriptionConvertToWav"],
   ["cloudTranscriptionMode", "uploadCloudTranscriptionMode"],
   ["transcriptionMode", "uploadTranscriptionMode"],
 ];
@@ -1369,6 +1397,8 @@ export interface SettingsState
   remoteTranscriptionType: SelfHostedType;
   remoteTranscriptionUrl: string;
   remoteTranscriptionModel: string;
+  remoteTranscriptionConvertToWav: boolean;
+  customTranscriptionConvertToWav: boolean;
   selfHostedSttHeaders: Record<SelfHostedSttSurface, SelfHostedSttHeader[]>;
   cleanupMode: InferenceMode;
   cleanupRemoteUrl: string;
@@ -1402,6 +1432,8 @@ export interface SettingsState
   uploadCloudTranscriptionMode: string;
   uploadRemoteTranscriptionUrl: string;
   uploadRemoteTranscriptionModel: string;
+  uploadRemoteTranscriptionConvertToWav: boolean;
+  uploadCustomTranscriptionConvertToWav: boolean;
 
   /** Last model used per scope+provider (`"<context>:<providerId>"`), so switching providers restores it. */
   transcriptionModelByProvider: Record<string, string>;
@@ -1442,6 +1474,22 @@ export interface SettingsState
   // Voice-agent screen context: opt-in screenshot capture, plus an optional
   // dedicated model used only when a screenshot is attached.
   voiceAgentScreenContext: boolean;
+  // Voice calls: the voice and rate replies are spoken with, and the language a
+  // call hears and answers in (separate from dictation's language).
+  voiceCallVoice: VoiceCallVoice;
+  voiceCallSpeed: number;
+  voiceCallLanguage: VoiceCallLanguage;
+  // Screen annotation overlay: circle UI while dictating and send to coding agents.
+  annotateEnabled: boolean;
+  annotateKey: string;
+  annotateDefaultTarget: string;
+  annotateLastTargetId: string;
+  annotateAutoSubmit: boolean;
+  annotateNewChat: boolean;
+  annotateCropMode: "full" | "region";
+  annotateSaveCaptures: boolean;
+  annotateCaptureRetentionDays: number;
+  annotateTargetByContext: Record<string, string>;
   emailDraftTarget: EmailDraftTargetSetting;
   defaultSummaryTemplateId: string;
   toneStyleEnabled: boolean;
@@ -1478,6 +1526,9 @@ export interface SettingsState
   setDictationAgentCustomApiKey: (key: string) => void;
 
   setVoiceAgentScreenContext: (value: boolean) => void;
+  setVoiceCallVoice: (value: VoiceCallVoice) => void;
+  setVoiceCallSpeed: (value: number) => void;
+  setVoiceCallLanguage: (value: VoiceCallLanguage) => void;
   setToneStyleEnabled: (value: boolean) => void;
   setToneStyles: (styles: ToneStyles) => void;
   setAppDictationRules: (rules: AppDictationRule[]) => void;
@@ -1495,6 +1546,8 @@ export interface SettingsState
   setRemoteTranscriptionType: (type: SelfHostedType) => void;
   setRemoteTranscriptionUrl: (url: string) => void;
   setRemoteTranscriptionModel: (model: string) => void;
+  setRemoteTranscriptionConvertToWav: (value: boolean) => void;
+  setCustomTranscriptionConvertToWav: (value: boolean) => void;
   setSelfHostedSttHeaders: (surface: SelfHostedSttSurface, headers: SelfHostedSttHeader[]) => void;
   setCleanupMode: (mode: InferenceMode) => void;
   setCleanupRemoteUrl: (url: string) => void;
@@ -1527,6 +1580,8 @@ export interface SettingsState
   setUploadCloudTranscriptionMode: (value: string) => void;
   setUploadRemoteTranscriptionUrl: (value: string) => void;
   setUploadRemoteTranscriptionModel: (value: string) => void;
+  setUploadRemoteTranscriptionConvertToWav: (value: boolean) => void;
+  setUploadCustomTranscriptionConvertToWav: (value: boolean) => void;
 
   setNoteFormattingMode: (mode: InferenceMode) => void;
   setNoteFormattingProvider: (value: string) => void;
@@ -1671,6 +1726,16 @@ export interface SettingsState
   setVoiceAgentKey: (key: string) => Promise<HotkeyRegistrationResult>;
   translationKey: string;
   setTranslationKey: (key: string) => Promise<HotkeyRegistrationResult>;
+  setAnnotateEnabled: (enabled: boolean) => void;
+  setAnnotateKey: (key: string) => Promise<HotkeyRegistrationResult>;
+  setAnnotateDefaultTarget: (target: string) => void;
+  setAnnotateLastTargetId: (targetId: string) => void;
+  setAnnotateAutoSubmit: (enabled: boolean) => void;
+  setAnnotateNewChat: (enabled: boolean) => void;
+  setAnnotateCropMode: (mode: "full" | "region") => void;
+  setAnnotateSaveCaptures: (enabled: boolean) => void;
+  setAnnotateCaptureRetentionDays: (days: number) => void;
+  rememberAnnotateTargetForContext: (contextKey: string, targetId: string) => void;
   customTransforms: CustomTransform[];
   transformHotkeys: Record<string, string>;
   setCustomTransforms: (transforms: CustomTransform[]) => void;
@@ -1827,7 +1892,7 @@ function createNumberSetter(key: string) {
 // being persisted. Rolls back to the previous key if registration fails.
 // Resolves to false on failure so optimistic UIs (HotkeyListInput) can revert.
 function createRegisteredHotkeySetter(
-  key: "voiceAgentKey" | "translationKey",
+  key: "voiceAgentKey" | "translationKey" | "annotateKey",
   label: string,
   getRegisterFn: () => ((hotkey: string) => Promise<HotkeyRegistrationResult>) | undefined,
   fallbackSave?: (hotkey: string) => void
@@ -2072,6 +2137,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     "cloudTranscriptionBaseUrl",
     API_ENDPOINTS.TRANSCRIPTION_BASE
   ),
+  customTranscriptionConvertToWav: readBoolean("customTranscriptionConvertToWav", true),
   transcriptionModelByProvider: readModelMemory("transcriptionModelByProvider"),
   reasoningModelByProvider: readModelMemory("reasoningModelByProvider"),
   // Secrets aren't hydrated yet at construction; the BYOK default is set
@@ -2157,6 +2223,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   meetingKey: readString("meetingKey", ""),
   voiceAgentKey: readString("voiceAgentKey", ""),
   translationKey: readString("translationKey", ""),
+  annotateKey: readString("annotateKey", ""),
   customTransforms: (() => {
     if (!isBrowser) return createDefaultTransforms();
     try {
@@ -2279,6 +2346,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   })(),
   remoteTranscriptionUrl: readString("remoteTranscriptionUrl", ""),
   remoteTranscriptionModel: readString("remoteTranscriptionModel", ""),
+  remoteTranscriptionConvertToWav: readBoolean("remoteTranscriptionConvertToWav", false),
   selfHostedSttHeaders: { dictation: [], upload: [], meeting: [] },
   cleanupMode: (() => {
     const v = readString("cleanupMode", "openwhispr");
@@ -2334,6 +2402,11 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   uploadCloudTranscriptionMode: readString("uploadCloudTranscriptionMode", ""),
   uploadRemoteTranscriptionUrl: readString("uploadRemoteTranscriptionUrl", ""),
   uploadRemoteTranscriptionModel: readString("uploadRemoteTranscriptionModel", ""),
+  uploadRemoteTranscriptionConvertToWav: readBoolean(
+    "uploadRemoteTranscriptionConvertToWav",
+    false
+  ),
+  uploadCustomTranscriptionConvertToWav: readBoolean("uploadCustomTranscriptionConvertToWav", true),
 
   noteFormattingMode: (() => {
     const v = readString("noteFormattingMode", "openwhispr");
@@ -2391,6 +2464,8 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   ) => void,
   setRemoteTranscriptionUrl: createStringSetter("remoteTranscriptionUrl"),
   setRemoteTranscriptionModel: createStringSetter("remoteTranscriptionModel"),
+  setRemoteTranscriptionConvertToWav: createBooleanSetter("remoteTranscriptionConvertToWav"),
+  setCustomTranscriptionConvertToWav: createBooleanSetter("customTranscriptionConvertToWav"),
   setSelfHostedSttHeaders: (surface, headers) => {
     const previous = get().selfHostedSttHeaders;
     const next = { ...previous, [surface]: headers };
@@ -2443,6 +2518,12 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setUploadCloudTranscriptionMode: createStringSetter("uploadCloudTranscriptionMode"),
   setUploadRemoteTranscriptionUrl: createStringSetter("uploadRemoteTranscriptionUrl"),
   setUploadRemoteTranscriptionModel: createStringSetter("uploadRemoteTranscriptionModel"),
+  setUploadRemoteTranscriptionConvertToWav: createBooleanSetter(
+    "uploadRemoteTranscriptionConvertToWav"
+  ),
+  setUploadCustomTranscriptionConvertToWav: createBooleanSetter(
+    "uploadCustomTranscriptionConvertToWav"
+  ),
 
   setNoteFormattingMode: createStringSetter("noteFormattingMode") as (mode: InferenceMode) => void,
   setNoteFormattingProvider: createStringSetter("noteFormattingProvider"),
@@ -2513,6 +2594,21 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   dictationAgentCustomApiKey: readString("dictationAgentCustomApiKey", ""),
 
   voiceAgentScreenContext: readBoolean("voiceAgentScreenContext", false),
+  voiceCallVoice: normalizeVoiceCallVoice(readString("voiceCallVoice", "")),
+  voiceCallSpeed: normalizeVoiceCallSpeed(readString("voiceCallSpeed", "1")),
+  voiceCallLanguage: normalizeVoiceCallLanguage(readString("voiceCallLanguage", "auto")),
+  annotateEnabled: readBoolean("annotateEnabled", false),
+  annotateDefaultTarget: readString("annotateDefaultTarget", "lastUsed"),
+  annotateLastTargetId: readString("annotateLastTargetId", ""),
+  annotateAutoSubmit: readBoolean("annotateAutoSubmit", false),
+  annotateNewChat: readBoolean("annotateNewChat", false),
+  annotateCropMode: readString("annotateCropMode", "full") === "region" ? "region" : "full",
+  annotateSaveCaptures: readBoolean("annotateSaveCaptures", false),
+  annotateCaptureRetentionDays: (() => {
+    const raw = readString("annotateCaptureRetentionDays", "30").trim();
+    return snapAnnotateRetention(raw === "" ? 30 : Number(raw));
+  })(),
+  annotateTargetByContext: parseAnnotateTargetByContext(readString("annotateTargetByContext", "")),
   emailDraftTarget: normalizeEmailDraftTarget(readString("emailDraftTarget", "auto")),
   defaultSummaryTemplateId: readString("defaultSummaryTemplateId", GENERATE_NOTES_KEY),
   toneStyleEnabled: readBoolean("toneStyleEnabled", false),
@@ -2561,6 +2657,39 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   ),
 
   setVoiceAgentScreenContext: createBooleanSetter("voiceAgentScreenContext"),
+  setVoiceCallVoice: createStringSetter("voiceCallVoice"),
+  setVoiceCallSpeed: (value: number) => {
+    const speed = normalizeVoiceCallSpeed(value);
+    if (isBrowser) localStorage.setItem("voiceCallSpeed", String(speed));
+    useSettingsStore.setState({ voiceCallSpeed: speed });
+  },
+  setVoiceCallLanguage: createStringSetter("voiceCallLanguage"),
+  setAnnotateEnabled: createBooleanSetter("annotateEnabled"),
+  setAnnotateDefaultTarget: createStringSetter("annotateDefaultTarget"),
+  setAnnotateLastTargetId: createStringSetter("annotateLastTargetId"),
+  setAnnotateAutoSubmit: createBooleanSetter("annotateAutoSubmit"),
+  setAnnotateNewChat: createBooleanSetter("annotateNewChat"),
+  setAnnotateCropMode: (mode: "full" | "region") => {
+    const normalized = mode === "region" ? "region" : "full";
+    if (isBrowser) localStorage.setItem("annotateCropMode", normalized);
+    set({ annotateCropMode: normalized });
+  },
+  setAnnotateSaveCaptures: createBooleanSetter("annotateSaveCaptures"),
+  setAnnotateCaptureRetentionDays: (days: number) => {
+    const safe = snapAnnotateRetention(days);
+    if (isBrowser) localStorage.setItem("annotateCaptureRetentionDays", String(safe));
+    set({ annotateCaptureRetentionDays: safe });
+  },
+  rememberAnnotateTargetForContext: (contextKey: string, targetId: string) => {
+    if (!contextKey || !targetId) return;
+    const next = recordContextTarget(
+      useSettingsStore.getState().annotateTargetByContext,
+      contextKey,
+      targetId
+    );
+    if (isBrowser) localStorage.setItem("annotateTargetByContext", JSON.stringify(next));
+    set({ annotateTargetByContext: next });
+  },
   setEmailDraftTarget: createStringSetter("emailDraftTarget"),
   setDefaultSummaryTemplateId: createStringSetter("defaultSummaryTemplateId"),
   setToneStyleEnabled: createBooleanSetter("toneStyleEnabled"),
@@ -2946,6 +3075,11 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     "translation hotkey",
     () => window.electronAPI?.updateTranslationHotkey
   ),
+  setAnnotateKey: createRegisteredHotkeySetter(
+    "annotateKey",
+    "annotate hotkey",
+    () => window.electronAPI?.updateAnnotateHotkey
+  ),
   setCustomTransforms: (transforms: CustomTransform[]) => {
     const normalized = normalizeCustomTransforms(transforms);
     if (isBrowser) localStorage.setItem("customTransforms", JSON.stringify(normalized));
@@ -3133,7 +3267,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setMcalAccounts: (accounts: MicrosoftCalendarAccount[]) => {
     useSettingsStore.setState({
       mcalAccounts: accounts,
-      mcalConnected: accounts.length > 0,
+      mcalConnected: accounts.some((account) => !account.needsReconnect),
     });
   },
   setNotificationsEnabled: createNotificationPreferenceSetter("notificationsEnabled"),
@@ -3303,6 +3437,10 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       s.setGeminiTranscriptionMode(settings.geminiTranscriptionMode);
     if (settings.cloudTranscriptionBaseUrl !== undefined)
       s.setCloudTranscriptionBaseUrl(settings.cloudTranscriptionBaseUrl);
+    if (settings.customTranscriptionConvertToWav !== undefined)
+      s.setCustomTranscriptionConvertToWav(settings.customTranscriptionConvertToWav);
+    if (settings.remoteTranscriptionConvertToWav !== undefined)
+      s.setRemoteTranscriptionConvertToWav(settings.remoteTranscriptionConvertToWav);
     if (settings.cloudTranscriptionMode !== undefined)
       s.setCloudTranscriptionMode(settings.cloudTranscriptionMode);
     if (settings.customDictionary !== undefined) s.setCustomDictionary(settings.customDictionary);
@@ -3330,6 +3468,8 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       cloudTranscriptionModel,
       remoteTranscriptionUrl,
       remoteTranscriptionModel,
+      remoteTranscriptionConvertToWav,
+      customTranscriptionConvertToWav,
     } = useSettingsStore.getState();
     // Each Settings tab selects on its InferenceMode field, so set it for every
     // scope — otherwise the UI keeps showing the previous mode (e.g. OpenWhispr
@@ -3380,6 +3520,9 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     if (hasSelfHostedServer) {
       s.setUploadRemoteTranscriptionUrl(remoteTranscriptionUrl);
       s.setUploadRemoteTranscriptionModel(remoteTranscriptionModel);
+      s.setUploadRemoteTranscriptionConvertToWav(remoteTranscriptionConvertToWav);
+    } else if (mode === "self-hosted" && cloudTranscriptionProvider === "custom") {
+      s.setUploadCustomTranscriptionConvertToWav(customTranscriptionConvertToWav);
     }
     // Seed the per-provider model memory so a later provider switch-and-return
     // in any scope restores the model onboarding chose.
@@ -3600,6 +3743,8 @@ export interface ResolvedUploadTranscription {
   transcriptionMode: InferenceMode;
   remoteTranscriptionUrl: string;
   remoteTranscriptionModel: string;
+  remoteTranscriptionConvertToWav: boolean;
+  customTranscriptionConvertToWav: boolean;
 }
 
 // Audio upload is batch (not streaming), so unset values fall back to the base
@@ -3640,6 +3785,8 @@ export const selectResolvedUploadTranscription = (
     transcriptionMode: state.uploadTranscriptionMode,
     remoteTranscriptionUrl: state.uploadRemoteTranscriptionUrl,
     remoteTranscriptionModel: state.uploadRemoteTranscriptionModel,
+    remoteTranscriptionConvertToWav: state.uploadRemoteTranscriptionConvertToWav,
+    customTranscriptionConvertToWav: state.uploadCustomTranscriptionConvertToWav,
   };
 };
 
@@ -3951,7 +4098,11 @@ export function selectPolicyEffectiveSettings(
   const writable = effective as unknown as Record<string, unknown>;
   const blockedLocalScopes: PolicyBlockedLocalScope[] = [];
 
-  if (!isScreenContextAllowed(policyState)) writable.voiceAgentScreenContext = false;
+  if (!isScreenContextAllowed(policyState)) {
+    writable.voiceAgentScreenContext = false;
+    writable.annotateEnabled = false;
+    writable.annotateSaveCaptures = false;
+  }
 
   for (const keys of TRANSCRIPTION_CONTEXT_KEYS) {
     const rawSelection = getTranscriptionSelection(state, keys.context);
@@ -4742,6 +4893,18 @@ export async function initializeSettings(): Promise<void> {
     }
     if (
       event.storageArea === localStorage &&
+      event.newValue === null &&
+      (event.key === "annotateTargetByContext" || event.key === "annotateLastTargetId")
+    ) {
+      useSettingsStore.setState(
+        event.key === "annotateTargetByContext"
+          ? { annotateTargetByContext: {} }
+          : { annotateLastTargetId: "" }
+      );
+      return;
+    }
+    if (
+      event.storageArea === localStorage &&
       event.key === "appDictationRules" &&
       event.newValue === null
     ) {
@@ -4802,6 +4965,10 @@ export async function initializeSettings(): Promise<void> {
       value = newValue === "true";
     } else if (key === "meetingDetectionIgnoredApps") {
       value = parseIgnoredApps(newValue);
+    } else if (key === "annotateTargetByContext") {
+      value = parseAnnotateTargetByContext(newValue);
+    } else if (key === "annotateCropMode") {
+      value = newValue === "region" ? "region" : "full";
     } else if (ARRAY_SETTINGS.has(key)) {
       try {
         const parsed = JSON.parse(newValue);
@@ -4812,12 +4979,17 @@ export async function initializeSettings(): Promise<void> {
     } else if (key === SHARED_HINTS_KEY) {
       value = parseSharedHints(newValue, localStorage.getItem(ACTIVE_WORKSPACE_STORAGE_KEY));
     } else if (NUMERIC_SETTINGS.has(key)) {
-      const parsed = Number(newValue);
+      const trimmed = typeof newValue === "string" ? newValue.trim() : "";
+      const parsed = trimmed === "" ? Number.NaN : Number(trimmed);
       if (Number.isNaN(parsed)) {
         value =
-          key === "audioRetentionDays" ? 30 : (latest as unknown as Record<string, unknown>)[key];
+          key === "audioRetentionDays" || key === "annotateCaptureRetentionDays"
+            ? 30
+            : (latest as unknown as Record<string, unknown>)[key];
       } else if (key === "audioRetentionDays") {
         value = Math.round(parsed);
+      } else if (key === "annotateCaptureRetentionDays") {
+        value = snapAnnotateRetention(parsed);
       } else if (key === "micWarmHoldSeconds") {
         // Same whitelist as the setter — a hand-edited localStorage value
         // synced from another window must not exceed the offered durations.
@@ -4833,6 +5005,12 @@ export async function initializeSettings(): Promise<void> {
       value = resolveGeminiTranscriptionMode(newValue);
     } else if (key === "emailDraftTarget") {
       value = normalizeEmailDraftTarget(newValue);
+    } else if (key === "voiceCallVoice") {
+      value = normalizeVoiceCallVoice(newValue);
+    } else if (key === "voiceCallSpeed") {
+      value = normalizeVoiceCallSpeed(newValue);
+    } else if (key === "voiceCallLanguage") {
+      value = normalizeVoiceCallLanguage(newValue);
     } else if (key === "toneStyles") {
       value = normalizeToneStyles(newValue);
     } else if (key === "appDictationRules") {
@@ -5118,6 +5296,25 @@ export async function initializeSettings(): Promise<void> {
       );
     }
 
+    // Sync annotate hotkey from main process
+    try {
+      const envKey = await window.electronAPI.getAnnotateKey?.();
+      if (envKey) {
+        if (envKey !== state.annotateKey) createStringSetter("annotateKey")(envKey);
+        // Main registers the hotkey from the saved key alone, so a saved key
+        // means the feature is on.
+        if (!state.annotateEnabled) createBooleanSetter("annotateEnabled")(true);
+      } else if (typeof envKey === "string" && state.annotateKey) {
+        createStringSetter("annotateKey")("");
+      }
+    } catch (err) {
+      logger.warn(
+        "Failed to sync annotate hotkey on startup",
+        { error: (err as Error).message },
+        "settings"
+      );
+    }
+
     // Sync transform hotkeys from main process and prune any orphaned custom transform bindings
     try {
       const envTransformHotkeys = await window.electronAPI.getTransformHotkeys?.();
@@ -5366,6 +5563,12 @@ export async function initializeSettings(): Promise<void> {
       );
     });
   window.electronAPI?.onDatabaseAccountScopeChanged?.((scope) => {
+    // Which agent a site or app last went to is the previous account's.
+    if (listsAccountId !== undefined && scope.accountId !== listsAccountId) {
+      localStorage.removeItem("annotateTargetByContext");
+      localStorage.removeItem("annotateLastTargetId");
+      useSettingsStore.setState({ annotateTargetByContext: {}, annotateLastTargetId: "" });
+    }
     listsAccountId = scope.accountId;
     noteListsVisibleAccount(scope.visibleAccountId);
   });

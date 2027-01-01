@@ -19,6 +19,12 @@ extension DirectDictationTests {
      "snippets":[{"trigger":"my email","replacement":"a@b.co"}]}
     """
 
+  static let openAIConfig = """
+    {"version":2,"enabled":true,"engine":"openai","userId":"u1",
+     "apiBaseUrl":"https://untrusted.example",
+     "openAI":{"model":"gpt-4o-transcribe","cleanup":{"model":"gpt-5-mini","prompt":"Clean.","tones":{"casual":"Be casual."}}},
+     "language":"de","cleanup":{"enabled":false},"dictionary":{"prompt":"Gizmo"}}
+    """
   static let translatedConfig = validConfig.replacingOccurrences(
     of: #","futureField":1"#,
     with: #","translation":{"enabled":true,"prompt":"Translate the text into {{targetLanguage}}."},"futureField":1"#
@@ -82,6 +88,10 @@ extension DirectDictationTests {
     )
     expect(DirectDictationConfig.decode(emptyApple)?.appleCleanup, nil, "appleCleanup with empty instructions decodes as nil")
 
+    expect(DirectDictationConfig.decode(openAIConfig)?.isOpenAI, true, "BYOK engine")
+    expect(DirectDictationConfig.decode(openAIConfig)?.openAICleanup?.model, "gpt-5-mini", "BYOK cleanup")
+    expect(DirectDictationConfig.decode(openAIConfig.replacingOccurrences(of: "gpt-4o-transcribe", with: "")), nil, "BYOK model required")
+
     // An earlier build's Offline profile block (the default prompt rendered with its transcript
     // block, not custom) never cleans, and the rest of that snapshot still decodes: the local
     // engine and the independent wand. The same block in a custom prompt, ordinary stock cleanup
@@ -108,7 +118,6 @@ extension DirectDictationTests {
       of: #","futureField":1"#, with: #","speechPrompt":"Sailing notes.","futureField":1"#)
     expect(DirectDictationConfig.decode(prompted)?.speechPrompt, "Sailing notes.", "speech prompt decoded")
     expect(config?.speechPrompt, "", "speech prompt missing decodes as empty")
-
     testDecodesLocalConfig()
     testDecodesCustomPrompt()
     testDecodesOlderSnapshot()
@@ -134,6 +143,9 @@ extension DirectDictationTests {
     expect(DirectLocalModel.ribbon1.folderName, "openwhispr-ribbon-1", "ribbon-1 folder")
     expect(DirectLocalModel.parakeetV2.folderName, "parakeet-tdt-0.6b-v2", "v2 folder")
     expect(DirectLocalModel.parakeetV3.folderName, "parakeet-tdt-0.6b-v3", "v3 folder")
+    let p110m = v2.replacingOccurrences(of: "parakeet-v2", with: "parakeet-110m")
+    expect(DirectDictationConfig.decode(p110m)?.engine, .local(model: .parakeet110m, languageHint: nil), "local: 110m, no hint")
+    expect(DirectLocalModel.parakeet110m.folderName, "parakeet-tdt-ctc-110m", "110m folder")
   }
 
   static func testDecodesCustomPrompt() {

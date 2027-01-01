@@ -33,12 +33,13 @@ import {
   cloudDictationPrompt,
   cutToLength,
   decoderLength,
+  dictionaryReachesTranscriptionModel,
   formatDictionaryPrompt,
   promptLimitKeepingPersonal,
   sharedDictionaryPromptChars,
 } from '../../lib/transcriptionPromptCap';
 import { BackgroundUploader } from '../../../modules/background-uploader/src';
-import { AudioTools } from '../../../modules/audio-tools/src';
+import { AudioTools, type ChunkBounds } from '../../../modules/audio-tools/src';
 import { AppGroupStorage, APP_GROUP_KEYS } from '../../../modules/app-group-storage/src';
 import { CLEANUP_TIMEOUT_MS } from '../../lib/cleanupTranscript';
 import { withRetry } from '../../lib/retry';
@@ -758,26 +759,20 @@ export class TranscriptionService {
           if (code === 'AUDIO_DISK_FULL_ERROR') {
             throw oggSplitError;
           }
-          const { chunks } = await AudioTools.splitToChunks(audioUri, CLOUD_CHUNK_SECONDS);
-          return this.transcribeChunked(
-            chunks,
-            'audio/wav',
+          return this.transcribeWavChunks(
+            audioUri,
             parameters,
             sessionCookie,
-            CLOUD_CHUNK_SECONDS,
             options.guardedTake,
             options.sourceGone,
           );
         }
       }
       if (plan === 'wav') {
-        const { chunks } = await AudioTools.splitToChunks(audioUri, CLOUD_CHUNK_SECONDS);
-        return this.transcribeChunked(
-          chunks,
-          'audio/wav',
+        return this.transcribeWavChunks(
+          audioUri,
           parameters,
           sessionCookie,
-          CLOUD_CHUNK_SECONDS,
           options.guardedTake,
           options.sourceGone,
         );
@@ -962,7 +957,7 @@ export class TranscriptionService {
       ...(response.guardedTransferId ? { guardedTransferIds: [response.guardedTransferId] } : {}),
       duration: 0,
       provider: 'cloud',
-      ...(segments ? { segments } : {}),
+      ...(segments ? { segments, segmentGranularity: 'utterance' as const } : {}),
       endpoint: endpointPath,
       cleanupApplied,
       fusedCleanup: options.fusedCleanup || false,
@@ -1009,6 +1004,32 @@ export class TranscriptionService {
     );
   }
 
+  private static async transcribeWavChunks(
+    audioUri: string,
+    parameters: Record<string, string>,
+    sessionCookie: string,
+    guardedTake?: TranscriptionRequest['guardedTake'],
+    sourceGone?: TranscriptionRequest['sourceGone'],
+  ): Promise<TranscriptionResponse> {
+    const { chunks, bounds } = await AudioTools.splitToChunks(audioUri, CLOUD_CHUNK_SECONDS);
+    return this.transcribeChunked(
+      chunks,
+      'audio/wav',
+      parameters,
+      sessionCookie,
+      // The splitter cuts in pauses, so a chunk starts where it reports. One that reports
+      // nothing cut every CLOUD_CHUNK_SECONDS.
+      bounds?.length === chunks.length
+        ? bounds
+        : chunks.map((_, index) => ({
+            startMs: index * CLOUD_CHUNK_SECONDS * 1000,
+            durationMs: CLOUD_CHUNK_SECONDS * 1000,
+          })),
+      guardedTake,
+      sourceGone,
+    );
+  }
+
   // Uploads chunks with bounded concurrency, preserves order, and owns their
   // cleanup (deleted even on failure). On the first failure, workers stop
   // picking up new chunks so a quota (429) failure can't keep spending backend
@@ -1019,7 +1040,7 @@ export class TranscriptionService {
     chunkMimeType: string,
     parameters: Record<string, string>,
     sessionCookie: string,
-    chunkSeconds: number | null,
+    chunkBounds: ChunkBounds[] | null,
     guardedTake?: TranscriptionRequest['guardedTake'],
     sourceGone?: () => boolean,
   ): Promise<TranscriptionResponse> {
@@ -1083,32 +1104,47 @@ export class TranscriptionService {
       // show their no-speech state rather than saving an empty transcript.
       if (!text && heardNoSpeech) throw new Error('No speech detected');
       const guardedTransferIds = guardedTake ? transferIds : undefined;
-      if (chunkSeconds === null)
+      if (chunkBounds === null) {
         return { text, duration: 0, provider: 'cloud', guardedTransferIds };
+      }
       // Per-chunk times let a meeting place this text on its recording's clock. When
       // the server returned phrase-level segments, shift them by the chunk offset.
       const segments: WhisperSegment[] = [];
+      // False once any chunk's text had to be timed as the whole chunk.
+      let phraseTimed = true;
       texts.forEach((chunkText, index) => {
-        const offsetCs = index * chunkSeconds * 100;
+        const { startMs, durationMs } = chunkBounds[index];
+        const offsetCs = Math.round(startMs / 10);
+        const maxChunkCs = Math.max(0, Math.round(durationMs / 10));
         const subSegments = chunkSegments[index];
         if (subSegments && subSegments.length > 0) {
           for (const seg of subSegments) {
+            const clampedT0 = Math.min(maxChunkCs, Math.max(0, seg.t0));
+            const clampedT1 = Math.min(maxChunkCs, Math.max(clampedT0, seg.t1));
             segments.push({
               text: seg.text,
-              t0: offsetCs + seg.t0,
-              t1: offsetCs + seg.t1,
+              t0: offsetCs + clampedT0,
+              t1: offsetCs + clampedT1,
             });
           }
           return;
         }
         if (!chunkText.trim()) return;
+        phraseTimed = false;
         segments.push({
           text: chunkText,
           t0: offsetCs,
-          t1: (index + 1) * chunkSeconds * 100,
+          t1: Math.round((startMs + durationMs) / 10),
         });
       });
-      return { text, duration: 0, provider: 'cloud', segments, guardedTransferIds };
+      return {
+        text,
+        duration: 0,
+        provider: 'cloud',
+        segments,
+        ...(phraseTimed && segments.length > 0 ? { segmentGranularity: 'utterance' as const } : {}),
+        guardedTransferIds,
+      };
     } finally {
       await AudioTools.cleanup(chunkUris);
     }
@@ -1172,6 +1208,7 @@ export class TranscriptionService {
     audioUri: string,
     language?: string,
     requestContext?: TranscriptionRequest['requestContext'],
+    languageOverride?: string | null,
     localModel?: TranscriptionRequest['localModel'],
   ): Promise<TranscriptionResponse> {
     if (!LocalTranscriptionService.isAvailable()) {
@@ -1211,6 +1248,7 @@ export class TranscriptionService {
       require('@/lib/inferenceRouting') as typeof import('@/lib/inferenceRouting');
     const response = await LocalTranscriptionService.transcribe(audioUri, {
       language,
+      languageOverride,
       prompt: prompt || undefined,
       dictation: isDictationContext(requestContext),
       model:
@@ -1242,7 +1280,10 @@ export class TranscriptionService {
     }
 
     const cleanupLanguage =
-      request.language && request.language !== 'auto' ? request.language : undefined;
+      request.cleanupLanguage === null
+        ? undefined
+        : (request.cleanupLanguage ??
+          (request.language && request.language !== 'auto' ? request.language : undefined));
     const extraParameters: Record<string, string> = {
       cleanup: 'full',
       cleanupEnabled: '1',
@@ -1391,16 +1432,20 @@ export class TranscriptionService {
           : undefined;
         const dictation = isDictationContext(request.requestContext);
         const tiers = buildDictationHintTiers(dictation);
-        const hints = dictation
-          ? providerSpeechHints({
-              route,
-              // A language the caller named for this take stands alone.
-              languages:
-                language && language !== 'auto' ? [language] : getPreferredTranscriptionLanguages(),
-              speechPrompt: getSpeechPrompt(),
-              tiers,
-            })
-          : uploadHints({ route, language, tiers });
+        const hints = dictionaryReachesTranscriptionModel(route)
+          ? dictation
+            ? providerSpeechHints({
+                route,
+                // A language the caller named for this take stands alone.
+                languages:
+                  language && language !== 'auto'
+                    ? [language]
+                    : getPreferredTranscriptionLanguages(),
+                speechPrompt: getSpeechPrompt(),
+                tiers,
+              })
+            : uploadHints({ route, language, tiers })
+          : { language };
         const guarded = request.guardedTake;
         let guardedTransfer:
           | { takeId: string; attempt: number; transferId: string; unit: string }
@@ -1484,6 +1529,7 @@ export class TranscriptionService {
           audioUri,
           language,
           request.requestContext,
+          request.languageOverride,
           request.localModel,
         );
 

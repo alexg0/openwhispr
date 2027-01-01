@@ -7,7 +7,7 @@ import {
   subscribeInferenceRouteChange,
   useEnterpriseIdentityStore,
 } from "../stores/enterpriseIdentityStore";
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { hasEnabledAppRules, toMainProcessRuleMatchers } from "../config/toneStyle";
 import AudioManager from "../helpers/audioManager";
@@ -25,11 +25,13 @@ import {
 } from "../helpers/transforms";
 import { runTransformOnText } from "../services/runTransform";
 import {
+  clearAccessibilitySkipped,
   isAccessibilitySkipped,
   isPastePermissionNoticeDismissed,
   dismissPastePermissionNotice,
 } from "../utils/permissions";
 import { getCachedPlatform } from "../utils/platform";
+import { usesAppControlPicker } from "../utils/macAppControl";
 import { UPGRADE_PROMPT_TARGET } from "../helpers/settingsTargets.js";
 import { needsSttConfigBeforeStart } from "../helpers/sttConfigPolicy";
 import { FOURIER_PREFERENCE_PREFIX } from "../helpers/fourierPilotSelection";
@@ -53,7 +55,7 @@ import {
   buildLiveTranscriptionPreview,
   shouldShowStreamingPreview,
 } from "../utils/transcriptionPreview";
-import { canStartDictation } from "../utils/dictationReadiness";
+import { canStartDictation as isManagerReady } from "../utils/dictationReadiness";
 import { recordCleanupFailure } from "../stores/cleanupFailureStore";
 import { describeTransformError } from "../utils/describeTransformError";
 import { subscribeAccountBoundary, subscribeAuthBoundary } from "../lib/authRequestContext";
@@ -166,7 +168,14 @@ async function readCloudLimit() {
 }
 
 export const useAudioRecording = (toast, options = {}) => {
-  const { t } = useTranslation();
+  // A new translator must not tear down a live mic or detach a pending transcript.
+  const { t: translate } = useTranslation();
+  const translateRef = useRef(translate);
+  useLayoutEffect(() => {
+    translateRef.current = translate;
+  }, [translate]);
+  const t = useCallback((...args) => translateRef.current(...args), []);
+
   const [isRecording, setIsRecording] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   // The audio manager settles processing before the transcript is pasted; the
@@ -185,7 +194,7 @@ export const useAudioRecording = (toast, options = {}) => {
   const audioManagerRef = useRef(null);
   const startLockRef = useRef(false);
   // The transform reading the selection or waiting for its rewrite:
-  // `{ name, attempt, controller, sessionId }`.
+  // `{ getName, attempt, controller, sessionId }`.
   const activeTransformRef = useRef(null);
   // The agent window holds the microphone while it records. Starts from the
   // pill or its menu never pass main's hotkey guard, so they check this.
@@ -201,6 +210,7 @@ export const useAudioRecording = (toast, options = {}) => {
   const wasRecordingRef = useRef(false);
   const pastesInFlightRef = useRef(0);
   const clipboardNoticeShownRef = useRef(false);
+  const notifiedUnauthorizedAppsRef = useRef(new Set());
   const wasMicUnavailableRef = useRef(false);
   const demoKindRef = useRef("dictation");
   const onDemoEventRef = useRef(options.onDemoEvent);
@@ -365,6 +375,13 @@ export const useAudioRecording = (toast, options = {}) => {
       });
     },
     [t, toast]
+  );
+
+  // A replacement manager is idle even if its predecessor is still stopping
+  // the shared provider. Apply the same guard to warmup, preparation and start.
+  const canStartDictation = useCallback(
+    (state) => !stopLockRef.current && isManagerReady(state),
+    []
   );
 
   const performStartRecording = useCallback(
@@ -598,19 +615,30 @@ export const useAudioRecording = (toast, options = {}) => {
           // A start refused while another dictation runs leaves that one's app rule alone.
           if (attempt) manager._clearDictationTargetState?.();
         }
-        if (manager) reportManagerLifecycle(manager, attempt ?? recordingAttemptRef.current);
+        if (manager && !stopLockRef.current)
+          reportManagerLifecycle(manager, attempt ?? recordingAttemptRef.current);
       }
     },
     [
       t,
       toast,
       dismissDictationError,
+      canStartDictation,
       reserveRecording,
       reportManagerLifecycle,
       showCloudLimitPill,
       startMediaPauseSession,
       endMediaPauseSession,
     ]
+  );
+
+  const finishStop = useCallback(
+    (attempt) => {
+      stopLockRef.current = false;
+      setIsStopping(false);
+      if (attempt?.abandoned) reportLifecycle("idle", attempt);
+    },
+    [reportLifecycle]
   );
 
   const performStopRecording = useCallback(async () => {
@@ -638,6 +666,7 @@ export const useAudioRecording = (toast, options = {}) => {
       return true;
     }
     if (stopLockRef.current) return false;
+    const attempt = recordingAttemptRef.current;
     stopLockRef.current = true;
     try {
       if (!audioManagerRef.current) return false;
@@ -665,12 +694,24 @@ export const useAudioRecording = (toast, options = {}) => {
 
       return didStop;
     } finally {
-      stopLockRef.current = false;
-      setIsStopping(false);
+      finishStop(attempt);
     }
-  }, [endMediaPauseSession]);
+  }, [endMediaPauseSession, finishStop]);
 
   useEffect(() => {
+    if (audioManagerRef.current) {
+      // The previous manager shut down without a final state report.
+      setIsRecording(false);
+      setIsStreaming(false);
+      setIsProcessing(false);
+      setIsPreparing(false);
+      // A previous stop can still be finalizing on the shared provider.
+      setIsStopping(stopLockRef.current);
+      setIsAssistantVoice(false);
+      setMicCaptureStatus("inactive");
+      wasMicUnavailableRef.current = false;
+      setPartialTranscript("");
+    }
     audioManagerRef.current = new AudioManager();
 
     // Resolve and pin the input device now: the first hotkey press won't wait for
@@ -698,6 +739,7 @@ export const useAudioRecording = (toast, options = {}) => {
       code,
       settingsLaunchFailed = false,
       clipboardFallback = false,
+      targetAppName,
       onRetry,
       retryable = true,
       settingsTarget,
@@ -739,6 +781,7 @@ export const useAudioRecording = (toast, options = {}) => {
                   code,
                   settingsLaunchFailed: true,
                   clipboardFallback,
+                  targetAppName,
                 });
               }
             },
@@ -771,13 +814,29 @@ export const useAudioRecording = (toast, options = {}) => {
             },
           });
         }
+        const appControl = usesAppControlPicker();
+        const settingsFailure = appControl
+          ? t("hooks.audioRecording.errorActions.soundSettingsFailed")
+          : t("hooks.audioRecording.pastePermission.settingsFailed");
+        const guidance = appControl
+          ? clipboardFallback
+            ? targetAppName
+              ? t("hooks.audioRecording.pastePermission.appControlTargetCopied", {
+                  shortcut: "Cmd+V",
+                  appName: targetAppName,
+                })
+              : t("hooks.audioRecording.pastePermission.appControlCopied", { shortcut: "Cmd+V" })
+            : targetAppName
+              ? t("hooks.audioRecording.pastePermission.appControlTargetDenied", {
+                  appName: targetAppName,
+                })
+              : t("onboarding.permissionGuide.selectApp")
+          : description;
         toast({
           title,
           description: [
-            settingsLaunchFailed
-              ? t("hooks.audioRecording.pastePermission.settingsFailed")
-              : description,
-            clipboardFallback && settingsLaunchFailed ? description : "",
+            settingsLaunchFailed ? settingsFailure : "",
+            !settingsLaunchFailed || clipboardFallback || appControl ? guidance : "",
             transcript.trim() && !clipboardFallback
               ? t("hooks.audioRecording.pastePermission.manualPaste", { shortcut: "Cmd+V" })
               : "",
@@ -1041,6 +1100,7 @@ export const useAudioRecording = (toast, options = {}) => {
             duration: error?.code === "AUTH_EXPIRED" ? 8000 : undefined,
             code: error?.code,
             transcript: error?.transcript,
+            targetAppName: error?.targetAppName,
             // Main's refusals name the model, not where to choose another.
             settingsTarget:
               error?.settingsTarget ??
@@ -1166,9 +1226,15 @@ export const useAudioRecording = (toast, options = {}) => {
                 getSettings().snippets,
                 getSettings().uiLanguage
               ),
-              attachment: screenContext
-                ? { image: screenContext.data, mediaType: screenContext.mediaType }
-                : null,
+              attachment:
+                screenContext &&
+                audioManagerRef.current?.isScreenRouteCurrent(screenContext.screenRoute)
+                  ? {
+                      image: screenContext.data,
+                      mediaType: screenContext.mediaType,
+                      screenRoute: screenContext.screenRoute,
+                    }
+                  : null,
             };
             if (localStorage.getItem("onboardingCompleted") !== "true") {
               // The agent window would cover the onboarding flow, so a headless
@@ -1338,6 +1404,12 @@ export const useAudioRecording = (toast, options = {}) => {
             });
           };
 
+          const clearSkippedAccessibilityOnPasteSuccess = () => {
+            if (!isAccessibilitySkipped()) return;
+            clearAccessibilitySkipped();
+            clipboardNoticeShownRef.current = false;
+          };
+
           const pasteTranscript = async () => {
             const generation = dictationErrorGenerationRef.current;
             const pasteOutcome = await whilePasting(() =>
@@ -1346,26 +1418,41 @@ export const useAudioRecording = (toast, options = {}) => {
                 ...pasteOptions,
               })
             );
-            if (
+            if (pasteOutcome.pasted) {
+              clearSkippedAccessibilityOnPasteSuccess();
+            } else if (
               pasteOutcome.reason === "accessibility-missing" &&
               generation === dictationErrorGenerationRef.current &&
               !startLockRef.current &&
-              !clipboardNoticeShownRef.current &&
               !isPastePermissionNoticeDismissed()
             ) {
-              // Once per launch: clipboard-only can be deliberate, and the card
-              // would otherwise cover the screen after every dictation.
-              clipboardNoticeShownRef.current = true;
-              window.electronAPI?.hideDictationPreview?.();
-              showDictationError({
-                title: t("hooks.audioRecording.pastePermission.copiedTitle"),
-                description: t("hooks.audioRecording.pastePermission.copiedDescription", {
-                  shortcut: "Cmd+V",
-                }),
-                transcript: result.text,
-                code: "ACCESSIBILITY_PERMISSION_REQUIRED",
-                clipboardFallback: true,
-              });
+              const scopedTarget = pasteOutcome.appControlScoped
+                ? pasteOutcome.targetAppName
+                : null;
+              const alreadyShown = scopedTarget
+                ? notifiedUnauthorizedAppsRef.current.has(scopedTarget)
+                : clipboardNoticeShownRef.current;
+              if (!alreadyShown) {
+                // Once per launch (or once per unauthorized target app under per-app
+                // macOS 27.3 grants): clipboard-only can be deliberate, and the card
+                // would otherwise cover the screen after every dictation.
+                if (scopedTarget) {
+                  notifiedUnauthorizedAppsRef.current.add(scopedTarget);
+                } else {
+                  clipboardNoticeShownRef.current = true;
+                }
+                window.electronAPI?.hideDictationPreview?.();
+                showDictationError({
+                  title: t("hooks.audioRecording.pastePermission.copiedTitle"),
+                  description: t("hooks.audioRecording.pastePermission.copiedDescription", {
+                    shortcut: "Cmd+V",
+                  }),
+                  transcript: result.text,
+                  code: "ACCESSIBILITY_PERMISSION_REQUIRED",
+                  clipboardFallback: true,
+                  targetAppName: pasteOutcome.targetAppName,
+                });
+              }
             } else if (pasteOutcome.reason === "modifiers-held") {
               await reportHeldBackPaste(
                 "modifiers-held",
@@ -1472,6 +1559,7 @@ export const useAudioRecording = (toast, options = {}) => {
             // failed paste keeps the final flash so the transcript stays
             // visible somewhere.
             if (pasteSucceeded) {
+              clearSkippedAccessibilityOnPasteSuccess();
               window.electronAPI?.hideDictationPreview?.();
             }
             pasted = pasteSucceeded;
@@ -1562,7 +1650,7 @@ export const useAudioRecording = (toast, options = {}) => {
       const transform = activeTransformRef.current;
       if (!cancelTransform()) return;
       toast({
-        title: t("transforms.errors.didntRunTitle", { name: transform.name }),
+        title: t("transforms.errors.didntRunTitle", { name: transform.getName() }),
         description: t("transforms.errors.workspaceChanged"),
         variant: "destructive",
       });
@@ -1696,7 +1784,13 @@ export const useAudioRecording = (toast, options = {}) => {
           return null;
         }
       });
-      if (outcome?.success) return;
+      if (outcome?.success) {
+        if (isAccessibilitySkipped()) {
+          clearAccessibilitySkipped();
+          clipboardNoticeShownRef.current = false;
+        }
+        return;
+      }
 
       let copied = false;
       try {
@@ -1752,9 +1846,8 @@ export const useAudioRecording = (toast, options = {}) => {
         return;
       }
 
-      const name = getTransformDisplayName(transformId, settings.customTransforms, t);
       const run = {
-        name,
+        getName: () => getTransformDisplayName(transformId, settings.customTransforms, t),
         attempt: reserveRecording(),
         controller: new AbortController(),
         sessionId: null,
@@ -1774,7 +1867,7 @@ export const useAudioRecording = (toast, options = {}) => {
         window.electronAPI.registerCancelHotkey?.("Escape");
         reportLifecycle("processing", run.attempt);
 
-        const capture = await window.electronAPI.captureSelectedText();
+        const capture = await window.electronAPI.captureSelectedText({ fallbackToClipboard: true });
         run.sessionId = capture?.sessionId ?? null;
         if (!isActive()) return;
         if (capture?.status !== "selected") {
@@ -1786,7 +1879,7 @@ export const useAudioRecording = (toast, options = {}) => {
               ? "captureFailed"
               : TRANSFORM_CAPTURE_KEYS[kind];
           showDictationError({
-            title: t("transforms.errors.didntRunTitle", { name }),
+            title: t("transforms.errors.didntRunTitle", { name: run.getName() }),
             description: t(`transforms.errors.${copyKey}`, { max: maxCharacters }),
             code: needsAccessibility ? "ACCESSIBILITY_PERMISSION_REQUIRED" : undefined,
             retryable: false,
@@ -1821,7 +1914,7 @@ export const useAudioRecording = (toast, options = {}) => {
           return;
         }
         showDictationError({
-          ...describeTransformError(error, name, t),
+          ...describeTransformError(error, run.getName(), t),
           retryable: false,
           offerTranscript: false,
         });
@@ -1927,19 +2020,32 @@ export const useAudioRecording = (toast, options = {}) => {
       }
       endMediaPauseSession();
       if (audioManagerRef.current) {
-        audioManagerRef.current.cleanup();
-        if (!startLockRef.current && !audioManagerRef.current.getState().isPreparing) {
+        const manager = audioManagerRef.current;
+        manager.cleanup();
+        if (stopLockRef.current) return;
+        // Releasing during connection defers the stop to AudioManager, outside
+        // performStopRecording. Keep its reservation until that stop settles.
+        if (manager._streamingStopPromise) {
+          const attempt = recordingAttemptRef.current;
+          stopLockRef.current = true;
+          const release = () => finishStop(attempt);
+          manager._streamingStopPromise.then(release, release);
+          return;
+        }
+        if (!startLockRef.current && !manager.getState().isPreparing) {
           reportLifecycle("idle");
         } else {
-          reportManagerLifecycle(audioManagerRef.current);
+          reportManagerLifecycle(manager);
         }
       }
     };
   }, [
     toast,
     onToggle,
+    canStartDictation,
     performStartRecording,
     performStopRecording,
+    finishStop,
     dismissDictationError,
     onDictationError,
     reportLifecycle,

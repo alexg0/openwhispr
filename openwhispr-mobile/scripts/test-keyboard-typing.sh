@@ -1,9 +1,8 @@
 #!/bin/sh
 # Compiles the keyboard's typing engines (lexicon, autocorrect, swipe, hit targets, trackpad,
-# emoji) and the take watch's judge, which reads the word lists, with their tests and
-# benchmarks on macOS. Only UIKit-free sources are listed, so they build with plain swiftc.
-# With no arguments it runs the unit tests; otherwise the arguments go to the benchmark tool,
-# e.g. `sh scripts/test-keyboard-typing.sh autocorrect en dev`.
+# emoji, pinyin) with their tests and benchmarks on macOS. Only UIKit-free sources are listed, so they
+# build with plain swiftc. With no arguments it runs the unit tests; otherwise the arguments go
+# to the benchmark tool, e.g. `sh scripts/test-keyboard-typing.sh autocorrect en dev`.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PLUGIN="$ROOT/plugins/keyboard-extension"
@@ -20,6 +19,8 @@ if [ ! -x "$OUT" ] || [ -z "${KEYBOARD_TYPING_REUSE:-}" ]; then
     "$IOS/HitTargetModel.swift" \
     "$IOS/TrackpadModel.swift" \
     "$IOS/EmojiCatalog.swift" \
+    "$IOS/PinyinDecoder.swift" \
+    "$IOS/PinyinSession.swift" \
     "$IOS/TakeFixJudge.swift" \
     "$PLUGIN/tests/typing"/*.swift \
     -o "$OUT"

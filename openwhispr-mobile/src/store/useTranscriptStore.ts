@@ -22,6 +22,8 @@ import {
 } from '@/lib/keyboardInferenceRoute';
 import { AudioTools } from '../../modules/audio-tools/src';
 import { transcribeAndCleanup, finishRecoveredTranscription } from '@/lib/transcribeAndCleanup';
+import { applyStyleRuleToRequest } from '@/lib/keyboardStyleRules';
+import { readKeyboardStyleRuleSnapshot, readKeyboardToneSnapshot } from '@/lib/keyboardToneSync';
 import { settleRecoveredTake } from '@/lib/settleRecoveredTake';
 import { saveHistoryWinner } from '@/lib/historyWinner';
 import { retryNativeKeyboardTake } from '@/lib/retryNativeKeyboardTake';
@@ -57,6 +59,22 @@ import type { KeyboardTone, Transcript, TranscriptionProvider } from '../types';
 import type { RemoteTranscription } from '../data/remote/transcriptionsApi';
 import { StorageService } from '../services/storage/StorageService';
 
+// Tracks an in-flight account-switch transcript wipe/re-adoption so outbox drains wait for it.
+let activeAccountReconcile: Promise<void> | null = null;
+
+export function registerPendingTranscriptReconcile(promise: Promise<void>): void {
+  const settled = promise.catch(() => undefined);
+  const next = (activeAccountReconcile ?? Promise.resolve()).then(() => settled);
+  activeAccountReconcile = next;
+  next.then(() => {
+    if (activeAccountReconcile === next) activeAccountReconcile = null;
+  });
+}
+
+export function getPendingTranscriptReconcile(): Promise<void> | null {
+  return activeAccountReconcile;
+}
+
 export type TranscriptionSyncAck = {
   localId: string;
   cloudId: string;
@@ -85,6 +103,7 @@ export type FailedTranscriptInput = {
   cleanupUnavailable?: string;
   requestContext?: Transcript['requestContext'];
   keyboardTone?: KeyboardTone;
+  keyboardStyleRule?: Transcript['keyboardStyleRule'];
   // The translation target the dictation was recorded with, so a retry translates it too.
   translationTarget?: string;
   jobId?: string;
@@ -738,8 +757,19 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           }
         } else if (!loaded.some((row) => row.id === job.jobId || row.jobId === job.jobId)) {
           if (!job.result && !job.audioUri) continue;
-          const translationTarget =
+          const recoveredTone =
+            job.requestContext === 'keyboard' ? readKeyboardToneSnapshot(job.jobId) : undefined;
+          const recoveredRule =
+            job.requestContext === 'keyboard'
+              ? (readKeyboardStyleRuleSnapshot(job.jobId) ?? undefined)
+              : undefined;
+          const rawTranslationTarget =
             job.requestContext === 'keyboard' ? keyboardTranslationTargetFor(job.jobId) : undefined;
+          const translationTarget =
+            job.requestContext === 'keyboard' && recoveredRule
+              ? applyStyleRuleToRequest({ translationTarget: rawTranslationTarget }, recoveredRule)
+                  .translationTarget
+              : rawTranslationTarget;
           loaded.push({
             ...job.route,
             id: job.jobId,
@@ -749,6 +779,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             createdAt: now,
             updatedAt: now,
             requestContext: job.requestContext,
+            ...(recoveredTone ? { keyboardTone: recoveredTone } : {}),
+            ...(recoveredRule ? { keyboardStyleRule: recoveredRule } : {}),
             status: job.result ? 'completed' : 'failed',
             audioUrl: job.result ? undefined : job.audioUri,
             cleanupWarning: job.result ? recoveredRawWarning(translationTarget) : undefined,
@@ -1078,6 +1110,9 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           errorMessage: transcript.errorMessage,
           requestContext: transcript.requestContext,
           keyboardTone: transcript.keyboardTone,
+          ...(transcript.keyboardStyleRule
+            ? { keyboardStyleRule: transcript.keyboardStyleRule }
+            : {}),
           translationTarget: transcript.translationTarget,
           jobId: transcript.jobId,
           ...(transcript.clientTranscriptionId
@@ -1354,6 +1389,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           {
             audioUri,
             provider,
+            localOnly: current.localOnly,
             inferenceRoute,
             cleanupRoute:
               textRoutes.cleanupRoute ??
@@ -1380,6 +1416,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             // History holds dictations and uploads only; meetings are notes.
             purpose: scope,
             keyboardTone: current.requestContext === 'keyboard' ? current.keyboardTone : undefined,
+            keyboardStyleRule:
+              current.requestContext === 'keyboard' ? current.keyboardStyleRule : undefined,
             // A keyboard Local take never translates: the take must not leave this iPhone.
             translationTarget:
               current.requestContext === 'keyboard' && !current.localOnly

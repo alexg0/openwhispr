@@ -315,10 +315,16 @@ function createWorkspacePolicyManager({
       );
     // A policy can arrive before its bearer is bound. Its first validated
     // read must promote the verdict (and replace older restrictive evidence)
-    // in the account cache.
+    // in the account cache. An unmanaged one waits for a pending refresh, which
+    // still needs that evidence to recognize a removal, unless it lists removals
+    // itself: saving is what reports those.
     if (data.endpointSupported !== false && isValidatedAccount(identity)) {
       const key = identityKey(identity);
-      if (!data.managed && accountWasManaged(identity.accountId)) {
+      if (
+        !data.managed &&
+        accountWasManaged(identity.accountId) &&
+        (!pendingRefreshes.has(key) || listedRemovals(data).length > 0)
+      ) {
         saveVerdict(identity, data);
       } else if (data.managed && lookedUp.get(key) === false) {
         if (saveVerdict(identity, data)) lookedUp.set(key, true);
@@ -621,9 +627,17 @@ function createWorkspacePolicyManager({
 // unresolved managed policy; guests and unmanaged users keep the feature.
 function isScreenContextBlocked(snapshot) {
   return (
-    snapshot.code === "POLICY_UNRESOLVABLE" ||
-    Boolean(snapshot.managed && snapshot.policy?.features?.screenContextEnabled === false)
+    snapshot?.code === "POLICY_UNRESOLVABLE" ||
+    Boolean(snapshot?.managed && snapshot?.policy?.features?.screenContextEnabled === false)
   );
 }
 
-module.exports = { createWorkspacePolicyManager, isScreenContextBlocked };
+// Main-process Voice Assistant gate: mirrors renderer isAgentAllowed().
+function isAgentBlocked(snapshot) {
+  return (
+    snapshot?.code === "POLICY_UNRESOLVABLE" ||
+    Boolean(snapshot?.managed && snapshot?.policy?.features?.agentEnabled === false)
+  );
+}
+
+module.exports = { createWorkspacePolicyManager, isScreenContextBlocked, isAgentBlocked };

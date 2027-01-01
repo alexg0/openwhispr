@@ -4,8 +4,11 @@ import type {
   InferenceRoute,
   MobileInferenceScope,
 } from '@/lib/mobileProviders';
+import type { KeyboardStyleRule } from '@/lib/keyboardStyleRules';
 import type { LocalModelKey } from '@/lib/localModelCatalog';
 import type { ResolvedProfile, StoredDictationProfiles } from '@/lib/dictationProfiles';
+
+export type { KeyboardStyleRule } from '@/lib/keyboardStyleRules';
 
 export type ProcessingMode = 'cloud' | 'private' | 'providers';
 export type TranscriptionProvider = 'local' | 'cloud' | 'byok';
@@ -23,11 +26,22 @@ export interface RunRecord {
 export type KeyboardTone = 'default' | 'formal' | 'casual' | 'very_casual' | 'excited' | 'raw';
 // 'other': a language the keyboard has no word list for, typed without suggestions or autocorrect.
 // 'fr_CH': the same, with è, é and à on keys of their own ('fr' is French with typing help).
-export type KeyboardTypingLanguage = 'en' | 'de' | 'es' | 'fr' | 'ru' | 'uk' | 'fr_CH' | 'other';
+export type KeyboardTypingLanguage =
+  | 'en'
+  | 'de'
+  | 'es'
+  | 'fr'
+  | 'ru'
+  | 'uk'
+  | 'fr_CH'
+  | 'zh'
+  | 'other';
 export type KeyboardTypingLayout = 'qwerty' | 'qwertz' | 'qwertz_no_umlauts' | 'azerty';
 export type InferenceMode = 'openwhispr' | 'local' | 'providers';
+export type AppearancePreference = 'system' | 'light' | 'dark';
 
 export interface UserConfig {
+  appearance?: AppearancePreference;
   inference?: Partial<Record<InferenceScope, InferenceSelection>>;
   rememberedInference?: Partial<Record<InferenceScope, Record<string, InferenceSelection>>>;
   // Workflows set automatically, by Local Mode holding them on this iPhone or a dictation change
@@ -70,24 +84,34 @@ export interface UserConfig {
   // One-time Home nudge toward the hardware-keyboard dictation shortcut, shown
   // the first time a hardware keyboard is attached.
   hardwareKeyboardNudgeDismissedAt?: string;
+  // One-time Home nudge asking active users to star the open-source repo on GitHub.
+  githubStarNudgeDismissedAt?: string;
+  // When Apple's rating prompt was last requested (src/lib/appReview.ts).
+  appReviewRequestedAt?: string;
   wrapped2026BannerDismissedAt?: string;
   keyboardTone?: KeyboardTone;
+  // User-created keyboard style rules (custom instructions, preset tones, raw mode, overrides).
+  keyboardStyleRules?: KeyboardStyleRule[];
+  // Active custom rule id when one is selected instead of a built-in keyboardTone; null/unset = tone.
+  activeKeyboardStyleRuleId?: string | null;
   // Language code the keyboard translates dictation into; null or unset is Off.
   keyboardTranslationTarget?: string | null;
   // Records and transcribes in the keyboard, without opening the app. Unset is on; read it
   // through keyboardDirectDictationEnabled.
   keyboardDirectDictation?: boolean;
-  // The one keyboard switch for pausing other audio during a take, for dictation and the voice
-  // assistant alike (snapshot `pauseOtherAudio`; the app mirrors it for its warm mic). Unset is
-  // on; read it through keyboardDirectPauseAudioEnabled.
+  // The voice assistant in the keyboard tries to pause other audio for the take instead of
+  // handing off to the app (snapshot `pauseOtherAudio`). Unset is on; read it through
+  // keyboardDirectPauseAudioEnabled. Ordinary dictation on current builds ignores it and reads
+  // the App Group's `pause_other_audio`; compatible older binaries still use it for both.
   keyboardDirectPauseAudio?: boolean;
   // The keyboard's typing help (src/lib/keyboardTypingSync.ts), apart from the dictation language.
   // Unset or null follows the device's languages / the typing language; haptics and word
-  // suggestions default on.
+  // suggestions default on, and left-handed mode defaults off.
   keyboardTypingLanguage?: KeyboardTypingLanguage | null;
   keyboardTypingLayout?: KeyboardTypingLayout | null;
   keyboardHapticsEnabled?: boolean;
   keyboardSuggestionsEnabled?: boolean;
+  keyboardLeftHandedMode?: boolean;
   // Apple Foundation Models local generation for notes. Default on; users can
   // disable it from AI Models.
   appleLocalIntelligenceEnabled?: boolean;
@@ -97,6 +121,9 @@ export interface UserConfig {
   noteChatEnabled?: boolean;
   dictationAgentName?: string;
   dictationAgentShareContext?: boolean;
+  // The voice assistant may look up the user's notes and calendar for what it writes. Unset is on;
+  // read it through dictationAgentUsesNotes, which also says where it can't apply.
+  dictationAgentUseNotes?: boolean;
 }
 
 export function inferenceToProcessingMode(mode: InferenceMode): ProcessingMode {
@@ -144,6 +171,8 @@ export interface Transcript extends CleanupInferenceSnapshot {
   errorMessage?: string;
   requestContext?: 'keyboard' | 'recording' | 'file';
   keyboardTone?: KeyboardTone;
+  // Frozen custom style rule for a keyboard dictation, preserved for History retry.
+  keyboardStyleRule?: KeyboardStyleRule;
   // The language the text was translated into; unset when it wasn't.
   translatedTo?: string;
   // On a failed keyboard row, the target the dictation was recorded with, so a retry from History
@@ -181,6 +210,10 @@ export interface ReasoningRequest {
   // tone; the API appends a matching instruction in cleanup mode unless a
   // custom prompt is set.
   tone?: KeyboardTone;
+  // Custom style instruction from an active keyboard style rule; overrides global customPrompt.
+  customStyle?: string;
+  // True when tone/style comes from an explicit keyboard style rule (wins over global customPrompt).
+  fromStyleRule?: boolean;
   // User's custom cleanup prompt, sent as a TEMPLATE: the API substitutes
   // {{agentName}} and still appends language and dictionary, but no tone.
   // Ignored when systemPrompt is set.
@@ -277,7 +310,13 @@ export interface TranscriptionRequest extends CleanupInferenceSnapshot {
   inferenceRoute?: Extract<InferenceRoute, { mode: 'providers' }>;
   audioUri: string;
   provider: TranscriptionProvider;
+  /** True for takes that must never leave this iPhone (e.g. keyboard Local Mode retries). */
+  localOnly?: boolean;
   language?: string;
+  /** Explicit rule language override for local engine routing (null = explicit auto). */
+  languageOverride?: string | null;
+  /** Regional language code for fused cloud cleanup (null = explicit auto). */
+  cleanupLanguage?: string | null;
   fileName?: string;
   mimeType?: string;
   jobId?: string;
@@ -299,6 +338,8 @@ export interface TranscriptionRequest extends CleanupInferenceSnapshot {
   // Per-job snapshot of the keyboard tone taken at record-start. Threaded to
   // cleanup; never re-read live. Only set for keyboard dictation.
   keyboardTone?: KeyboardTone;
+  // Per-job snapshot of the active keyboard custom style rule taken at record-start.
+  keyboardStyleRule?: KeyboardStyleRule;
   // Per-job snapshot of the keyboard translation target taken at record-start; absent is Off.
   // Only set for keyboard dictation.
   translationTarget?: string;
@@ -340,6 +381,11 @@ export interface WhisperSegment {
   text: string;
   t0: number;
   t1: number;
+  /**
+   * Set on per-token segments (local Whisper with word timestamps): false for a token that
+   * continues the word before it. Absent on segments that are whole words or utterances.
+   */
+  startsWord?: boolean;
 }
 
 // Auth types

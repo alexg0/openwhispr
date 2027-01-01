@@ -63,10 +63,13 @@ class StopHost {
   func fileSizeBytes(for url: URL) -> Int? { 1 }
   func recordingMimeType(for url: URL) -> String { "audio/wav" }
   func sendEvent(_ name: String, _ body: [String: Any]) {}
-  func releaseWarmMic(reason: String) { calls.append("release") }
+  let cancelRequestedKey = "keyboard_cancel_requested"
+  func releaseWarmMic(reason: String, notifyOthers: Bool = true) { calls.append("release") }
   func resumeOtherAudioKeepingMicWarm() { calls.append("resumeOtherAudio") }
   func setWarmMicState(isWarm: Bool) {}
   func startKeepAliveHeartbeat() {}
+  func refreshKeepAliveHeartbeat() {}
+  func updateKeepAliveHeartbeat() {}
   func stopKeepAliveHeartbeat() {}
   func resetWarmMicIdleTimer() { calls.append("deadline \(Int(idleSeconds))") }
 }

@@ -85,6 +85,8 @@ enum DirectFailure: Equatable {
   case tryAgain
   /// "Start over": the assistant session a change or another version was asked of has ended.
   case sessionExpired
+  /// "Reply too long": the model hit its output limit before finishing.
+  case responseTruncated
 }
 
 enum DirectDictationState: Equatable {
@@ -103,9 +105,14 @@ struct DirectDependencies {
   var scheduler: DirectScheduler
   var store: DirectDictationStore
   var readConfigJSON: () -> String?
+  /// The user's calendar for the assistant's own requests; nil while the app withholds it.
+  var readAssistantContextJSON: () -> String? = { nil }
   /// The shared session's cookie, only when it belongs to this account.
   var readCookie: (_ userId: String) -> String?
+  var readOpenAIKey: (_ userId: String) -> String? = { _ in nil }
   var readTone: () -> String
+  /// Active custom style rule captured at take start, if any.
+  var readStyleRule: () -> DirectStyleRule? = { nil }
   /// The keyboard's effective translation target and its English label; nil when Off.
   var readTranslation: () -> (code: String, label: String)?
   /// The audio route's port types (`AVAudioSession.Port` raw values), read as a take starts.
@@ -123,6 +130,10 @@ struct DirectDependencies {
   var isMeetingRecording: () -> Bool = { false }
   /// Another app's audio is playing (`AVAudioSession.isOtherAudioPlaying`).
   var isOtherAudioPlaying: () -> Bool = { false }
+  /// The user's Pause audio when dictating switch, read from the App Group as each take is
+  /// judged (never the snapshot, which the app rewrites separately and may be older). Ordinary
+  /// dictation follows it; the assistant follows the snapshot's `pausesOtherAudio` instead.
+  var readPausesOtherAudioForDictation: () -> Bool = { false }
   /// A phone or VoIP call is active (`CXCallObserver`).
   var isCallActive: () -> Bool = { false }
   /// Takes a non-mixable audio session of the keyboard's own just before capture starts while
@@ -157,7 +168,8 @@ struct DirectDependencies {
 }
 
 /// A dictation the keyboard records and transcribes itself when the app isn't running: uploaded
-/// for OpenWhispr Cloud users, or transcribed on the device with Parakeet for Local Mode users.
+/// for OpenWhispr Cloud or OpenAI BYOK users, or transcribed on the device with Parakeet for
+/// Local Mode users.
 /// The voice assistant runs the same way for a Cloud snapshot that carries it: the take is the
 /// spoken instruction, transcribed as spoken and sent to `/api/agent/stream`, and the versions it
 /// writes are kept here for the review card (`startAssistant`, `regenerateAssistant`).
@@ -199,8 +211,9 @@ final class DirectDictation {
   /// One line per unexpected capture end or start timeout, for keyboard diagnostics.
   var onCaptureLog: ((String) -> Void)?
 
-  /// How a take is transcribed. A Local job has no request context at all, so no code path can
-  /// build a request for it.
+  /// How a take is transcribed. `.cloud` is any take that is uploaded, to OpenWhispr Cloud or to
+  /// OpenAI with the user's own key (`providerKey`). A Local job has no request context at all, so
+  /// no code path can build a request for it.
   private enum JobEngine {
     case cloud(DirectRequestContext)
     case local(model: DirectLocalModel, languageHint: String?)
@@ -208,6 +221,7 @@ final class DirectDictation {
 
   private enum EligibleEngine {
     case cloud(cookie: String)
+    case openAI(key: String)
     case local(model: DirectLocalModel, languageHint: String?)
   }
 
@@ -223,6 +237,11 @@ final class DirectDictation {
     let sessionId: String
     let owner: AssistantOwner
     var selectedText: String? = nil
+    var selectedTextInFirstTurn = false
+    var customStyle: String? = nil
+    /// The calendar block the session started with. Later versions are written from the same
+    /// one, for as long as the app still lets the assistant read the calendar.
+    var userContext: String? = nil
     var messages: [DirectAssistantMessage]
     var versions: [String]
     var lastActivityAtMs: Int64
@@ -263,6 +282,8 @@ final class DirectDictation {
     let engine: JobEngine
     /// Tone captured when the take started ("default" | "formal" | ...).
     var tone: String = "default"
+    /// Custom style rule captured when the take started, if any.
+    var styleRule: DirectStyleRule? = nil
     /// Follows the field when iOS renames it while the take is transcribed.
     var documentID: UUID
     var contextBefore: String?
@@ -292,6 +313,10 @@ final class DirectDictation {
   /// Bounds a 403/426 assistant refusal so server-side plan upgrades or policy unblocks recover
   /// without waiting for a keyboard process restart.
   static let assistantRefusalWindowMs: Int64 = 10 * 60 * 1000
+  /// Bounds an OpenAI refusal: credit added or a model enabled at OpenAI changes nothing here.
+  static let openAIRefusalWindowMs: Int64 = 10 * 60 * 1000
+  static let openAIRetryDelay: TimeInterval = 1
+  static let minOpenAIRetryBudgetMs: Int64 = 1000
   /// Maximum age of a take after which a late `getUserMedia` release can no longer trigger an
   /// audio resume.
   static let lateAudioReleaseWindowMs: Int64 = 15_000
@@ -352,7 +377,7 @@ final class DirectDictation {
     let winnerVersion: String?
   }
 
-  /// A Cloud take encoded when the keyboard was covered, not yet sent.
+  /// An uploaded take encoded when the keyboard was covered, not yet sent.
   private struct SuspendedTake {
     let place: Place
     let jobId: String
@@ -369,6 +394,8 @@ final class DirectDictation {
 
   private var heldReported = false
   private var heldExpiryTimer: DirectCancellable?
+  private var cachedConfigJSON: String?
+  private var cachedConfig: DirectDictationConfig?
 
   private func reportHeldChange() {
     heldExpiryTimer?.cancel()
@@ -396,21 +423,32 @@ final class DirectDictation {
   }
 
   /// A new take may start: the snapshot decodes, the path hasn't been turned off since the
-  /// snapshot last changed, either a cookie exists (Cloud) or the snapshot's Parakeet model is
-  /// ready or loadable on this device (Local), and a language picked in the keyboard is one this
-  /// take can translate into, or exactly the dictation language. Reading it while idle with a
+  /// snapshot last changed, a session cookie (Cloud) or OpenAI key (OpenAI BYOK) exists or the
+  /// snapshot's Parakeet model is ready or loadable on this device (Local), and a language picked
+  /// in the keyboard is one this take can translate into, or exactly the dictation language. Reading it while idle with a
   /// Local snapshot whose model isn't ready asks the transcriber to load it in parallel. Never
   /// while the app records a meeting, during an active call, or while other audio plays unless
   /// pausing other audio is enabled; the context is read first so a warm-up still loads the model
   /// for the next take.
   var isEligible: Bool {
-    guard let (config, _, _) = newTakeContext() else { return false }
+    guard let (config, _, _, _) = newTakeContext() else { return false }
+    return !deps.isMeetingRecording() && !audioRouteBlocks(config)
+  }
+
+  /// Read-only eligibility for background polling: checks `canLoad` for Local models without
+  /// triggering a Core ML model load while the user is passively typing.
+  var isEligibleWithoutPreparing: Bool {
+    guard let (config, _, _, _) = newTakeContext(prepareLocal: false) else { return false }
     return !deps.isMeetingRecording() && !audioRouteBlocks(config)
   }
 
   /// As `isEligible` without the translation check, for preparing capture: picking Off later in
   /// the same keyboard session must find the microphone ready.
-  var isEligibleIgnoringTranslation: Bool { eligibleContext() != nil }
+  var isEligibleIgnoringTranslation: Bool { isEligibleIgnoringTranslation(prepareLocal: true) }
+
+  func isEligibleIgnoringTranslation(prepareLocal: Bool) -> Bool {
+    eligibleContext(prepareLocal: prepareLocal) != nil
+  }
 
   /// Starts warming the microphone on touch-down so hardware spin-up overlaps the user's tap.
   func prepareCapture() {
@@ -421,7 +459,7 @@ final class DirectDictation {
     guard job == nil, generation == nil, !deps.isMeetingRecording(), readDocumentID?() != nil,
       !DirectAudioRoute.hasBluetoothPort(deps.readRoutePortTypes()),
       !pausedOtherAudio, !deps.isAudioResumeInFlight(), !deps.isOtherAudioPlaying(),
-      let (config, _, _) = newTakeContext(), !audioRouteBlocks(config)
+      let (config, _, _, _) = newTakeContext(), !audioRouteBlocks(config)
     else { return }
     deps.capture.prewarm()
   }
@@ -440,7 +478,7 @@ final class DirectDictation {
     // Re-checked here, not only by the pill: a meeting, call, or other audio may have started
     // since it was drawn.
     guard job == nil, !deps.isMeetingRecording(), let documentID = readDocumentID?(),
-      let (config, eligible, translation) = newTakeContext(), !audioRouteBlocks(config)
+      let (config, eligible, translation, styleRule) = newTakeContext(), !audioRouteBlocks(config)
     else {
       deps.capture.cancelPrewarm()
       return
@@ -453,16 +491,26 @@ final class DirectDictation {
     case let .cloud(cookie):
       engine = .cloud(DirectRequestContext(
         config: config, jobId: jobId, tone: tone, cookie: cookie,
-        translationTarget: translation?.code, translationLabel: translation?.label
+        translationTarget: translation?.code, translationLabel: translation?.label,
+        styleRule: styleRule
       ))
       recordEngine = DirectDictationRecord.cloudEngine
+    case let .openAI(key):
+      engine = .cloud(DirectRequestContext(
+        config: config, jobId: jobId, tone: tone, cookie: "",
+        translationTarget: nil, translationLabel: nil, styleRule: styleRule, providerKey: key
+      ))
+      recordEngine = DirectDictationRecord.openAIEngine
     case let .local(model, languageHint):
-      engine = .local(model: model, languageHint: languageHint)
+      let effectiveHint =
+        styleRule.map { $0.resolvedSttLanguage(fallback: languageHint) } ?? languageHint
+      engine = .local(model: model, languageHint: effectiveHint)
       recordEngine = model.rawValue
     }
     beginCapture(
       jobId: jobId, config: config, engine: engine, recordEngine: recordEngine, documentID: documentID, tone: tone,
-      // nil for a Local take: newTakeContext never gives one a target.
+      styleRule: styleRule,
+      // nil for Local and OpenAI takes: newTakeContext never gives either a target.
       translation: translation, assistant: nil
     )
   }
@@ -470,7 +518,8 @@ final class DirectDictation {
   /// Writes the take's record, opens its audio file and starts the microphone.
   private func beginCapture(
     jobId: String, config: DirectDictationConfig, engine: JobEngine, recordEngine: String, documentID: UUID,
-    tone: String, translation: (code: String, label: String)?, assistant: AssistantTake?
+    tone: String, styleRule: DirectStyleRule? = nil, translation: (code: String, label: String)?,
+    assistant: AssistantTake?
   ) {
     let token: Int
     do {
@@ -482,6 +531,9 @@ final class DirectDictation {
           try self.deps.store.begin(
             jobId: jobId, userId: config.userId, documentID: documentID, tone: tone, engine: recordEngine,
             translationTarget: translation?.code, translationLabel: translation?.label,
+            styleRuleId: styleRule?.id, styleRule: styleRule,
+            openAIModel: config.openAIModel, openAICleanupModel: config.openAICleanup?.model,
+            openAIAppleCleanup: config.isOpenAI ? (config.appleCleanup != nil) : nil,
             takeTracked: assistant == nil && self.deps.takeCaptureAuthority != nil
           )
           openedWriter = try PcmFileWriter(url: self.deps.store.pcmURL(jobId: jobId))
@@ -506,8 +558,9 @@ final class DirectDictation {
       nextToken += 1
       token = nextToken
       job = Job(
-        token: token, jobId: jobId, config: config, engine: engine, tone: tone, documentID: documentID,
-        contextBefore: readContextBefore?(), writer: writer, startedAtMs: deps.store.now(), assistant: assistant
+        token: token, jobId: jobId, config: config, engine: engine, tone: tone, styleRule: styleRule,
+        documentID: documentID, contextBefore: readContextBefore?(), writer: writer,
+        startedAtMs: deps.store.now(), assistant: assistant
       )
     } catch {
       deps.capture.cancelPrewarm()
@@ -710,8 +763,8 @@ final class DirectDictation {
 
   // MARK: - A take waiting for its place
 
-  /// For a minute after it ends, a finished take whose text was not typed, or a Cloud take not
-  /// yet sent, is offered on the pill wherever the keyboard is. After that it only reaches the
+  /// For a minute after it ends, a finished take whose text was not typed, or an uploaded take
+  /// not yet sent, is offered on the pill wherever the keyboard is. After that it only reaches the
   /// field it was spoken in.
   var hasHeldDictation: Bool {
     let cutoff = deps.store.now() - Self.heldWindowMs
@@ -719,9 +772,13 @@ final class DirectDictation {
       return deliverableUserId() == result.place.userId
     }
     // A take stops at most `takeCap` after it starts, so within the offer it is still inside
-    // the store's resume window; sending it needs a Cloud snapshot of the same account.
-    if let take = suspendedTake, take.place.atMs > cutoff {
-      return deliverableUserId(sending: true) == take.place.userId
+    // the store's resume window; sending it needs a snapshot of the same account that uploads to
+    // the same place.
+    if let take = suspendedTake, take.place.atMs > cutoff,
+      deliverableUserId(sending: true) == take.place.userId,
+      let config = currentConfig(forCapture: false), let record = deps.store.record(jobId: take.jobId)
+    {
+      return config.resumes(record)
     }
     return false
   }
@@ -741,7 +798,7 @@ final class DirectDictation {
     }
     guard let take = suspendedTake else { return }
     suspendedTake = nil
-    _ = resumeCloudTake(recordedIn: take.place.documentID)
+    _ = resumeTake(recordedIn: take.place.documentID)
   }
 
   /// Not typed. A finished take stays in History. An unsent one is marked failed, so it is never
@@ -783,14 +840,14 @@ final class DirectDictation {
     guard job == nil else { return }
     // A take a killed keyboard left behind is looked for once per appearance: the lookup reads
     // every record.
-    if onAppear, resumeCloudTake(recordedIn: documentID) {
+    if onAppear, resumeTake(recordedIn: documentID) {
       if suspendedTake?.place.documentID == documentID { suspendedTake = nil }
       return
     }
     guard let take = suspendedTake else { return }
     if deps.store.now() - take.place.atMs >= DirectDictationStore.resumeWindowMs {
       suspendedTake = nil
-    } else if isPlace(take.place, documentID: documentID), resumeCloudTake(recordedIn: take.place.documentID) {
+    } else if isPlace(take.place, documentID: documentID), resumeTake(recordedIn: take.place.documentID) {
       suspendedTake = nil
     }
   }
@@ -816,12 +873,14 @@ final class DirectDictation {
     renamedFieldCheckEndsAtMs = 0
   }
 
-  /// Sends the pending Cloud take recorded in `recordedIn` and types its text in the field the
-  /// keyboard is in now. Resuming uploads, so only a Cloud snapshot resumes, and only a Cloud
-  /// record (the store never returns a Local one; the app's outbox makes those retryable rows).
-  private func resumeCloudTake(recordedIn: UUID) -> Bool {
-    guard job == nil, let documentID = readDocumentID?(), let (config, cookie) = cloudContext(forCapture: false),
-      let record = deps.store.resumable(userId: config.userId, documentID: recordedIn), record.isCloud
+  /// Sends the pending take recorded in `recordedIn` and types its text in the field the keyboard
+  /// is in now. Resuming uploads, so a snapshot only resumes takes recorded for the service it
+  /// sends to (`DirectDictationConfig.resumes`); the app's outbox makes the rest retryable rows.
+  private func resumeTake(recordedIn: UUID) -> Bool {
+    guard job == nil, let documentID = readDocumentID?(), let (config, cookie, providerKey) = uploadContext(),
+      let record = deps.store.resumable(
+        userId: config.userId, documentID: recordedIn, sendable: config.resumes
+      )
     else { return false }
     var captured = config
     if record.takeTracked == true {
@@ -840,12 +899,14 @@ final class DirectDictation {
       token: nextToken,
       jobId: record.jobId,
       config: captured,
-      // The target the take started with, not today's.
+      // The target and style rule the take started with, not today's.
       engine: .cloud(DirectRequestContext(
         config: captured, jobId: record.jobId, tone: record.tone, cookie: cookie,
-        translationTarget: record.translationTarget, translationLabel: record.translationLabel
+        translationTarget: record.translationTarget, translationLabel: record.translationLabel,
+        styleRule: record.styleRule, providerKey: providerKey
       )),
       tone: record.tone,
+      styleRule: record.styleRule,
       documentID: documentID,
       contextBefore: readContextBefore?(),
       writer: nil,
@@ -1307,7 +1368,7 @@ final class DirectDictation {
       switch result {
       // No words is a failed take (its PCM kept for a retry), never an empty insert.
       case let .success(text) where !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
-        if let appleCleanup = self.job?.config.appleCleanup {
+        if self.job?.styleRule?.mode != "raw", let appleCleanup = self.job?.config.appleCleanup {
           self.cleanUpWithAppleIntelligence(raw: text, original: text, spec: appleCleanup, token: token)
         } else {
           // Raw Parakeet text: snippets expand and, with no target on a Local job, nothing else.
@@ -1322,7 +1383,7 @@ final class DirectDictation {
   // MARK: - Requests
 
   private func upload() {
-    // Only a Cloud job has a request context; anything else is a take that must not leave
+    // Only an uploaded take has a request context; anything else is a take that must not leave
     // the device.
     guard let current = job else { return }
     guard case let .cloud(context) = current.engine else {
@@ -1330,6 +1391,10 @@ final class DirectDictation {
       return
     }
     guard validateInstruction(context) else { return }
+    guard mayStillSend(context) else {
+      failJob(.tryAgain, turnOff: false)
+      return
+    }
     state = .transcribing
     let store = deps.store
     do {
@@ -1369,16 +1434,20 @@ final class DirectDictation {
     guard let current = job, current.token == token else { return }
     if case let .cloud(context) = current.engine, !validateInstruction(context) { return }
     inFlight = nil
-    let outcome = DirectDictationRequests.parseTranscribe(status: status, body: body)
+    let outcome = DirectDictationRequests.parseTranscribe(
+      status: status, body: body, isOpenAI: current.config.isOpenAI
+    )
     switch outcome {
     case let .success(text, _, _, _, _) where current.assistant != nil:
       instructed(text, by: current)
     case let .success(text, original, applied, processingMs, cleanupMs):
       if let processingMs { job?.transcribeMs = processingMs }
       job?.cleanupMs = cleanupMs
-      // As the app: a transcript that came back without cleanup gets one cleanup pass.
-      if case let .cloud(context) = current.engine,
-         current.config.cleanup.enabled && context.tone != "raw" && applied != true {
+      // Raw style rule / raw tone skips cleanup completely. Otherwise, as the app, a fused request
+      // that came back without cleanup gets one cleanup pass.
+      if current.styleRule?.mode == "raw" || current.tone == "raw" {
+        translateThenFinish(text: text, original: original ?? text, cleanupApplied: false, token: token)
+      } else if (current.config.cleanup.enabled || current.config.openAICleanup != nil) && applied != true {
         cleanUp(raw: text, original: original ?? text, token: token)
       } else if let appleCleanup = current.config.appleCleanup, applied != true {
         cleanUpWithAppleIntelligence(
@@ -1415,13 +1484,21 @@ final class DirectDictation {
       }
     case .unauthorized:
       failJob(.signInAgain, turnOff: true)
-    case .policyBlocked:
+    case .policyBlocked, .providerRefused:
       failJob(.setUpInApp, turnOff: true)
     case .limitReached:
       failJob(.limitReached, turnOff: true)
     case .retryable where current.attempt == 0:
       job?.attempt = 1
-      upload()
+      guard current.config.isOpenAI else {
+        upload()
+        return
+      }
+      inFlight = deps.scheduler.after(Self.openAIRetryDelay) { [weak self] in
+        guard let self, self.job?.token == token else { return }
+        self.inFlight = nil
+        self.upload()
+      }
     case .retryable, .rejected:
       failJob(.tryAgain, turnOff: false)
     }
@@ -1435,10 +1512,21 @@ final class DirectDictation {
       translateThenFinish(text: raw, original: original, cleanupApplied: false, token: token)
       return
     }
+    // Match app-side transcribeAndCleanup: On-Device Apple Intelligence cleanup only applies
+    // tone/custom style when the snapshot explicitly allows toneApplies.
+    let effectiveTone: String
+    if let rule = current.styleRule {
+      effectiveTone = rule.mode == "preset" ? (rule.tone ?? "default") : "default"
+    } else {
+      effectiveTone = current.tone
+    }
+    let customStyle =
+      current.config.cleanup.toneApplies ? current.styleRule?.normalizedCustomStyle : nil
     let instructions = DirectAppleCleanup.buildInstructions(
       base: spec.instructions,
-      tone: current.tone,
-      tones: spec.tones
+      tone: effectiveTone,
+      tones: spec.tones,
+      customStyle: customStyle
     )
     guard !instructions.isEmpty else {
       translateThenFinish(text: raw, original: original, cleanupApplied: false, token: token)
@@ -1459,10 +1547,10 @@ final class DirectDictation {
       switch result {
       case let .success(candidate):
         let validated = DirectAppleCleanup.validatedOutput(
-          rawText: raw, candidate: candidate, isCustomPrompt: spec.customPrompt
+          rawText: raw, candidate: candidate, isCustomPrompt: spec.customPrompt || customStyle != nil
         )
         cleaned = validated.flatMap {
-          spec.customPrompt || DirectAppleCleanup.keepsLanguage(rawText: raw, cleaned: $0) ? $0 : nil
+          spec.customPrompt || customStyle != nil || DirectAppleCleanup.keepsLanguage(rawText: raw, cleaned: $0) ? $0 : nil
         }
       case .failure:
         cleaned = nil
@@ -1476,24 +1564,51 @@ final class DirectDictation {
     }
   }
 
-  private func cleanUp(raw: String, original: String, token: Int) {
-    guard let current = job, case let .cloud(context) = current.engine,
-      let request = try? DirectDictationRequests.makeReasonRequest(context, rawText: raw)
+  /// `retryDeadlineMs` is set on the one retry an OpenAI cleanup gets, within the first request's
+  /// time; OpenWhispr Cloud retries on the server.
+  private func cleanUp(raw: String, original: String, token: Int, retryDeadlineMs: Int64? = nil) {
+    let nowMs = deps.store.now()
+    let maxTimeoutMs = Int64(DirectDictationRequests.reasonTimeout * 1000)
+    let deadlineMs = retryDeadlineMs ?? nowMs + maxTimeoutMs
+    let remainingMs = min(maxTimeoutMs, deadlineMs - nowMs)
+    // iOS can suspend the keyboard while the retry waits, until too little time is left for a
+    // network round-trip; clamp to `maxTimeoutMs` so a backward clock jump cannot extend the budget.
+    guard remainingMs >= Self.minOpenAIRetryBudgetMs, let current = job, case let .cloud(context) = current.engine,
+      mayStillSend(context), var request = try? DirectDictationRequests.makeReasonRequest(context, rawText: raw)
     else {
       translateThenFinish(text: raw, original: original, cleanupApplied: false, token: token)
       return
     }
-    do {
-      let startedAt = deps.store.now()
-      inFlight = try sendCloud(context: context, request: request) { [weak self] status, body in
-        guard let self, self.job?.token == token else { return }
-        self.job?.cleanupMs = Int(max(0, self.deps.store.now() - startedAt))
-        self.inFlight = nil
-        let cleaned = DirectDictationRequests.parseReason(status: status, body: body)
-        self.translateThenFinish(text: cleaned ?? raw, original: original, cleanupApplied: cleaned != nil, token: token)
+    request.timeoutInterval = Double(remainingMs) / 1000
+    let isOpenAI = context.config.isOpenAI
+    let startedAt = deps.store.now()
+    let handleReason: (Int, Data) -> Void = { [weak self] status, body in
+      guard let self, self.job?.token == token else { return }
+      self.job?.cleanupMs = Int(max(0, self.deps.store.now() - startedAt))
+      self.inFlight = nil
+      let cleaned = DirectDictationRequests.parseReason(status: status, body: body, isOpenAI: isOpenAI)
+      let retryAtMs = self.deps.store.now() + Int64(Self.openAIRetryDelay * 1000)
+      if cleaned == nil, isOpenAI, retryDeadlineMs == nil,
+        deadlineMs - retryAtMs >= Self.minOpenAIRetryBudgetMs,
+        DirectDictationRequests.isOpenAIRetryable(status: status, body: body)
+      {
+        self.inFlight = self.deps.scheduler.after(Self.openAIRetryDelay) { [weak self] in
+          guard let self, self.job?.token == token else { return }
+          self.inFlight = nil
+          self.cleanUp(raw: raw, original: original, token: token, retryDeadlineMs: deadlineMs)
+        }
+        return
       }
-    } catch {
-      failJob(.tryAgain, turnOff: false)
+      self.translateThenFinish(text: cleaned ?? raw, original: original, cleanupApplied: cleaned != nil, token: token)
+    }
+    if isOpenAI {
+      inFlight = deps.transport.send(request, completion: handleReason)
+    } else {
+      do {
+        inFlight = try sendCloud(context: context, request: request, completion: handleReason)
+      } catch {
+        failJob(.tryAgain, turnOff: false)
+      }
     }
   }
 
@@ -1516,7 +1631,7 @@ final class DirectDictation {
     // whatever its snapshot says. No target, or one that is the dictation language itself:
     // nothing to translate.
     guard case let .cloud(context) = current.engine, let target = context.translationTarget,
-      !DirectDictationRequests.isSameLanguage(current.config.language, target)
+      !DirectDictationRequests.isSameLanguage(context.effectiveCleanupLanguage ?? context.effectiveLanguage, target)
     else {
       finish(text: expanded, original: original, cleanupApplied: cleanupApplied, translatedTo: nil,
              translationFailed: false)
@@ -1665,7 +1780,7 @@ final class DirectDictation {
   /// matter: nothing spoken is typed.
   var canAssist: Bool {
     guard !deps.isMeetingRecording(), let (config, _, _) = assistContext() else { return false }
-    return !audioRouteBlocks(config)
+    return !audioRouteBlocks(config, assistant: true)
   }
 
   /// The take being recorded or transcribed is an instruction, or the assistant is writing.
@@ -1696,11 +1811,11 @@ final class DirectDictation {
   private func recordRefusal(_ context: DirectRequestContext, _ failure: DirectFailure) {
     if case .local = context.config.engine {
       if failure == .signInAgain {
-        wandRefusal = routeBlock(config: context.config, cookie: context.cookie, failure: failure)
+        wandRefusal = routeBlock(config: context.config, credential: context.providerKey ?? context.cookie, failure: failure)
       }
       return
     }
-    pathRefusal = routeBlock(config: context.config, cookie: context.cookie, failure: failure)
+    pathRefusal = routeBlock(config: context.config, credential: context.providerKey ?? context.cookie, failure: failure)
   }
 
   /// Keep the card in the keyboard process until dismissed or inserted, including while a
@@ -1735,13 +1850,14 @@ final class DirectDictation {
       self.pathRefusal = nil
       return false
     }
-    if isBlocked(pathRefusal, json: deps.readConfigJSON()) { return true }
+    let maxAgeMs = pathRefusal.isOpenAI ? Self.openAIRefusalWindowMs : nil
+    if isBlocked(pathRefusal, json: deps.readConfigJSON(), maxAgeMs: maxAgeMs) { return true }
     self.pathRefusal = nil
     return false
   }
 
   private func isCurrent(_ owner: AssistantOwner) -> Bool {
-    guard let config = DirectDictationConfig.decode(deps.readConfigJSON()), config.assistant != nil,
+    guard let config = decodedConfig(from: deps.readConfigJSON()), config.assistant != nil,
       let cookie = deps.readCookie(config.userId)
     else { return false }
     return owner == AssistantOwner(config, cookie)
@@ -1758,6 +1874,18 @@ final class DirectDictation {
     return true
   }
 
+  /// Whether an OpenAI take may still be sent: the app may have removed or replaced the key, signed
+  /// the account out, or stopped the route (an organization's policy) since the take started. The
+  /// rest of the snapshot is the take's own, so a new dictionary word or snippet changes nothing.
+  /// OpenWhispr's server decides for a Cloud take.
+  private func mayStillSend(_ context: DirectRequestContext) -> Bool {
+    guard context.config.isOpenAI else { return true }
+    guard let config = decodedConfig(from: deps.readConfigJSON()), config.isOpenAI,
+      config.userId == context.config.userId
+    else { return false }
+    return deps.readOpenAIKey(config.userId) == context.providerKey
+  }
+
   /// Records an instruction for the assistant: a new request about `field`, or with `followUpOf`
   /// a change to that session's latest version. Returns why nothing started, or nil once the
   /// take is under way (a failure after that arrives as a state).
@@ -1769,7 +1897,7 @@ final class DirectDictation {
     }
     if assistantNeedsSignIn { return .signInAgain }
     guard job == nil, generation == nil, !deps.isMeetingRecording(), let documentID = readDocumentID?(),
-      let (config, cookie, _) = assistContext(), !audioRouteBlocks(config)
+      let (config, cookie, _) = assistContext(), !audioRouteBlocks(config, assistant: true)
     else { return .tryAgain }
     if let sessionId {
       guard liveSession(sessionId, owner: AssistantOwner(config, cookie)) != nil else { return .sessionExpired }
@@ -1779,13 +1907,14 @@ final class DirectDictation {
     pendingAssistantFailure = nil
     let jobId = deps.makeJobId()
     let tone = deps.readTone()
+    let styleRule = deps.readStyleRule()
     let context = DirectRequestContext(
       config: config, jobId: jobId, tone: tone, cookie: cookie, translationTarget: nil, translationLabel: nil,
-      isAssistantInstruction: true
+      isAssistantInstruction: true, styleRule: styleRule
     )
     beginCapture(
       jobId: jobId, config: config, engine: .cloud(context), recordEngine: DirectDictationRecord.assistantEngine,
-      documentID: documentID, tone: tone, translation: nil,
+      documentID: documentID, tone: tone, styleRule: styleRule, translation: nil,
       assistant: AssistantTake(field: field, followUpOf: sessionId)
     )
     if case let .failed(failure) = state { return failure }
@@ -1802,18 +1931,22 @@ final class DirectDictation {
     }
     if assistantNeedsSignIn { return .signInAgain }
     guard job == nil, generation == nil, let (config, cookie, assistant) = assistContext(forCapture: false) else { return .tryAgain }
-    guard let session = liveSession(sessionId, owner: AssistantOwner(config, cookie)) else { return .sessionExpired }
+    guard let session = withoutWithdrawnContext(liveSession(sessionId, owner: AssistantOwner(config, cookie)))
+    else { return .sessionExpired }
     pendingAssistantFailure = nil
     deps.capture.cancelPrewarm()
     let context = DirectRequestContext(
       config: config, jobId: deps.makeJobId(), tone: "default", cookie: cookie, translationTarget: nil,
       translationLabel: nil, isAssistantInstruction: true
     )
-    // As the app: another version keeps any rewrite target without the tone or cursor context.
+    // As the app: another version keeps any custom style and rewrite target while dropping built-in tone and cursor context.
+    let userMessage = DirectAssistantMessage.user(DirectAssistantRequests.regenerateInstruction)
     generate(
-      session: session, userMessage: .user(DirectAssistantRequests.regenerateInstruction),
+      session: session, userMessage: userMessage,
       systemPrompt: DirectAssistantRequests.systemPrompt(
-        assistant, tone: nil, field: DirectAssistantField(selectedText: session.selectedText)
+        assistant, tone: nil, customStyle: session.customStyle,
+        field: DirectAssistantField(selectedText: session.selectedText), userContext: session.userContext,
+        selectedTextInUserMessage: keepsSelectedTextInWindow(session)
       ),
       context: context
     )
@@ -1825,20 +1958,36 @@ final class DirectDictation {
     guard !assistantNeedsSetup, let config = currentConfig(forCapture: forCapture), let assistant = config.assistant,
       let cookie = deps.readCookie(config.userId), !cookie.isEmpty
     else { return nil }
+    // The snapshot bakes the global output language into `assistant.promptPrefix`; hand off to the
+    // app when a style rule explicitly overrides language so the composer prompt matches it.
+    if forCapture, deps.readStyleRule()?.normalizedLanguageOverride != nil {
+      return nil
+    }
     // A Cloud snapshot asks its own server, a Local one the assistant's (see Assistant.apiBaseURL).
     switch config.engine {
     case .cloud: break
     case .local: guard assistant.apiBaseURL != nil else { return nil }
+    case .openAI: return nil
     }
     return (config, cookie, assistant)
   }
 
-  private func cloudContext(forCapture: Bool) -> (DirectDictationConfig, String)? {
+  private func cloudContext(forCapture: Bool, requireAssistant: Bool = false) -> (DirectDictationConfig, String)? {
     guard let config = currentConfig(forCapture: forCapture),
       case .cloud = config.engine,
+      !requireAssistant || config.assistant != nil,
       let cookie = deps.readCookie(config.userId), !cookie.isEmpty
     else { return nil }
     return (config, cookie)
+  }
+
+  /// What an unsent take is uploaded with: the session, or the user's own OpenAI key.
+  private func uploadContext() -> (config: DirectDictationConfig, cookie: String, providerKey: String?)? {
+    if let (config, cookie) = cloudContext(forCapture: false) { return (config, cookie, nil) }
+    guard let config = currentConfig(forCapture: false), config.isOpenAI,
+      let key = deps.readOpenAIKey(config.userId)
+    else { return nil }
+    return (config, "", key)
   }
 
   /// The session, while it belongs to this account and was last used within the app's 15 minutes.
@@ -1847,6 +1996,14 @@ final class DirectDictation {
       isWithinWindow(since: session.lastActivityAtMs, maxAgeMs: DirectAssistantRequests.sessionTTLMs, inclusive: true)
     else { return nil }
     return session
+  }
+
+  /// The session without its calendar block once the app has withdrawn the calendar, and for
+  /// good: forgotten at once, as the app does, so a request that fails doesn't bring it back.
+  private func withoutWithdrawnContext(_ session: AssistantSession?) -> AssistantSession? {
+    guard session?.userContext != nil, deps.readAssistantContextJSON() == nil else { return session }
+    assistantSession?.userContext = nil
+    return assistantSession
   }
 
   /// The instruction was transcribed. Its audio and record go now: it is not a dictation, so it
@@ -1866,32 +2023,68 @@ final class DirectDictation {
       state = .failed(.noSpeech)
       return
     }
+    let assistantTone: String?
+    if let rule = context.styleRule {
+      assistantTone = rule.mode == "preset" ? rule.tone : nil
+    } else {
+      assistantTone = context.tone == "default" ? nil : context.tone
+    }
+    let assistantCustomStyle = context.styleRule?.normalizedCustomStyle
     let owner = AssistantOwner(context.config, context.cookie)
     if let sessionId = take.followUpOf {
-      guard let session = liveSession(sessionId, owner: owner) else {
+      guard var session = withoutWithdrawnContext(liveSession(sessionId, owner: owner)) else {
         rememberHiddenAssistantFailure(.sessionExpired, context: context)
         state = .failed(.sessionExpired)
         return
       }
-      // As the app: a change keeps the tone and any rewrite target while dropping cursor context.
+      session.customStyle = assistantCustomStyle
+      // As the app: a change keeps the tone/style and any rewrite target while dropping cursor context.
+      let userMessage = DirectAssistantMessage.user(DirectAssistantRequests.followUpInstruction(instruction))
       generate(
-        session: session, userMessage: .user(DirectAssistantRequests.followUpInstruction(instruction)),
+        session: session, userMessage: userMessage,
         systemPrompt: DirectAssistantRequests.systemPrompt(
-          assistant, tone: context.tone, field: DirectAssistantField(selectedText: session.selectedText)
+          assistant, tone: assistantTone, customStyle: assistantCustomStyle,
+          field: DirectAssistantField(selectedText: session.selectedText), userContext: session.userContext,
+          selectedTextInUserMessage: keepsSelectedTextInWindow(session)
         ),
         context: context
       )
       return
     }
+    let trimmedSelection = (take.field.selectedText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let hasSelection = !trimmedSelection.isEmpty
     let session = AssistantSession(
-      sessionId: deps.makeJobId(), owner: owner, selectedText: take.field.selectedText, messages: [], versions: [],
+      sessionId: deps.makeJobId(), owner: owner, selectedText: hasSelection ? trimmedSelection : nil,
+      selectedTextInFirstTurn: hasSelection,
+      customStyle: assistantCustomStyle,
+      userContext: DirectAssistantRequests.userContext(
+        DirectAssistantContext.decode(deps.readAssistantContextJSON()), userId: context.config.userId,
+        instruction: instruction, field: take.field, nowMs: deps.store.now()
+      ),
+      messages: [], versions: [],
       lastActivityAtMs: deps.store.now()
     )
+    let userMessage: DirectAssistantMessage = hasSelection
+      ? .user(DirectAssistantRequests.rewriteUserMessage(instruction, selectedText: trimmedSelection))
+      : .user(instruction)
     generate(
-      session: session, userMessage: .user(instruction),
-      systemPrompt: DirectAssistantRequests.systemPrompt(assistant, tone: context.tone, field: take.field),
+      session: session, userMessage: userMessage,
+      systemPrompt: DirectAssistantRequests.systemPrompt(
+        assistant, tone: assistantTone, customStyle: assistantCustomStyle, field: take.field,
+        userContext: session.userContext, selectedTextInUserMessage: hasSelection
+      ),
       context: context
     )
+  }
+
+  private func keepsSelectedTextInWindow(_ session: AssistantSession) -> Bool {
+    guard session.selectedTextInFirstTurn,
+      let selected = session.selectedText,
+      !selected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      let first = session.messages.first,
+      first.role == "user"
+    else { return false }
+    return session.messages.count + 1 <= DirectAssistantRequests.maxWindowTurns
   }
 
   private func generate(
@@ -1964,10 +2157,12 @@ final class DirectDictation {
       recordRefusal(current.context, .signInAgain)
       failGeneration(.signInAgain)
     case .policyBlocked:
-      assistantRefusal = routeBlock(config: current.context.config, cookie: current.context.cookie)
+      assistantRefusal = routeBlock(config: current.context.config, credential: current.context.cookie)
       failGeneration(.setUpInApp)
     case .limitReached:
       failGeneration(.limitReached)
+    case .truncated:
+      failGeneration(.responseTruncated)
     case .retryable, .rejected:
       failGeneration(.tryAgain)
     }
@@ -2007,20 +2202,30 @@ final class DirectDictation {
 
   // MARK: - Eligibility
 
-  private func audioRouteBlocks(_ config: DirectDictationConfig) -> Bool {
+  private func audioRouteBlocks(_ config: DirectDictationConfig, assistant: Bool = false) -> Bool {
     DirectAudioRoute.blocksDirectCapture(
       otherAudioPlaying: deps.isOtherAudioPlaying(),
-      pausesOtherAudio: config.pausesOtherAudio,
+      pausesOtherAudio: assistant ? config.pausesOtherAudio : deps.readPausesOtherAudioForDictation(),
       callActive: deps.isCallActive()
     )
   }
 
-  private func currentConfig(forCapture: Bool = true) -> DirectDictationConfig? {
-    guard !isPathRefused(forCapture: forCapture) else { return nil }
-    return DirectDictationConfig.decode(deps.readConfigJSON())
+  private func decodedConfig(from json: String?) -> DirectDictationConfig? {
+    if json == cachedConfigJSON { return cachedConfig }
+    cachedConfigJSON = json
+    cachedConfig = DirectDictationConfig.decode(json)
+    return cachedConfig
   }
 
-  private func eligibleContext(forCapture: Bool = true) -> (DirectDictationConfig, EligibleEngine)? {
+  private func currentConfig(forCapture: Bool = true) -> DirectDictationConfig? {
+    guard !isPathRefused(forCapture: forCapture) else { return nil }
+    return decodedConfig(from: deps.readConfigJSON())
+  }
+
+  private func eligibleContext(
+    forCapture: Bool = true,
+    prepareLocal: Bool = true
+  ) -> (DirectDictationConfig, EligibleEngine)? {
     guard let config = currentConfig(forCapture: forCapture), !config.dictationHandoff else {
       // Keep a loaded Local model across a transient capture cooldown; only drop it when
       // the snapshot itself no longer names a Local model or a non-capture refusal applies.
@@ -2040,12 +2245,17 @@ final class DirectDictation {
       releaseUnneededLocalModel()
       guard let cookie = deps.readCookie(config.userId), !cookie.isEmpty else { return nil }
       return (config, .cloud(cookie: cookie))
+    case .openAI:
+      releaseUnneededLocalModel()
+      guard let key = deps.readOpenAIKey(config.userId) else { return nil }
+      return (config, .openAI(key: key))
     case let .local(model, languageHint):
       guard let transcriber = deps.localTranscriber else { return nil }
       if transcriber.readyModel != model {
         // Never mutate or swap the transcriber while a take is active (job != nil): doing so
         // mid-recording would unload the active take's model or fail its cold-start waiters.
-        if job == nil {
+        // Passive background polling also avoids starting a Core ML load while typing.
+        if job == nil, prepareLocal {
           // Single preflight: starts loading on the Neural Engine in parallel while capture
           // begins immediately, or logs the refusal and returns false to hand off.
           guard transcriber.prepare(model) else { return nil }
@@ -2065,15 +2275,17 @@ final class DirectDictation {
     deps.localTranscriber?.release()
   }
 
-  /// The account a finished take may still be typed for, or with `sending`, a Cloud take sent
-  /// for. Unlike eligibility, a Local result doesn't need the model loaded any more: only the
-  /// account has to be the same.
+  /// The account a finished take may still be typed for, or with `sending`, an uploaded take sent
+  /// for. Unlike eligibility, a Local result doesn't need the model loaded any more, nor an OpenAI
+  /// one its key: only the account has to be the same.
   private func deliverableUserId(sending: Bool = false) -> String? {
     guard let config = currentConfig(forCapture: false) else { return nil }
     switch config.engine {
     case .cloud:
       guard let cookie = deps.readCookie(config.userId), !cookie.isEmpty else { return nil }
       return config.userId
+    case .openAI:
+      return sending && deps.readOpenAIKey(config.userId) == nil ? nil : config.userId
     case .local:
       // Sending is an upload, which a Local snapshot never makes.
       return sending ? nil : config.userId
@@ -2082,23 +2294,60 @@ final class DirectDictation {
 
   /// Stands down while a language is picked that this take can't translate into, so the
   /// keyboard's other route records and the app translates: a Cloud snapshot whose AI route isn't
-  /// OpenWhispr Cloud, and every Local take, which never sends anything (even when a stale or
-  /// hand-edited snapshot says `translation.enabled`). A target that is exactly the dictation
+  /// OpenWhispr Cloud, an OpenAI snapshot, and every Local take, which never sends anything (even
+  /// when a stale or hand-edited snapshot says `translation.enabled`). A target that is exactly the dictation
   /// language wouldn't be translated there either, so it keeps app-closed dictation. Returns the
-  /// target it checked, so the take records only a target that passed this gate (none for a Local
-  /// take). Recovery and delivery use `eligibleContext()`: a take already started keeps its own target.
-  private func newTakeContext() -> (
-    config: DirectDictationConfig, engine: EligibleEngine, translation: (code: String, label: String)?
+  /// target it checked, so the take records only a target that passed this gate (only a Cloud
+  /// take has one). Recovery and delivery don't come through here: a take already started keeps its own target.
+  private func newTakeContext(prepareLocal: Bool = true) -> (
+    config: DirectDictationConfig,
+    engine: EligibleEngine,
+    translation: (code: String, label: String)?,
+    styleRule: DirectStyleRule?
   )? {
-    guard let (config, eligible) = eligibleContext() else { return nil }
-    guard let translation = deps.readTranslation() else { return (config, eligible, nil) }
+    guard let (config, eligible) = eligibleContext(prepareLocal: prepareLocal) else { return nil }
+    let styleRule = deps.readStyleRule()
     let isLocal: Bool
     if case .local = eligible { isLocal = true } else { isLocal = false }
-    if DirectDictationRequests.isSameLanguage(config.language, translation.code) {
-      return (config, eligible, isLocal ? nil : translation)
+    // The OpenAI cleanup prompt has the global language baked in and carries no custom style; the
+    // app builds the prompt for either.
+    if config.openAICleanup != nil, styleRule?.mode != "raw",
+      styleRule?.mode == "custom" || styleRule?.normalizedLanguageOverride != nil
+    {
+      return nil
     }
-    guard !isLocal, config.translation.enabled else { return nil }
-    return (config, eligible, translation)
+    let effectiveSourceLanguage =
+      styleRule.map { $0.resolvedCleanupLanguage(fallback: config.language) } ?? config.language
+    // Local Parakeet/Ribbon models only cover specific languages; hand off to the app when a
+    // rule overrides to an unsupported language or "auto".
+    if case let .local(model, _) = eligible,
+      let override = styleRule?.normalizedLanguageOverride,
+      !model.supportsLanguageOverride(override)
+    {
+      return nil
+    }
+    // Apple Intelligence cleanup instructions have the global language baked in; hand off if a
+    // non-raw style rule overrides the language so the app builds matching instructions.
+    if config.appleCleanup != nil,
+      styleRule?.mode != "raw",
+      styleRule?.normalizedLanguageOverride != nil
+    {
+      return nil
+    }
+    // Custom style cleanup on Cloud needs the default cleanup template in the snapshot.
+    if !isLocal, styleRule?.mode == "custom", config.cleanup.enabled, config.cleanup.toneApplies,
+      config.cleanup.customStyleTemplate == nil
+    {
+      return nil
+    }
+    // `readTranslation()` already resolves rule overrides ("off" or language target) and
+    // translation applicability cleanly via KeyboardOptionsMenu.effectiveTranslation.
+    guard let translation = deps.readTranslation() else { return (config, eligible, nil, styleRule) }
+    if DirectDictationRequests.isSameLanguage(effectiveSourceLanguage, translation.code) {
+      return (config, eligible, isLocal || config.isOpenAI ? nil : translation, styleRule)
+    }
+    guard !isLocal, !config.isOpenAI, config.translation.enabled else { return nil }
+    return (config, eligible, translation, styleRule)
   }
 
   /// Reauthentication can replace the cookie without changing the snapshot. Keep only its
@@ -2109,19 +2358,20 @@ final class DirectDictation {
     let credential: SHA256.Digest?
     let failure: DirectFailure?
     let recordedAtMs: Int64
+    let isOpenAI: Bool
   }
 
-  private static func credentialDigest(_ cookie: String) -> SHA256.Digest {
-    SHA256.hash(data: Data(cookie.utf8))
+  private static func credentialDigest(_ credential: String) -> SHA256.Digest {
+    SHA256.hash(data: Data(credential.utf8))
   }
 
   private func routeBlock(
-    config: DirectDictationConfig, cookie: String? = nil, failure: DirectFailure? = nil
+    config: DirectDictationConfig, credential: String? = nil, failure: DirectFailure? = nil
   ) -> RouteBlock? {
-    guard let json = deps.readConfigJSON(), DirectDictationConfig.decode(json) == config else { return nil }
+    guard let json = deps.readConfigJSON(), decodedConfig(from: json) == config else { return nil }
     return RouteBlock(
-      snapshot: json, userId: config.userId, credential: cookie.map(Self.credentialDigest),
-      failure: failure, recordedAtMs: deps.store.now()
+      snapshot: json, userId: config.userId, credential: credential.map(Self.credentialDigest),
+      failure: failure, recordedAtMs: deps.store.now(), isOpenAI: config.isOpenAI
     )
   }
 
@@ -2131,8 +2381,9 @@ final class DirectDictation {
       return false
     }
     guard let credential = block.credential else { return true }
-    guard let cookie = deps.readCookie(block.userId) else { return false }
-    return Self.credentialDigest(cookie) == credential
+    guard let current = block.isOpenAI ? deps.readOpenAIKey(block.userId) : deps.readCookie(block.userId)
+    else { return false }
+    return Self.credentialDigest(current) == credential
   }
 
   private func cancelTimers() {

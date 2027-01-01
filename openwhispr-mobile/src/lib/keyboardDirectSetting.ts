@@ -24,17 +24,19 @@ export function keyboardDirectDictationEnabled(config: UserConfig | null): boole
 
 /**
  * Pausing other audio from the keyboard requires a native build whose keyboard extension reads
- * `pauseOtherAudio` and sends `.notifyOthersOnDeactivation` after capture ends (an OTA update can
- * land on an older build that doesn't).
+ * `pauseOtherAudio` (the voice assistant's choice) and sends `.notifyOthersOnDeactivation` after capture ends (an OTA update
+ * can land on an older build that doesn't).
  */
 export function keyboardDirectPauseAudioSupported(): boolean {
   return keyboardDirectDictationSupported() && AppGroupStorage.supportsKeyboardDirectPauseAudio;
 }
 
 /**
- * The one pause switch (snapshot `pauseOtherAudio`), for dictation and the voice assistant: the
- * keyboard may record while other audio plays, trying to pause it for the take and asking iOS to
- * resume it afterwards. On unless the user turned it off, which hands those takes to the app.
+ * The voice assistant's choice (snapshot `pauseOtherAudio`): the keyboard may record while other
+ * audio plays, trying to pause it for the take and asking iOS to resume it afterwards. On unless
+ * the user turned it off, which hands those takes to the app. Ordinary dictation on current
+ * builds reads the App Group's `pause_other_audio` instead; compatible older binaries still use
+ * this field for both.
  */
 export function keyboardDirectPauseAudioEnabled(config: UserConfig | null): boolean {
   return (

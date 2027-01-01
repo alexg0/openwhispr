@@ -46,7 +46,7 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
   /// Models that loaded off the Neural Engine: not retried in this process.
   private var offNeuralEngine: Set<DirectLocalModel> = []
   private var residency = ParakeetResidency()
-  private var lastRefusal: String?
+  private var lastRefusalKey: String?
   private var loadRetry = ParakeetLoadRetry()
   private var readyWaiters = ParakeetReadyWaiters()
 
@@ -97,8 +97,8 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
     for model: DirectLocalModel,
     recordRefusal: Bool
   ) -> (directory: URL, before: (footprint: Int, available: Int, neural: Int))? {
-    func fail(_ reason: String) -> (directory: URL, before: (footprint: Int, available: Int, neural: Int))? {
-      if recordRefusal { refuse(model, reason) }
+    func fail(_ key: String, _ reason: String? = nil) -> (directory: URL, before: (footprint: Int, available: Int, neural: Int))? {
+      if recordRefusal { refuse(model, key: key, reason: reason ?? key) }
       return nil
     }
     guard let directory = speechModels?.appendingPathComponent(model.folderName, isDirectory: true) else {
@@ -115,14 +115,20 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
     // minimum can never fit regardless.
     if manager == nil {
       guard KeyboardParakeetBudget.allowsLoad(footprint: before.footprint, available: before.available) else {
-        return fail(String(format: "no room (limit %.0f MB, available %.0f MB)",
-                           Self.mb(before.footprint + before.available), Self.mb(before.available)))
+        return fail(
+          "no room",
+          String(format: "no room (limit %.0f MB, available %.0f MB)",
+                 Self.mb(before.footprint + before.available), Self.mb(before.available))
+        )
       }
     } else if before.available != 0,
       before.footprint + before.available < KeyboardParakeetBudget.minimumLimit
     {
-      return fail(String(format: "no room (limit %.0f MB, available %.0f MB)",
-                         Self.mb(before.footprint + before.available), Self.mb(before.available)))
+      return fail(
+        "no room",
+        String(format: "no room (limit %.0f MB, available %.0f MB)",
+               Self.mb(before.footprint + before.available), Self.mb(before.available))
+      )
     }
     return (directory, before)
   }
@@ -140,7 +146,7 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
     let directory = preflight.directory
     let before = preflight.before
 
-    lastRefusal = nil
+    lastRefusalKey = nil
     let replaced = detachModel()
     loading = model
     let loadGeneration = generation
@@ -203,15 +209,17 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
       log?(String(format: "transcription refused: available %.0f MB", Self.mb(memory.available)))
       return Self.failLater(.noRoom, completion)
     }
-    // v2 is English only and takes no hint; v3 and Ribbon 1 use it to keep tokens in the language's script.
+    // v2 and the 110M are English only and take no hint; v3 and Ribbon 1 use it to keep tokens in the language's script.
     let supportsLanguageHint = model == .parakeetV3 || model == .ribbon1
     let language = supportsLanguageHint ? DirectLocalLanguage.code(from: languageHint).flatMap { Language(rawValue: $0) } : nil
+    // The decoder state's shape follows the model: two LSTM layers, one for the 110M.
+    let decoderLayers = Self.fileNames(for: model).version.decoderLayers
     residency.transcriptionStarted()
     let started = Self.uptime
     let task = Task { [weak self] in
       let result: Result<String, Error>
       do {
-        var decoderState = TdtDecoderState.make()
+        var decoderState = TdtDecoderState.make(decoderLayers: decoderLayers)
         let asr = try await manager.transcribe(wavURL, decoderState: &decoderState, language: language)
         let text = asr.text.trimmingCharacters(in: .whitespacesAndNewlines)
         // The meter already caught silence, so no words is a failure, not an empty insert.
@@ -370,12 +378,12 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
     if let old = detachModel() { Task { await old.cleanup() } }
   }
 
-  private func refuse(_ model: DirectLocalModel, _ reason: String) {
-    // prepare runs on every eligibility read: log a reason once, not on every read.
-    let line = "load \(model.rawValue) refused: \(reason)"
-    guard line != lastRefusal else { return }
-    lastRefusal = line
-    log?(line)
+  private func refuse(_ model: DirectLocalModel, key: String, reason: String) {
+    // prepare runs on every eligibility read: log a reason category once, not on every MB fluctuation.
+    let refusalKey = "\(model.rawValue):\(key)"
+    guard refusalKey != lastRefusalKey else { return }
+    lastRefusalKey = refusalKey
+    log?("load \(model.rawValue) refused: \(reason)")
   }
 
   private static func failLater(
@@ -391,12 +399,15 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
     return false
   }
 
+  /// The 110M model has no separate encoder: Preprocessor.mlmodelc holds it, so that bundle stands
+  /// in as the encoder for the presence check and the Neural Engine plan.
   nonisolated private static func fileNames(for model: DirectLocalModel) -> (encoder: String, joint: String, version: AsrModelVersion) {
     switch model {
     case .ribbon1: return (ModelNames.ASR.encoderFile, ModelNames.ASR.jointV3File, .v3)
     case .parakeetV2: return (ModelNames.ASR.encoderFile, ModelNames.ASR.jointFile, .v2)
     // The app downloads v3's int8 encoder (ParakeetASRModule's encoderPrecision).
     case .parakeetV3: return (ParakeetEncoderPrecision.int8.encoderFileName, ModelNames.ASR.jointV3File, .v3)
+    case .parakeet110m: return (ModelNames.ASR.preprocessorFile, ModelNames.ASR.jointFile, .tdtCtc110m)
     }
   }
 
@@ -426,8 +437,10 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
       return try MLModel(contentsOf: directory.appendingPathComponent(name), configuration: configuration)
     }
     // Never the GPU: a keyboard may only use it in the background role.
-    let preprocessor = try load(ModelNames.ASR.preprocessorFile, .cpuOnly)
-    let encoder = try load(names.encoder, .cpuAndNeuralEngine)
+    // A fused preprocessor carries the encoder, so it goes on the Neural Engine and stands alone.
+    let fused = names.version.hasFusedEncoder
+    let preprocessor = try load(ModelNames.ASR.preprocessorFile, fused ? .cpuAndNeuralEngine : .cpuOnly)
+    let encoder = fused ? nil : try load(names.encoder, .cpuAndNeuralEngine)
     let decoder = try load(ModelNames.ASR.decoderFile, .cpuAndNeuralEngine)
     let joint = try load(names.joint, .cpuAndNeuralEngine)
     return AsrModels(
@@ -438,7 +451,7 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
     )
   }
 
-  /// The 0.6B vocabularies map token id strings to tokens.
+  /// The vocabularies map token id strings to tokens.
   nonisolated private static func loadVocabulary(_ url: URL) throws -> [Int: String] {
     guard let entries = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: String] else {
       throw CocoaError(.fileReadCorruptFile)

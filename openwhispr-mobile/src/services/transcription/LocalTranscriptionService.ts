@@ -24,6 +24,8 @@ export interface LocalEngineDescriptor {
 export interface LocalTranscribeOptions {
   /** Language of this take for the Whisper branch; without one it follows the picked languages. */
   language?: string;
+  /** Explicit style-rule language override: null = auto-detect, string = single base language. */
+  languageOverride?: string | null;
   wordTimestamps?: boolean;
   /** Return utterance-level timed segments without forcing Whisper's maxLen=1 BPE token split. */
   segmentTimestamps?: boolean;
@@ -70,13 +72,17 @@ export class LocalTranscriptionService {
   static async getAvailability(): Promise<LocalEngineAvailability> {
     const parakeetSupported = LocalParakeetService.isAvailable();
 
-    const [ribbon1Downloaded, parakeetV2Downloaded, parakeetV3Downloaded] = parakeetSupported
-      ? await Promise.all([
-          LocalParakeetService.isModelDownloaded('ribbon-1'),
-          LocalParakeetService.isModelDownloaded('v2'),
-          LocalParakeetService.isModelDownloaded('v3'),
-        ])
-      : [false, false, false];
+    const [ribbon1Downloaded, parakeetV2Downloaded, parakeetV3Downloaded, parakeet110mDownloaded] =
+      parakeetSupported
+        ? await Promise.all([
+            LocalParakeetService.isModelDownloaded('ribbon-1'),
+            LocalParakeetService.isModelDownloaded('v2'),
+            LocalParakeetService.isModelDownloaded('v3'),
+            // A native build from before the 110M slot rejects the version; the other models
+            // must stay usable there.
+            LocalParakeetService.isModelDownloaded('110m').catch(() => false),
+          ])
+        : [false, false, false, false];
 
     const whisperModels = LocalWhisperService.isAvailable()
       ? await LocalWhisperService.getAvailableModels()
@@ -87,6 +93,7 @@ export class LocalTranscriptionService {
       ribbon1Downloaded,
       parakeetV2Downloaded,
       parakeetV3Downloaded,
+      parakeet110mDownloaded,
       // The fallback tier is specifically multilingual Whisper base. English-only or smaller
       // legacy artifacts must not make unsupported-language routes appear ready.
       whisperDownloaded: whisperModels.some((model) => model.name === 'base' && model.downloaded),
@@ -95,14 +102,20 @@ export class LocalTranscriptionService {
 
   private static async resolveEngine(
     model?: LocalModelKey,
+    languageOverride?: string | null,
     dictation = true,
   ): Promise<{
     languages: string[];
     choice: LocalEngineChoice;
   }> {
-    const languages = dictation
-      ? getPreferredTranscriptionLanguages()
-      : getUploadAndMeetingLanguages();
+    const languages =
+      languageOverride === null
+        ? []
+        : languageOverride
+          ? [languageOverride]
+          : dictation
+            ? getPreferredTranscriptionLanguages()
+            : getUploadAndMeetingLanguages();
     const availability = await this.getAvailability();
     return { languages, choice: selectLocalEngine(languages, availability, model) };
   }
@@ -111,7 +124,11 @@ export class LocalTranscriptionService {
     audioUri: string,
     options: LocalTranscribeOptions = {},
   ): Promise<TranscriptionResponse> {
-    const { languages, choice } = await this.resolveEngine(options.model, !!options.dictation);
+    const { languages, choice } = await this.resolveEngine(
+      options.model,
+      options.languageOverride,
+      !!options.dictation,
+    );
 
     if (choice.engine === 'parakeet') {
       // Don't keep both runtimes' weights resident (~600 MB + ~500 MB) — release the idle one.

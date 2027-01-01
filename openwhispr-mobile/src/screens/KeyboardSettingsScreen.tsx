@@ -9,7 +9,8 @@ import { SystemIcon } from '@/components/ui/SystemIcon';
 import { Text } from '@/components/ui/Text';
 import { useConfigStore } from '@/store/useConfigStore';
 import { useConfigToggle } from '@/hooks/useConfigToggle';
-import { toneLabel, DEFAULT_KEYBOARD_TONE } from '@/lib/keyboardTone';
+import { activeStyleLabel } from '@/lib/keyboardStyleRules';
+import { reconcileKeyboardToneFromAppGroup } from '@/lib/keyboardToneSync';
 import { translationLabel } from '@/lib/keyboardTranslation';
 import {
   keyboardCanTranslate,
@@ -23,15 +24,18 @@ import {
   keyboardDirectPauseAudioSupported,
 } from '@/lib/keyboardDirectSetting';
 import {
-  KEYBOARD_TYPING_LANGUAGES,
   clearKeyboardLearnedWords,
   keyboardHapticsEnabled,
+  keyboardLeftHandedMode,
+  keyboardLeftHandedModeSupported,
   keyboardSuggestionsEnabled,
   keyboardTypingLanguage,
   keyboardTypingLayout,
+  offeredKeyboardTypingLanguages,
   offeredKeyboardTypingLayouts,
   reconcileKeyboardTypingFromAppGroup,
   setKeyboardHapticsEnabled,
+  setKeyboardLeftHandedMode,
   setKeyboardSuggestionsEnabled,
   setKeyboardTypingLanguage,
   setKeyboardTypingLayout,
@@ -41,8 +45,10 @@ import {
   MIC_TIME_OPTIONS,
   bluetoothMicTime,
   micTime,
+  pausesOtherAudio,
   setBluetoothMicTime,
   setMicTime,
+  setPausesOtherAudio,
 } from '@/lib/warmMicSettings';
 import { safeHaptics } from '@/lib/utils';
 import { AppGroupStorage } from '../../modules/app-group-storage/src';
@@ -133,22 +139,29 @@ function confirmClearLearnedWords(): void {
 const DIRECT_DICTATION_HELP_TITLE = 'When OpenWhispr still opens';
 
 function explainDirectDictation(pauseSwitch: string | null): void {
+  const supportsOpenAI = AppGroupStorage.supportsKeyboardDirectOpenAI;
+  const openAI = supportsOpenAI
+    ? '\n\nWith your own OpenAI key, you can dictate in the keyboard when cleanup also uses that key, uses Apple Intelligence or is off. Your custom cleanup prompt works too. The assistant, translation, custom styles and style language overrides use the app.'
+    : '';
+  const opensFor = supportsOpenAI
+    ? 'other providers, Local Mode Whisper, a custom cleanup prompt in Local Mode'
+    : 'Bring Your Own Key, Whisper, a custom cleanup prompt in Local Mode';
+  const unlessPaused = pauseSwitch ? ` (unless ${pauseSwitch} is on)` : '';
   Alert.alert(
     DIRECT_DICTATION_HELP_TITLE,
-    pauseSwitch
-      ? `When dictation and the voice assistant both use OpenWhispr Cloud, you can use both in the keyboard. In Local Mode, OpenWhispr Ribbon 1 and Parakeet type your words without cleanup and the assistant uses the app.\n\nThe keyboard hands the take to OpenWhispr for Bring Your Own Key, Whisper, a custom cleanup prompt in Local Mode, or while other audio is playing (unless ${pauseSwitch} is on). OpenWhispr records in place, with the keyboard staying in front, if its microphone is already open in the background; otherwise the app opens. You can’t record from the keyboard while OpenWhispr records a meeting.`
-      : 'When dictation and the voice assistant both use OpenWhispr Cloud, you can use both in the keyboard. In Local Mode, OpenWhispr Ribbon 1 and Parakeet type your words without cleanup and the assistant uses the app.\n\nThe keyboard hands the take to OpenWhispr for Bring Your Own Key, Whisper, a custom cleanup prompt in Local Mode, or while other audio is playing. OpenWhispr records in place, with the keyboard staying in front, if its microphone is already open in the background; otherwise the app opens. You can’t record from the keyboard while OpenWhispr records a meeting.',
+    `When dictation and the voice assistant both use OpenWhispr Cloud, you can use both in the keyboard. In Local Mode, OpenWhispr Ribbon 1 and Parakeet type your words without cleanup and the assistant uses the app.${openAI}\n\nThe keyboard hands the take to OpenWhispr for ${opensFor}, or while other audio is playing${unlessPaused}. OpenWhispr records in place, with the keyboard staying in front, if its microphone is already open in the background; otherwise the app opens. You can’t record from the keyboard while OpenWhispr records a meeting.`,
   );
 }
 
 export default function KeyboardSettingsScreen() {
   const config = useConfigStore((state) => state.config);
-  const keyboardTone = config?.keyboardTone ?? DEFAULT_KEYBOARD_TONE;
+  const styleSubtitle = activeStyleLabel(config);
   const translationTarget = config?.keyboardTranslationTarget ?? null;
-  // The keyboard can change the language while OpenWhispr stays in front (dictating into the app
-  // itself), which no foreground event reports, so take its choice whenever this screen shows.
+  // The keyboard can change the style or language while OpenWhispr stays in front (dictating into
+  // the app itself), which no foreground event reports, so take its choice whenever this screen shows.
   useFocusEffect(
     useCallback(() => {
+      reconcileKeyboardToneFromAppGroup().catch(() => {});
       reconcileKeyboardTranslationFromAppGroup().catch(() => {});
       reconcileKeyboardTypingFromAppGroup().catch(() => {});
     }, []),
@@ -159,13 +172,19 @@ export default function KeyboardSettingsScreen() {
   const handleToggleDirectDictation = useConfigToggle('keyboardDirectDictation');
   // Builds with warm-mic settings own the one dictation switch; an older build whose keyboard
   // only reads the shared snapshot field keeps its single switch, which also covers the assistant.
-  // One switch for dictation and the assistant: upstream's keyboard pause setting.
-  const supportsPauseAudio = keyboardDirectPauseAudioSupported();
+  const supportsPauseAudio = AppGroupStorage.supportsWarmMicSettings;
+  const supportsLegacyPauseAudio = !supportsPauseAudio && keyboardDirectPauseAudioSupported();
   const handleTogglePauseAudio = useConfigToggle('keyboardDirectPauseAudio');
+  const pauseSwitchName = supportsPauseAudio
+    ? 'Pause audio when dictating'
+    : supportsLegacyPauseAudio
+      ? 'Pause audio to dictate'
+      : null;
   const [dictationMode, setDictationMode] = useState(() => LiveActivity.isDictationModeEnabled());
   const [warmMic, setWarmMic] = useState(() => ({
     micTime: micTime(),
     bluetoothTime: bluetoothMicTime(),
+    pausesOtherAudio: pausesOtherAudio(),
   }));
 
   return (
@@ -208,9 +227,7 @@ export default function KeyboardSettingsScreen() {
                 hitSlop={10}
                 accessibilityRole="button"
                 accessibilityLabel={DIRECT_DICTATION_HELP_TITLE}
-                onPress={() =>
-                  explainDirectDictation(supportsPauseAudio ? 'Pause audio to dictate' : null)
-                }
+                onPress={() => explainDirectDictation(pauseSwitchName)}
                 style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}
               >
                 <SystemIcon
@@ -231,7 +248,27 @@ export default function KeyboardSettingsScreen() {
             showChevron={false}
           />
         ) : null}
-        {supportsPauseAudio && directDictation ? (
+        {AppGroupStorage.supportsWarmMicSettings ? (
+          <SettingsRow
+            iconStyle="line"
+            icon="pause.circle"
+            mdIcon="CirclePause"
+            title="Pause audio when dictating"
+            description="Tries to pause music or a podcast during each dictation, then asks iOS to resume it (some apps stay paused). If iOS refuses when OpenWhispr records, it records over the audio; in the keyboard the pause is best effort. When off, audio keeps playing and dictation in the keyboard hands off to the app. Where the keyboard can run the voice assistant, it has its own switch in Voice Assistant settings."
+            rightElement={
+              <SettingsSwitch
+                accessibilityLabel="Pause audio when dictating"
+                value={warmMic.pausesOtherAudio}
+                onValueChange={(next) => {
+                  if (!setPausesOtherAudio(next)) return alertNotSaved();
+                  setWarmMic((current) => ({ ...current, pausesOtherAudio: next }));
+                }}
+              />
+            }
+            showChevron={false}
+          />
+        ) : null}
+        {supportsLegacyPauseAudio && directDictation ? (
           <SettingsRow
             iconStyle="line"
             icon="pause.circle"
@@ -269,8 +306,8 @@ export default function KeyboardSettingsScreen() {
           iconStyle="line"
           icon="keyboard"
           mdIcon="Keyboard"
-          title="Keyboard Tone"
-          subtitle={toneLabel(keyboardTone)}
+          title="Tone & Style"
+          subtitle={styleSubtitle}
           onPress={() => router.push('/(account)/keyboard-tone')}
         />
         {keyboardCanTranslate() ? (
@@ -344,44 +381,46 @@ export default function KeyboardSettingsScreen() {
             icon="character.bubble"
             mdIcon="Languages"
             title="Typing language"
-            subtitle="Suggestions and autocorrect work in English, German, Spanish, French, Russian and Ukrainian"
+            subtitle="Suggestions and autocorrect work in English, German, Spanish, French, Russian and Ukrainian; pinyin in Simplified Chinese"
             rightElement={
               <MenuPicker
                 hasAutomatic
                 label="Typing language"
-                options={KEYBOARD_TYPING_LANGUAGES}
+                options={offeredKeyboardTypingLanguages(keyboardTypingLanguage(config))}
                 value={keyboardTypingLanguage(config)}
                 onChange={setKeyboardTypingLanguage}
               />
             }
             showChevron={false}
           />
-          <SettingsRow
-            iconStyle="line"
-            icon="keyboard"
-            mdIcon="Keyboard"
-            title="Layout"
-            description={
-              keyboardTypingLanguage(config) === 'ru'
-                ? 'Russian always types on ЙЦУКЕН; this layout is for the other languages'
-                : keyboardTypingLanguage(config) === 'uk'
-                  ? 'Ukrainian always types on ЙЦУКЕН; this layout is for the other languages'
-                  : undefined
-            }
-            rightElement={
-              <MenuPicker
-                hasAutomatic
-                label="Layout"
-                options={offeredKeyboardTypingLayouts(
-                  keyboardTypingLanguage(config),
-                  keyboardTypingLayout(config),
-                )}
-                value={keyboardTypingLayout(config)}
-                onChange={setKeyboardTypingLayout}
-              />
-            }
-            showChevron={false}
-          />
+          {keyboardTypingLanguage(config) !== 'zh' ? (
+            <SettingsRow
+              iconStyle="line"
+              icon="keyboard"
+              mdIcon="Keyboard"
+              title="Layout"
+              description={
+                keyboardTypingLanguage(config) === 'ru'
+                  ? 'Russian always types on ЙЦУКЕН; this layout is for the other languages'
+                  : keyboardTypingLanguage(config) === 'uk'
+                    ? 'Ukrainian always types on ЙЦУКЕН; this layout is for the other languages'
+                    : undefined
+              }
+              rightElement={
+                <MenuPicker
+                  hasAutomatic
+                  label="Layout"
+                  options={offeredKeyboardTypingLayouts(
+                    keyboardTypingLanguage(config),
+                    keyboardTypingLayout(config),
+                  )}
+                  value={keyboardTypingLayout(config)}
+                  onChange={setKeyboardTypingLayout}
+                />
+              }
+              showChevron={false}
+            />
+          ) : null}
           <SettingsRow
             iconStyle="line"
             icon="hand.tap"
@@ -412,6 +451,23 @@ export default function KeyboardSettingsScreen() {
             }
             showChevron={false}
           />
+          {keyboardLeftHandedModeSupported() ? (
+            <SettingsRow
+              iconStyle="line"
+              icon="arrow.left.arrow.right"
+              mdIcon="ArrowLeftRight"
+              title="Left-handed mode"
+              description="Move the dictation button to the left, with assistant and settings on the right"
+              rightElement={
+                <SettingsSwitch
+                  accessibilityLabel="Left-handed mode"
+                  value={keyboardLeftHandedMode(config)}
+                  onValueChange={setKeyboardLeftHandedMode}
+                />
+              }
+              showChevron={false}
+            />
+          ) : null}
           <SettingsRow
             iconStyle="line"
             icon="trash"

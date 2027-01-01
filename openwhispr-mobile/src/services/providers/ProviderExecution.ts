@@ -13,13 +13,15 @@ import {
   isSecureHttpEndpoint,
   normalizeBaseUrl,
 } from '@/lib/providerEndpoints';
-import modelCatalog from '@/config/providerCatalog.json';
 import {
   MOBILE_PROVIDER_IDS,
+  catalogModelConfig,
   isTranscriptionScope,
   providerDisplayName,
   type InferenceRoute,
 } from '@/lib/mobileProviders';
+
+export { catalogModelConfig };
 import {
   getProviderCredential,
   getProviderCredentialReference,
@@ -407,26 +409,28 @@ function requireText(text: string | null, providerId: string): string {
   );
 }
 
-interface CatalogModelConfig {
-  supportsTemperature: boolean;
-  tokenParam: string;
-  /** The Anthropic `thinking` value that turns thinking off; some models have none. */
-  thinkingOff?: { type: string };
+function isTruncatedFinishReason(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const normalized = value.toLowerCase();
+  return normalized === 'length' || normalized === 'max_tokens' || normalized === 'max-tokens';
 }
 
-export function catalogModelConfig(providerId: string, modelId: string): CatalogModelConfig {
-  const providers = modelCatalog.cloudProviders as Array<{
-    id: string;
-    models: Array<{ id: string } & Partial<CatalogModelConfig>>;
-  }>;
-  const model = providers
-    .find((provider) => provider.id === providerId)
-    ?.models.find((candidate) => candidate.id === modelId);
-  return {
-    supportsTemperature: model?.supportsTemperature ?? true,
-    tokenParam: model?.tokenParam ?? 'max_tokens',
-    thinkingOff: model?.thinkingOff,
-  };
+function extractMessageContent(value: unknown): string | null {
+  if (typeof value === 'string') return nonEmptyText(value);
+  if (!Array.isArray(value)) return null;
+  const parts: string[] = [];
+  for (const item of value) {
+    const part = objectValue(item);
+    if (!part) continue;
+    if (
+      part.thought !== true &&
+      (part.type === undefined || part.type === 'text' || part.type === 'output_text') &&
+      typeof part.text === 'string'
+    ) {
+      parts.push(part.text);
+    }
+  }
+  return nonEmptyText(parts.join(''));
 }
 
 // A cut-off cleanup would silently replace the full transcript it was given.
@@ -441,8 +445,9 @@ function responseTextFromChat(payload: unknown, providerId: string): string | nu
   const choices = objectValue(payload)?.choices;
   if (!Array.isArray(choices)) return null;
   const choice = objectValue(choices[0]);
-  if (choice?.finish_reason === 'length') throw truncatedError(providerId);
-  return nonEmptyText(objectValue(choice?.message)?.content);
+  // A cut-off cleanup or rewrite would silently replace the full text it was given.
+  if (isTruncatedFinishReason(choice?.finish_reason)) throw truncatedError(providerId);
+  return extractMessageContent(objectValue(choice?.message)?.content);
 }
 
 function responseTextFromMessages(
@@ -664,8 +669,6 @@ async function transcribe(
   const parameters: Record<string, string> = promptToSend
     ? { ...baseParameters, prompt: promptToSend }
     : baseParameters;
-  // Repeated fields the multipart writer sends as one part each (gpt-transcribe's language list and
-  // dictionary keywords); every request, the retry included, carries them.
   const listParameters: Record<string, string[]> = {};
   if (input.languages?.length) listParameters.languages = input.languages;
   if (input.keywords?.length) listParameters.keywords = input.keywords;

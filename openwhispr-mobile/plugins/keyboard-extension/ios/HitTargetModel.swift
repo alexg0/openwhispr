@@ -98,6 +98,14 @@ final class HitTargetModel {
         elided += lexicon.probability(ofWordsIn: id..<(id + 1), after: previousID)
       }
     }
+    // Pinyin runs its words together: after a reading that is a word, the next letter may
+    // just as well start the next word.
+    var ended = 0.0
+    if lexicon.readingKeys {
+      for node in prefixNodes {
+        ended += lexicon.probability(ofWordsIn: lexicon.terminals(of: node), after: previousID)
+      }
+    }
     // Ukrainian writes ʼ inside a word, before я, ю, є or ї, and keys leave it out: of the words
     // under one of those letters, the ones written with ʼ before it ("м" → "мʼясо") are a tap
     // on the apostrophe key next, and right after a typed ʼ they are the only words left.
@@ -115,7 +123,7 @@ final class HitTargetModel {
     let apostropheMass = written.values.reduce(0, +)
     let afterApostrophe = afterApostrophe && hasInWordApostropheKey
     if afterApostrophe { continuing = apostropheMass }
-    let total = continuing + elided + parameters.unknownMass
+    let total = continuing + elided + ended + parameters.unknownMass
     guard total > 0 else { return codes[nearest] }
 
     let sigma = parameters.sigma * Double(geometry.pitch)
@@ -147,6 +155,9 @@ final class HitTargetModel {
           }
         }
         mass = max(0, mass - (written[codes[index]] ?? 0))
+      }
+      if ended > 0, let child = lexicon.child(of: TypingLexicon.root, character: codes[index]) {
+        mass += ended * lexicon.mass(lexicon.words(under: child))
       }
       let known = (mass + parameters.unknownMass * equalShare) / total
       let prior = (1 - parameters.floor) * known + parameters.floor * equalShare

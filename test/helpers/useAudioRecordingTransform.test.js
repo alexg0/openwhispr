@@ -153,6 +153,7 @@ async function mount(t, { settings = {}, api = {} } = {}) {
     });
   return {
     calls,
+    i18n,
     toasts,
     runs,
     settle,
@@ -304,6 +305,10 @@ test("a token rotation leaves a transform running; another account stops it and 
 test("a press with nothing selected says so and frees the hotkeys", async (t) => {
   const h = await mount(t, { api: { captureSelectedText: { status: "none" } } });
   await h.press();
+  assert.deepEqual(
+    h.calls.filter(([name]) => name === "captureSelectedText"),
+    [["captureSelectedText", { fallbackToClipboard: true }]]
+  );
   assert.equal(h.runs.length, 0);
   assert.equal(h.toasts[0].title, "Polish didn't run");
   assert.equal(h.toasts[0].description, copy.selectTextFirst);
@@ -321,6 +326,21 @@ test("a failed reply says so without the raw message and frees the hotkeys", asy
     h.calls.filter(([name]) => name === "cancelSelectionEdit"),
     [["cancelSelectionEdit", "session-1"]]
   );
+});
+
+test("a pending transform reports errors and the preset name in the new UI language", async (t) => {
+  const h = await mount(t);
+  await h.press();
+  const fr = require("../../src/locales/fr/translation.json");
+  h.i18n.addResourceBundle("fr", "translation", fr);
+  await h.settle(() => h.i18n.changeLanguage("fr"));
+  assert.equal(h.runs[0].signal.aborted, false);
+  await h.settle(() => h.runs[0].reject(new Error("socket hang up")));
+  assert.equal(
+    h.toasts[0].title,
+    h.i18n.t("transforms.errors.failedTitle", { name: fr.transforms.presets.polish.name })
+  );
+  assert.equal(h.toasts[0].description, fr.transforms.errors.failedGeneric);
 });
 
 test("a press does nothing during a dictation or another transform", async (t) => {

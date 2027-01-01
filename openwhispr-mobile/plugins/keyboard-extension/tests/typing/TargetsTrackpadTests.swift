@@ -9,8 +9,9 @@ extension TypingTests {
     let ukrainianPrefixes = ["", "п", "пр", "с", "в", "не", "ч", "хор", "пам", "мʼ", "ї", "ґґщ"].map { TypingLexicon.key(of: $0) }
     for language in TypingLanguage.allCases {
       let prefixes = language.drawsLatinLayout ? latinPrefixes : language == .russian ? russianPrefixes : ukrainianPrefixes
-      // Russian and Ukrainian draw the same rows on every layout setting.
-      for layout in KeyLayoutKind.allCases where language.drawsLatinLayout || layout == language.defaultLayout {
+      // Pinyin always uses QWERTY; Russian and Ukrainian draw the same rows on every layout setting.
+      let layouts: [KeyLayoutKind] = language.composesReadings ? [.qwerty] : KeyLayoutKind.allCases
+      for layout in layouts where language.drawsLatinLayout || layout == language.defaultLayout {
         let environment = BenchEnvironment(plugin: plugin, language: language, layout: layout, split: "dev")
         let lexicon = environment.lexicon()
         let geometry = environment.geometry()
@@ -23,6 +24,7 @@ extension TypingTests {
         case .spanish: sampleWord = "el"
         case .french: sampleWord = "l'"
         case .russian, .ukrainian: sampleWord = "в"
+        case .chinese: sampleWord = "的"
         }
         let previous: [Int?] = [nil, TypingLexicon.sentenceStart, lexicon.id(of: sampleWord)]
         let halfWidth = Double(geometry.keySize.width) * 0.3, halfHeight = Double(geometry.keySize.height) * 0.3
@@ -66,10 +68,17 @@ extension TypingTests {
         let corner: UInt16 = !language.drawsLatinLayout ? 0x439 : layout == .azerty ? 0x61 : 0x71
         let towardI = CGPoint(x: (u.x + i.x) / 2 + 2, y: u.y)
         check("\(name): fixed targets type the nearer key", model.fixedLetter(at: towardI) == nearerCode)
-        check(
-          "\(name): after \(leadIn) the boundary leans toward \(expected)",
-          model.letter(at: towardI, prefix: TypingLexicon.key(of: leadIn), previousID: nil) == expectedCode
-        )
+        if !language.composesReadings {
+          check(
+            "\(name): after \(leadIn) the boundary leans toward \(expected)",
+            model.letter(at: towardI, prefix: TypingLexicon.key(of: leadIn), previousID: nil) == expectedCode
+          )
+        } else if let n = geometry.centresByCode[0x6E], let m = geometry.centresByCode[0x6D] {
+          // In pinyin, "zhon" almost always continues with "g" and "ni" has no "m" continuation,
+          // while "zhong" ends a word and "n" / "m" both start words.
+          let towardM = CGPoint(x: (n.x + m.x) / 2 + 2, y: n.y)
+          check("\(name): after zho the boundary leans toward n", model.letter(at: towardM, prefix: TypingLexicon.key(of: "zho"), previousID: nil) == 0x6E)
+        }
         check("\(name): no word context gives the fixed target", model.letter(at: towardI, prefix: nil, previousID: nil) == nearerCode)
         check(
           "\(name): an unknown prefix gives the fixed target",
@@ -122,6 +131,30 @@ extension TypingTests {
     _ = gesture.began(at: origin, time: 0)
     _ = gesture.holdTimerFired(time: hold)
     check("trackpad: a cancelled drag ends", gesture.cancelled() == .ended)
+
+    // Rollover: another key going down while space is still pending types the space immediately.
+    gesture = TrackpadGesture()
+    _ = gesture.began(at: origin, time: 0)
+    check("trackpad: commitPendingSpace types a pending space", gesture.commitPendingSpace() == .typeSpace)
+    check("trackpad: moving after rollover does nothing", gesture.moved(to: CGPoint(x: 105, y: 20), time: hold + 0.1) == .none && !gesture.isTracking)
+    check("trackpad: hold timer after rollover does not start trackpad", gesture.holdTimerFired(time: hold) == .none)
+    check("trackpad: lifting after rollover does not type a second space", gesture.ended(at: origin, time: 0.1) == .none)
+
+    gesture = TrackpadGesture()
+    _ = gesture.began(at: origin, time: 0)
+    _ = gesture.commitPendingSpace()
+    check("trackpad: cancelling after rollover does nothing", gesture.cancelled() == .none)
+
+    gesture = TrackpadGesture()
+    _ = gesture.began(at: origin, time: 0)
+    _ = gesture.moved(to: CGPoint(x: 140, y: 20), time: 0.05)
+    check("trackpad: commitPendingSpace also flushes a sliding space tap", gesture.commitPendingSpace() == .typeSpace)
+    check("trackpad: and its lift adds nothing", gesture.ended(at: CGPoint(x: 140, y: 20), time: 0.1) == .none)
+
+    gesture = TrackpadGesture()
+    _ = gesture.began(at: origin, time: 0)
+    _ = gesture.holdTimerFired(time: hold)
+    check("trackpad: commitPendingSpace leaves an active trackpad drag alone", gesture.commitPendingSpace() == .none && gesture.isTracking)
 
     // A slow drag: one grapheme per 9 pt, the remainder carried over.
     gesture = TrackpadGesture()

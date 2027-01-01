@@ -10,7 +10,6 @@ import {
   StyleSheet,
 } from 'react-native';
 import { Text } from '@/components/ui/Text';
-import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
   FadeInDown,
@@ -23,6 +22,7 @@ import Animated, {
   cancelAnimation,
 } from 'react-native-reanimated';
 import { router, useLocalSearchParams } from 'expo-router';
+import { useIsFocused } from 'expo-router/react-navigation';
 import * as Clipboard from 'expo-clipboard';
 import { useAudioRecording } from '@/hooks/useAudioRecording';
 import { useAudioWaveform } from '@/hooks/useAudioWaveform';
@@ -38,6 +38,7 @@ import { eligibleTryWithProfiles } from '@/lib/tryWithProfiles';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useHandoffStore } from '@/store/useHandoffStore';
 import { useAppInit } from '@/hooks/useAppInit';
+import { useAppReviewPrompt } from '@/hooks/useAppReviewPrompt';
 import { TranscriptionService } from '@/services/transcription/TranscriptionService';
 import { prewarmLocalCleanup } from '@/lib/prewarmLocalCleanup';
 import { getPrivateModeReadiness, promptLocalModelFallback } from '@/lib/privateMode';
@@ -50,7 +51,8 @@ import { safeHaptics } from '@/lib/utils';
 import { deriveLocalTitle } from '@/utils/generateTitle';
 import { groupByDay } from '@/lib/groupByDay';
 import { transcriptMeta } from '@/lib/transcriptMeta';
-import { BRAND, iosColor } from '@/config/colors';
+import { BRAND } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { ProcessingWaveform } from '@/components/features/WaveformVisualizer';
 import { AppGroupStorage, APP_GROUP_KEYS } from '../../modules/app-group-storage/src';
 import { TranscriptModal } from '@/components/features/TranscriptModal';
@@ -65,6 +67,7 @@ import { KeyboardFullAccessBanner } from '@/components/features/KeyboardFullAcce
 import { KeyboardHandoffReturnView } from '@/components/features/KeyboardHandoffReturnView';
 import { returnToHost, selectHandoffView } from '@/lib/handoffReturn';
 import { HardwareKeyboardNudgeBanner } from '@/components/features/HardwareKeyboardNudgeBanner';
+import { GitHubStarNudgeBanner } from '@/components/features/GitHubStarNudgeBanner';
 import { WrappedBanner } from '@/components/features/wrapped/WrappedBanner';
 import { WrappedModal } from '@/components/features/wrapped/WrappedModal';
 import { isWrapped2026Active } from '@/components/features/wrapped/wrappedSlides';
@@ -80,9 +83,10 @@ import { useSuperwallGate } from '@/hooks/useSuperwallGate';
 import { buildUsageGateParams, SUPERWALL_PLACEMENTS } from '@/lib/superwall';
 import { ProAccessConfirmation } from '@/components/billing/ProAccessConfirmation';
 import { readableColumn } from '@/components/ui/readableColumn';
-import { CARD_SHADOW } from '@/components/ui/cardShadow';
+import { CARD_RADIUS, CARD_SHADOW } from '@/components/ui/cardShadow';
 
 function HandoffPhoneIllustration({ transcribing }: { transcribing: boolean }) {
+  const { palette } = useThemePalette();
   const pulse = useSharedValue(0);
 
   useEffect(() => {
@@ -100,19 +104,28 @@ function HandoffPhoneIllustration({ transcribing }: { transcribing: boolean }) {
   }));
 
   return (
-    <View style={handoffStyles.phoneFrame}>
+    <View
+      style={[
+        handoffStyles.phoneFrame,
+        { borderColor: palette.borderDefault, backgroundColor: palette.surfaceTertiary },
+      ]}
+    >
       <View style={handoffStyles.phoneInner}>
         <View style={handoffStyles.waveformWrapper}>
-          <ProcessingWaveform color={iosColor('label')} size={44} />
-          <Text style={handoffStyles.illustrationCaption}>
+          <ProcessingWaveform color={palette.textPrimary} size={44} />
+          <Text style={[handoffStyles.illustrationCaption, { color: palette.textPrimary }]}>
             {transcribing ? 'Transcribing' : 'Listening'}
           </Text>
-          <Text style={handoffStyles.illustrationSubcaption}>iPhone Microphone</Text>
+          <Text style={[handoffStyles.illustrationSubcaption, { color: palette.textTertiary }]}>
+            iPhone Microphone
+          </Text>
         </View>
 
         <View style={handoffStyles.homeIndicatorRow}>
-          <View style={handoffStyles.homeIndicator} />
-          <Animated.View style={[handoffStyles.pulseCircle, pulseStyle]} />
+          <View style={[handoffStyles.homeIndicator, { backgroundColor: palette.textPrimary }]} />
+          <Animated.View
+            style={[handoffStyles.pulseCircle, { backgroundColor: palette.brandText }, pulseStyle]}
+          />
         </View>
       </View>
     </View>
@@ -130,6 +143,7 @@ type ModeToast = {
 
 export default function HomeScreen() {
   useAppInit();
+  const { palette, isDark } = useThemePalette();
   const params = useLocalSearchParams<{ proCompletion?: string }>();
   const proCompletion =
     params.proCompletion === 'purchased' || params.proCompletion === 'restored'
@@ -154,7 +168,7 @@ export default function HomeScreen() {
   const handoffTranscribing = useHandoffStore((s) => s.isTranscribing);
   const handoffReturnState = useHandoffStore((s) => s.returnState);
   const handoffReturnHostName = useHandoffStore((s) => s.returnHostName);
-  const { register: registerSuperwallGate } = useSuperwallGate();
+  const { register: registerSuperwallGate, state: paywallState } = useSuperwallGate();
   const transcripts = useTranscriptStore((state) => state.transcripts);
   const transcriptsPending = useTranscriptStore((state) => state.isLoaded === false);
   const erasureNotice = useTranscriptStore((state) => state.erasureNotice);
@@ -277,6 +291,8 @@ export default function HomeScreen() {
   };
 
   const handleFileUpload = async () => {
+    // Before the file picker opens, so the rating prompt never covers it or an upload error.
+    skipReviewThisVisit();
     const uploadProvider = getTranscriptionProvider('upload');
     if (uploadProvider === 'cloud' && accountRequiredForCloud(user)) {
       showAccountRequiredAlert('audio uploads');
@@ -436,6 +452,21 @@ export default function HomeScreen() {
   }, [transcripts.length]);
 
   const uploadDisabled = isFileProcessing || isRecoveringUsageLimit || inAppDictationBusy;
+  const isFocused = useIsFocused();
+  const { hideStarCard, skipVisit: skipReviewThisVisit } = useAppReviewPrompt({
+    busy:
+      !isFocused ||
+      isCheckingInitialUrl ||
+      transcriptsPending ||
+      modalVisible ||
+      wrappedModalVisible ||
+      proCompletion !== null,
+    interrupted:
+      isKeyboardHandoffSession ||
+      paywallState.status === 'presented' ||
+      uploadDisabled ||
+      Object.keys(retryingTranscriptIds).length > 0,
+  });
   const sortedTranscripts = useMemo(
     () => [...transcripts].sort((a, b) => b.createdAt - a.createdAt),
     [transcripts],
@@ -534,7 +565,7 @@ export default function HomeScreen() {
         </View>
 
         <View style={handoffStyles.screenIndicatorRow} pointerEvents="none">
-          <View style={handoffStyles.screenIndicator} />
+          <View style={[handoffStyles.screenIndicator, { backgroundColor: palette.textPrimary }]} />
         </View>
       </View>
     );
@@ -542,8 +573,6 @@ export default function HomeScreen() {
 
   return (
     <View className="flex-1 bg-systemBackground">
-      <StatusBar style="auto" animated />
-
       <ProAccessConfirmation completion={proCompletion} onConsumed={consumeProCompletion} />
 
       <TranscriptModal
@@ -565,10 +594,10 @@ export default function HomeScreen() {
               accessibilityRole="button"
               accessibilityLabel="Local Mode is on"
               accessibilityHint="Opens AI Models."
-              className="h-9 flex-row items-center gap-1.5 rounded-full bg-tertiarySystemFill px-3 active:opacity-70"
+              className="h-9 flex-row items-center gap-1.5 rounded-full border border-brand-border bg-brand-surface px-3 active:opacity-70"
             >
-              <SystemIcon name="lock.fill" mdName="Lock" size={13} color="secondaryLabel" />
-              <Text className="text-xs font-bold text-secondaryLabel">Local</Text>
+              <SystemIcon name="lock.fill" mdName="Lock" size={12} color="brandText" />
+              <Text className="text-xs font-semibold text-brand-text">Local</Text>
             </Pressable>
           ) : (
             <View />
@@ -613,6 +642,10 @@ export default function HomeScreen() {
             paused={wrappedModalVisible}
           />
         ) : null}
+        <GitHubStarNudgeBanner
+          transcripts={transcripts}
+          hidden={showWrappedBanner || transcriptsPending || hideStarCard}
+        />
         <DictationAnalyticsCarousel
           transcripts={transcripts}
           dictatesInApp={dictatesInApp}
@@ -628,11 +661,14 @@ export default function HomeScreen() {
               accessibilityRole="button"
               accessibilityLabel={isFileProcessing ? 'Transcribing audio' : 'Upload audio'}
               accessibilityState={{ disabled: uploadDisabled, busy: isFileProcessing }}
-              style={({ pressed }) => [styles.uploadCircle, { opacity: pressed ? 0.7 : 1 }]}
-              className="h-14 w-14 items-center justify-center rounded-full bg-secondarySystemGroupedBackground"
+              style={({ pressed }) => [
+                !isDark && CARD_SHADOW,
+                { borderCurve: 'continuous', opacity: pressed ? 0.7 : 1 },
+              ]}
+              className="h-14 w-14 items-center justify-center rounded-full border border-border-default bg-surface-primary"
             >
               {isFileProcessing ? (
-                <ActivityIndicator size="small" color={iosColor('secondaryLabel')} />
+                <ActivityIndicator size="small" color={palette.textSecondary} />
               ) : (
                 <SystemIcon name="tray.and.arrow.up" mdName="Upload" size={20} color="label" />
               )}
@@ -651,17 +687,17 @@ export default function HomeScreen() {
               accessibilityRole="button"
               accessibilityState={{ disabled: uploadDisabled, busy: isFileProcessing }}
               style={({ pressed }) => [
-                CARD_SHADOW,
+                !isDark && CARD_SHADOW,
                 { borderCurve: 'continuous', opacity: pressed ? 0.7 : 1 },
               ]}
-              className="flex-row items-center gap-3 rounded-2xl bg-secondarySystemGroupedBackground px-3.5 py-3"
+              className="flex-row items-center gap-3 rounded-[16px] border border-border-default bg-surface-primary px-3.5 py-3"
             >
               <View
                 style={{ borderCurve: 'continuous' }}
-                className="h-9 w-9 items-center justify-center rounded-[10px] bg-link/10"
+                className="h-9 w-9 items-center justify-center rounded-[10px] border border-brand-border bg-brand-surface"
               >
                 {isFileProcessing ? (
-                  <ActivityIndicator size="small" color={iosColor('link')} />
+                  <ActivityIndicator size="small" color={palette.brandSolid} />
                 ) : (
                   <SystemIcon name="tray.and.arrow.up" mdName="Upload" size={17} color="brand" />
                 )}
@@ -691,21 +727,26 @@ export default function HomeScreen() {
               <View key={group.key} testID={`home-history-${group.key}`}>
                 <Text
                   accessibilityRole="header"
-                  className={`${groupIndex === 0 ? 'mt-6' : 'mt-5'} mb-2 px-8 text-xs font-semibold uppercase tracking-wider text-secondaryLabel`}
+                  className={`${groupIndex === 0 ? 'mt-6' : 'mt-5'} mb-1.5 px-6 text-[11px] font-semibold uppercase tracking-wider text-secondaryLabel`}
                 >
                   {group.label}
                 </Text>
                 <View
-                  className="mx-4 bg-secondarySystemGroupedBackground"
-                  style={styles.transcriptsCardShadow}
+                  className="mx-4 bg-surface-primary"
+                  style={[styles.transcriptsCardRadius, !isDark && CARD_SHADOW]}
                 >
                   <View
                     style={{ borderCurve: 'continuous' }}
-                    className="overflow-hidden rounded-[16px]"
+                    className="overflow-hidden rounded-[16px] border border-border-default"
                   >
                     {group.items.map((transcript, i) => (
                       <React.Fragment key={transcript.id}>
-                        {i > 0 ? <View className="ml-4 h-px bg-separator" /> : null}
+                        {i > 0 ? (
+                          <View
+                            className="ml-4 bg-border-default"
+                            style={{ height: StyleSheet.hairlineWidth }}
+                          />
+                        ) : null}
                         <HistoryRow
                           transcript={transcript}
                           isRetrying={!!retryingTranscriptIds[transcript.id]}
@@ -730,8 +771,8 @@ export default function HomeScreen() {
                   onPress={() => setVisibleHistoryCount((count) => count + HISTORY_PAGE_SIZE)}
                   accessibilityRole="button"
                   accessibilityLabel={`Show older dictations, ${remainingHistoryCount} more`}
-                  style={[CARD_SHADOW, { borderCurve: 'continuous' }]}
-                  className="rounded-full bg-secondarySystemGroupedBackground px-5 py-2.5 active:opacity-70"
+                  style={[!isDark && CARD_SHADOW, { borderCurve: 'continuous' }]}
+                  className="rounded-full border border-border-default bg-surface-primary px-5 py-2.5 active:opacity-70"
                 >
                   <Text className="text-sm font-medium text-link">
                     Show older dictations ({remainingHistoryCount} more)
@@ -780,6 +821,7 @@ function InAppDictation({
   onCopied: () => void;
   onUsageLimitReached: ReturnType<typeof useUsageLimitRecovery>['handleUsageLimitReached'];
 }) {
+  const { palette } = useThemePalette();
   const insets = useSafeAreaInsets();
   const user = useAuthStore((state) => state.user);
   const usage = useUsageStore((state) => state.usage);
@@ -916,7 +958,10 @@ function InAppDictation({
           accessibilityRole="button"
           accessibilityLabel="Record"
           className="h-28 w-28 items-center justify-center rounded-full active:opacity-85"
-          style={[styles.recordButton, !isSupported && styles.recordButtonDisabled]}
+          style={[
+            styles.recordButton,
+            !isSupported && { backgroundColor: palette.surfaceTertiary },
+          ]}
         >
           {isSupported ? <GradientGlassSurface shape="circle" /> : null}
           {isProcessing ? (
@@ -968,22 +1013,29 @@ function HistoryRow({
   onTryWith: () => void;
   onDelete: () => void;
 }) {
+  const { palette } = useThemePalette();
   const isFailed = transcript.status === 'failed';
   // Only a recording still held and a profile that may run it offer a separate result.
   const canTryWith = !isRetrying && eligibleTryWithProfiles(transcript).length > 0;
   return (
-    <SwipeableCard inset onDelete={onDelete}>
+    <SwipeableCard
+      inset
+      onDelete={onDelete}
+      cardBackground={isFailed ? palette.redSurface : palette.surfacePrimary}
+    >
       <Pressable
         onPress={() => {
           if (!isFailed) onOpen();
         }}
         className={
           'flex-row items-start justify-between px-[14px] py-3 ' +
-          (isFailed ? 'bg-systemRed/10' : 'active:bg-tertiarySystemFill')
+          (isFailed ? 'bg-red-surface' : 'active:bg-tertiarySystemFill')
         }
       >
         <View className="mr-3 flex-1 gap-[3px]">
-          <Text className="text-xs text-secondaryLabel">{transcriptMeta(transcript)}</Text>
+          <Text className="text-xs text-secondaryLabel" style={{ fontVariant: ['tabular-nums'] }}>
+            {transcriptMeta(transcript)}
+          </Text>
           {isFailed ? (
             <View>
               <View className="flex-row items-center gap-1.5">
@@ -991,9 +1043,9 @@ function HistoryRow({
                   name="exclamationmark.circle.fill"
                   mdName="AlertCircle"
                   size={14}
-                  color="systemRed"
+                  color="redSolid"
                 />
-                <Text className="text-sm font-semibold text-systemRed">Transcription failed</Text>
+                <Text className="text-sm font-semibold text-red-text">Transcription failed</Text>
               </View>
               {transcript.errorMessage ? (
                 <Text className="mt-1 text-xs leading-4 text-secondaryLabel" numberOfLines={2}>
@@ -1027,15 +1079,15 @@ function HistoryRow({
               onRetry();
             }}
             disabled={isRetrying || !transcript.audioUrl}
-            className="mt-1 h-8 w-8 items-center justify-center rounded-full bg-systemRed/15 active:opacity-70 disabled:opacity-40"
+            className="mt-1 h-8 w-8 items-center justify-center rounded-full border border-red-border bg-surface-primary active:opacity-70 disabled:opacity-40"
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             accessibilityRole="button"
             accessibilityLabel="Retry transcription"
           >
             {isRetrying ? (
-              <ActivityIndicator size="small" color={iosColor('systemRed')} />
+              <ActivityIndicator size="small" color={palette.redSolid} />
             ) : (
-              <SystemIcon name="arrow.clockwise" mdName="RotateCcw" size={14} color="systemRed" />
+              <SystemIcon name="arrow.clockwise" mdName="RotateCcw" size={14} color="redSolid" />
             )}
           </Pressable>
         ) : (
@@ -1072,20 +1124,32 @@ function HomeToast({
   text: string;
   top: number;
 }) {
+  const { palette, isDark } = useThemePalette();
   if (!visible) return null;
   return (
     <Animated.View
       entering={FadeInDown.duration(250)}
       exiting={FadeOutDown.duration(200)}
       pointerEvents="none"
-      style={[styles.toastWrapper, { top }]}
+      style={[
+        styles.toastWrapper,
+        {
+          top,
+          backgroundColor: palette.surfacePrimary,
+          boxShadow: isDark
+            ? '0px 8px 24px rgba(0, 0, 0, 0.45)'
+            : '0px 6px 20px rgba(0, 0, 0, 0.10)',
+        },
+      ]}
     >
-      <Glass className="rounded-2xl">
-        <View style={styles.toastInner}>
-          <SystemIcon name={name} mdName={mdName} size={14} color={color} />
-          <Text className="shrink text-sm font-semibold text-label">{text}</Text>
-        </View>
-      </Glass>
+      <View style={[styles.toastClip, { borderColor: palette.borderDefault }]}>
+        <Glass className="rounded-full">
+          <View style={styles.toastInner}>
+            <SystemIcon name={name} mdName={mdName} size={14} color={color} />
+            <Text className="shrink text-sm font-semibold text-label">{text}</Text>
+          </View>
+        </Glass>
+      </View>
     </Animated.View>
   );
 }
@@ -1097,32 +1161,23 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     boxShadow: '0px 1px 3px rgba(0,0,0,0.08)',
   },
-  recordButtonDisabled: {
-    backgroundColor: iosColor('quaternarySystemFill'),
-  },
-  uploadCircle: {
+  transcriptsCardRadius: {
+    borderRadius: CARD_RADIUS,
     borderCurve: 'continuous',
-    boxShadow: '0px 2px 10px rgba(0, 0, 0, 0.06)',
-  },
-  transcriptsCardShadow: {
-    borderRadius: 16,
-    borderCurve: 'continuous',
-    boxShadow: '0px 2px 8px rgba(0, 0, 0, 0.06)',
   },
   toastWrapper: {
     position: 'absolute',
     alignSelf: 'center',
     maxWidth: '88%',
-    overflow: 'hidden',
-    borderRadius: 16,
+    borderRadius: 999,
     borderCurve: 'continuous',
-    // Fallback fill: liquid glass is clear over a flat background, so without
-    // this the pill would have no visible backing. Glass renders on top of it.
-    backgroundColor: 'rgba(255,255,255,0.92)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(60,60,67,0.18)',
-    boxShadow: '0px 6px 20px rgba(0,0,0,0.14)',
     zIndex: 300,
+  },
+  toastClip: {
+    overflow: 'hidden',
+    borderRadius: 999,
+    borderCurve: 'continuous',
+    borderWidth: 1,
   },
   toastInner: {
     flexDirection: 'row',
@@ -1140,9 +1195,7 @@ const handoffStyles = StyleSheet.create({
     borderRadius: 36,
     borderCurve: 'continuous',
     borderWidth: 5,
-    borderColor: iosColor('separator'),
     overflow: 'hidden',
-    backgroundColor: iosColor('secondarySystemBackground'),
   },
   phoneInner: {
     flex: 1,
@@ -1158,13 +1211,11 @@ const handoffStyles = StyleSheet.create({
     marginTop: 14,
     fontSize: 13,
     fontWeight: '600',
-    color: iosColor('label'),
   },
   illustrationSubcaption: {
     marginTop: 2,
     fontSize: 11,
     fontWeight: '500',
-    color: iosColor('tertiaryLabel'),
   },
   homeIndicatorRow: {
     width: '100%',
@@ -1176,14 +1227,12 @@ const handoffStyles = StyleSheet.create({
     width: 110,
     height: 4,
     borderRadius: 2,
-    backgroundColor: iosColor('label'),
   },
   pulseCircle: {
     position: 'absolute',
     width: 72,
     height: 72,
     borderRadius: 36,
-    backgroundColor: iosColor('link'),
   },
   // Faux iOS home indicator pinned to the bottom edge, matching the native
   // bar's dimensions so the "swipe right on the bar" hint points at something
@@ -1199,6 +1248,5 @@ const handoffStyles = StyleSheet.create({
     width: 140,
     height: 5,
     borderRadius: 3,
-    backgroundColor: iosColor('label'),
   },
 });

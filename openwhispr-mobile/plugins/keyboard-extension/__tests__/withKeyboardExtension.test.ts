@@ -384,6 +384,9 @@ const KEYBOARD_SOURCES = [
   'KeyboardViewController.swift',
   'MeetingCaptureLease.swift',
   SHARED_AUTHORITY_SOURCES[3],
+  'PinyinCandidateBarView.swift',
+  'PinyinDecoder.swift',
+  'PinyinSession.swift',
   'SnippetExpander.swift',
   'SpokenLanguage.swift',
   'SuggestionBarView.swift',
@@ -407,6 +410,7 @@ const KEYBOARD_RESOURCES = [
   'lexicon-fr.bin',
   'lexicon-ru.bin',
   'lexicon-uk.bin',
+  'lexicon-zh.bin',
 ];
 
 function expectKeyboardWiring(project: Project, keyboardTarget = KEYBOARD_TARGET) {
@@ -857,5 +861,12 @@ describe('keyboard session credential', () => {
     expect(literal(app, 'keyboardSessionService')).toBe(literal(keyboard, 'service'));
     expect(literal(keyboard, 'account')).toBe('cookie');
     expect(literal(app, 'keyboardSessionAccount')).toBe(literal(keyboard, 'account'));
+
+    expect(literal(keyboard, 'openAIService')).toBe('com.openwhispr.keyboard-openai');
+    expect(literal(app, 'keyboardOpenAIService')).toBe(literal(keyboard, 'openAIService'));
+    expect(literal(keyboard, 'openAIAccount')).toBe('api-key');
+    expect(literal(app, 'keyboardOpenAIAccount')).toBe(literal(keyboard, 'openAIAccount'));
+    expect(literal(keyboard, 'openAIReadyKey')).toBe('keyboard_openai_credential_ready');
+    expect(literal(app, 'keyboardOpenAIReadyKey')).toBe(literal(keyboard, 'openAIReadyKey'));
   });
 });

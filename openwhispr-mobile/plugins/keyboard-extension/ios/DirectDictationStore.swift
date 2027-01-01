@@ -13,6 +13,10 @@ struct DirectDictationRecord: Codable, Equatable {
   var completedAtMs: Int64?
   var durationMs: Int
   var tone: String
+  /// Custom style rule id active when the dictation started, if any.
+  var styleRuleId: String? = nil
+  /// Frozen style rule snapshot so suspended/recovered takes and History retries preserve it.
+  var styleRule: DirectStyleRule? = nil
   var text: String?
   var originalText: String?
   var cleanupApplied: Bool?
@@ -20,9 +24,15 @@ struct DirectDictationRecord: Codable, Equatable {
   /// its own pass (custom prompt) or not at all, so a `cleanupApplied` of false is only a fallback
   /// when this is true. Nil on a Local take and on records from before it existed.
   var oneStepCleanupRequested: Bool?
-  /// "cloud", or the Local model's raw value ("openwhispr-ribbon-1", "parakeet-v2", "parakeet-v3").
+  /// "cloud", "openai" (the user's own key), or the Local model's raw value ("openwhispr-ribbon-1", "parakeet-v2", "parakeet-v3",
+  /// "parakeet-110m").
   /// Records written before Local existed have none and are Cloud takes.
   var engine: String?
+  /// The models an OpenAI take started with, so a resumed take and History's Retry keep them.
+  var openAIModel: String? = nil
+  var openAICleanupModel: String? = nil
+  /// An OpenAI take cleaned up on the device; false when it had OpenAI cleanup or none.
+  var openAIAppleCleanup: Bool? = nil
   /// The keyboard's target when the dictation started, so a resumed take translates into it.
   /// Only a Cloud take has one.
   var translationTarget: String?
@@ -39,6 +49,7 @@ struct DirectDictationRecord: Codable, Equatable {
   var translateMs: Int? = nil
 
   static let cloudEngine = "cloud"
+  static let openAIEngine = "openai"
   /// The spoken instruction of a voice assistant request. Never resumed as a dictation and never
   /// a History row: the keyboard removes it when the request ends, and the app's outbox drops
   /// one a killed keyboard left behind.
@@ -77,13 +88,18 @@ final class DirectDictationStore {
   /// Written before recording starts, so audio on disk always has an owner.
   func begin(
     jobId: String, userId: String, documentID: UUID, tone: String, engine: String,
-    translationTarget: String?, translationLabel: String?, takeTracked: Bool = false
+    translationTarget: String?, translationLabel: String?, styleRuleId: String? = nil,
+    styleRule: DirectStyleRule? = nil, openAIModel: String? = nil, openAICleanupModel: String? = nil,
+    openAIAppleCleanup: Bool? = nil, takeTracked: Bool = false
   ) throws {
     try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
     try write(DirectDictationRecord(
       jobId: jobId, status: .pending, userId: userId, documentID: documentID, startedAtMs: now(), completedAtMs: nil,
-      durationMs: 0, tone: tone, text: nil, originalText: nil, cleanupApplied: nil,
-      engine: engine, translationTarget: translationTarget, translationLabel: translationLabel,
+      durationMs: 0, tone: tone, styleRuleId: styleRuleId ?? styleRule?.id, styleRule: styleRule,
+      text: nil, originalText: nil, cleanupApplied: nil,
+      engine: engine, openAIModel: openAIModel, openAICleanupModel: openAICleanupModel,
+      openAIAppleCleanup: openAIAppleCleanup,
+      translationTarget: translationTarget, translationLabel: translationLabel,
       translatedTo: nil, translationFailed: nil, takeTracked: takeTracked ? true : nil
     ))
   }
@@ -154,12 +170,15 @@ final class DirectDictationStore {
 
   /// The newest pending record of `userId` that started less than 10 minutes ago and still has
   /// its audio: the `.m4a`, or the `.pcm` of a take the keyboard was killed before encoding.
-  /// Only Cloud takes: resuming means uploading, and a Local take never leaves the device.
-  func resumable(userId: String, documentID: UUID) -> DirectDictationRecord? {
+  /// Only takes `sendable` accepts, by default Cloud ones: resuming means uploading, and a Local
+  /// take never leaves the device.
+  func resumable(
+    userId: String, documentID: UUID, sendable: (DirectDictationRecord) -> Bool = { $0.isCloud }
+  ) -> DirectDictationRecord? {
     let cutoff = now() - Self.resumeWindowMs
     return allRecords()
       .filter { record in
-        record.status == .pending && record.transferUncertain != true && record.isCloud && record.userId == userId && record.documentID == documentID
+        record.status == .pending && record.transferUncertain != true && sendable(record) && record.userId == userId && record.documentID == documentID
           && record.startedAtMs > cutoff
           && (fileManager.fileExists(atPath: audioURL(jobId: record.jobId).path)
             || fileManager.fileExists(atPath: pcmURL(jobId: record.jobId).path))

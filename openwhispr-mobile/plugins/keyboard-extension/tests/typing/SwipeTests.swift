@@ -3,7 +3,7 @@ import Foundation
 extension TypingTests {
   static func runSwipeTests(plugin: URL) {
     runSwipeClassifierTests()
-    let layouts = TypingLanguage.allCases.map { ($0, $0.defaultLayout) } + [(.german, .qwertzWithoutUmlauts)]
+    let layouts = TypingLanguage.alphabetic.map { ($0, $0.defaultLayout) } + [(.german, .qwertzWithoutUmlauts)]
     for (language, layout) in layouts {
       let environment = BenchEnvironment(plugin: plugin, language: language, layout: layout, split: "dev")
       runSwipeDecoderTests(environment)
@@ -70,6 +70,7 @@ extension TypingTests {
     case .french: words = ["bonjour", "merci", "voilà", "français", "déjà", "aujourd'hui"]
     case .russian: words = ["привет", "спасибо", "хорошо", "сегодня", "ещё", "объявление"]
     case .ukrainian: words = ["привіт", "дякую", "сьогодні", "їжа", "ґанок", "мʼясо", "обʼєкт"]
+    case .chinese: words = []  // Swiped by reading: see PinyinTests.swift.
     }
     let folding = lexicon.foldsAccents
     // Without umlaut keys "schön" is swiped as the likelier "schon" is.

@@ -40,14 +40,13 @@
     "node": "24.x"
   },
   "dependencies": {
-    "@better-auth/expo": "1.7.16",
+    "@better-auth/expo": "1.7.31",
     "@expo-google-fonts/space-grotesk": "^0.4.1",
-    "@hookform/resolvers": "^5.2.2",
     "@react-native-async-storage/async-storage": "^2.2.0",
     "@react-native-menu/menu": "^2.0.0",
     "@sentry/react-native": "~8.28.1",
     "@shopify/flash-list": "~2.3.2",
-    "better-auth": "1.7.16",
+    "better-auth": "1.7.31",
     "buffer": "^6.0.3",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
@@ -70,6 +69,8 @@
     "expo-glass-effect": "~58.0.6",
     "expo-haptics": "~58.0.8",
     "expo-image": "~58.0.19",
+    "expo-image-manipulator": "~58.0.16",
+    "expo-image-picker": "~58.0.10",
     "expo-linear-gradient": "~58.0.4",
     "expo-linking": "~58.0.18",
     "expo-network": "~58.0.6",
@@ -80,6 +81,7 @@
     "expo-splash-screen": "~58.0.16",
     "expo-sqlite": "~58.0.20",
     "expo-status-bar": "~58.0.6",
+    "expo-store-review": "~58.0.3",
     "expo-superwall": "1.2.0",
     "expo-symbols": "~58.0.5",
     "expo-tracking-transparency": "~58.1.0",
@@ -88,13 +90,12 @@
     "expo-web-browser": "~58.1.0",
     "llama.rn": "0.12.9",
     "lucide-react-native": "^0.545.0",
-    "nativewind": "^4.2.1",
+    "nativewind": "^4.2.7",
     "react": "19.3.0",
     "react-dom": "19.3.0",
-    "react-hook-form": "^7.64.0",
     "react-native": "0.88.2",
     "react-native-appsflyer": "^7.0.2",
-    "react-native-css-interop": "^0.2.1",
+    "react-native-css-interop": "^0.2.7",
     "react-native-gesture-handler": "~3.3.0",
     "react-native-purchases": "^10.10.0",
     "react-native-reanimated": "4.7.1",
@@ -120,7 +121,7 @@
     "better-sqlite3": "^12.11.1",
     "drizzle-kit": "^0.31.9",
     "eslint": "^8.57.1",
-    "eslint-config-prettier": "^9.1.0",
+    "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-ft-flow": "^2.0.0",
     "eslint-plugin-jest": "^27.9.0",
     "eslint-plugin-react": "^7.37.2",
@@ -149,8 +150,21 @@
     "xcode": {
       "uuid": "11.1.1"
     },
+    "simple-plist": {
+      "plist": "5.0.1"
+    },
+    "parse5": "8.1.1",
     "expo-router": {
       "@testing-library/react-native": "$@testing-library/react-native"
+    }
+  },
+  "expo": {
+    "autolinking": {
+      "android": {
+        "exclude": [
+          "expo-store-review"
+        ]
+      }
     }
   },
   "private": true

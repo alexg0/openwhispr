@@ -4,14 +4,11 @@ import { TranscriptionResponse } from '../../types';
 import { whisperTakesLanguage } from '../../lib/whisperLanguages';
 import { refreshKeyboardEngine } from './keyboardEngineRefresh';
 import { LocalAsrResidency } from './localAsrResidency';
+import { markWordStarts } from './whisperTokens';
 
 // whisper.rn skips an empty language and whisper.cpp then decodes as English; 'auto' is the
 // only value that turns language detection on.
 const WHISPER_AUTO_LANGUAGE = 'auto';
-
-// A language the registry says Whisper lacks is left to auto-detect.
-const whisperLanguage = (code: string): string =>
-  whisperTakesLanguage(code) ? code : WHISPER_AUTO_LANGUAGE;
 
 export interface LocalModelInfo {
   name: string;
@@ -19,6 +16,10 @@ export interface LocalModelInfo {
   downloaded: boolean;
   path?: string;
 }
+
+// A language the registry says Whisper lacks is left to auto-detect.
+const whisperLanguage = (code: string): string =>
+  whisperTakesLanguage(code) ? code : WHISPER_AUTO_LANGUAGE;
 
 export class LocalWhisperService {
   private static whisperContext: WhisperContext | null = null;
@@ -236,7 +237,7 @@ export class LocalWhisperService {
           processingMs: Date.now() - startTime,
           ...(opts.wordTimestamps || opts.segmentTimestamps
             ? {
-                segments: result.segments,
+                segments: opts.wordTimestamps ? markWordStarts(result.segments) : result.segments,
                 segmentGranularity: opts.wordTimestamps
                   ? ('word' as const)
                   : ('utterance' as const),

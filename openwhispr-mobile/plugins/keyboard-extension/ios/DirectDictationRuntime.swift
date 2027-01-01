@@ -8,12 +8,13 @@ import UIKit
 @MainActor
 protocol DirectDictationControlling: AnyObject {
   var canRecordHere: Bool { get }
+  var canRecordHereWithoutPreparing: Bool { get }
   var state: DirectDictationState { get }
   var isStartingOverBluetooth: Bool { get }
   var readDocumentID: (() -> UUID?)? { get set }
   /// The text before the cursor: what tells a field iOS has renamed is still the same place.
   var readContextBefore: (() -> String?)? { get set }
-  /// A take waits to be inserted: finished text that was not typed, or a Cloud take not yet sent.
+  /// A take waits to be inserted: finished text that was not typed, or an uploaded take not yet sent.
   var hasHeldDictation: Bool { get }
   var onHeldChange: (() -> Void)? { get set }
   func insertHeld()
@@ -62,6 +63,10 @@ protocol DirectDictationControlling: AnyObject {
   /// Both return why nothing started, or nil once under way.
   func startAssistant(field: DirectAssistantField, followUpOf sessionId: String?) -> DirectFailure?
   func regenerateAssistant(sessionId: String) -> DirectFailure?
+}
+
+extension DirectDictationControlling {
+  var canRecordHereWithoutPreparing: Bool { canRecordHere }
 }
 
 /// Real dependencies for `DirectDictation`, one per keyboard process. The view controller is
@@ -187,8 +192,11 @@ final class DirectDictationRuntime {
       scheduler: MainQueueScheduler(),
       store: store,
       readConfigJSON: { defaults?.string(forKey: "keyboard_direct_config") },
+      readAssistantContextJSON: { defaults?.string(forKey: "keyboard_assistant_context") },
       readCookie: { userId in KeyboardCredentialStore.readCookie(accessGroup: appGroupId, userId: userId) },
+      readOpenAIKey: { userId in KeyboardCredentialStore.readOpenAIKey(accessGroup: appGroupId, userId: userId) },
       readTone: { defaults?.string(forKey: "keyboard_dictation_tone") ?? "default" },
+      readStyleRule: { directDictationStyleRule() },
       readTranslation: { directDictationTranslation() },
       readRoutePortTypes: { Self.routePortTypes() },
       encode: { pcm, m4a, gain in try DirectAudioEncoder.encodeAAC(pcmURL: pcm, m4aURL: m4a, gain: gain) },
@@ -208,6 +216,7 @@ final class DirectDictationRuntime {
         MainActor.assumeIsolated { !capture.isPrewarming && !capture.isReleasingAudio }
           && AVAudioSession.sharedInstance().isOtherAudioPlaying
       },
+      readPausesOtherAudioForDictation: { defaults?.string(forKey: "pause_other_audio") == "1" },
       isCallActive: { callObserver.calls.contains { !$0.hasEnded } },
       holdOtherAudio: { audioResumer.hold() },
       resumeOtherAudio: { audioResumer.resume() },
@@ -260,6 +269,9 @@ final class DirectDictationRuntime {
   /// enabled).
   var canRecordHere: Bool { canCapture(dictation.isEligible) }
 
+  /// Read-only eligibility for idle polling: avoids starting a Core ML load while typing.
+  var canRecordHereWithoutPreparing: Bool { canCapture(dictation.isEligibleWithoutPreparing) }
+
   /// As `canRecordHere`, for an instruction to the voice assistant.
   var canAssistHere: Bool { canCapture(dictation.canAssist) }
 
@@ -271,7 +283,7 @@ final class DirectDictationRuntime {
   /// keyboard that can dictate this way.
   func attach(to view: UIView) {
     attachedView = view
-    guard hasContainer, dictation.isEligibleIgnoringTranslation else { return }
+    guard hasContainer, dictation.isEligibleIgnoringTranslation(prepareLocal: false) else { return }
     capture.attach(to: view)
   }
 
@@ -439,8 +451,23 @@ extension DirectDictationRuntime: DirectDictationControlling {
   }
 }
 
-/// No cookie store or cache, so the only credential sent is the explicit Cookie header, and
-/// completions come back on the main thread, where `DirectDictation` lives.
+/// Follows no redirect for a request that carries the user's OpenAI key, so the key never reaches
+/// another address.
+private final class DirectRedirectPolicy: NSObject, URLSessionTaskDelegate {
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
+  ) {
+    let carriesAuth =
+      task.originalRequest?.value(forHTTPHeaderField: "Authorization") != nil
+      || task.currentRequest?.value(forHTTPHeaderField: "Authorization") != nil
+      || request.value(forHTTPHeaderField: "Authorization") != nil
+    completionHandler(carriesAuth ? nil : request)
+  }
+}
+
+/// No cookie store or cache, so the only credential sent is the request's own Cookie or
+/// Authorization header, and completions come back on the main thread, where `DirectDictation` lives.
 private final class URLSessionTransport: DirectTransport {
   let session: URLSession = {
     let configuration = URLSessionConfiguration.ephemeral
@@ -448,8 +475,12 @@ private final class URLSessionTransport: DirectTransport {
     configuration.httpShouldSetCookies = false
     configuration.urlCache = nil
     configuration.waitsForConnectivity = false
-    return URLSession(configuration: configuration)
+    return URLSession(configuration: configuration, delegate: DirectRedirectPolicy(), delegateQueue: nil)
   }()
+
+  deinit {
+    session.finishTasksAndInvalidate()
+  }
 
   func upload(_ request: URLRequest, fromFile: URL, completion: @escaping (Int, Data) -> Void) -> DirectCancellable {
     let task = session.uploadTask(with: request, fromFile: fromFile) { data, response, error in

@@ -4,14 +4,28 @@ import {
   localModelKeyForParakeetVersion,
   type LocalEngineChoice,
 } from '@/services/transcription/localEngine';
-import { DEFAULT_TRANSLATE_PROMPT } from '@/config/prompts/registry';
+import { DEFAULT_CLEANUP_PROMPT, DEFAULT_TRANSLATE_PROMPT } from '@/config/prompts/registry';
 import { capDictionaryForLocalGguf } from '@/lib/localCleanupCatalog';
-import { composerPromptParts, type ComposerPromptParts } from '@/services/agent/composerPrompt';
-import { buildProviderPrompt } from '@/services/reasoning/buildProviderPrompt';
+import {
+  composerPromptParts,
+  TONE_INSTRUCTIONS,
+  type ComposerPromptParts,
+} from '@/services/agent/composerPrompt';
+import {
+  buildKeyboardCalendarContext,
+  type KeyboardCalendarContext,
+} from '@/services/agent/composerContext';
+import { buildProviderPrompt, cleanupToneSentence } from '@/services/reasoning/buildProviderPrompt';
+import { catalogModelConfig } from '@/lib/mobileProviders';
+import {
+  startKeyboardOpenAIKeySync,
+  type KeyboardOpenAIKeySync,
+} from '@/lib/keyboardOpenAICredentialSync';
 import {
   gatherKeyboardDirectInputs,
   subscribeKeyboardDirectInputs,
 } from '@/lib/keyboardDirectInputs';
+import type { KeyboardTone } from '@/types';
 
 export type KeyboardDirectDisabledReason =
   | 'setting_off'
@@ -25,7 +39,11 @@ export type KeyboardDirectDisabledReason =
   // Local Mode with no model installed.
   | 'local_model_missing';
 
-export type KeyboardLocalModel = 'openwhispr-ribbon-1' | 'parakeet-v2' | 'parakeet-v3';
+export type KeyboardLocalModel =
+  | 'openwhispr-ribbon-1'
+  | 'parakeet-v2'
+  | 'parakeet-v3'
+  | 'parakeet-110m';
 
 export interface KeyboardAppleCleanupConfig {
   instructions: string;
@@ -33,6 +51,34 @@ export interface KeyboardAppleCleanupConfig {
   customPrompt?: boolean;
   tones?: Record<string, string>;
 }
+
+/** Dictation with the user's own OpenAI key. The key itself is shared through the Keychain. */
+export interface KeyboardOpenAIConfig {
+  model: string;
+  /** Null while cleanup is off or runs on the device (`appleCleanup`). */
+  cleanup: {
+    model: string;
+    /** Left out for models that refuse one. */
+    temperature?: number;
+    prompt: string;
+    /** Set while `prompt` is the user's own: the default prompt, which a preset rule uses instead. */
+    presetPrompt?: string;
+    /** The sentence each tone adds to the prompt. */
+    tones: Record<string, string>;
+  } | null;
+}
+
+/**
+ * What the keyboard reads from the App Group (`keyboard_assistant_context`) to use the user's
+ * calendar in its own assistant requests: the calendar, whose it is and when the app read it.
+ * Kept apart from the snapshot, which the keyboard compares as text to remember a refusal and
+ * which must not change each time a meeting ends.
+ */
+export type KeyboardAssistantContext = KeyboardCalendarContext & { userId: string; atMs: number };
+
+// How long an unchanged calendar keeps the time it was first read at, so it isn't rewritten on
+// every store change. The keyboard only needs to know it isn't a day old.
+const CONTEXT_TIME_KEPT_MS = 60 * 60 * 1000;
 
 /**
  * What the keyboard reads from the App Group (`keyboard_direct_config`) to dictate without the
@@ -50,7 +96,8 @@ export interface KeyboardDirectConfig {
    * on the route it has with no profile.
    */
   dictationHandoff?: true;
-  engine: 'cloud' | 'local';
+  engine: 'cloud' | 'local' | 'openai';
+  openAI?: KeyboardOpenAIConfig;
   /** Set only when the keyboard transcribes on this iPhone, so null whenever the path is off. */
   local: { model: KeyboardLocalModel; languageHint: string | null } | null;
   userId: string | null;
@@ -61,6 +108,8 @@ export interface KeyboardDirectConfig {
     enabled: boolean;
     language: string | null;
     toneApplies: boolean;
+    /** Present when the user has custom-instruction style rules, so the keyboard can call /api/reason directly. */
+    customStyleTemplate?: string;
     /** The user's cleanup prompt as a template; with one the keyboard cleans up in a request of its own. */
     customPrompt: string | null;
     /** Fills `{{agentName}}` in `customPrompt`, so set only beside one. */
@@ -97,13 +146,24 @@ export interface KeyboardDirectInputs {
   pauseOtherAudio: boolean;
   /** The signed-in real account's id; null for a guest, an anonymous session or nobody. */
   userId: string | null;
+  /** False on launch until sign-in state has been restored (prevents clobbering the saved snapshot). */
+  authInitialized?: boolean;
+  /** `keyboardOpenAIOwner`: undefined until sign-in is restored, null for nobody. */
+  openAIOwner?: string | null;
   hasSessionCookie: boolean;
   /** The dictation route as the app would snapshot it; null when no route can be built. */
   route: {
     provider: 'cloud' | 'byok' | 'local';
     cleanupMode: 'openwhispr' | 'local' | 'providers' | null;
     cleanupUnavailable: boolean;
+    openAI?: {
+      model: string;
+      cleanupModel: string | null;
+      /** The organization allows the provider requests the keyboard would make. */
+      policyAllows: boolean;
+    };
   } | null;
+  supportsDirectOpenAI?: boolean;
   /** Cleanup as this take would run it: off when the active profile's cleanup is None. */
   cleanupEnabled: boolean;
   /** Cleanup with no profile, which the wand's eligibility reads. */
@@ -121,7 +181,7 @@ export interface KeyboardDirectInputs {
    */
   baseRoute?: KeyboardDirectInputs['route'];
   customCleanupPrompt: boolean;
-  /** Active custom cleanup prompt text, used when building Apple Intelligence instructions. */
+  /** Active custom cleanup prompt text, used when building Apple Intelligence or OpenAI prompts. */
   customCleanupPromptText?: string;
   /** The built-in Offline profile's prompt, which the app runs instead of any global prompt. */
   profileCleanupPrompt?: string;
@@ -132,10 +192,14 @@ export interface KeyboardDirectInputs {
   cleanupLanguage?: string | null;
   /** Dictation assistant name substituted into `{{agentName}}` in cleanup prompts. */
   cleanupAgentName?: string;
+  /** True when any enabled keyboard style rule uses a custom instruction. */
+  hasCustomStyleRules?: boolean;
   /** True when the installed iOS native keyboard extension supports Apple Intelligence cleanup. */
   supportsAppleCleanup?: boolean;
   /** True when the user has Apple Intelligence local reasoning enabled on iOS. */
   appleIntelligenceEnabled?: boolean;
+  /** True on launch before the first Apple Intelligence readiness check for OpenAI + local cleanup finishes. */
+  openAIAppleReadinessPending?: boolean;
   cloudTranscriptionAllowed: boolean;
   overWordLimit: boolean;
   apiBaseUrl: string;
@@ -147,6 +211,8 @@ export interface KeyboardDirectInputs {
   snippets: { trigger: string; replacement: string }[];
   /** The on-device engine a Local Mode dictation resolves to; null until it has been read. */
   localEngine: LocalEngineChoice | null;
+  /** True on launch before the first async local-engine availability check finishes. */
+  localEnginePending?: boolean;
   /** The single selected language for Ribbon 1 / Parakeet's decoder hint; null for none or several. */
   localLanguageHint: string | null;
   /** `isTranslationApplicable` for the dictation route, as the keyboard's Translate menu sees it. */
@@ -160,6 +226,8 @@ export interface KeyboardDirectInputs {
     onCloud: boolean;
     dictionary: { personal: string[]; shared: string[] };
     language: string | null;
+    /** Whether the assistant may read the user's calendar (Use My Notes and Calendar). */
+    usesCalendar: boolean;
   };
 }
 
@@ -169,6 +237,11 @@ function resolveCustomCleanupPrompt(inputs: KeyboardDirectInputs): string | unde
   const agentName = inputs.cleanupAgentName?.trim() ?? '';
   const expanded = raw.replace(/\{\{agentName\}\}/g, (): string => agentName).trim();
   return expanded ? raw : undefined;
+}
+
+function resolveCleanupLanguage(inputs: KeyboardDirectInputs): string | undefined {
+  const language = inputs.cleanupLanguage !== undefined ? inputs.cleanupLanguage : inputs.language;
+  return language ?? undefined;
 }
 
 function canUseKeyboardAppleCleanup(inputs: KeyboardDirectInputs): boolean {
@@ -194,11 +267,9 @@ function buildAppleCleanupConfig(
   if (required && !inputs.supportsAppleCleanup) return null;
 
   const { personal, shared } = capDictionaryForLocalGguf(inputs.dictionary);
-  const cleanupLanguage =
-    inputs.cleanupLanguage !== undefined ? inputs.cleanupLanguage : inputs.language;
   const { systemPrompt } = buildProviderPrompt({
     text: '',
-    language: cleanupLanguage ?? undefined,
+    language: resolveCleanupLanguage(inputs),
     customDictionary: personal.length > 0 ? personal : undefined,
     sharedDictionary: shared.length > 0 ? shared : undefined,
     customPrompt: inputs.customCleanupPrompt ? resolveCustomCleanupPrompt(inputs) : undefined,
@@ -216,9 +287,10 @@ function buildAppleCleanupConfig(
   };
 }
 
-// The keyboard sends one fused /api/transcribe request, so it may only take dictations the app
-// itself would send that way: Cloud transcription with cleanup off, OpenWhispr Cloud cleanup, or
-// on-device Apple Intelligence cleanup on builds that run it inside the keyboard.
+// The keyboard sends one fused /api/transcribe request (or /api/reason for custom cleanup
+// prompts), so it may only take dictations the app itself would send that way: Cloud transcription
+// with cleanup off, OpenWhispr Cloud cleanup, or on-device Apple Intelligence cleanup on builds
+// that run it inside the keyboard.
 function sendsLikeTheApp(inputs: KeyboardDirectInputs): boolean {
   const { route, cleanupEnabled } = inputs;
   if (route?.provider !== 'cloud') return false;
@@ -252,10 +324,61 @@ function localDisabledReason(inputs: KeyboardDirectInputs): KeyboardDirectDisabl
   }
 }
 
+function openAIEligible(inputs: KeyboardDirectInputs): boolean {
+  return Boolean(
+    inputs.supportsDirectOpenAI &&
+      inputs.route?.provider === 'byok' &&
+      inputs.route.openAI &&
+      (!inputs.cleanupEnabled ||
+        (!inputs.route.cleanupUnavailable &&
+          (inputs.route.openAI.cleanupModel || canRequireKeyboardAppleCleanup(inputs)))),
+  );
+}
+
+const CLEANUP_TONES: Record<string, string> = Object.fromEntries(
+  (Object.keys(TONE_INSTRUCTIONS) as KeyboardTone[]).flatMap((tone) => {
+    const sentence = cleanupToneSentence(tone);
+    return sentence ? [[tone, sentence] as const] : [];
+  }),
+);
+
+function buildOpenAIConfig(
+  inputs: KeyboardDirectInputs,
+  { model, cleanupModel }: { model: string; cleanupModel: string | null },
+  cleansOnDevice: boolean,
+): KeyboardOpenAIConfig {
+  if (!inputs.cleanupEnabled || cleansOnDevice || !cleanupModel) return { model, cleanup: null };
+  const customPrompt = inputs.customCleanupPrompt ? resolveCustomCleanupPrompt(inputs) : undefined;
+  const promptWith = (prompt: string | undefined): string =>
+    buildProviderPrompt({
+      text: '',
+      language: resolveCleanupLanguage(inputs),
+      customDictionary: inputs.dictionary.personal,
+      sharedDictionary: inputs.dictionary.shared,
+      customPrompt: prompt,
+      agentName: inputs.cleanupAgentName,
+    }).systemPrompt;
+  return {
+    model,
+    cleanup: {
+      model: cleanupModel,
+      // As ReasoningService asks for cleanup.
+      ...(catalogModelConfig('openai', cleanupModel).supportsTemperature ? { temperature: 0 } : {}),
+      prompt: promptWith(customPrompt),
+      ...(customPrompt && inputs.toneApplies ? { presetPrompt: promptWith(undefined) } : {}),
+      tones: inputs.toneApplies ? CLEANUP_TONES : {},
+    },
+  };
+}
+
 function disabledReason(inputs: KeyboardDirectInputs): KeyboardDirectDisabledReason | null {
   if (!inputs.settingEnabled) return 'setting_off';
   if (inputs.profileNeedsApp) return 'custom_prompt';
   if (isLocal(inputs)) return localDisabledReason(inputs);
+  if (openAIEligible(inputs)) {
+    if (!inputs.openAIOwner) return 'signed_out';
+    return inputs.route?.openAI?.policyAllows ? null : 'policy';
+  }
   if (!inputs.userId || !inputs.hasSessionCookie) return 'signed_out';
   if (!sendsLikeTheApp(inputs)) return 'not_cloud';
   if (!inputs.cloudTranscriptionAllowed) return 'policy';
@@ -278,7 +401,10 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
   // other state hands dictation to the app, as `localDisabledReason` says. The wand keeps asking
   // OpenWhispr Cloud either way (the snapshot carries both).
   const wandRunsOnBase =
-    inputs.assistant.onCloud && !isLocal(baseInputs) && disabledReason(baseInputs) === null;
+    inputs.assistant.onCloud &&
+    !isLocal(baseInputs) &&
+    !openAIEligible(baseInputs) &&
+    disabledReason(baseInputs) === null;
   const profileHandsOff =
     inputs.profileNeedsApp === true ||
     (inputs.profileActive === true && disabledReason(inputs) !== null);
@@ -289,6 +415,7 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
   const dictates = enabled && !profileOnly;
   // A hand-off writes the Cloud engine the wand needs, whatever engine the profile names.
   const local = isLocal(inputs) && !profileOnly;
+  const openAI = dictates && openAIEligible(inputs) ? inputs.route?.openAI : undefined;
   const engine = inputs.localEngine;
   const appleCleanup = dictates ? buildAppleCleanupConfig(inputs, local) : null;
   // The keyboard translates through /api/reason only, so a route whose AI runs on the device or
@@ -297,26 +424,32 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
   // for a Local take (Local Mode with Cloud cleanup included), so a selected target hands the take
   // to the app.
   const translates =
-    dictates && !local && inputs.translationApplies && inputs.route?.cleanupMode === 'openwhispr';
+    dictates &&
+    !local &&
+    !openAI &&
+    inputs.translationApplies &&
+    inputs.route?.cleanupMode === 'openwhispr';
   // The assistant rides on the Cloud path's session and audio upload: a Local take never reaches
   // the network, and a provider or on-device assistant route is the app's to run.
   const assists = enabled && wandRunsOnBase;
   const serverCleanupEnabled =
     dictates &&
     !local &&
+    !openAI &&
     inputs.cleanupEnabled &&
     inputs.route?.cleanupMode === 'openwhispr' &&
     !inputs.route.cleanupUnavailable;
-  // OpenWhispr Cloud cleanup runs a custom prompt in a request of its own, so the keyboard sends
-  // it there; the Apple Intelligence path above keeps the on-device one.
   const customPrompt =
-    enabled && serverCleanupEnabled ? (resolveCustomCleanupPrompt(inputs) ?? null) : null;
+    enabled && serverCleanupEnabled && inputs.customCleanupPrompt
+      ? (resolveCustomCleanupPrompt(inputs) ?? null)
+      : null;
   return {
     version: 3,
     enabled,
     disabledReason: reason,
     ...(profileOnly ? { dictationHandoff: true as const } : {}),
-    engine: local ? 'local' : 'cloud',
+    engine: openAI ? 'openai' : local ? 'local' : 'cloud',
+    ...(openAI ? { openAI: buildOpenAIConfig(inputs, openAI, appleCleanup !== null) } : {}),
     local:
       dictates && local && engine?.engine === 'parakeet'
         ? {
@@ -325,7 +458,7 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
           }
         : null,
     // Nothing personal sits in the App Group for a path that is off.
-    userId: enabled ? inputs.userId : null,
+    userId: enabled ? ((openAI ? inputs.openAIOwner : inputs.userId) ?? null) : null,
     apiBaseUrl: inputs.apiBaseUrl,
     appVersion: inputs.appVersion,
     language: inputs.language,
@@ -334,9 +467,17 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
     cleanup: {
       enabled: serverCleanupEnabled,
       language: inputs.language,
-      toneApplies: local || appleCleanup || customPrompt !== null ? false : inputs.toneApplies,
+      toneApplies: local || appleCleanup ? false : inputs.toneApplies,
       customPrompt,
       agentName: customPrompt === null ? null : (inputs.cleanupAgentName ?? null),
+      ...(enabled && serverCleanupEnabled && inputs.hasCustomStyleRules
+        ? {
+            customStyleTemplate: DEFAULT_CLEANUP_PROMPT.replace(
+              /\{\{agentName\}\}/g,
+              (): string => inputs.cleanupAgentName?.trim() ?? '',
+            ),
+          }
+        : {}),
     },
     appleCleanup,
     dictionary: dictates ? inputs.dictionary : { personal: [], shared: [], prompt: '' },
@@ -360,36 +501,99 @@ export interface KeyboardDirectSyncDeps {
   gather: () => KeyboardDirectInputs;
   subscribe: (listener: () => void) => () => void;
   write: (json: string) => boolean;
+  readCalendar: () => KeyboardCalendarContext | null;
+  /** Null removes it. */
+  writeContext: (json: string | null) => boolean;
+  startOpenAIKeySync: () => KeyboardOpenAIKeySync;
   /** Mirrors the pause switch for the app's warm mic, which reads it from the App Group. */
-  mirrorPauseOtherAudio: (value: boolean) => boolean;
+  mirrorPauseOtherAudio?: (value: boolean) => boolean;
 }
 
 const defaultDeps: KeyboardDirectSyncDeps = {
   gather: gatherKeyboardDirectInputs,
   subscribe: subscribeKeyboardDirectInputs,
   write: (json) => AppGroupStorage.setItem(APP_GROUP_KEYS.KEYBOARD_DIRECT_CONFIG, json),
+  readCalendar: buildKeyboardCalendarContext,
+  writeContext: (json) =>
+    json === null
+      ? AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_ASSISTANT_CONTEXT)
+      : AppGroupStorage.setItem(APP_GROUP_KEYS.KEYBOARD_ASSISTANT_CONTEXT, json),
+  startOpenAIKeySync: startKeyboardOpenAIKeySync,
   mirrorPauseOtherAudio,
 };
 
 /**
- * Keeps `keyboard_direct_config` up to date, writing only when the snapshot changes, and mirrors
- * the pause switch the same way.
+ * Keeps `keyboard_direct_config` up to date, writing only when the snapshot changes, and beside
+ * it the calendar for a keyboard that runs the assistant itself. The calendar is read and left
+ * there only while that assistant may use it, and removed as soon as it may not. The user's OpenAI
+ * key is shared for exactly as long as the snapshot sends to OpenAI.
  */
-export function startKeyboardDirectSync(deps: KeyboardDirectSyncDeps = defaultDeps): () => void {
+export function startKeyboardDirectSync(
+  partialDeps: Partial<KeyboardDirectSyncDeps> = defaultDeps,
+): () => void {
+  const deps: KeyboardDirectSyncDeps = { ...defaultDeps, ...partialDeps };
   let written: string | null = null;
   let mirroredPause: boolean | null = null;
+  // Undefined until the first pass, which removes whatever an earlier launch left.
+  let context: KeyboardAssistantContext | null | undefined;
+  const openAIKey = deps.startOpenAIKeySync();
+
+  const syncContext = (calendar: KeyboardCalendarContext | null, userId: string | null): void => {
+    if (!calendar || !userId) {
+      if (context !== null && deps.writeContext(null)) context = null;
+      return;
+    }
+    const next: KeyboardAssistantContext = { ...calendar, userId, atMs: Date.now() };
+    const unchanged =
+      context &&
+      next.atMs - context.atMs < CONTEXT_TIME_KEPT_MS &&
+      JSON.stringify({ ...context, atMs: 0 }) === JSON.stringify({ ...next, atMs: 0 });
+    if (!unchanged && deps.writeContext(JSON.stringify(next))) context = next;
+  };
+
   const sync = (): void => {
     const inputs = deps.gather();
     if (
+      deps.mirrorPauseOtherAudio &&
       inputs.pauseOtherAudio !== mirroredPause &&
       deps.mirrorPauseOtherAudio(inputs.pauseOtherAudio)
     ) {
       mirroredPause = inputs.pauseOtherAudio;
     }
-    const json = JSON.stringify(buildKeyboardDirectConfig(inputs));
+    // On launch, auth restoration and async native readiness checks (local model availability,
+    // Apple Intelligence) may not have finished yet: preserve the previous launch's snapshot
+    // rather than temporarily overwriting it with disabled/signed_out/local_model_missing.
+    if (inputs.settingEnabled) {
+      if (
+        inputs.supportsDirectOpenAI &&
+        inputs.route?.openAI &&
+        (inputs.openAIOwner === undefined ||
+          (written === null && inputs.openAIAppleReadinessPending))
+      ) {
+        return;
+      }
+      if (
+        written === null &&
+        (inputs.authInitialized === false ||
+          (isLocal(inputs) && Boolean(inputs.userId) && inputs.localEnginePending))
+      ) {
+        return;
+      }
+    }
+    const config = buildKeyboardDirectConfig(inputs);
+    openAIKey.share(config.openAI ? config.userId : null);
+    syncContext(
+      config.assistant && inputs.assistant.usesCalendar ? deps.readCalendar() : null,
+      config.userId,
+    );
+    const json = JSON.stringify(config);
     if (json === written) return;
     if (deps.write(json)) written = json;
   };
   sync();
-  return deps.subscribe(sync);
+  const unsubscribe = deps.subscribe(sync);
+  return () => {
+    unsubscribe();
+    openAIKey.stop();
+  };
 }

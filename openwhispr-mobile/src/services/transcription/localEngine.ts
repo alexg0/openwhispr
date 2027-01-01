@@ -13,6 +13,7 @@ export interface LocalEngineAvailability {
   ribbon1Downloaded?: boolean;
   parakeetV2Downloaded: boolean;
   parakeetV3Downloaded: boolean;
+  parakeet110mDownloaded?: boolean;
   whisperDownloaded: boolean;
 }
 
@@ -21,7 +22,12 @@ export type LocalEngineChoice =
   | { engine: 'whisper' }
   | {
       engine: 'none';
-      preferred: 'openwhispr-ribbon-1' | 'parakeet-v2' | 'parakeet-v3' | 'whisper';
+      preferred:
+        | 'openwhispr-ribbon-1'
+        | 'parakeet-v2'
+        | 'parakeet-v3'
+        | 'parakeet-110m'
+        | 'whisper';
     };
 
 /**
@@ -68,8 +74,9 @@ function normalizeLanguages(languages: readonly string[]): string[] {
 
 export function localModelKeyForParakeetVersion(
   version: ParakeetVersion,
-): 'openwhispr-ribbon-1' | 'parakeet-v2' | 'parakeet-v3' {
+): 'openwhispr-ribbon-1' | 'parakeet-v2' | 'parakeet-v3' | 'parakeet-110m' {
   if (version === 'ribbon-1') return 'openwhispr-ribbon-1';
+  if (version === '110m') return 'parakeet-110m';
   return version === 'v2' ? 'parakeet-v2' : 'parakeet-v3';
 }
 
@@ -81,6 +88,8 @@ export function parakeetVersionForLocalModelKey(key: LocalModelKey): ParakeetVer
       return 'v2';
     case 'parakeet-v3':
       return 'v3';
+    case 'parakeet-110m':
+      return '110m';
     default:
       return null;
   }
@@ -118,7 +127,9 @@ export function localModelCoversLanguages(
   const normalized = normalizeLanguages(languages);
   if (model === 'whisper-base') return normalized.every(whisperTakesLanguage);
   if (normalized.length === 0) return false;
-  if (model === 'parakeet-v2') return normalized.every((code) => code === 'en');
+  if (model === 'parakeet-v2' || model === 'parakeet-110m') {
+    return normalized.every((code) => code === 'en');
+  }
   return normalized.every((code) => PARAKEET_V3_LANGUAGES.has(code));
 }
 
@@ -137,6 +148,7 @@ function isInstalled(model: LocalModelKey, availability: LocalEngineAvailability
   if (model === 'whisper-base') return availability.whisperDownloaded;
   if (!availability.parakeetSupported) return false;
   if (model === 'openwhispr-ribbon-1') return !!availability.ribbon1Downloaded;
+  if (model === 'parakeet-110m') return !!availability.parakeet110mDownloaded;
   return model === 'parakeet-v2'
     ? availability.parakeetV2Downloaded
     : availability.parakeetV3Downloaded;
@@ -144,11 +156,13 @@ function isInstalled(model: LocalModelKey, availability: LocalEngineAvailability
 
 // Automatic takes the first downloaded model here that covers every selected language.
 // Ribbon 1 leads for English and 24 other European languages; existing Parakeet v2/v3 downloads still
-// run seamlessly when Ribbon 1 isn't installed; Whisper base covers the rest.
+// run seamlessly when Ribbon 1 isn't installed; the smaller Parakeet 110M runs English only when
+// none of the larger models is installed; Whisper base covers the rest.
 const AUTOMATIC_ORDER: readonly LocalModelKey[] = [
   'openwhispr-ribbon-1',
   'parakeet-v2',
   'parakeet-v3',
+  'parakeet-110m',
   'whisper-base',
 ];
 
@@ -160,6 +174,7 @@ const UNCOVERED_FALLBACK_ORDER: readonly LocalModelKey[] = [
   'openwhispr-ribbon-1',
   'parakeet-v3',
   'parakeet-v2',
+  'parakeet-110m',
 ];
 
 function choiceFor(model: LocalModelKey): Exclude<LocalEngineChoice, { engine: 'none' }> {

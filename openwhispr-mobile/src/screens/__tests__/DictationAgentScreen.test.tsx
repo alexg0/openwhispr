@@ -2,14 +2,26 @@ import React from 'react';
 import { Switch } from 'react-native';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { DictationAgentScreen } from '../DictationAgentScreen';
+import { AppGroupStorage } from '../../../modules/app-group-storage/src';
 
 let mockActiveMode = 'providers';
 let mockConfig: Record<string, unknown> = { defaultMode: 'providers' };
 const mockUpdateConfig = jest.fn();
+const mockToggles: Record<string, jest.Mock> = {};
 
 jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text }));
 jest.mock('@/components/ui/SystemIcon', () => ({ SystemIcon: () => null }));
-jest.mock('@/hooks/useConfigToggle', () => ({ useConfigToggle: () => jest.fn() }));
+jest.mock('@/hooks/useConfigToggle', () => ({
+  useConfigToggle: (key: string) => (mockToggles[key] ??= jest.fn()),
+}));
+jest.mock('../../../modules/app-group-storage/src', () => ({
+  AppGroupStorage: {
+    supportsKeyboardDirectDictation: true,
+    supportsKeyboardDirectPauseAudio: true,
+    supportsWarmMicSettings: true,
+  },
+}));
+jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
 jest.mock('@/store/useConfigStore', () => ({
   useConfigStore: (selector: (state: unknown) => unknown) =>
     selector({ config: mockConfig, updateConfig: mockUpdateConfig }),
@@ -19,12 +31,57 @@ jest.mock('@/store/useProcessingModeStore', () => ({
     selector({ activeMode: mockActiveMode }),
 }));
 
+let mockUser: { isAnonymous: boolean } | null = { isAnonymous: false };
+jest.mock('@/store/useAuthStore', () => ({
+  useAuthStore: (selector: (state: unknown) => unknown) => selector({ user: mockUser }),
+}));
+
 const NOTICE = /skips the voice assistant until you choose a provider for it in AI Models/;
 
 beforeEach(() => {
   jest.clearAllMocks();
   mockActiveMode = 'providers';
   mockConfig = { defaultMode: 'providers' };
+  mockUser = { isAnonymous: false };
+});
+
+describe('Use My Notes and Calendar', () => {
+  const AGENT = { agent: { mode: 'openwhispr' } };
+  const useNotesSwitch = () => screen.UNSAFE_getAllByType(Switch)[2];
+
+  it('is on by default for a signed-in account', () => {
+    mockActiveMode = 'cloud';
+    mockConfig = { defaultMode: 'cloud', inference: AGENT };
+    render(<DictationAgentScreen />);
+
+    expect(useNotesSwitch().props.value).toBe(true);
+    expect(useNotesSwitch().props.disabled).toBe(false);
+    expect(screen.getByText(/Private notes are never sent/)).toBeTruthy();
+  });
+
+  it('shows off once switched off, and can be switched back', () => {
+    mockActiveMode = 'cloud';
+    mockConfig = { defaultMode: 'cloud', inference: AGENT, dictationAgentUseNotes: false };
+    render(<DictationAgentScreen />);
+
+    expect(useNotesSwitch().props.value).toBe(false);
+    expect(useNotesSwitch().props.disabled).toBe(false);
+  });
+
+  it.each([
+    ['in Local Mode', 'private', {}, { isAnonymous: false }, /Not available in Local Mode/],
+    ['signed out', 'cloud', {}, null, /Sign in to let your assistant/],
+    ['with Chat off', 'cloud', { noteChatEnabled: false }, { isAnonymous: false }, /Turn on Chat/],
+  ])('is off and says why %s', (_label, mode, config, user, reason) => {
+    mockActiveMode = mode;
+    mockConfig = { defaultMode: mode, inference: AGENT, ...config };
+    mockUser = user;
+    render(<DictationAgentScreen />);
+
+    expect(useNotesSwitch().props.value).toBe(false);
+    expect(useNotesSwitch().props.disabled).toBe(true);
+    expect(screen.getByText(reason)).toBeTruthy();
+  });
 });
 
 it('does not look enabled while Bring Your Own Key skips the voice assistant', () => {
@@ -48,7 +105,8 @@ it('keeps the voice assistant on in Local Mode', () => {
   mockActiveMode = 'private';
   mockConfig = { defaultMode: 'private', dictationAgentEnabled: true };
   render(<DictationAgentScreen />);
-  expect(screen.queryByText(/Local Mode/)).not.toBeOnTheScreen();
+  // Only the notes switch mentions Local Mode; nothing says the assistant itself is skipped.
+  expect(screen.queryByText(/skips the voice assistant/)).not.toBeOnTheScreen();
   const [enable] = screen.UNSAFE_getAllByType(Switch);
   expect(enable.props.value).toBe(true);
   expect(enable.props.disabled).toBe(false);
@@ -75,4 +133,49 @@ it('describes the wand, not a spoken command', () => {
   // wand there (dimmed in Local Mode), so it describes using the wand rather than showing it.
   expect(screen.getByText('Use the wand on the OpenWhispr keyboard.')).toBeTruthy();
   expect(screen.queryByText(/rewrites what you said/)).toBeNull();
+});
+
+// The assistant's own opt-out (`keyboardDirectPauseAudio`, on by default) lives here once
+// dictation has its own switch in Keyboard settings.
+describe('the assistant pause switch', () => {
+  const { Platform } = jest.requireActual('react-native');
+  const originalOS = Platform.OS;
+  const originalVersion = Object.getOwnPropertyDescriptor(Platform, 'Version');
+  beforeEach(() => {
+    Platform.OS = 'ios';
+    Object.defineProperty(Platform, 'Version', { configurable: true, value: '26.1' });
+    AppGroupStorage.supportsWarmMicSettings = true;
+    AppGroupStorage.supportsKeyboardDirectPauseAudio = true;
+    Object.values(mockToggles).forEach((toggle) => toggle.mockClear());
+  });
+  afterEach(() => {
+    Platform.OS = originalOS;
+    if (originalVersion) Object.defineProperty(Platform, 'Version', originalVersion);
+  });
+
+  it('is on by default and calls the config toggle for the opt-out', () => {
+    render(<DictationAgentScreen />);
+    const toggle = screen.getByLabelText('Pause audio for the assistant');
+    expect(toggle.props.value).toBe(true);
+    fireEvent(toggle, 'valueChange', false);
+    expect(mockToggles.keyboardDirectPauseAudio).toHaveBeenCalledWith(false);
+  });
+
+  it('shows the stored opt-out', () => {
+    mockConfig = { defaultMode: 'providers', keyboardDirectPauseAudio: false };
+    render(<DictationAgentScreen />);
+    expect(screen.getByLabelText('Pause audio for the assistant').props.value).toBe(false);
+  });
+
+  it('leaves the shared switch in Keyboard settings on a build without warm-mic settings', () => {
+    AppGroupStorage.supportsWarmMicSettings = false;
+    render(<DictationAgentScreen />);
+    expect(screen.queryByLabelText('Pause audio for the assistant')).toBeNull();
+  });
+
+  it('is hidden where the keyboard cannot read it', () => {
+    AppGroupStorage.supportsKeyboardDirectPauseAudio = false;
+    render(<DictationAgentScreen />);
+    expect(screen.queryByLabelText('Pause audio for the assistant')).toBeNull();
+  });
 });

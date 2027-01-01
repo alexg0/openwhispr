@@ -6,6 +6,8 @@ enum TypingLanguage: String, CaseIterable {
   case german = "de"
   case spanish = "es"
   case french = "fr"
+  /// Simplified Chinese, typed as pinyin on the QWERTY keys.
+  case chinese = "zh"
   case russian = "ru"
   case ukrainian = "uk"
 
@@ -14,8 +16,23 @@ enum TypingLanguage: String, CaseIterable {
     guard let subtag = identifier.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" }).first else {
       return nil
     }
-    return TypingLanguage(rawValue: String(subtag))
+    guard let language = TypingLanguage(rawValue: String(subtag)) else { return nil }
+    // The Chinese word list is Simplified only: Traditional scripts and regions keep English,
+    // while explicit Simplified locales in those regions (e.g. zh-Hans-HK) still get Chinese.
+    if language == .chinese {
+      let tags = identifier.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" }).dropFirst()
+      if tags.contains("hant") { return nil }
+      if !tags.contains("hans"), tags.contains(where: { ["tw", "hk", "mo"].contains($0) }) { return nil }
+    }
+    return language
   }
+
+  /// Whether the letters typed are a reading (pinyin) that the keyboard turns into the
+  /// words, rather than the words themselves.
+  var composesReadings: Bool { self == .chinese }
+
+  /// The languages typed letter by letter, whose words are what the keys spell.
+  static let alphabetic = allCases.filter { !$0.composesReadings }
 
   /// The first of the user's preferred languages the keyboard has a word list for, else
   /// English.
@@ -30,7 +47,7 @@ enum TypingLanguage: String, CaseIterable {
   /// whatever the layout (`drawsLatinLayout`); QWERTY is what they keep for the Latin languages.
   var defaultLayout: KeyLayoutKind {
     switch self {
-    case .english, .spanish, .russian, .ukrainian: return .qwerty
+    case .english, .spanish, .russian, .ukrainian, .chinese: return .qwerty
     case .german: return .qwertz
     case .french: return .azerty
     }
@@ -105,7 +122,7 @@ enum TypingLanguage: String, CaseIterable {
   /// The quotation marks the suggestion bar offers around a quoted word.
   var quotes: (open: String, close: String) {
     switch self {
-    case .english: return ("\u{201C}", "\u{201D}")
+    case .english, .chinese: return ("\u{201C}", "\u{201D}")
     case .german: return ("\u{201E}", "\u{201C}")
     case .spanish, .french, .russian, .ukrainian: return ("\u{00AB}", "\u{00BB}")
     }
@@ -137,7 +154,7 @@ enum KeyRows {
     case .azerty: (top, home, bottom) = (Array("azertyuiop"), Array("qsdfghjklm"), Array("wxcvbn"))
     }
     switch language {
-    case .english: return [top, home, bottom]
+    case .english, .chinese: return [top, home, bottom]
     case .german where layout == .qwertzWithoutUmlauts: return [top, home, bottom]
     case .german: return [top + ["ü"], home + ["ö", "ä"], bottom]
     case .spanish: return [top, home + ["ñ"], bottom]

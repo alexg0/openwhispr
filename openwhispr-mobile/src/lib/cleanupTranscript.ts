@@ -63,6 +63,10 @@ interface CleanupOptions
   onSkipped?: (reason: string) => void;
   onAttempt?: (model: string | undefined, elapsedMs: number) => void;
   tone?: KeyboardTone;
+  customStyle?: string;
+  fromStyleRule?: boolean;
+  /** Optional language override from an active style rule; null forces auto-detect. */
+  language?: string | null;
   includeSnippetTriggers?: boolean;
   context?: CleanupContext;
   shouldCancel?: () => boolean;
@@ -223,10 +227,13 @@ export async function cleanupTranscript(
   // which would then be inserted as a phantom transcript.
   if (!rawText.trim()) return rawText;
 
-  const preferred = cfg?.preferredLanguage;
+  const preferred =
+    options.language !== undefined ? (options.language ?? undefined) : cfg?.preferredLanguage;
   // A dictation with several languages picked may be in any of them, so cleanup isn't told one.
   const severalSpoken =
-    isDictationCleanupContext(options.context) && getPreferredTranscriptionLanguages().length > 1;
+    options.language === undefined &&
+    isDictationCleanupContext(options.context) &&
+    getPreferredTranscriptionLanguages().length > 1;
   const lang = preferred && preferred !== 'auto' && !severalSpoken ? preferred : undefined;
   // Apple's on-device cleanup uses the language only to pick Chinese characters, and only once
   // detection hears Chinese alone, so the saved script survives several picked languages.
@@ -292,6 +299,8 @@ export async function cleanupTranscript(
     // so openwhispr-api uses the default English base prompt.
     language: lang,
     tone: options.tone,
+    ...(options.customStyle ? { customStyle: options.customStyle } : {}),
+    ...(options.fromStyleRule ? { fromStyleRule: true } : {}),
     agentName,
     customPrompt: options.profile ? undefined : getActiveCustomCleanupPrompt(),
     ...(options.profile

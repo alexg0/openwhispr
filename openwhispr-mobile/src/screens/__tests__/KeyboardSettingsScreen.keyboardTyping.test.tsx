@@ -6,6 +6,8 @@ import type { UserConfig } from '@/types';
 const mockAppGroup: Record<string, string> = {};
 const mockUpdateConfig = jest.fn(async (_updates: Partial<UserConfig>) => {});
 let mockConfig: UserConfig | null = null;
+let mockSupportsLeftHanded = true;
+let mockSupportsChinesePinyin = true;
 
 let mockFocusCallback: (() => void) | null = null;
 jest.mock('expo-router', () => ({
@@ -38,6 +40,12 @@ jest.mock('../../../modules/live-activity/src', () => ({
 }));
 jest.mock('../../../modules/app-group-storage/src', () => ({
   AppGroupStorage: {
+    get supportsKeyboardLeftHandedMode() {
+      return mockSupportsLeftHanded;
+    },
+    get supportsKeyboardChinesePinyin() {
+      return mockSupportsChinesePinyin;
+    },
     getItem: (key: string) => mockAppGroup[key] ?? null,
     setItem: (key: string, value: string) => {
       mockAppGroup[key] = value;
@@ -58,6 +66,8 @@ describe('KeyboardSettingsScreen — keyboard typing', () => {
   beforeEach(() => {
     Platform.OS = 'ios';
     mockConfig = null;
+    mockSupportsLeftHanded = true;
+    mockSupportsChinesePinyin = true;
     mockFocusCallback = null;
     mockUpdateConfig.mockClear();
     for (const key of Object.keys(mockAppGroup)) delete mockAppGroup[key];
@@ -67,12 +77,18 @@ describe('KeyboardSettingsScreen — keyboard typing', () => {
     jest.restoreAllMocks();
   });
 
-  it('defaults to Automatic for language and layout, with haptics on', () => {
+  it('defaults to Automatic for language and layout, with haptics on and left-handed mode off', () => {
     render(<KeyboardSettingsScreen />);
     expect(screen.getByLabelText('Typing language: Automatic')).toBeTruthy();
     expect(screen.getByLabelText('Layout: Automatic')).toBeTruthy();
     expect(screen.getByLabelText('Haptic feedback').props.value).toBe(true);
     expect(screen.getByText('A light tap on every key')).toBeTruthy();
+    expect(screen.getByLabelText('Left-handed mode').props.value).toBe(false);
+    expect(
+      screen.getByText(
+        'Move the dictation button to the left, with assistant and settings on the right',
+      ),
+    ).toBeTruthy();
   });
 
   it('shows the saved choices', () => {
@@ -81,11 +97,13 @@ describe('KeyboardSettingsScreen — keyboard typing', () => {
       keyboardTypingLanguage: 'de',
       keyboardTypingLayout: 'qwerty',
       keyboardHapticsEnabled: false,
+      keyboardLeftHandedMode: true,
     };
     render(<KeyboardSettingsScreen />);
     expect(screen.getByLabelText('Typing language: Deutsch')).toBeTruthy();
     expect(screen.getByLabelText('Layout: QWERTY')).toBeTruthy();
     expect(screen.getByLabelText('Haptic feedback').props.value).toBe(false);
+    expect(screen.getByLabelText('Left-handed mode').props.value).toBe(true);
   });
 
   it.each([
@@ -95,6 +113,7 @@ describe('KeyboardSettingsScreen — keyboard typing', () => {
     ['menu-fr', 'fr'],
     ['menu-ru', 'ru'],
     ['menu-uk', 'uk'],
+    ['menu-zh', 'zh'],
   ] as const)('writes the typing language picked with %s', (testID, language) => {
     render(<KeyboardSettingsScreen />);
     fireEvent.press(screen.getByTestId(testID));
@@ -201,6 +220,17 @@ describe('KeyboardSettingsScreen — keyboard typing', () => {
     expect(mockUpdateConfig).toHaveBeenCalledWith({ keyboardSuggestionsEnabled: true });
   });
 
+  it('writes left-handed mode as "1" and "0"', () => {
+    render(<KeyboardSettingsScreen />);
+    const toggle = screen.getByLabelText('Left-handed mode');
+    fireEvent(toggle, 'valueChange', true);
+    expect(mockAppGroup.keyboard_left_handed_mode).toBe('1');
+    expect(mockUpdateConfig).toHaveBeenCalledWith({ keyboardLeftHandedMode: true });
+    fireEvent(toggle, 'valueChange', false);
+    expect(mockAppGroup.keyboard_left_handed_mode).toBe('0');
+    expect(mockUpdateConfig).toHaveBeenCalledWith({ keyboardLeftHandedMode: false });
+  });
+
   it('clears learned words only after confirming', () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     jest.spyOn(Date, 'now').mockReturnValue(1790000000000);
@@ -237,11 +267,33 @@ describe('KeyboardSettingsScreen — keyboard typing', () => {
     });
   });
 
+  it('hides left-handed mode on native builds without support', () => {
+    mockSupportsLeftHanded = false;
+    render(<KeyboardSettingsScreen />);
+    expect(screen.queryByText('Left-handed mode')).toBeNull();
+    expect(screen.getByText('Word suggestions')).toBeTruthy();
+  });
+
+  it('hides Simplified Chinese on native builds without support', () => {
+    mockSupportsChinesePinyin = false;
+    render(<KeyboardSettingsScreen />);
+    expect(screen.queryByTestId('menu-zh')).toBeNull();
+    expect(screen.getByTestId('menu-en')).toBeTruthy();
+  });
+
+  it('hides the layout picker when Simplified Chinese is selected', () => {
+    mockConfig = { defaultMode: 'cloud', keyboardTypingLanguage: 'zh' };
+    render(<KeyboardSettingsScreen />);
+    expect(screen.getByLabelText('Typing language: 简体拼音')).toBeTruthy();
+    expect(screen.queryByText('Layout')).toBeNull();
+  });
+
   it('is not offered off iOS', () => {
     Platform.OS = 'android';
     render(<KeyboardSettingsScreen />);
     expect(screen.queryByText('Typing language')).toBeNull();
     expect(screen.queryByText('Word suggestions')).toBeNull();
+    expect(screen.queryByText('Left-handed mode')).toBeNull();
     expect(screen.queryByText('Clear learned words')).toBeNull();
   });
 });
